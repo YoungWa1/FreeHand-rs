@@ -472,8 +472,21 @@ fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command 
     command
 }
 
-/// Where an update feed lives: `FREEHAND_UPDATE_FEED` (a local path or an `http(s)` URL), else
-/// `$FREEHAND_HOME/update-feed.json`. No feed means no updater — the same "latest" answer as before.
+/// The GitHub project whose latest release "Check for Updates" reads by default.
+const GITHUB_REPO: &str = "YoungWa1/FreeHand-rs";
+
+/// The latest published release of this project, as the GitHub REST API describes it.
+fn github_latest_release_url() -> String {
+    format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest")
+}
+
+/// Where an update feed lives, in precedence order:
+///
+/// 1. `FREEHAND_UPDATE_FEED` (a local path or an `http(s)` URL) — an explicit override;
+/// 2. `$FREEHAND_HOME/update-feed.json` — a local feed a person dropped in;
+/// 3. the latest release of [`GITHUB_REPO`], translated by [`feed_from_github_release`].
+///
+/// The feed shape stays `{version, url, notes, sha256?}` so the page and the menu ask one question.
 fn update_feed() -> Option<Value> {
     let source = std::env::var("FREEHAND_UPDATE_FEED")
         .ok()
@@ -483,16 +496,89 @@ fn update_feed() -> Option<Value> {
         Some(source) => std::fs::read_to_string(source).ok()?,
         None => {
             let path = service_home().join("update-feed.json");
-            std::fs::read_to_string(path).ok()?
+            if path.is_file() {
+                std::fs::read_to_string(path).ok()?
+            } else {
+                let release: Value = serde_json::from_str(&fetch_text(&github_latest_release_url())?).ok()?;
+                return feed_from_github_release(&release);
+            }
         }
     };
     serde_json::from_str(&raw).ok()
 }
 
+/// Translate a GitHub release object into this shell's feed shape.
+///
+/// `version` comes from `tag_name` with the leading `v` removed; `url` and `sha256` from the asset for this platform
+/// (Windows: the `*setup.exe`, else any `.exe`; elsewhere `.dmg`/`.pkg`/`.deb`/`.AppImage`), using the asset's own
+/// `digest` (`sha256:<hex>`) when GitHub reports one; `notes` is the release body.
+fn feed_from_github_release(release: &Value) -> Option<Value> {
+    let tag = release.get("tag_name").and_then(Value::as_str)?;
+    let version = tag.trim_start_matches('v');
+    if version.is_empty() {
+        return None;
+    }
+    let assets = release
+        .get("assets")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let name = |asset: &&Value| {
+        asset
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_ascii_lowercase()
+    };
+    let wanted: &[&str] = if cfg!(windows) {
+        &[".exe"]
+    } else if cfg!(target_os = "macos") {
+        &[".dmg", ".pkg"]
+    } else {
+        &[".appimage", ".deb"]
+    };
+    let matches_platform = |asset: &&Value| {
+        let lower = name(asset);
+        wanted.iter().any(|suffix| lower.ends_with(suffix))
+    };
+    let asset = assets
+        .iter()
+        .find(|asset| matches_platform(asset) && name(asset).contains("setup"))
+        .or_else(|| assets.iter().find(matches_platform))
+        .or_else(|| assets.first());
+    let url = asset
+        .and_then(|asset| asset.get("browser_download_url"))
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    let sha256 = asset
+        .and_then(|asset| asset.get("digest"))
+        .and_then(Value::as_str)
+        .and_then(|digest| digest.strip_prefix("sha256:"))
+        .unwrap_or_default();
+    let notes = release.get("body").and_then(Value::as_str).unwrap_or_default();
+    Some(json!({
+        "version": version,
+        "url": url,
+        "notes": notes,
+        "sha256": sha256,
+        "source": "github",
+    }))
+}
+
 /// `curl` is bundled with Windows 10+; the PowerShell fallback covers a host that removed it.
 fn fetch_text(url: &str) -> Option<String> {
     let output = quiet_command("curl")
-        .args(["-L", "--fail", "--silent", "--show-error", url])
+        .args([
+            "-L",
+            "--fail",
+            "--silent",
+            "--show-error",
+            "-H",
+            "Accept: application/vnd.github+json",
+            "-H",
+            "User-Agent: FreeHand-Desktop",
+            url,
+        ])
         .output()
         .ok()?;
     if output.status.success() {
@@ -527,8 +613,9 @@ fn version_newer(candidate: &str, current: &str) -> bool {
     left > right
 }
 
-/// `check_updates` against [`update_feed`]. Unsigned on purpose: the installer is fetched and run as-is, so this is
-/// for builds distributed inside the team, not a public channel.
+/// `check_updates` against [`update_feed`]: by default the latest release of [`GITHUB_REPO`] on GitHub, unless
+/// `FREEHAND_UPDATE_FEED` or `$FREEHAND_HOME/update-feed.json` overrides it. No feed reachable means "you are on
+/// the latest version", never an error sentence.
 fn check_updates_impl() -> Value {
     let current = freehand_core::PRODUCT_VERSION;
     let feed = update_feed();
@@ -553,12 +640,18 @@ fn check_updates_impl() -> Value {
     } else {
         "You are on the latest version.".to_string()
     };
+    let sha256 = feed
+        .as_ref()
+        .and_then(|feed| feed.get("sha256").and_then(Value::as_str))
+        .unwrap_or_default()
+        .to_string();
     json!({
         "available": available,
         "version": current,
         "latest": latest,
         "url": url,
         "notes": notes,
+        "sha256": sha256,
         "message": message
     })
 }
@@ -597,14 +690,24 @@ fn installer_path_allowed(path: &Path) -> bool {
     inside(std::env::temp_dir()) || inside(service_home())
 }
 
-/// Download (or open) the new installer and hand over to it. No signature check: see [`check_updates`].
+/// Whether `url` is a download asset of this project's own GitHub releases.
+fn is_release_asset_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix(&format!("https://github.com/{GITHUB_REPO}/releases/download/")) else {
+        return false;
+    };
+    !rest.is_empty() && !rest.split('/').any(|segment| segment.is_empty() || segment == "..")
+}
+
+/// Download (or open) the new installer and hand over to it.
 ///
-/// Because there is no signature, running a download automatically would be remote code execution from whatever
-/// answers the feed. It stays available for a person who asked for it (`FREEHAND_ALLOW_UNSIGNED_UPDATE=1`) and for
-/// a local installer inside FreeHand's own home or the temporary directory, checked by [`installer_path_allowed`].
+/// A download is allowed without `FREEHAND_ALLOW_UNSIGNED_UPDATE` only when it is one of this project's own GitHub
+/// release assets, and then the bytes must match the `sha256` the latest-release API reports for that asset (the
+/// digest GitHub computes on upload). Feeds without a digest still need the explicit environment switch. Local
+/// installers are checked by [`installer_path_allowed`].
 fn install_update_impl(url: String) -> Value {
     let explicit = std::env::var_os("FREEHAND_ALLOW_UNSIGNED_UPDATE").is_some();
-    if !explicit && (url.starts_with("http://") || url.starts_with("https://")) {
+    let remote = url.starts_with("http://") || url.starts_with("https://");
+    if !explicit && remote && !is_release_asset_url(&url) {
         return json!({
             "ok": false,
             "error": "Automatic installation is disabled: this build has no update signature. Download the installer from the release page and run it yourself."
@@ -647,6 +750,38 @@ fn install_update_impl(url: String) -> Value {
         }
         path
     };
+    if remote {
+        // A trusted release asset carries a digest from the releases API; verify the downloaded bytes before running
+        // them. An explicit override without a digest keeps the old "run what you downloaded" behaviour.
+        let expected = update_feed()
+            .and_then(|feed| {
+                let same = feed.get("url").and_then(Value::as_str) == Some(url.as_str());
+                same.then(|| {
+                    feed.get("sha256")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default()
+                        .to_string()
+                })
+            })
+            .filter(|digest| !digest.is_empty());
+        match expected {
+            Some(digest) => match std::fs::read(&installer) {
+                Ok(bytes) if freehand_core::hash::sha256_hex(&bytes).eq_ignore_ascii_case(&digest) => {}
+                _ => {
+                    let _ = std::fs::remove_file(&installer);
+                    return json!({
+                        "ok": false,
+                        "error": "The downloaded installer does not match the release's SHA-256; it was discarded and not run."
+                    });
+                }
+            },
+            None if !explicit => {
+                let _ = std::fs::remove_file(&installer);
+                return json!({"ok": false, "error": "The release has no SHA-256 digest to verify; set FREEHAND_ALLOW_UNSIGNED_UPDATE=1 to install anyway."});
+            }
+            None => {}
+        }
+    }
     match quiet_command(&installer).spawn() {
         Ok(_) => {
             // The installer replaces this binary; leaving now lets it write the file.
@@ -1142,5 +1277,45 @@ mod tests {
                 "the shim invokes `{name}` but the shell registers {registered:?}"
             );
         }
+    }
+
+    #[test]
+    fn a_github_release_becomes_the_feed_shape_with_its_asset_digest() {
+        let release = json!({
+            "tag_name": "v0.9.1",
+            "body": "Notes here.",
+            "assets": [
+                {"name": "freehand-rs-src-0.9.1.zip", "browser_download_url": "https://example.test/src.zip", "digest": "sha256:aaaa"},
+                {"name": "FreeHand_0.9.1_x64-setup.exe", "browser_download_url": "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.9.1/FreeHand_0.9.1_x64-setup.exe", "digest": "sha256:0123456789abcdef"}
+            ]
+        });
+        let feed = feed_from_github_release(&release).expect("a tag and assets are enough");
+        assert_eq!(feed["version"], "0.9.1");
+        assert_eq!(feed["notes"], "Notes here.");
+        assert_eq!(feed["sha256"], "0123456789abcdef");
+        if cfg!(windows) {
+            assert!(feed["url"].as_str().unwrap().ends_with("FreeHand_0.9.1_x64-setup.exe"));
+        }
+        assert!(
+            feed_from_github_release(&json!({"assets": []})).is_none(),
+            "no tag_name is no update"
+        );
+    }
+
+    #[test]
+    fn only_this_projects_release_assets_skip_the_unsigned_update_switch() {
+        assert!(is_release_asset_url(
+            "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.1.5.22/FreeHand_0.1.5.22_x64-setup.exe"
+        ));
+        assert!(!is_release_asset_url(
+            "https://github.com/YoungWa1/FreeHand-rs/releases/download/../other/file.exe"
+        ));
+        assert!(!is_release_asset_url(
+            "https://github.com/someone/FreeHand-rs/releases/download/v1/x.exe"
+        ));
+        assert!(!is_release_asset_url(
+            "http://github.com/YoungWa1/FreeHand-rs/releases/download/v1/x.exe"
+        ));
+        assert!(!is_release_asset_url("https://example.test/FreeHand-setup.exe"));
     }
 }

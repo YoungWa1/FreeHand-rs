@@ -77,14 +77,19 @@
   自身的 origin（或 `about:blank`），被重定向/跳到其它环回端口会被取消并记日志。
 - **IPC 调用方守卫**：Tauri capability 因端口动态而把远程授权写到 `http://127.0.0.1:*`；真正的收窄在每个命令的
   运行时检查里（`trusted_caller`）：窗口标签必须是 `main`，其当前 URL 必须是本次服务端口上的 `http://127.0.0.1`
-  或 `http://localhost`，否则一律返回拒绝，不执行命令。页面面向的命令名（`cmd_*`）全部经 `guarded_command!`
-  生成；菜单直接调用的内部函数不经过桥，不受影响。
+  或 `http://localhost`，否则一律返回拒绝，不执行命令。页面面向的命令保持原对外名（`pick_folder`、`check_updates` 等），内部实现为 `*_impl`，包装由
+  `guarded_command!` 生成；菜单直接调用的内部函数不经过桥，不受影响。
 - **页面 CSP**：`tauri.conf.json` 的 `csp` 不再是 `null`，而是与 Web 服务同级的严格策略（`default-src 'self'`、
   外链图片仅 Google favicon、frame 仅本机回环的 HTML 预览、`connect-src 'self' ipc: http://ipc.localhost`）。
 - 暴露给页面的能力是白名单（dialog、通知、文件夹选择、重启服务、更新检查、UI 状态等）；`file_thumbnail` 只做
   路径存在性判断，不读文件内容。
-- **更新**：壳读取更新 feed（`FREEHAND_UPDATE_FEED` 或 `$FREEHAND_HOME/update-feed.json`）。**未签名的自动安装
-  默认拒绝**：远程 URL 只在设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE` 时才会下载（下载文件名限制为安全字符集）；
+- **更新**：桌面壳读取更新 feed 的优先级为 `FREEHAND_UPDATE_FEED`（本地路径或 URL）→ `$FREEHAND_HOME/update-feed.json`
+  → **本项目 GitHub 最新 Release**（`https://api.github.com/repos/YoungWa1/FreeHand-rs/releases/latest`，页面“设置 → 关于 →
+  检查更新”与菜单“检查更新…”默认走这里）。GitHub 路径只取 Windows 的 `*setup.exe`（其它平台取 `.dmg/.pkg/.deb/.AppImage`）
+  资产，并携带该资产的 `digest`（`sha256:…`）作为校验值。
+- **未签名安装的边界**：远程 URL 只有在设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE` 时才会下载；例外是本项目自己的
+  Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，且路径不含 `..`/空段），但下载后必须与
+  Release API 给出的 `sha256` 摘要一致才会执行，不一致立即删除并报错；没有摘要时仍需显式开关。下载文件名限制为安全字符集。
   本地路径分支也不接受任意可执行文件——必须是位于临时目录或 FreeHand home 内、扩展名为
   `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的现有文件（`installer_path_allowed`），否则拒绝。
 - **`report` 命令**（冒烟测试钩子）只能写 FreeHand home 下的固定文件名 `shell-report.txt`；release 构建还要求
