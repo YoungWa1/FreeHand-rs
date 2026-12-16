@@ -726,7 +726,6 @@ fn ping() -> String {
     "pong".to_string()
 }
 
-/// The bridge, injected into the page before any of its own scripts run.
 // ---- IPC caller guard ---------------------------------------------------------------------------------------- //
 
 /// The port the local service listens on, published by `setup` before the window exists.
@@ -779,6 +778,15 @@ macro_rules! guarded_command {
             $inner($($arg),*).await
         }
     };
+    (unit $name:ident($($arg:ident : $ty:ty),*), $inner:ident) => {
+        #[tauri::command]
+        fn $name(window: tauri::WebviewWindow, $($arg: $ty),*) {
+            if !trusted_caller(&window) {
+                return;
+            }
+            $inner($($arg),*)
+        }
+    };
 }
 
 guarded_command!(async cmd_pick_folder(app: AppHandle) -> Option<String>, None, pick_folder);
@@ -799,18 +807,19 @@ guarded_command!(
 );
 guarded_command!(cmd_ack_ui_state(_changes: Value) -> Value, refused_json(), ack_ui_state);
 guarded_command!(cmd_last_folder() -> Option<String>, None, last_folder);
-guarded_command!(cmd_remember_folder(folder: Option<String>) -> (), (), remember_folder);
-guarded_command!(cmd_attention(app: AppHandle) -> (), (), attention);
-guarded_command!(cmd_focus(app: AppHandle) -> (), (), focus);
+guarded_command!(unit cmd_remember_folder(folder: Option<String>), remember_folder);
+guarded_command!(unit cmd_attention(app: AppHandle), attention);
+guarded_command!(unit cmd_focus(app: AppHandle), focus);
 guarded_command!(async cmd_notify(app: AppHandle, title: String, body: String, id: String, look: Value) -> Value, refused_json(), notify);
 guarded_command!(
     cmd_file_thumbnail(path: String) -> String,
     String::new(),
     file_thumbnail
 );
-guarded_command!(cmd_report(text: String) -> (), (), report);
+guarded_command!(unit cmd_report(text: String), report);
 guarded_command!(cmd_ping() -> String, String::new(), ping);
 
+/// The bridge, injected into the page before any of its own scripts run.
 fn shim_script(platform: &str) -> String {
     format!(
         r#"
