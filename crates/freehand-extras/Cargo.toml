@@ -14,3 +14,4 @@ serde.workspace = true
 serde_json.workspace = true
 freehand-core = { path = "../freehand-core" }
 freehand-session = { path = "../freehand-session" }
+freehand-routing = { path = "../freehand-routing" }

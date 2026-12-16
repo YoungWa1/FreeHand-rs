@@ -122,6 +122,9 @@ pub fn describe(route: &Route, state: &RouterState, now: u64) -> String {
     if entry.ok + entry.fail > 0 {
         line.push_str(&format!("  ok={} fail={}", entry.ok, entry.fail));
     }
+    if !entry.last_error.is_empty() {
+        line.push_str(&format!("  last={}", entry.last_error));
+    }
     if let Some(budget) = route.daily_budget {
         line.push_str(&format!("  today={}/{}", state.calls_today(&route.name, now), budget));
     }
@@ -132,6 +135,38 @@ pub fn describe(route: &Route, state: &RouterState, now: u64) -> String {
         line.push_str("  [warn: clock is at epoch day 0]");
     }
     line
+}
+
+/// Every route that may serve a call right now, best first (the same ordering as [`pick`], without the default's
+/// tie-break bonus counting as more than a tie-break). `allow` filters by session compatibility — the request-level
+/// failover only mixes routes that speak the same transcript format.
+pub fn ordered_available<F: Fn(&Route) -> bool>(
+    extras: &Extras,
+    state: &RouterState,
+    now: u64,
+    allow: F,
+) -> Vec<Route> {
+    let mut candidates: Vec<&Route> = extras
+        .routes
+        .iter()
+        .filter(|route| allow(route) && unavailable(route, state, now).is_none())
+        .collect();
+    candidates.sort_by(|a, b| {
+        let key = |route: &Route| {
+            let entry = state.routes.get(&route.name).cloned().unwrap_or_default();
+            let samples = entry.ok + entry.fail;
+            let demoted = samples >= MIN_SAMPLES && (entry.ok as f64 / samples as f64) < DEMOTE_BELOW;
+            let preferred = extras.default_route.as_deref() == Some(route.name.as_str());
+            (
+                demoted,
+                route.priority,
+                if preferred { 0 } else { 1 },
+                std::cmp::Reverse((smoothed(entry.ok, entry.fail) * 1e6) as i64),
+            )
+        };
+        key(a).cmp(&key(b)).then_with(|| a.name.cmp(&b.name))
+    });
+    candidates.into_iter().cloned().collect()
 }
 
 #[cfg(test)]
@@ -246,6 +281,20 @@ mod tests {
         state.record(&r, true, 2 * 86_400 + 1);
         let entry = state.routes.get("a").unwrap();
         assert_eq!((entry.calls_today, entry.ok, entry.fail), (1, 1, 1));
+    }
+
+    #[test]
+    fn ordered_available_filters_by_api_and_skips_cooling_routes() {
+        let cfg = extras(vec![route("a", 2), route("b", 1), route("c", 3)]);
+        let mut state = RouterState::default();
+        state.record(&cfg.routes[1], false, 1_000);
+        let list = ordered_available(&cfg, &state, 1_010, |r| r.name != "a");
+        assert_eq!(list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(), vec!["c"]);
+        let list = ordered_available(&cfg, &state, 2_000, |_| true);
+        assert_eq!(
+            list.iter().map(|r| r.name.as_str()).collect::<Vec<_>>(),
+            vec!["b", "a", "c"]
+        );
     }
 
     #[test]

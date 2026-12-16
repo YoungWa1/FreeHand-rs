@@ -1,0 +1,10 @@
+[package]
+name = "freehand-routing"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Shared routing-pool state and failure classification for the optional freehand-rs layer"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true

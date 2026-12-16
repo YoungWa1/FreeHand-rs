@@ -22,8 +22,14 @@ freehand-rs -p "task"               # routes via the configured pool; other args
 freehand-rs --yolo -p "task"        # one-run override of the dangerous-command gate
 ```
 
-`/extras.json` holds routes (priority, daily_budget, cooldown_s), the default route and the approval
-settings. See `docs/18` L-70 and `docs/26` §10.
+`$FREEHAND_HOME/extras.json` holds routes (priority, daily_budget, cooldown_s), the default route and the approval
+settings. See `docs/18` L-70 and `docs/26` §10. When the pool has routes (and no explicit `--provider/--model`
+flag is given), `freehand-rs` enables request-level failover in the core: 401/402/403/404 and quota/auth codes cool
+a route by status and switch to the next available one inside the same model call; 429/5xx/connection failures keep
+using the turn loop's retry budget and cool the route after two consecutive failures; 400/413/415/422 and
+context/content errors go back to the core's own recovery branches untouched; every attempt counts against the
+route's daily budget (non-primary routes need a `model`; only routes with the same transcript API are mixed; Copilot
+does not fail over). See `docs/18` L-71.
 
 ## Build and test
 
@@ -67,8 +73,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1825 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
-  `pwsh -File build.ps1 test`（含 desktop）实跑 1,850 个用例，0 failed / 0 ignored；`fmt` 通过。
+- Tests: 树内 `#[test]` 函数 1842 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
+  `pwsh -File build.ps1 test`（含 desktop）实跑 1,867 个用例，0 failed / 0 ignored；`fmt` 通过。
   （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
 - Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in

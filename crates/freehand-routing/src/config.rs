@@ -127,6 +127,12 @@ pub struct RouteState {
     pub fail: u64,
     #[serde(default)]
     pub cooldown_until: u64,
+    /// Consecutive retry-class failures since the last success (drives the retry→switch threshold).
+    #[serde(default)]
+    pub consecutive_failures: u32,
+    /// The last provider-side failure seen on this route (for `--routes`/`--report`).
+    #[serde(default)]
+    pub last_error: String,
 }
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
@@ -177,5 +183,129 @@ impl RouterState {
             .filter(|entry| entry.day == today(now_unix))
             .map(|entry| entry.calls_today)
             .unwrap_or(0)
+    }
+}
+
+impl RouterState {
+    /// Count one provider attempt (before the request goes out) against today's budget.
+    pub fn begin_attempt(&mut self, route: &Route, now_unix: u64) {
+        let entry = self.routes.entry(route.name.clone()).or_default();
+        let day = today(now_unix);
+        if entry.day != day {
+            entry.day = day;
+            entry.calls_today = 0;
+        }
+        entry.calls_today += 1;
+    }
+
+    /// One successful model call: clears the retry streak and records success.
+    pub fn note_success(&mut self, route: &Route, now_unix: u64) {
+        let entry = self.routes.entry(route.name.clone()).or_default();
+        let day = today(now_unix);
+        if entry.day != day {
+            entry.day = day;
+            entry.calls_today = 0;
+        }
+        entry.ok += 1;
+        entry.consecutive_failures = 0;
+        entry.last_error.clear();
+    }
+
+    /// One provider-side failure classified by [`crate::classify`]. `Fatal` failures are not recorded: they belong
+    /// to the request, not the route. A `Switch` failure cools the route immediately; a `Retry` failure cools it
+    /// after [`crate::classify::RETRY_FAILURES_BEFORE_COOLDOWN`] in a row. Returns whether it cooled the route.
+    pub fn note_failure(
+        &mut self,
+        route: &Route,
+        now_unix: u64,
+        class: crate::classify::FailureClass,
+        status: u16,
+        code: Option<&str>,
+    ) -> bool {
+        if class == crate::classify::FailureClass::Fatal {
+            return false;
+        }
+        let entry = self.routes.entry(route.name.clone()).or_default();
+        let day = today(now_unix);
+        if entry.day != day {
+            entry.day = day;
+            entry.calls_today = 0;
+        }
+        entry.fail += 1;
+        entry.consecutive_failures = entry.consecutive_failures.saturating_add(1);
+        entry.last_error = match code {
+            Some(code) => format!("HTTP {status} {code}"),
+            None if status == 0 => "connection failure".to_string(),
+            None => format!("HTTP {status}"),
+        };
+        let cool = class == crate::classify::FailureClass::Switch
+            || entry.consecutive_failures >= crate::classify::RETRY_FAILURES_BEFORE_COOLDOWN;
+        if cool {
+            let until = now_unix.saturating_add(crate::classify::cooldown_secs(class, status));
+            entry.cooldown_until = entry.cooldown_until.max(until);
+            entry.consecutive_failures = 0;
+        }
+        cool
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::classify::FailureClass;
+
+    fn route(name: &str) -> Route {
+        Route {
+            name: name.into(),
+            provider: "openai-chat".into(),
+            api_base: String::new(),
+            api_key_env: String::new(),
+            model: String::new(),
+            priority: 1,
+            daily_budget: None,
+            cooldown_s: 60,
+        }
+    }
+
+    #[test]
+    fn attempts_count_against_today_and_reset_next_day() {
+        let r = route("a");
+        let mut state = RouterState::default();
+        state.begin_attempt(&r, 86_400 + 10);
+        state.begin_attempt(&r, 86_400 + 11);
+        assert_eq!(state.calls_today("a", 86_400 + 12), 2);
+        state.begin_attempt(&r, 2 * 86_400 + 1);
+        assert_eq!(state.calls_today("a", 2 * 86_400 + 2), 1);
+    }
+
+    #[test]
+    fn switch_failures_cool_immediately_and_retry_failures_after_two() {
+        let r = route("a");
+        let mut state = RouterState::default();
+        assert!(!state.note_failure(&r, 1_000, FailureClass::Fatal, 400, None));
+        assert!(
+            !state.routes.contains_key("a"),
+            "a fatal request error never touches route health"
+        );
+        assert!(!state.note_failure(&r, 1_000, FailureClass::Retry, 429, None));
+        assert_eq!(state.routes["a"].cooldown_until, 0);
+        assert!(state.note_failure(&r, 1_001, FailureClass::Retry, 429, None));
+        assert_eq!(state.routes["a"].cooldown_until, 1_001 + 600);
+        assert_eq!(state.routes["a"].consecutive_failures, 0);
+        assert!(state.note_failure(&r, 2_000, FailureClass::Switch, 401, Some("invalid_api_key")));
+        assert_eq!(state.routes["a"].cooldown_until, 2_000 + 1800);
+        assert_eq!(state.routes["a"].fail, 3);
+        assert_eq!(state.routes["a"].last_error, "HTTP 401 invalid_api_key");
+    }
+
+    #[test]
+    fn success_clears_the_failure_streak_and_error() {
+        let r = route("a");
+        let mut state = RouterState::default();
+        state.note_failure(&r, 1_000, FailureClass::Retry, 503, None);
+        state.note_success(&r, 1_001);
+        let e = &state.routes["a"];
+        assert_eq!((e.ok, e.fail, e.consecutive_failures), (1, 1, 0));
+        assert!(e.last_error.is_empty());
     }
 }

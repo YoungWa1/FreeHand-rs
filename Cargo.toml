@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/freehand-core", "crates/freehand-providers", "crates/freehand-agent", "crates/freehand-session", "crates/freehand-cli", "crates/freehand-server", "crates/freehand-workbench", "crates/freehand-tui", "crates/freehand-desktop-core", "crates/freehand-extras", "xtask", "desktop/src-tauri"]
+members = ["crates/freehand-core", "crates/freehand-providers", "crates/freehand-agent", "crates/freehand-session", "crates/freehand-cli", "crates/freehand-server", "crates/freehand-workbench", "crates/freehand-tui", "crates/freehand-desktop-core", "crates/freehand-extras", "crates/freehand-routing", "xtask", "desktop/src-tauri"]
 
 [workspace.package]
 version = "0.1.5"

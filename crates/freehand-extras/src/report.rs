@@ -5,9 +5,9 @@ use std::path::Path;
 
 use serde_json::Value;
 
-use crate::config;
 use crate::gate;
-use crate::router;
+use freehand_routing::config;
+use freehand_routing::router;
 
 fn auth_keys(home: &Path) -> (serde_json::Map<String, Value>, Option<String>) {
     let path = home.join("auth.json");
@@ -212,7 +212,7 @@ fn now_secs() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::config::{Approval, Extras, Route, RouterState};
+    use freehand_routing::config::{Approval, Extras, Route, RouterState};
 
     fn home(name: &str) -> std::path::PathBuf {
         let dir = std::env::temp_dir().join(format!("fh-extras-report-{}-{name}", std::process::id()));

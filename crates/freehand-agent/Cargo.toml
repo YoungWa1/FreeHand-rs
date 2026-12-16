@@ -19,6 +19,7 @@ freehand-session = { path = "../freehand-session" }
 # `text::truncate_middle` is the same helper the status line and the loop use; reusing it keeps the character
 # counts identical instead of copying the function into this crate.
 freehand-core = { path = "../freehand-core" }
+freehand-routing = { path = "../freehand-routing" }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "fs", "io-util", "sync"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 

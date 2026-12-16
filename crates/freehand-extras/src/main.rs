@@ -9,11 +9,11 @@
 //!
 //! The core binary's command surface, protocol and file formats are untouched (`docs/18` L-70).
 
-mod config;
 mod gate;
 mod report;
-mod router;
 mod setup;
+
+use freehand_routing::{config, router};
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -244,7 +244,7 @@ fn main() -> std::process::ExitCode {
         }
     };
     let now = now_secs();
-    let mut state = config::load_state(&home);
+    let state = config::load_state(&home);
     let route = match router::pick(&extras, &state, inv.route.as_deref(), now) {
         Ok(route) => route,
         Err(error) => {
@@ -252,15 +252,38 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    if !extras.routes.is_empty() && route.is_none() {
+        eprintln!(
+            "freehand-rs: all routing-pool routes are cooling down or out of daily budget; run `freehand-rs --routes`"
+        );
+        return std::process::ExitCode::from(1);
+    }
     let Some(freehand) = find_freehand() else {
         eprintln!(
             "freehand-rs: cannot find the core `freehand` executable (set FREEHAND_BIN or place it beside freehand-rs)"
         );
         return std::process::ExitCode::from(127);
     };
+    // Request-level failover lives in the core (freehand-agent::failover): when the pool has routes, no explicit
+    // --provider/--model override was given, and the provider is an HTTP API (not Copilot), let the core re-read the
+    // plan per request so it can classify failures, switch routes mid-task, cool them and count every attempt
+    // against the daily budget. The wrapper still passes the primary route's flags so the session config (and its
+    // transcript API) is written from that route; an older core ignores the env vars and uses that primary route.
+    let has_explicit_route = inv.passthrough.iter().any(|arg| {
+        ["--provider", "--api-base", "--api-key-env", "--model"]
+            .iter()
+            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
+    });
+    let failover = route
+        .as_ref()
+        .filter(|route| !extras.routes.is_empty() && !has_explicit_route && route.provider != "copilot");
     let mut command = Command::new(&freehand);
     if let Some(route) = &route {
         command.args(router::route_flags(route, &inv.passthrough));
+    }
+    if let Some(primary) = failover {
+        command.env("FREEHAND_EXTRAS_ROUTING", config::config_path(&home));
+        command.env("FREEHAND_EXTRAS_PRIMARY", &primary.name);
     }
     command.args(&inv.passthrough);
 
@@ -286,10 +309,16 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(127);
         }
     };
-    if let (Some(route), Some(code)) = (&route, status.code()) {
-        state.record(route, code == 0, now);
-        config::save_state(&home, &state);
+    // In failover mode the core already recorded every attempt (calls, ok/fail, status-derived cooldowns) against
+    // the same state file; only the non-failover single-route path records the process outcome here.
+    if failover.is_none() {
+        if let (Some(route), Some(code)) = (&route, status.code()) {
+            let mut state = config::load_state(&home);
+            state.record(route, code == 0, now);
+            config::save_state(&home, &state);
+        }
     }
+
     std::process::ExitCode::from(status.code().unwrap_or(1) as u8)
 }
 

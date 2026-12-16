@@ -4,7 +4,7 @@
 use std::io::{BufRead, Write};
 use std::path::Path;
 
-use crate::config::{self, Approval, Route};
+use freehand_routing::config::{self, Approval, Route};
 
 pub struct Preset {
     pub key: &'static str,

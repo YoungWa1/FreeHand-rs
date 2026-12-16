@@ -10,6 +10,7 @@ pub mod agent;
 pub use agent::load_prompt;
 pub mod bash;
 pub mod compaction;
+mod failover;
 pub mod failure_text;
 pub mod hooks;
 pub mod journal;

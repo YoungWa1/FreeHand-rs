@@ -1372,6 +1372,7 @@ version = "0.1.5"
 dependencies = [
  "freehand-core",
  "freehand-providers",
+ "freehand-routing",
  "freehand-session",
  "http",
  "libc",
@@ -1441,6 +1442,7 @@ name = "freehand-extras"
 version = "0.1.5"
 dependencies = [
  "freehand-core",
+ "freehand-routing",
  "freehand-session",
  "serde",
  "serde_json",
@@ -1462,6 +1464,14 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "url",
+]
+
+[[package]]
+name = "freehand-routing"
+version = "0.1.5"
+dependencies = [
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

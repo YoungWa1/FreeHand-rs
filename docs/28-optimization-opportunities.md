@@ -195,3 +195,5 @@
 尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引、§1.4 前端构建、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 产品缺口、§4 的 cargo-nextest/rust-cache/文档治理、§5 安全项。
 
 > 2026-12-16 增补（借 iamsamyiok/freehand-rs）：实现可选的 `freehand-rs` 包装层（`crates/freehand-extras`：`--setup` 向导、危险命令审批门、带冷却/预算/成功率的路由池、`--doctor/--routes/--report`），随安装器分发；核心 `freehand` 的命令面、协议、落盘零改动（`docs/18` L-70、`docs/26` §10）。其余竞品借鉴项（静态 musl、签名更新、单二进制内嵌、录例门禁并入 xtask 等）**按需求方要求不做**。
+
+> 2026-12-16 续（第 2 项全量）：路由池升级为**请求级**故障转移——共享 `freehand-routing`（状态分类：Switch\/Retry\/Fatal、按状态码冷却、连续重试阈值、按请求计日预算）+ `freehand-agent::failover`（同 transcript API 过滤、粘性主路由、Switch 同调用内切换、Retry 交回 turn 预算、Fatal 不干预核心恢复、Per-route config 覆盖合并）；`freehand-rs` 自动启用（显式路由参数或 copilot 除外）。真实两假 provider 冒烟与全量测试通过；见 `docs/18` L-71、`docs/26` §10。

@@ -9,7 +9,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use crate::config::Approval;
+use freehand_routing::config::Approval;
 
 /// Substring rules (lower-cased command vs lower-cased pattern). The list errs on the side of refusing and is
 /// deliberately short: it is a seat belt, not a sandbox (`docs/26` §1).
@@ -113,7 +113,7 @@ pub fn run(args: &[String]) -> i32 {
         return 127;
     };
     let command = args.get(1).cloned().unwrap_or_default();
-    let extras = crate::config::load(&freehand_session::paths::home()).unwrap_or_default();
+    let extras = freehand_routing::config::load(&freehand_session::paths::home()).unwrap_or_default();
     let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
         .map(|value| value == "1")
         .unwrap_or(false);

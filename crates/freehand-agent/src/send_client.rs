@@ -32,6 +32,10 @@ use crate::turn::{self, digest_with, Digest, ModelClient, ModelFailure, ModelRep
 pub struct SendClient {
     provider: Provider,
     api: Api,
+    /// Per-route request overrides for the failover wrapper (`model`, `api_base`, `api_key_env`, `auth`): merged
+    /// into the call-time session config before the body is built, so one client can stand for a routing-pool
+    /// route while the plain client (`None`) keeps using the session config untouched.
+    overrides: Option<Value>,
     session_id: String,
     tools: Vec<Value>,
     http: ReqwestHttp,
@@ -270,6 +274,7 @@ impl SendClient {
         let session_id = self.session_id.clone();
         let tools = self.tools.clone();
         let http_config = self.http.config.clone();
+        let overrides = self.overrides.clone();
         let stored_key = self.stored_key.clone();
         let plan = self.plan;
         let auth_json = self.auth_json.clone();
@@ -288,6 +293,10 @@ impl SendClient {
         Box::pin(async move {
             let joined = tokio::task::spawn_blocking(move || {
                 let mut config = config;
+                // A routing-pool route client carries its own endpoint/model/key-variable choices: the turn loop
+                // passes the session config to `call`, and without this merge every route would still send the
+                // primary route's model and base URL (found by the real-server smoke test).
+                merge_route_overrides(&mut config, overrides.as_ref());
                 if plan {
                     // `providers.Responses` forces streaming and drops `max_output_tokens` when this is true
                     // (`providers.Responses`); upstream sets it from `kind == "chatgpt"` (`agent.Agent.load_state`).
@@ -527,12 +536,45 @@ pub fn build_client_with_copilot_home(
     build_client_full(cfg, session_id, None, auth_json, copilot_home)
 }
 
-fn build_client_full(
+/// Merge a routing-pool route's endpoint/model/key-variable choices into the call-time session config.
+///
+/// `None` leaves the config untouched (the plain client's exact old behaviour). A key absent from the override map
+/// is removed, so a route with no `api_base` really falls back to the provider default rather than inheriting the
+/// primary route's gateway URL.
+fn merge_route_overrides(config: &mut Value, overrides: Option<&Value>) {
+    let Some(overrides) = overrides else { return };
+    let Some(map) = config.as_object_mut() else { return };
+    for key in ["model", "api_base", "api_key_env", "auth"] {
+        match overrides.get(key) {
+            Some(value) => {
+                map.insert(key.to_string(), value.clone());
+            }
+            None => {
+                map.remove(key);
+            }
+        }
+    }
+}
+
+/// One plain client for a session config (no failover overrides).
+fn build_single_client(
     cfg: &Value,
     session_id: &str,
     session_dir: Option<&Path>,
     auth_json: Option<&Path>,
     copilot_home: Option<PathBuf>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    build_single_client_with_overrides(cfg, session_id, session_dir, auth_json, copilot_home, None)
+}
+
+/// One client; `overrides` is the full config of a routing-pool route when this client stands for that route.
+fn build_single_client_with_overrides(
+    cfg: &Value,
+    session_id: &str,
+    session_dir: Option<&Path>,
+    auth_json: Option<&Path>,
+    copilot_home: Option<PathBuf>,
+    overrides: Option<Value>,
 ) -> Result<Arc<dyn ModelClient>, String> {
     let name = cfg
         .get("provider")
@@ -555,6 +597,7 @@ fn build_client_full(
     Ok(Arc::new(SendClient {
         provider,
         api,
+        overrides,
         session_id: session_id.to_string(),
         tools,
         http: ReqwestHttp::new(cfg.clone()),
@@ -569,6 +612,33 @@ fn build_client_full(
         trace: Arc::new(Mutex::new(trace)),
         turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
     }))
+}
+
+/// Build the session's model client. When the optional wrapper set `FREEHAND_EXTRAS_ROUTING` (a plan file), wrap
+/// the plain client in the request-level failover client ([`crate::failover`]); otherwise this returns exactly the
+/// plain single-provider client it always did.
+fn build_client_full(
+    cfg: &Value,
+    session_id: &str,
+    session_dir: Option<&Path>,
+    auth_json: Option<&Path>,
+    copilot_home: Option<PathBuf>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    let base = build_single_client(cfg, session_id, session_dir, auth_json, copilot_home.clone())?;
+    let make = |route_cfg: &Value| {
+        build_single_client_with_overrides(
+            route_cfg,
+            session_id,
+            session_dir,
+            auth_json,
+            copilot_home.clone(),
+            Some(route_cfg.clone()),
+        )
+    };
+    match crate::failover::wrap_from_env(cfg, make)? {
+        Some(client) => Ok(client),
+        None => Ok(base),
+    }
 }
 
 /// The home whose `copilot-status.json` keys the adapter identity: an explicit value, `$FREEHAND_HOME`, the directory
@@ -821,6 +891,34 @@ mod tests {
 }
 
 #[cfg(test)]
+mod override_tests {
+    use super::*;
+
+    #[test]
+    fn route_overrides_replace_endpoint_model_and_key_variable_in_the_call_config() {
+        let mut cfg = json!({
+            "model": "m1", "api_base": "http://a.test/v1", "api_key_env": "A_KEY", "auth": "chatgpt", "other": 1
+        });
+        let route = json!({"model": "m2", "api_base": "http://b.test/v1", "auth": "api_key", "other": 99});
+        merge_route_overrides(&mut cfg, Some(&route));
+        assert_eq!(cfg["model"], "m2");
+        assert_eq!(cfg["api_base"], "http://b.test/v1");
+        assert_eq!(cfg["auth"], "api_key");
+        assert!(
+            cfg.get("api_key_env").is_none(),
+            "an absent route key removes the primary route's variable"
+        );
+        assert_eq!(
+            cfg["other"], 1,
+            "keys outside the route-controlled set are the session's"
+        );
+        let before = cfg.clone();
+        merge_route_overrides(&mut cfg, None);
+        assert_eq!(cfg, before, "the plain client's config is untouched");
+    }
+}
+
+#[cfg(test)]
 #[allow(clippy::await_holding_lock)]
 mod credentials_tests {
     use super::*;
@@ -1019,6 +1117,7 @@ mod copilot_tests {
     fn client_with_copilot(cfg: &Value, session_id: &str, copilot: Copilot) -> SendClient {
         SendClient {
             provider: Provider::Copilot,
+            overrides: None,
             api: Provider::Copilot.transcript_api(),
             session_id: session_id.to_string(),
             tools: freehand_core::tools::tool_specs(&freehand_core::tools::current_user()),
