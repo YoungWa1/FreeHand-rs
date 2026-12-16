@@ -4,15 +4,16 @@
   "against": "freehand 0.1.5 (vendor/freehand-0.1.5/src/freehand/web)",
   "files": [
     "app.js",
-    "i18n.js"
+    "i18n.js",
+    "workbench.js"
   ],
   "patch": "patches/web-ui.patch",
-  "summary": "运行中轮次按完成后的版式分段：已被后续步骤跟随的过程文字与工具步骤按原顺序进入轮次体，结尾仍在流式/可能为最终答案的文字留在轮次外上方；运行中块头改为固定的本地化文案（Working/Stopping…）并本地化运行时长与步骤状态（running · 59s → 运行中 · 59 秒 等）。模型写的工具描述（args.description）保持原文。",
+  "summary": "运行中轮次按完成后的版式分段：已被后续步骤跟随的过程文字与工具步骤按原顺序进入轮次体，结尾仍在流式/可能为最终答案的文字留在轮次外上方；运行中块头改为固定的本地化文案（Working/Stopping…）并本地化运行时长与步骤状态（running · 59s → 运行中 · 59 秒 等）。模型写的工具描述（args.description）保持原文。 另：关于页「更新」卡片在检查到新版本后追加「安装更新」按钮（调用 installUpdate，走 GitHub Release 资产 SHA-256 校验）；原生菜单「检查更新…」在可用时弹出「Install update / Later」确认框。",
   "apply": "cd crates/freehand-server/web && git -c core.autocrlf=false -c core.eol=lf apply --unsafe-paths ../../../patches/web-ui.patch",
   "after_upstream_update": [
     "按 docs/16 §7.25 用新上游的 src/freehand/web/ 覆盖 crates/freehand-server/web/（保留 auth.js；MANIFEST.json 随后重算）",
-    "在 crates/freehand-server/web 下执行 git -c core.autocrlf=false -c core.eol=lf apply --unsafe-paths ../../../patches/web-ui.patch；冲突时按 docs/18 L-68 的复核点重放（foldRun/liveLabel/tick 与 i18n patterns/excluded/roots）",
-    "重算 crates/freehand-server/web/MANIFEST.json 中 app.js、i18n.js 的 sha256/bytes（其余文件摘要应仍等于上游）",
+    "在 crates/freehand-server/web 下执行 git -c core.autocrlf=false -c core.eol=lf apply --unsafe-paths ../../../patches/web-ui.patch；冲突时按 docs/18 L-68 的复核点重放（foldRun/liveLabel/tick、i18n patterns/excluded/roots、workbench About 更新卡片）",
+    "重算 crates/freehand-server/web/MANIFEST.json 中 app.js、i18n.js、workbench.js 的 sha256/bytes（其余文件摘要应仍等于上游）",
     "运行 python tools/selfcheck.py --strict 与 python tools/acceptance.py --strict：A-M6-09 会验证“上游原文 + patches/web-ui.patch == 本目录”",
     "运行 Web 冒烟（运行中 / 完成后 DOM 与中英文切换，见 docs/18 L-68 复核点）与全量测试"
   ]

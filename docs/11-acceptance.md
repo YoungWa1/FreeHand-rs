@@ -132,7 +132,7 @@
 
 | 编号 | 验证方法 | 判定标准 |
 |---|---|---|
-| `P0-FE-01` | 对比打包产物里的 `web/` 与上游 | 文件清单相同；除 `patches/web-ui.json` 登记的 `app.js`、`i18n.js`（`patches/web-ui.patch`，`docs/18` L-68）外逐个 SHA256 相同；登记文件须等于“上游原文 + 补丁”逐字节（与 `A-M6-09` 同口径） |
+| `P0-FE-01` | 对比打包产物里的 `web/` 与上游 | 文件清单相同；除 `patches/web-ui.json` 登记的 `app.js`、`i18n.js`、`workbench.js`（`patches/web-ui.patch`，`docs/18` L-68）外逐个 SHA256 相同；登记文件须等于“上游原文 + 补丁”逐字节（与 `A-M6-09` 同口径） |
 | `P0-FE-02` | 浏览器打开 `freehand web` | 全部功能可用（用 §4.3 的上游测试桩场景回放） |
 
 ---
@@ -239,7 +239,7 @@
 | `A-M6-06` | 静态资源 | 24 项可服务；`/index.html` 404；无 SPA 回退；双 `Cache-Control` |
 | `A-M6-07` | 鉴权 | Host/Origin/Content-Type/token 四要素；Bearer/ticket 鉴权；静态资源在 Host 检查后、鉴权前 |
 | `A-M6-08` | 错误码 | 鉴权 403、业务 409、GET 裸异常 500、POST 参数 400 |
-| `A-M6-09` | 前端仅登记补丁 | 除 `patches/web-ui.json` 登记的 `app.js`、`i18n.js`（本地补丁 `patches/web-ui.patch`，有意偏离见台账第 241 条 / `docs/18` L-68）外，上游 `web/` 文件 SHA256 全等；登记文件须等于“上游原文 + 补丁”逐字节（**锚定 `UPSTREAM.lock` 当前版本 0.1.5**；改上游后先按 `docs/16` §7.25 f / §7.33 重放补丁），且功能回放通过 |
+| `A-M6-09` | 前端仅登记补丁 | 除 `patches/web-ui.json` 登记的 `app.js`、`i18n.js`、`workbench.js`（本地补丁 `patches/web-ui.patch`，有意偏离见台账第 241 条 / `docs/18` L-68）外，上游 `web/` 文件 SHA256 全等；登记文件须等于“上游原文 + 补丁”逐字节（**锚定 `UPSTREAM.lock` 当前版本 0.1.5**；改上游后先按 `docs/16` §7.25 f / §7.33 重放补丁），且功能回放通过 |
 
 ### 5.8 M7 Desktop（Rust 后端）
 

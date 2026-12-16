@@ -2634,8 +2634,24 @@
           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
         }
       })));
-      if (desktop?.checkUpdates) help.push(card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"),
-        async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
+      if (desktop?.checkUpdates) {
+        let pending = null;
+        let installButton = null;
+        const updates = card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"), async () => {
+          const result = await desktop.checkUpdates();
+          toast(result.message);
+          pending = result.available && result.url && desktop.installUpdate ? result : null;
+          if (installButton) { installButton.remove(); installButton = null; }
+          if (!pending) return;
+          installButton = button(tr("Install update", "安装更新"), async () => {
+            const answer = await desktop.installUpdate(pending.url);
+            if (answer?.ok) toast(tr("The installer is starting…", "正在启动安装程序…"));
+            else toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
+          });
+          updates.append(installButton);
+        }));
+        help.push(updates);
+      }
       const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,
         value(data.config_ok ? tr("Valid", "有效") : tr("Invalid", "无效")));
       if (!data.config_ok) config.append(button(tr("Back up and reset…", "备份并重置…"), async () => {

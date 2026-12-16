@@ -66,10 +66,19 @@ index 925061b..fb3ef48 100644
    }
    const boxes = log.querySelectorAll(".turn.live > summary > .took");
 diff --git a/i18n.js b/i18n.js
-index 5a17a3b..71c8c31 100644
+index 5a17a3b..d046373 100644
 --- a/i18n.js
 +++ b/i18n.js
-@@ -247,10 +247,21 @@
+@@ -190,6 +190,8 @@
+     "Working in another Freehand window or terminal: followed here as it goes": "正在另一个 Freehand 窗口或终端中工作：这里同步显示",
+     "Stopping…": "正在停止…",
+     "Working": "工作中",
++    "Install update": "安装更新", "The installer is starting…": "正在启动安装程序…",
++    "The update could not be installed.": "无法安装更新。",
+     "Worked": "已完成",
+     "Back to latest ↓": "回到最新 ↓",
+     "What should the model do?": "希望模型做些什么？",
+@@ -247,10 +249,21 @@
      [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
      [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
      [/^ since “(.+)”$/, " 自“$1”以来"],
@@ -91,7 +100,7 @@ index 5a17a3b..71c8c31 100644
    ];
    const translate = (source) => {
      const key = source.trim();
-@@ -519,11 +530,13 @@
+@@ -519,11 +532,13 @@
    let language = "en", scheduled = false;
    // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
    // summaries, the footers of replies)
@@ -107,3 +116,34 @@ index 5a17a3b..71c8c31 100644
    function update() {
      scheduled = false;
      for (const root of document.querySelectorAll(roots)) {
+diff --git a/workbench.js b/workbench.js
+index 60c4f9d..491c440 100644
+--- a/workbench.js
++++ b/workbench.js
+@@ -2634,8 +2634,24 @@
+           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
+         }
+       })));
+-      if (desktop?.checkUpdates) help.push(card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"),
+-        async () => { const result = await desktop.checkUpdates(); toast(result.message); })));
++      if (desktop?.checkUpdates) {
++        let pending = null;
++        let installButton = null;
++        const updates = card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"), async () => {
++          const result = await desktop.checkUpdates();
++          toast(result.message);
++          pending = result.available && result.url && desktop.installUpdate ? result : null;
++          if (installButton) { installButton.remove(); installButton = null; }
++          if (!pending) return;
++          installButton = button(tr("Install update", "安装更新"), async () => {
++            const answer = await desktop.installUpdate(pending.url);
++            if (answer?.ok) toast(tr("The installer is starting…", "正在启动安装程序…"));
++            else toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
++          });
++          updates.append(installButton);
++        }));
++        help.push(updates);
++      }
+       const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,
+         value(data.config_ok ? tr("Valid", "有效") : tr("Invalid", "无效")));
+       if (!data.config_ok) config.append(button(tr("Back up and reset…", "备份并重置…"), async () => {

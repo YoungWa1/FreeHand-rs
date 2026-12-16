@@ -475,6 +475,17 @@ fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command 
 /// The GitHub project whose latest release "Check for Updates" reads by default.
 const GITHUB_REPO: &str = "YoungWa1/FreeHand-rs";
 
+/// The feed the last "Check for Updates" read, so the install step verifies against the same release without a
+/// second GitHub API request (the unauthenticated API is rate limited).
+static LAST_FEED: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
+
+fn remembered_feed() -> Option<Value> {
+    LAST_FEED
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .clone()
+}
+
 /// The latest published release of this project, as the GitHub REST API describes it.
 fn github_latest_release_url() -> String {
     format!("https://api.github.com/repos/{GITHUB_REPO}/releases/latest")
@@ -619,6 +630,9 @@ fn version_newer(candidate: &str, current: &str) -> bool {
 fn check_updates_impl() -> Value {
     let current = freehand_core::APP_VERSION;
     let feed = update_feed();
+    if let Some(feed) = feed.as_ref() {
+        *LAST_FEED.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(feed.clone());
+    }
     let latest = feed
         .as_ref()
         .and_then(|feed| feed.get("version").and_then(Value::as_str))
@@ -704,7 +718,7 @@ fn is_release_asset_url(url: &str) -> bool {
 /// release assets, and then the bytes must match the `sha256` the latest-release API reports for that asset (the
 /// digest GitHub computes on upload). Feeds without a digest still need the explicit environment switch. Local
 /// installers are checked by [`installer_path_allowed`].
-fn install_update_impl(url: String) -> Value {
+pub(crate) fn install_update_impl(url: String) -> Value {
     let explicit = std::env::var_os("FREEHAND_ALLOW_UNSIGNED_UPDATE").is_some();
     let remote = url.starts_with("http://") || url.starts_with("https://");
     if !explicit && remote && !is_release_asset_url(&url) {
@@ -753,16 +767,12 @@ fn install_update_impl(url: String) -> Value {
     if remote {
         // A trusted release asset carries a digest from the releases API; verify the downloaded bytes before running
         // them. An explicit override without a digest keeps the old "run what you downloaded" behaviour.
-        let expected = update_feed()
-            .and_then(|feed| {
-                let same = feed.get("url").and_then(Value::as_str) == Some(url.as_str());
-                same.then(|| {
-                    feed.get("sha256")
-                        .and_then(Value::as_str)
-                        .unwrap_or_default()
-                        .to_string()
-                })
-            })
+        let same_url = |feed: &Value| feed.get("url").and_then(Value::as_str) == Some(url.as_str());
+        let feed = remembered_feed()
+            .filter(same_url)
+            .or_else(|| update_feed().filter(same_url));
+        let expected = feed
+            .and_then(|feed| feed.get("sha256").and_then(Value::as_str).map(str::to_string))
             .filter(|digest| !digest.is_empty());
         match expected {
             Some(digest) => match std::fs::read(&installer) {

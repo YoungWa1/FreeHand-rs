@@ -140,7 +140,7 @@ FreeHand 是一个**极简 agent harness**：约 200 词系统提示、**唯一�
 
 **关于"前端零改动"的准确边界**（此前文档表述过于笼统，已修正）：
 
-- **浏览器场景**：前端可零改动——前提是后端 57 条路由、SSE、静态快照、Bearer/ticket 鉴权全部对齐。**2026-12-16 起的唯一例外**：`app.js`、`i18n.js` 有登记本地补丁（运行态分段+中文文案；`patches/web-ui.patch`、`docs/18` L-68、台账第 241 条），这两份不再与上游 SHA256 全等，改由 A-M6-09 验“上游原文 + 补丁 == 本目录”；其余 23 个文件仍与上游逐一相等。
+- **浏览器场景**：前端可零改动——前提是后端 57 条路由、SSE、静态快照、Bearer/ticket 鉴权全部对齐。**2026-12-16 起的唯一例外**：`app.js`、`i18n.js`、`workbench.js` 有登记本地补丁（运行态分段+中文文案+关于页「安装更新」按钮；`patches/web-ui.patch`、`docs/18` L-68、台账第 241 条），这三份不再与上游 SHA256 全等，改由 A-M6-09 验“上游原文 + 补丁 == 本目录”；其余 22 个文件仍与上游逐一相等。
 - **桌面场景**：**不可能零改动**。`web/app.js` 依赖 Electron 专属能力（`desktop.platform` 分支、preload 桥的 9 invoke / 7 send / 3 receive、`-webkit-app-region`、`webUtils.getPathForFile` 等），Tauri 无一一对应物。目标是把这些收敛到**一个新增的适配层**（`tauri-shim.js` + Tauri commands/events），而不是散落修改 `app.js`；具体清单见 [03-interfaces-frontend.md](03-interfaces-frontend.md)。
 
 前端不重写是本项目最重要的成本决策：`web/` 是约 1MB 的纯 JS/CSS（`app.js` 297KB、`workbench.js` 164KB、`app.css` 133KB 等），零依赖、零构建步骤，只要 Rust 侧把 HTTP/SSE 契约实现对了，前端一行都不用改。

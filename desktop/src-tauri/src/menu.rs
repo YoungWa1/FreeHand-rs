@@ -449,13 +449,52 @@ fn install_menu_events(app: &AppHandle) {
                 }
             }
             "check-updates" => {
-                use tauri_plugin_dialog::DialogExt;
+                use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
                 let result = crate::check_updates_for_menu();
                 let message = result
                     .get("message")
                     .and_then(Value::as_str)
-                    .unwrap_or("Could not check for updates.");
-                app.dialog().message(message).title("Check for Updates").show(|_| {});
+                    .unwrap_or("Could not check for updates.")
+                    .to_string();
+                let available = result.get("available").and_then(Value::as_bool).unwrap_or(false);
+                let url = result.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
+                let latest = result.get("latest").and_then(Value::as_str).unwrap_or_default().to_string();
+                if available && !url.is_empty() {
+                    // The update is a release asset: `install_update_impl` verifies its SHA-256 against the release
+                    // feed before running it (docs/26 §5).
+                    let handle = app.clone();
+                    app.dialog()
+                        .message(format!(
+                            "{message}\n\nInstall {latest} now? The download is checked against the release's SHA-256 before it runs."
+                        ))
+                        .title("Check for Updates")
+                        .kind(MessageDialogKind::Info)
+                        .buttons(MessageDialogButtons::OkCancelCustom(
+                            "Install update".to_string(),
+                            "Later".to_string(),
+                        ))
+                        .show(move |accepted| {
+                            if !accepted {
+                                return;
+                            }
+                            let outcome = crate::install_update_impl(url.clone());
+                            if outcome.get("ok").and_then(Value::as_bool) != Some(true) {
+                                let error = outcome
+                                    .get("error")
+                                    .and_then(Value::as_str)
+                                    .unwrap_or("The update could not be installed.")
+                                    .to_string();
+                                handle
+                                    .dialog()
+                                    .message(error)
+                                    .title("Check for Updates")
+                                    .kind(MessageDialogKind::Error)
+                                    .show(|_| {});
+                            }
+                        });
+                } else {
+                    app.dialog().message(message).title("Check for Updates").show(|_| {});
+                }
             }
             "about" => emit(app, "about", Value::Null),
             "sidebar" => emit(app, "sidebar", Value::Null),

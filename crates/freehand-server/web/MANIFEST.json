@@ -1,5 +1,5 @@
 {
- "note": "上游 web/ 原样拷贝（0.1.5）；除 patches/web-ui.json 登记的 app.js、i18n.js 外，其余文件与上游 SHA256 全等。这两个文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表（tools/acceptance.py 的 check_static_assets / check_web_parity 会核对）。",
+ "note": "上游 web/ 原样拷贝（0.1.5）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js 外，其余文件与上游 SHA256 全等。这三个文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表（tools/acceptance.py 的 check_static_assets / check_web_parity 会核对）。",
  "files": [
   {
    "path": "app.css",
@@ -39,8 +39,8 @@
   },
   {
    "path": "i18n.js",
-   "sha256": "f47285827fd0b56046d3d24ad94cbdd4b15e253c1901356f721b650b6bc0be5f",
-   "bytes": 49108,
+   "sha256": "14986d9b2faf854e1f886a7fde4502eadc55e7b12e6fa4c7896355d643277962",
+   "bytes": 49276,
    "local_patch": "patches/web-ui.patch"
   },
   {
@@ -125,8 +125,9 @@
   },
   {
    "path": "workbench.js",
-   "sha256": "ebe78660945332e6cb4314d1db25ecf15384ca5cd88f31b6fa8a8348151e3b30",
-   "bytes": 168171
+   "sha256": "8071b1a76d073671483d007c042dc39bde6cf7be9daf5dc1f44a979e569d60c7",
+   "bytes": 168927,
+   "local_patch": "patches/web-ui.patch"
   }
  ]
 }
