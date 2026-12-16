@@ -1,0 +1,4 @@
+{
+ "provider": "openai-responses",
+ "model": "gpt-x"
+}

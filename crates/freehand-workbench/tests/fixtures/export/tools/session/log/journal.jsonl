@@ -1,0 +1,19 @@
+{"ts": 1.0, "turn": 1, "kind": "user", "text": "跑一下测试", "queued": false, "images": 1}
+{"ts": 2.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"seq 1 1000\"}"}
+{"ts": 3.0, "turn": 1, "kind": "tool_result", "tool": "bash", "exit_code": 0, "duration_s": 2, "killed": false, "output": "{{PROJECT}}/session/log/bash-long.txt"}
+{"ts": 4.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"./slow.sh\"}"}
+{"ts": 5.0, "turn": 1, "kind": "tool_result", "tool": "bash", "exit_code": -9, "duration_s": 30, "killed": true, "output": ""}
+{"ts": 6.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"cat\"}"}
+{"ts": 7.0, "turn": 1, "kind": "tool_result", "tool": "bash", "exit_code": 1, "duration_s": null, "killed": false, "output": "{{PROJECT}}/session/log/bash-bad.txt"}
+{"ts": 8.0, "turn": 2, "kind": "tool_call", "tool": "apply_patch", "args": "{\"patch\": \"*** Begin Patch\\n*** Update File: missing.rs\\n@@\\n-a\\n+b\\n*** End Patch\"}"}
+{"ts": 9.0, "turn": 2, "kind": "tool_result", "tool": "apply_patch", "ok": false, "error": "No such file: missing.rs"}
+{"ts": 10.0, "turn": 2, "kind": "tool_call", "tool": "view_image", "args": "{\"path\": \"{{PROJECT}}/session/images/0001.png\"}"}
+{"ts": 11.0, "turn": 2, "kind": "tool_result", "tool": "view_image", "ok": true, "path": "{{PROJECT}}/session/images/0001.png"}
+{"ts": 12.0, "turn": 2, "kind": "tool_call", "tool": "view_image", "args": "{\"path\": \"{{PROJECT}}/session/images/0003.webp\"}"}
+{"ts": 13.0, "turn": 2, "kind": "tool_result", "tool": "view_image", "ok": false, "path": "{{PROJECT}}/session/images/0003.webp"}
+{"ts": 14.0, "turn": 3, "kind": "transcript_edit", "when": "between turns", "items_before": 100, "items_after": 5, "tokens_before": 48200, "tokens_after_est": 9600, "images_before": 2, "images_after": 1}
+{"ts": 15.0, "turn": 3, "kind": "transcript_edit", "when": "mid turn", "viewed": [{"w": 1400, "h": 954}, {"kb": 12}]}
+{"ts": 16.0, "turn": 3, "kind": "compaction", "tokens_before": 1000, "estimated_tokens_after": 200}
+{"ts": 17.0, "turn": 3, "kind": "compaction_failed", "error": "model refused"}
+{"ts": 18.0, "turn": 3, "kind": "interrupt"}
+{"ts": 19.0, "turn": 3, "kind": "refusal", "details": {"reason": "policy"}}

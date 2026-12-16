@@ -1,0 +1,33 @@
+A minimal coding agent
+
+Usage: freehand [OPTIONS] [COMMAND]
+
+Commands:
+  login     Sign in to a service
+  logout    Drop stored credentials
+  status    What this installation is and what it is signed in to
+  models    The models this build knows, with prices
+  sessions  Session listing, export and deletion
+  trace     Inspect a recorded model call
+  skills    Installed skills
+  mcp       MCP servers and their tools
+  web       The web backend the desktop shell starts
+  stats     Usage statistics
+  doctor    Environment diagnostics
+  gc        Delete old sessions
+  update    Upgrade Freehand with the tool that installed it
+  check     Validate configuration
+
+Options:
+      --version            Print version; `cli.py:1004` declares it without a short option, so `-V` must stay unknown. The `()` type is clap derive's spelling for "this flag carries no value", which is what `ArgAction::Version` needs
+  -p, --print <TASK>       Task to run headless; `-` reads standard input
+      --json               Machine-readable output (schema v1)
+  -c, --continue           Continue the most recent session
+      --resume [<ID>]      Resume a session by id; on its own, the most recent one in this directory
+      --fork               Fork the session instead of continuing it
+      --model <MODEL>      
+      --effort <EFFORT>    
+      --provider <NAME>    
+      --api-base <URL>     
+      --api-key-env <VAR>  
+  -h, --help               Print help

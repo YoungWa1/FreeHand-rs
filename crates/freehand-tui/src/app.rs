@@ -1,0 +1,2060 @@
+//! The interactive loop: keys in, log lines out, a turn in between.
+//!
+//! Ported from `ui.py`'s `Interactive` (`ui.Interactive`). This is the module that ties the other four together:
+//! `input` decides what a key means, `commands` runs what a slash command asks, `render` turns agent events into
+//! lines, `layout` draws the chrome and `log` holds the screen.
+//!
+//! # Threads and events
+//!
+//! `docs/06-impl-tui.md` §0.1 forbids the original's shared `RLock`ed `ScreenLog` touched by a worker thread. Here
+//! the screen has exactly one owner — the UI thread — and a turn only sends *semantic* events
+//! (`model_call` / `tool_start` / `tool_end` / `text` / `turn_end`) through the [`Turn`] interface. Rendering happens
+//! when the UI thread reduces those events in [`App::pump`]; nothing is rendered off-thread.
+//!
+//! The interface is a value on purpose: the real terminal driver in `freehand-cli` owns the clock, the TTY and the
+//! agent thread, while a test drives the same loop with a scripted [`Turn`] and no terminal at all.
+//!
+//! # Replacing instead of appending
+//!
+//! While a turn runs, the last block on screen is a `Running …` placeholder. Every event that prints something first
+//! takes that block away and puts it back below the new output, so the running line is always the newest row. When
+//! `turn_end` arrives, the renderer's close line is moved onto the placeholder with [`LogState::redraw_from`]: the
+//! frame the reader sees never contains both `Running …` and the finished turn (`docs/06-impl-tui.md` §1.1).
+
+use std::cell::RefCell;
+use std::collections::VecDeque;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+
+use serde_json::{json, Value};
+
+use crate::ask::{Answer, Interaction, Question};
+use crate::commands::{self, Input, Session};
+use crate::event_kind::EventKind;
+use crate::input::{self, Action, Context, Finding, Mode};
+use crate::layout::{FooterState, Hint, Layout};
+use crate::log::LogState;
+use crate::render::{fit, Renderer};
+
+/// What the screen says while a turn runs (`ui.py`'s summary line before there is one).
+pub const RUNNING: &str = " ├─ Running …";
+/// Esc twice inside this window clears the input, or rewinds an empty one (`tui.ScreenLog.window`).
+pub const ESC_WINDOW: Duration = Duration::from_secs(1);
+/// Ctrl-C twice inside this window leaves (`tui.ScreenLog.window`).
+pub const CTRL_C_WINDOW: Duration = Duration::from_millis(1500);
+/// Ctrl-D while busy waits this long before it arms instead of leaving (`tui.ScreenLog.window`).
+pub const CTRL_D_WINDOW: Duration = Duration::from_secs(3);
+/// How long a footer flash stays (`tui.ScreenLog.window`).
+pub const FLASH_WINDOW: Duration = Duration::from_secs(4);
+/// Rows of a picker drawn at once (`PICKER_ROWS`, `tui.ScreenLog.window`).
+pub const PICKER_ROWS: usize = 10;
+
+/// One image pasted into the input, waiting for the message that sends it (`ui.Interactive.style`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Image {
+    /// The `[Image #n]` token the input shows; the message's text names the image by it.
+    pub token: String,
+    /// The bytes as the clipboard gave them (PNG/JPEG/GIF/WebP, sniffed by the runtime side).
+    pub bytes: Vec<u8>,
+}
+
+/// The modal question on screen (`tui.select` / `tui.secret`), with the state drawn under it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Asking {
+    pub question: Question,
+    /// The row Enter picks, counted in the *matching* rows.
+    pub selected: usize,
+    /// What has been typed into a filterable list, or the hidden text of a secret.
+    pub filter: String,
+}
+
+/// What a session switch puts on the cleared screen (`start_over`, `ui.Interactive.start_over`).
+///
+/// The events are renderer-shaped (`user` / `stream` / `turn_end`), which is the same data the live turn sends; replay
+/// therefore draws history through exactly the code path that drew it the first time (`ui.Interactive.start_over`).
+#[derive(Debug, Clone, Default)]
+pub struct ScreenReset {
+    pub events: Vec<Value>,
+    /// The welcome rows (`brand.banner`): mark, name/version, slogan and what this session is.
+    pub banner: Vec<String>,
+    /// A line after the history, e.g. `Resumed · 3 model calls so far`.
+    pub notice: Option<String>,
+}
+
+/// A command line stopped at a picker and is re-run each time an answer arrives.
+#[derive(Debug, Clone)]
+struct Replay {
+    line: String,
+    /// How many lines of the command's output are already on screen (`Outcome.lines` is recomputed from the start).
+    printed: usize,
+}
+
+/// What moves a turn, as the UI thread sees it.
+///
+/// The real implementation is the terminal driver's: it starts the agent on a worker thread and forwards the
+/// observer events through a channel. A test implements this over a script. Neither the renderer nor the log is
+/// visible through this interface, which is the whole point of §0.1.
+pub trait Turn {
+    /// Hand `text` to the agent. The first event may not be ready yet; [`Turn::next_event`] is polled later.
+    fn start(&mut self, text: &str) -> Result<(), String>;
+    /// Hand `text` and the images the message carries; the default drops the images for a driver that has none.
+    fn start_images(&mut self, text: &str, images: &[Image]) -> Result<(), String> {
+        let _ = images;
+        self.start(text)
+    }
+    /// The next event the agent has produced, or `None` when it has none right now.
+    fn next_event(&mut self) -> Option<Value>;
+    /// The image on the clipboard as the token to insert (`ui.Interactive.activity`), when the driver can read one.
+    ///
+    /// `None` is both "nothing on the clipboard" and "this driver cannot read one"; the interface flashes the same
+    /// sentence for both because upstream does. The bytes travel with the token so the message can carry them.
+    fn paste_image(&mut self) -> Option<Image> {
+        None
+    }
+    /// `!command` (`ui.Interactive.command`): run it in the person's shell and stream its output through the same
+    /// `tool_start`/`tool_output`/`tool_end` path a bash tool uses.
+    fn shell(&mut self, _command: &str, _share: bool) -> Result<(), String> {
+        Err("this interface cannot run shell commands".to_string())
+    }
+
+    /// Ask the runtime to stop the running turn. Called before the UI closes the turn, so a cancellation is not
+    /// reported as a normal end (`ui.Renderer.output_lines.build`); the default is right for a build with no runtime behind it.
+    fn interrupt(&mut self) {}
+}
+
+/// The honest default: this build has the interface but no agent wired behind it yet.
+///
+/// Submit a message and the turn closes at once saying so; every other part of the screen (commands, editing,
+/// history, folding, scrolling, help) works. `freehand-cli`'s terminal driver uses the same value until the agent
+/// runtime is connected.
+#[derive(Default)]
+pub struct NotConnected {
+    pending: Option<Value>,
+}
+
+impl Turn for NotConnected {
+    fn start(&mut self, _text: &str) -> Result<(), String> {
+        self.pending = Some(json!({
+            "type": "turn_end",
+            "status": "unavailable",
+            "summary": "the model runtime is not connected in this build",
+        }));
+        Ok(())
+    }
+
+    fn next_event(&mut self) -> Option<Value> {
+        self.pending.take()
+    }
+}
+
+/// A session with every method at its default: commands work and print their text, nothing is read or written.
+#[derive(Default)]
+pub struct EmptySession;
+
+impl Session for EmptySession {}
+
+/// One interactive session, as a value: the loop it is driven by lives in `freehand-cli`.
+pub struct App {
+    /// The screen. Between events this is the authority; [`Renderer`] owns the same log while it renders.
+    pub log: LogState,
+    pub renderer: Renderer,
+    pub layout: Layout,
+    /// What has been typed but not submitted.
+    pub input: String,
+    /// The cursor, in characters (not bytes) from the start of `input`.
+    pub cursor: usize,
+    /// Which interface this is; a pipe has no input area (`ui.Spinner.start`).
+    pub mode: Mode,
+    /// The slash commands' view of the session.
+    pub session: Box<dyn Session>,
+    /// Where turn events come from.
+    pub turn: Box<dyn Turn>,
+    /// A turn is in flight.
+    pub busy: bool,
+    /// The `Running …` block, always the last block while it exists.
+    pub running: Option<u64>,
+    /// What was submitted, oldest first, for Up / Down.
+    pub history: Vec<String>,
+    /// The shared `history` file and the folder this interface writes for (`inputs.ProjectHistory`).
+    history_file: Option<(std::path::PathBuf, std::path::PathBuf)>,
+    /// The palette lines are drawn in; `None` is plain text (tests, a pipe, a colourless terminal).
+    log_color: Option<&'static [(&'static str, &'static str)]>,
+    /// The mouse selection over the drawn frame (`tui.InputBuffer.text`), if there is one.
+    selection: Option<crate::selection::Selection>,
+    /// The previous press, for the double-click test (`tui.py:_pressed`): the time and the cell.
+    last_press: Option<(std::time::Instant, crate::selection::Pos)>,
+    /// Where in `history` the input is standing, counted from the end.
+    pub history_at: Option<usize>,
+    /// The shortcut panel is open (`?`).
+    pub help_open: bool,
+    pub help_page: usize,
+    /// The row Enter takes in the `/` menu.
+    pub menu_selected: usize,
+    /// `@` completion's snapshot of the project (`tui._modal`), keyed by the session's folder. `RefCell` because
+    /// the menu is drawn from `&self`, while a stale index refreshes itself on use.
+    files: RefCell<Option<crate::files::FileIndex>>,
+    /// The footer's flash and when it was set.
+    pub flash: Option<(String, Instant)>,
+    /// Messages typed while the model was busy, sent one after another.
+    pub queued: VecDeque<String>,
+    /// The last command output, for Ctrl-O off the full screen (`ui.Interactive.command`).
+    pub last_output: Option<String>,
+    /// Ctrl-F's state (`Finding::None` when closed).
+    pub finding: Finding,
+    /// The modal question on screen; keys go to it until it is answered (`tui.select`).
+    pub asking: Option<Asking>,
+    /// Images pasted into the input, in the order their `[Image #n]` tokens were inserted (`ui.Interactive.select`).
+    pub images: Vec<Image>,
+    /// Large pastes collapsed to `[Pasted text #n +m lines]` until the message is sent (`ui.Interactive.select`).
+    pub pastes: std::collections::BTreeMap<usize, String>,
+    /// Input edits for Ctrl-_ / Ctrl-Y (`prompt_toolkit`'s undo/redo): (text, cursor).
+    undo: Vec<(String, usize)>,
+    redo: Vec<(String, usize)>,
+    /// One end of the input selection; the cursor is the other (`prompt_toolkit`'s shift selection).
+    input_anchor: Option<usize>,
+    /// The next retry (`ui.Interactive.wait`): the service's reason and when the wait ends.
+    retry: Option<(String, Instant)>,
+    /// vi state (`tui.wait`): NORMAL/INSERT, the pending operator/register, and the yank register.
+    vi_insert: bool,
+    vi_pending: Option<char>,
+    vi_register: String,
+    /// The command line stopped at a picker, re-run as answers arrive.
+    command: Option<Replay>,
+    /// Where modal answers go (`None` for a session that has no modal interface).
+    interaction: Option<Arc<Interaction>>,
+    /// The turn printed something after the `Running …` placeholder (so the placeholder can no longer just be
+    /// rewritten in place: the receipt has to close the turn instead).
+    saw_output: bool,
+    /// The text that was in the input when history navigation started.
+    draft: String,
+    esc_at: Option<Instant>,
+    ctrl_c_at: Option<Instant>,
+    ctrl_x_pending: bool,
+    busy_since: Option<Instant>,
+    menu_dismissed: bool,
+}
+
+impl App {
+    /// An idle full-screen interface with no session and no agent behind it.
+    pub fn new(width: usize, height: usize) -> Self {
+        Self::with_parts(
+            width,
+            height,
+            Mode::FullScreen,
+            Box::new(EmptySession),
+            Box::new(NotConnected::default()),
+        )
+    }
+
+    /// The same, deciding the mode from the streams (`ui.Renderer.images_viewed`).
+    pub fn with_mode(mode: Mode, width: usize, height: usize) -> Self {
+        Self::with_parts(
+            width,
+            height,
+            mode,
+            Box::new(EmptySession),
+            Box::new(NotConnected::default()),
+        )
+    }
+
+    /// Everything injected, which is what a test does.
+    pub fn with_parts(width: usize, height: usize, mode: Mode, session: Box<dyn Session>, turn: Box<dyn Turn>) -> Self {
+        let width = width.max(1);
+        let height = height.max(1);
+        let renderer = Renderer::with_width(width);
+        App {
+            log: LogState::new(width),
+            renderer,
+            layout: Layout::new(width, height),
+            input: String::new(),
+            cursor: 0,
+            mode,
+            session,
+            turn,
+            busy: false,
+            running: None,
+            history: Vec::new(),
+            history_file: None,
+            log_color: None,
+            selection: None,
+            last_press: None,
+            history_at: None,
+            help_open: false,
+            help_page: 0,
+            menu_selected: 0,
+            files: RefCell::new(None),
+            flash: None,
+            queued: VecDeque::new(),
+            last_output: None,
+            finding: Finding::None,
+            asking: None,
+            images: Vec::new(),
+            pastes: std::collections::BTreeMap::new(),
+            undo: Vec::new(),
+            input_anchor: None,
+            retry: None,
+            vi_insert: true,
+            vi_pending: None,
+            vi_register: String::new(),
+            redo: Vec::new(),
+            command: None,
+            interaction: None,
+            saw_output: false,
+            draft: String::new(),
+            esc_at: None,
+            ctrl_c_at: None,
+            ctrl_x_pending: false,
+            busy_since: None,
+            menu_dismissed: false,
+        }
+    }
+
+    /// Load the shared input history (`inputs.ProjectHistory`) and remember where to append new entries.
+    ///
+    /// Called by the interactive driver only: a test or a pipe keeps an in-memory history and never touches disk.
+    pub fn enable_history(&mut self, path: std::path::PathBuf, cwd: std::path::PathBuf) {
+        self.history = crate::history::load(&path, &cwd);
+        self.history_file = Some((path, cwd));
+    }
+
+    /// Draw in a palette. `auto` or an unknown name leaves plain text, so `/theme auto` on a terminal that answered
+    /// no background probe is still readable.
+    pub fn set_color(&mut self, name: &str) {
+        self.log_color = crate::theme::palette(name);
+    }
+
+    /// Draw a run of log lines: plain for non-code lines by their role, [`crate::theme::highlight`] between fences and
+    /// for diff lines. The fence state is tracked across the run, so a code block is coloured wherever it starts.
+    fn painted_lines(&self, lines: Vec<String>) -> Vec<String> {
+        let Some(palette) = self.log_color else {
+            return lines;
+        };
+        let mut in_fence = false;
+        lines
+            .into_iter()
+            .map(|line| painted_line(palette, &line, &mut in_fence))
+            .collect()
+    }
+
+    // ---- what the key table reads ------------------------------------------------------------------------------- //
+
+    /// The state `input::action_for_ctx` needs, built from this interface.
+    pub fn context(&self) -> Context<'_> {
+        let at = self.byte_at(self.cursor);
+        let selected = self.selected_menu_name();
+        Context {
+            text: &self.input,
+            before_cursor: &self.input[..at],
+            menu: self.menu_visible(),
+            menu_insert: selected.clone(),
+            needs_arg: selected.as_deref() == Some("/rename"),
+            busy: self.busy,
+            queued: !self.queued.is_empty(),
+            help: self.help_open,
+            finding: self.finding,
+            scrolled: self.log.offset > 0,
+            vim: self.session.vim(),
+            vi_insert: if self.session.vim() { self.vi_insert } else { true },
+            vi_pending: self.vi_pending,
+            has_selection: self.input_anchor.is_some_and(|anchor| anchor != self.cursor),
+            placeholder_before: input::placeholder_at(&self.input, self.cursor, true).is_some(),
+            placeholder_after: input::placeholder_at(&self.input, self.cursor, false).is_some(),
+            esc_again: self.esc_at.is_some_and(|t| t.elapsed() < ESC_WINDOW),
+            ctrl_c_again: self.ctrl_c_at.is_some_and(|t| t.elapsed() < CTRL_C_WINDOW),
+            ctrl_d_idle: self.busy_since.is_some_and(|t| t.elapsed() > CTRL_D_WINDOW),
+            ctrl_x_pending: self.ctrl_x_pending,
+            mode: self.mode,
+        }
+    }
+
+    /// The width the frame is drawn at.
+    pub fn width(&self) -> usize {
+        self.layout.width
+    }
+
+    /// Whether a turn is in flight.
+    pub fn is_busy(&self) -> bool {
+        self.busy
+    }
+
+    /// A new terminal size: the log re-wraps and keeps the reader's place (`A-M5-04`).
+    pub fn resize(&mut self, width: usize, height: usize) {
+        let width = width.max(1);
+        self.layout = Layout::new(width, height.max(1));
+        self.with_renderer(|renderer| renderer.set_width(width));
+    }
+
+    /// `start_over` (`ui.Interactive.start_over`): another session owns the screen now.
+    ///
+    /// The old conversation goes, the new session's history is drawn through the same renderer path that drew it
+    /// live (`ui.Interactive.start_over`), and a session switch ends in a fresh turn state: no half-written reply, no open
+    /// command group, no `Running …` placeholder.
+    pub fn reset_and_replay(&mut self, reset: &ScreenReset) {
+        self.log.clear();
+        // A fresh renderer drops the reply/group/stream state of the old session; the log above is the only carry-over.
+        self.renderer = Renderer::with_width(self.layout.width);
+        self.running = None;
+        self.saw_output = false;
+        self.help_open = false;
+        self.help_page = 0;
+        self.menu_selected = 0;
+        self.menu_dismissed = false;
+        self.finding = Finding::None;
+        self.command = None;
+        self.interaction = None;
+        if !reset.banner.is_empty() {
+            let _ = self.log.push(reset.banner.clone());
+        }
+        for event in &reset.events {
+            self.render_event(event);
+        }
+        if let Some(notice) = &reset.notice {
+            self.notice(notice);
+        }
+        self.log.bottom();
+    }
+
+    /// The modal question as rows under the history (`tui.picker_body`, `tui.picker_body`): title, subtitle,
+    /// the window of choices around the selection, and the one-line key hint.
+    fn question_lines(&self) -> Vec<String> {
+        let Some(asking) = self.asking.as_ref() else {
+            return Vec::new();
+        };
+        let mut out = vec![format!(" {}", asking.question.title())];
+        match &asking.question {
+            Question::Select {
+                subtitle, filterable, ..
+            } => {
+                for line in subtitle.lines().filter(|line| !line.trim().is_empty()) {
+                    out.push(format!(" {line}"));
+                }
+                let matches = self.question_matches();
+                let total = matches.len();
+                // The selected row stays in view; at most `PICKER_ROWS` rows are drawn (`tui.PICKER_ROWS`).
+                let start = asking
+                    .selected
+                    .saturating_sub(PICKER_ROWS / 2)
+                    .min(total.saturating_sub(PICKER_ROWS));
+                let stop = (start + PICKER_ROWS).min(total);
+                for (offset, index) in matches[start..stop].iter().enumerate() {
+                    let choice = &asking.question.choices()[*index];
+                    let mark = if start + offset == asking.selected {
+                        " ❯ "
+                    } else {
+                        "   "
+                    };
+                    let detail = if choice.detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!("  {}", choice.detail)
+                    };
+                    out.push(format!("{mark}{}{detail}", choice.label));
+                }
+                if total > PICKER_ROWS {
+                    out.push(format!("   {} of {} · ↑↓ for more", asking.selected + 1, total));
+                }
+                if *filterable && !asking.filter.is_empty() {
+                    out.push(format!(" ⌕ {}", asking.filter));
+                }
+                out.push("   ↑↓ choose · enter select · esc cancel".to_string());
+            }
+            Question::Secret { detail, .. } => {
+                if !detail.is_empty() {
+                    out.push(format!(" {detail}"));
+                }
+                // Only dots: a key is never shown (`PasswordProcessor(char="•")`, `tui.select.shown`).
+                out.push(format!(" › {}", "•".repeat(asking.filter.chars().count())));
+                out.push("   enter save · esc cancel".to_string());
+            }
+            Question::Text { detail, .. } => {
+                if !detail.is_empty() {
+                    out.push(format!(" {detail}"));
+                }
+                out.push(format!(" › {}", asking.filter));
+                out.push("   enter save · esc cancel".to_string());
+            }
+        }
+        out
+    }
+
+    // ---- the keys ---------------------------------------------------------------------------------------------- //
+
+    /// Apply one key press; `Some` when the interface should stop, with the exit code.
+    pub fn key(&mut self, action: Action) -> Option<i32> {
+        // A pipe has no input area at all (`input::accepts_keys`).
+        if !input::accepts_keys(self.mode) {
+            return None;
+        }
+        // A modal question owns every key while it is open (`tui.select`), and Esc cancels it instead of the model.
+        if self.asking.is_some() {
+            return self.question_key(action);
+        }
+        // Every key except the arming ones breaks the Esc / Ctrl-C chains (`tui.select`, `tui.select`).
+        let arming = matches!(
+            &action,
+            Action::ArmEsc { .. } | Action::ArmCtrlC | Action::ArmCtrlD | Action::BeginCtrlX
+        );
+        if !arming {
+            self.esc_at = None;
+            self.ctrl_c_at = None;
+        }
+        if !matches!(&action, Action::BeginCtrlX) {
+            self.ctrl_x_pending = false;
+        }
+        match action {
+            Action::Insert(text) => {
+                self.insert(&text);
+                None
+            }
+            Action::Paste(text) => {
+                let lines = text.trim_end_matches(char::from(10)).matches(char::from(10)).count() + 1;
+                if text.chars().count() > 1500 || lines > 20 {
+                    let n = self.pastes.len() + 1;
+                    self.pastes.insert(n, text);
+                    self.insert(&format!("[Pasted text #{n} +{lines} lines] "));
+                } else {
+                    self.insert(&text);
+                }
+                None
+            }
+            Action::Newline => {
+                self.insert("\n");
+                None
+            }
+            Action::Backspace => {
+                self.backspace();
+                None
+            }
+            Action::Delete => {
+                self.delete();
+                None
+            }
+            Action::DeletePlaceholder { before } => {
+                if let Some((start, end)) = input::placeholder_at(&self.input, self.cursor, before) {
+                    let (start, end) = (self.byte_at(start), self.byte_at(end));
+                    let token = self.input[start..end].to_string();
+                    self.input.replace_range(start..end, "");
+                    self.cursor = self.input[..start].chars().count();
+                    if let Some(_n) = token
+                        .strip_prefix("[Image #")
+                        .and_then(|rest| rest.trim_end_matches(']').parse::<usize>().ok())
+                    {
+                        self.images.retain(|image| image.token != token);
+                    }
+                    if let Some(n) = token
+                        .strip_prefix("[Pasted text #")
+                        .and_then(|rest| rest.split(' ').next())
+                        .and_then(|n| n.parse::<usize>().ok())
+                    {
+                        self.pastes.remove(&n);
+                    }
+                }
+                None
+            }
+            Action::SelectLeft => {
+                if self.input_anchor.is_none() {
+                    self.input_anchor = Some(self.cursor);
+                }
+                self.cursor = self.cursor.saturating_sub(1);
+                None
+            }
+            Action::SelectRight => {
+                if self.input_anchor.is_none() {
+                    self.input_anchor = Some(self.cursor);
+                }
+                self.cursor = (self.cursor + 1).min(self.char_len());
+                None
+            }
+            Action::SelectHome => {
+                if self.input_anchor.is_none() {
+                    self.input_anchor = Some(self.cursor);
+                }
+                self.cursor = 0;
+                None
+            }
+            Action::SelectEnd => {
+                if self.input_anchor.is_none() {
+                    self.input_anchor = Some(self.cursor);
+                }
+                self.cursor = self.char_len();
+                None
+            }
+            Action::CopySelection => {
+                if let Some(text) = self.selected_input() {
+                    crate::clipboard::copy_to_stdout(&text);
+                }
+                None
+            }
+            Action::CutSelection => {
+                if let Some(text) = self.selected_input() {
+                    crate::clipboard::copy_to_stdout(&text);
+                    if let Some(anchor) = self.input_anchor.take() {
+                        let start = anchor.min(self.cursor);
+                        let end = anchor.max(self.cursor);
+                        let (start, end) = (self.byte_at(start), self.byte_at(end));
+                        self.remember();
+                        self.input.replace_range(start..end, "");
+                        self.cursor = self.input[..start].chars().count();
+                    }
+                }
+                None
+            }
+            Action::MoveLeft => {
+                self.cursor = self.cursor.saturating_sub(1);
+                self.input_anchor = None;
+                None
+            }
+            Action::Undo => {
+                if let Some((text, cursor)) = self.undo.pop() {
+                    self.redo.push((std::mem::take(&mut self.input), self.cursor));
+                    self.input = text;
+                    self.cursor = cursor.min(self.char_len());
+                    self.menu_dismissed = false;
+                }
+                None
+            }
+            Action::Redo => {
+                if let Some((text, cursor)) = self.redo.pop() {
+                    self.undo.push((std::mem::take(&mut self.input), self.cursor));
+                    self.input = text;
+                    self.cursor = cursor.min(self.char_len());
+                    self.menu_dismissed = false;
+                }
+                None
+            }
+            Action::ViNormal => {
+                self.vi_insert = false;
+                self.vi_pending = None;
+                None
+            }
+            Action::ViInsert => {
+                self.vi_insert = true;
+                self.vi_pending = None;
+                None
+            }
+            Action::ViAppend => {
+                self.vi_insert = true;
+                self.vi_pending = None;
+                self.cursor = (self.cursor + 1).min(self.char_len());
+                None
+            }
+            Action::ViPendingD => {
+                self.vi_pending = Some('d');
+                None
+            }
+            Action::ViRegister => {
+                self.vi_pending = if self.vi_pending == Some('"') { None } else { Some('"') };
+                None
+            }
+            Action::ViDeleteChar => {
+                self.vi_pending = None;
+                let chars: Vec<char> = self.input.chars().collect();
+                if self.cursor < chars.len() {
+                    let (start, end) = self.token_range(self.cursor, self.cursor + 1);
+                    self.vi_register = chars[start..end].iter().collect();
+                    let (start, end) = (self.byte_at(start), self.byte_at(end));
+                    self.remember();
+                    self.input.replace_range(start..end, "");
+                }
+                None
+            }
+            Action::ViDeleteWord => {
+                self.vi_pending = None;
+                let chars: Vec<char> = self.input.chars().collect();
+                let mut end = self.cursor;
+                while end < chars.len() && chars[end].is_whitespace() {
+                    end += 1;
+                }
+                while end < chars.len() && !chars[end].is_whitespace() {
+                    end += 1;
+                }
+                let (start, end) = self.token_range(self.cursor, end.max(self.cursor + 1));
+                self.vi_register = chars[start..end.min(chars.len())].iter().collect();
+                let (start, end) = (self.byte_at(start), self.byte_at(end));
+                self.remember();
+                self.input.replace_range(start..end, "");
+                self.input_anchor = None;
+                None
+            }
+            Action::ViPutAfter | Action::ViPutBefore => {
+                let after = matches!(action, Action::ViPutAfter);
+                self.vi_pending = None;
+                if !self.vi_register.is_empty() {
+                    let at = (self.cursor + usize::from(after)).min(self.char_len());
+                    let byte = self.byte_at(at);
+                    let text = self.vi_register.clone();
+                    self.remember();
+                    self.input.insert_str(byte, &text);
+                    self.cursor = at + text.chars().count() - usize::from(after);
+                }
+                None
+            }
+            Action::WordLeft => {
+                self.cursor = word_left(&self.input, self.cursor);
+                None
+            }
+            Action::WordRight => {
+                self.cursor = word_right(&self.input, self.cursor);
+                None
+            }
+            Action::DeleteWord => {
+                self.remember();
+                let from = word_left(&self.input, self.cursor);
+                let start = self.byte_at(from);
+                let end = self.byte_at(self.cursor);
+                self.input.replace_range(start..end, "");
+                self.cursor = from;
+                None
+            }
+            Action::MoveRight => {
+                self.cursor = (self.cursor + 1).min(self.char_len());
+                self.input_anchor = None;
+                None
+            }
+            Action::MoveHome => {
+                self.cursor = 0;
+                None
+            }
+            Action::MoveEnd => {
+                self.cursor = self.char_len();
+                None
+            }
+            Action::HistoryPrev => {
+                self.history_prev();
+                None
+            }
+            Action::HistoryNext => {
+                self.history_next();
+                None
+            }
+            Action::TakeBack => {
+                self.flash("Nothing is queued");
+                None
+            }
+            Action::HistorySearch => {
+                self.flash("Nothing sent yet");
+                None
+            }
+            Action::MenuPrev => {
+                self.menu_selected = self.menu_selected.saturating_sub(1);
+                None
+            }
+            Action::MenuNext => {
+                let count = self.visible_menu().len();
+                if count > 0 {
+                    self.menu_selected = (self.menu_selected + 1).min(count - 1);
+                }
+                None
+            }
+            Action::MenuComplete => {
+                self.complete(false);
+                None
+            }
+            Action::MenuCompleteAndSubmit => {
+                self.complete(false);
+                self.submit()
+            }
+            Action::MenuCompleteWithSpace => {
+                self.complete(true);
+                None
+            }
+            Action::CloseMenu => {
+                self.menu_dismissed = true;
+                None
+            }
+            Action::Submit => self.submit(),
+            Action::ClearInput => {
+                self.input.clear();
+                self.cursor = 0;
+                self.menu_dismissed = false;
+                self.flash("Cleared · ↑ brings it back");
+                None
+            }
+            Action::Rewind => {
+                // Esc Esc: the same picker `/rewind` runs (`ui.Interactive.command`). It may need answers, so it goes through the
+                // command replay loop rather than restoring anything here.
+                self.menu_dismissed = false;
+                self.command = Some(Replay {
+                    line: "/rewind".to_string(),
+                    printed: 0,
+                });
+                self.run_command()
+            }
+            Action::ArmEsc { clear } => {
+                self.esc_at = Some(Instant::now());
+                self.flash(if clear {
+                    "Esc again to clear the message"
+                } else {
+                    "Esc again to rewind"
+                });
+                None
+            }
+            Action::ArmCtrlC => {
+                self.ctrl_c_at = Some(Instant::now());
+                self.flash("Press Ctrl-C again to quit");
+                None
+            }
+            Action::ArmCtrlD => {
+                self.flash("Press Ctrl-D again to stop and quit");
+                None
+            }
+            Action::Interrupt => {
+                self.interrupt();
+                None
+            }
+            Action::Quit => Some(0),
+            Action::StartSearch => {
+                self.finding = Finding::Typing;
+                self.flash("Search works on the full screen; scroll the terminal back instead");
+                None
+            }
+            Action::EndSearch => {
+                self.finding = Finding::None;
+                None
+            }
+            Action::SearchOlder | Action::SearchNewer => None,
+            Action::ToggleHelp => {
+                self.help_open = !self.help_open;
+                self.help_page = 0;
+                None
+            }
+            Action::CloseHelp => {
+                self.help_open = false;
+                None
+            }
+            Action::HelpPrev => {
+                self.help_page = self.help_page.saturating_sub(1);
+                None
+            }
+            Action::HelpNext => {
+                let view = self.layout.help_at(self.busy, self.help_page);
+                if view.page + 1 < view.pages {
+                    self.help_page = view.page + 1;
+                }
+                None
+            }
+            Action::EditInEditor => {
+                let text = expand_pastes(&self.input, &self.pastes);
+                let cursor = text.chars().count();
+                match self.session.edit_input(&text, cursor) {
+                    Ok(Some(edited)) => {
+                        self.input = edited;
+                        self.cursor = self.char_len();
+                        self.pastes.clear();
+                        self.menu_dismissed = false;
+                    }
+                    Ok(None) => {}
+                    Err(reason) => self.flash(reason),
+                }
+                None
+            }
+            Action::BeginCtrlX => {
+                self.ctrl_x_pending = true;
+                None
+            }
+            Action::PasteImage => {
+                match self.turn.paste_image() {
+                    // Upstream adds the separating space itself (`ui.Interactive.activity`), so a second Ctrl-V does not glue
+                    // two tokens together. An empty token means the driver already reported the refusal.
+                    Some(image) if !image.token.is_empty() => {
+                        self.insert(&format!("{} ", image.token));
+                        self.images.push(image);
+                    }
+                    Some(_) => {}
+                    None => self.flash("No image on the clipboard (Cmd+V pastes text)"),
+                }
+                None
+            }
+            Action::ModelPicker => {
+                self.input = "/model".to_string();
+                self.cursor = self.char_len();
+                self.submit()
+            }
+            Action::Fold => {
+                // Folding is a render-time switch over the whole history (`ui.Interactive.activity`).
+                let width = self.layout.width;
+                self.with_renderer(move |renderer| {
+                    if renderer.log().width != width {
+                        renderer.set_width(width);
+                    }
+                    let expanded = !renderer.expanded();
+                    renderer.set_expanded(expanded);
+                });
+                None
+            }
+            Action::PrintLastCommand => {
+                if let Some(output) = self.last_output.clone() {
+                    let lines: Vec<String> = output.lines().map(|line| format!(" {line}")).collect();
+                    self.log.push(if lines.is_empty() {
+                        vec![" (no output)".to_string()]
+                    } else {
+                        lines
+                    });
+                }
+                None
+            }
+            Action::Redraw => None,
+            Action::PageUp => {
+                self.scroll_page(1);
+                None
+            }
+            Action::PageDown => {
+                self.scroll_page(-1);
+                None
+            }
+            Action::ScrollBottom => {
+                self.log.bottom();
+                None
+            }
+            Action::JumpPrevMessage => {
+                self.log.scroll(10);
+                None
+            }
+            Action::JumpNextMessage => {
+                self.log.scroll(-10);
+                None
+            }
+            Action::Suspend => None,
+            Action::Flash(text) => {
+                self.flash(text);
+                None
+            }
+        }
+    }
+
+    // ---- submitting -------------------------------------------------------------------------------------------- //
+
+    /// Put `text` in the input and submit it, as the pipe mode does with each line of stdin.
+    pub fn submit_text(&mut self, text: &str) -> Option<i32> {
+        self.input = text.to_string();
+        self.cursor = self.char_len();
+        self.submit()
+    }
+
+    fn submit(&mut self) -> Option<i32> {
+        let text = std::mem::take(&mut self.input);
+        let text = expand_pastes(&text, &self.pastes);
+        self.pastes.clear();
+        self.cursor = 0;
+        self.history_at = None;
+        self.menu_dismissed = false;
+        if text.trim().is_empty() {
+            return None;
+        }
+        // `ui.Interactive.shell`: a non-literal line starting with `!` is the person's shell, `!!` is not shared.
+        let trimmed = text.trim_start();
+        if !text.starts_with(char::is_whitespace) && trimmed.starts_with('!') {
+            let share = !trimmed.starts_with("!!");
+            let command = trimmed.trim_start_matches('!').trim();
+            if let Err(reason) = self.turn.shell(command, share) {
+                let _ = self.log.push(vec![reason]);
+            }
+            return None;
+        }
+        // Consecutive duplicates are not worth a second Up (`tui.InputArea.give_back`).
+        if self.history.last() != Some(&text) {
+            self.history.push(text.clone());
+        }
+        // `ProjectHistory.store_string` (`inputs.ProjectHistory.store_string`): the shared file learns this message too.
+        if let Some((path, cwd)) = &self.history_file {
+            crate::history::store(path, cwd, &text);
+        }
+        // A command runs now; anything else is a message for the model.
+        match commands::parse_input(&text) {
+            Input::Command(command) => {
+                // `BUSY_OK` (`ui.Interactive.BUSY_OK`): only eleven commands run during a turn; the rest go back in the
+                // input rather than being executed against a session a worker thread is using.
+                if self.busy && !commands::runs_while_busy(&command.name) {
+                    self.flash(format!(
+                        "{} runs once the model is done; it is back in the input (esc stops the model)",
+                        command.name
+                    ));
+                    self.input = text;
+                    self.cursor = self.char_len();
+                    return None;
+                }
+                self.interaction = self.session.interaction();
+                self.command = Some(Replay { line: text, printed: 0 });
+                return self.run_command();
+            }
+            Input::Unknown(_) => {
+                // An unknown command is not a command: it prints its near miss even while the model works.
+                self.interaction = self.session.interaction();
+                self.command = Some(Replay { line: text, printed: 0 });
+                return self.run_command();
+            }
+            Input::Message => {}
+        }
+        if self.busy {
+            // Queued, sent when the running turn ends (upstream's `queued`).
+            self.queued.push_back(text);
+            self.flash("Message queued for when the model is done");
+            return None;
+        }
+        self.start_turn(&text);
+        None
+    }
+
+    /// Run the command line in [`App::command`], stopping whenever it needs an answer.
+    ///
+    /// A command is re-run from the start after each answer because its picker is a blocking call upstream. Only the
+    /// lines printed before the question are already on screen, so the re-run skips them (`Replay::printed`).
+    fn run_command(&mut self) -> Option<i32> {
+        loop {
+            let replay = self.command.clone()?;
+            let outcome = commands::run_line(&replay.line, self.session.as_mut());
+            let Some(outcome) = outcome else {
+                self.command = None;
+                return None;
+            };
+            let already = replay.printed.min(outcome.lines.len());
+            let fresh: Vec<String> = outcome.lines[already..].to_vec();
+            if !fresh.is_empty() {
+                self.log.push(fresh);
+            }
+            if let Some(prefill) = outcome.prefill {
+                self.input = prefill;
+                self.cursor = self.char_len();
+            }
+            if outcome.pending {
+                let question = self
+                    .interaction
+                    .as_ref()
+                    .and_then(|interaction| interaction.take_question());
+                match question {
+                    Some(question) => {
+                        if let Some(replay) = self.command.as_mut() {
+                            replay.printed = outcome.lines.len();
+                        }
+                        self.ask(question);
+                        return None;
+                    }
+                    // A pipe has no keyboard to ask with: the question is cancelled so the command can finish its
+                    // report (`ui.py`'s pickers have the same dead end without a prompt).
+                    None => {
+                        if let Some(interaction) = self.interaction.as_ref() {
+                            interaction.answer(Answer::Cancelled);
+                        }
+                        continue;
+                    }
+                }
+            }
+            // `/new`, `/resume` and `/fork` hand back a cleared screen: the old conversation belongs to the old
+            // session (`start_over`, `ui.Interactive.start_over`).
+            if let Some(reset) = self.session.take_screen_reset() {
+                self.reset_and_replay(&reset);
+            }
+            self.command = None;
+            return if outcome.quit { Some(0) } else { None };
+        }
+    }
+
+    /// Open a modal question (`tui.select` / `tui.secret`); the keys go to it until it is answered.
+    fn ask(&mut self, question: Question) {
+        let initial = match &question {
+            Question::Select { choices, initial, .. } => (*initial).min(choices.len().saturating_sub(1)),
+            Question::Secret { .. } => 0,
+            Question::Text { .. } => 0,
+        };
+        let filter = match &question {
+            Question::Text { initial, .. } => initial.clone(),
+            _ => String::new(),
+        };
+        self.asking = Some(Asking {
+            question,
+            selected: initial,
+            filter,
+        });
+    }
+
+    /// Whether a modal question is open; the driver draws it and sends keys to [`App::key`] as usual.
+    pub fn asking(&self) -> Option<&Asking> {
+        self.asking.as_ref()
+    }
+
+    /// The row indices still listed after the typed filter (`tui.select`'s filter).
+    pub fn question_matches(&self) -> Vec<usize> {
+        let Some(asking) = self.asking.as_ref() else {
+            return Vec::new();
+        };
+        let Question::Select {
+            choices, filterable, ..
+        } = &asking.question
+        else {
+            return Vec::new();
+        };
+        let needle = asking.filter.trim().to_lowercase();
+        choices
+            .iter()
+            .enumerate()
+            .filter(|(_, choice)| !*filterable || needle.is_empty() || choice.label.to_lowercase().contains(&needle))
+            .map(|(index, _)| index)
+            .collect()
+    }
+
+    /// Hand the answer to a question programmatically, as a test or a non-terminal driver does.
+    ///
+    /// Returns whether a question was open; the command then runs on with the answer queued.
+    pub fn answer(&mut self, answer: Answer) -> bool {
+        if self.asking.take().is_none() {
+            return false;
+        }
+        if let Some(interaction) = self.interaction.as_ref() {
+            interaction.answer(answer);
+        }
+        self.run_command();
+        true
+    }
+
+    /// Keys while a modal question is open: up/down move, Enter picks, Esc cancels, typing filters (`tui.select.move`).
+    fn question_key(&mut self, action: Action) -> Option<i32> {
+        match action {
+            Action::Insert(text) | Action::Paste(text) => self.question_type(&text),
+            Action::Backspace => {
+                if let Some(asking) = self.asking.as_mut() {
+                    asking.filter.pop();
+                    asking.selected = 0;
+                }
+            }
+            Action::HistoryPrev | Action::MenuPrev | Action::PageUp | Action::HelpPrev => {
+                self.question_move(-1, 1);
+            }
+            Action::HistoryNext | Action::MenuNext | Action::PageDown | Action::HelpNext => {
+                self.question_move(1, 1);
+            }
+            Action::Submit | Action::MenuCompleteAndSubmit => self.question_choose(),
+            // Esc, Ctrl-C and Ctrl-D give the question up (`tui.select.offered`, `tui.select`).
+            Action::ArmEsc { .. }
+            | Action::Interrupt
+            | Action::ArmCtrlC
+            | Action::ArmCtrlD
+            | Action::Quit
+            | Action::CloseMenu
+            | Action::CloseHelp => {
+                self.answer(Answer::Cancelled);
+            }
+            _ => {}
+        }
+        None
+    }
+
+    fn question_type(&mut self, text: &str) {
+        let Some(asking) = self.asking.as_mut() else { return };
+        match &asking.question {
+            Question::Secret { .. } => {
+                // A key's whitespace is dropped, as `tui.secret` does.
+                asking
+                    .filter
+                    .push_str(&text.chars().filter(|ch| !ch.is_whitespace()).collect::<String>());
+            }
+            Question::Text { .. } => asking.filter.push_str(text),
+            Question::Select { filterable: false, .. } => {}
+            Question::Select { .. } => {
+                asking.filter.push_str(text);
+                asking.selected = 0;
+            }
+        }
+    }
+
+    fn question_move(&mut self, direction: isize, step: usize) {
+        let matches = self.question_matches().len();
+        let Some(asking) = self.asking.as_mut() else { return };
+        if matches == 0 {
+            return;
+        }
+        let delta = direction * step as isize;
+        asking.selected = (asking.selected as isize + delta).clamp(0, matches as isize - 1) as usize;
+    }
+
+    fn question_choose(&mut self) {
+        let answer = {
+            let Some(asking) = self.asking.as_ref() else { return };
+            match &asking.question {
+                Question::Secret { .. } | Question::Text { .. } => Answer::Text(asking.filter.clone()),
+                Question::Select { .. } => {
+                    let matches = self.question_matches();
+                    let Some(index) = matches.get(asking.selected.min(matches.len().saturating_sub(1))) else {
+                        return;
+                    };
+                    Answer::Picked(*index)
+                }
+            }
+        };
+        self.answer(answer);
+    }
+
+    /// Show the message, start the turn, and take whatever events are already there.
+    fn start_turn(&mut self, text: &str) {
+        // The images the text names are this message's attachments; one whose token was deleted is dropped
+        // (`ui.Interactive.compose` keeps them in a map and `compose()` collects the referenced ones).
+        let mut images = Vec::new();
+        self.images.retain(|image| {
+            if text.contains(&image.token) {
+                images.push(image.clone());
+                false
+            } else {
+                true
+            }
+        });
+        // `ui.Interactive.start_turn`: a path typed or dragged into the message is an attachment too, with the runtime's own size
+        // and format checks. A file that cannot be attached is said out loud, never silently dropped.
+        if let Some(cwd) = self.session.files_root() {
+            let (found, problems) = crate::files::find_images(text, &cwd, self.session.image_max_bytes());
+            for image in found {
+                images.push(Image {
+                    token: String::new(),
+                    bytes: image.data,
+                });
+            }
+            for problem in problems {
+                self.notice(&problem);
+            }
+        }
+        let count = images.len();
+        let event = if count == 0 {
+            json!({"type": "user", "text": text})
+        } else {
+            json!({"type": "user", "text": text, "attachments": [format!("{count} image{}", if count == 1 { "" } else { "s" })]})
+        };
+        self.render_event(&event);
+        self.busy = true;
+        self.busy_since = Some(Instant::now());
+        self.saw_output = false;
+        match self.turn.start_images(text, &images) {
+            Ok(()) => {
+                self.running = Some(self.push_running());
+                self.pump();
+            }
+            Err(reason) => {
+                self.busy = false;
+                self.busy_since = None;
+                self.notice(&format!("Could not start the turn: {reason}"));
+            }
+        }
+    }
+
+    fn interrupt(&mut self) {
+        if !self.busy {
+            return;
+        }
+        // Upstream cancels the agent first and then finishes the turn, so the runtime has stopped before the screen
+        // says it did (`ui.Interactive.send.stopped`).
+        self.turn.interrupt();
+        self.finish_turn(&json!({"type": "interrupt"}));
+    }
+
+    // ---- the turn ---------------------------------------------------------------------------------------------- //
+
+    /// Reduce every event the turn has ready. The terminal driver calls this once per loop tick; a test calls it
+    /// after pushing events into a scripted [`Turn`].
+    pub fn pump(&mut self) {
+        // Guard against a turn that keeps producing events without ever ending.
+        for _ in 0..100_000 {
+            if !self.busy && self.queued.is_empty() {
+                return;
+            }
+            let Some(event) = self.turn.next_event() else { return };
+            self.apply_event(&event);
+        }
+    }
+
+    fn apply_event(&mut self, event: &Value) {
+        let kind = EventKind::from_str(event_kind(event));
+        match kind {
+            Some(EventKind::TurnEnd) | Some(EventKind::Interrupt) => self.finish_turn(event),
+            _ => {
+                // Keep the placeholder newest: take it away, let the event print, put it back.
+                if let Some(id) = self.running.take() {
+                    self.remove_if_last(id);
+                }
+                // Streaming events can flush a whole block when the turn closes, so they count as output even when
+                // this event itself drew nothing.
+                if matches!(
+                    kind,
+                    Some(EventKind::Text) | Some(EventKind::Reasoning) | Some(EventKind::Stream)
+                ) {
+                    self.saw_output = true;
+                }
+                let before = self.log.blocks.len();
+                if kind == Some(EventKind::ToolEnd) {
+                    self.last_output = event.get("result").map(|value| match value {
+                        Value::String(text) => text.clone(),
+                        other => other.to_string(),
+                    });
+                }
+                self.render_event(event);
+                if self.log.blocks.len() > before {
+                    self.saw_output = true;
+                }
+                self.running = Some(self.push_running());
+            }
+        }
+    }
+
+    /// The end of a turn: no `Running …` is left beside the finished output.
+    ///
+    /// Two shapes (`A-M5-03`). When nothing was printed after the placeholder, its row is rewritten with the
+    /// renderer's close line — that is the plain `redraw_from` case. When output already stands after it, the
+    /// placeholder is taken off and the close line appends where it belongs, so the receipt stays last.
+    fn finish_turn(&mut self, event: &Value) {
+        let running = self.running.take();
+        self.busy = false;
+        self.busy_since = None;
+        match running {
+            Some(id) if self.log.blocks.last().map(|block| block.id) == Some(id) && !self.saw_output => {
+                let close = self.render_event(event);
+                // Everything the renderer added lands after the placeholder (a spacer, the close line): take it all
+                // off and put the close line on the placeholder's own row.
+                if let Some(index) = self.log.index_of(id) {
+                    if let Some(after) = self.log.blocks.get(index + 1).map(|block| block.id) {
+                        self.log.drop_from(after);
+                    }
+                }
+                if close.is_empty() {
+                    self.remove_if_last(id);
+                } else {
+                    self.log.redraw_from(id, close);
+                }
+            }
+            Some(id) => {
+                self.remove_if_last(id);
+                self.render_event(event);
+            }
+            None => {
+                self.render_event(event);
+            }
+        }
+        self.saw_output = false;
+        let next = self.queued.pop_front();
+        if let Some(text) = next {
+            self.start_turn(&text);
+        }
+    }
+
+    fn push_running(&mut self) -> u64 {
+        self.log.push_deferred(|width| vec![fit(RUNNING, width)])
+    }
+
+    fn remove_if_last(&mut self, id: u64) {
+        if self.log.blocks.last().map(|block| block.id) == Some(id) {
+            self.log.drop_from(id);
+        }
+    }
+
+    /// Render one event with the log swapped into the renderer (the only thread that renders is this one).
+    fn render_event(&mut self, event: &Value) -> Vec<String> {
+        // `ui.Renderer.retry`: a retry replaces the footer hint with the service's own reason; the next model call,
+        // stream event or tool clears it.
+        match EventKind::from_str(event.get("type").and_then(Value::as_str).unwrap_or("")) {
+            Some(EventKind::Retry) => {
+                let reason = event
+                    .get("reason")
+                    .and_then(Value::as_str)
+                    .unwrap_or("retrying")
+                    .to_string();
+                let wait = event.get("wait_s").and_then(Value::as_f64).unwrap_or(0.0);
+                self.retry = Some((reason, Instant::now() + Duration::from_secs_f64(wait.max(0.0))));
+            }
+            Some(EventKind::TransportFallback) => {
+                self.flash("Falling back from WebSockets to HTTPS transport.");
+                self.retry = None;
+            }
+            Some(EventKind::ModelCall) | Some(EventKind::Stream) | Some(EventKind::ToolStart) => self.retry = None,
+            _ => {}
+        }
+        *self.renderer.log_mut() = std::mem::take(&mut self.log);
+        let changed = self.renderer.event(event);
+        self.log = std::mem::take(self.renderer.log_mut());
+        changed
+    }
+
+    fn with_renderer<R>(&mut self, f: impl FnOnce(&mut Renderer) -> R) -> R {
+        *self.renderer.log_mut() = std::mem::take(&mut self.log);
+        let result = f(&mut self.renderer);
+        self.log = std::mem::take(self.renderer.log_mut());
+        result
+    }
+
+    // ---- the frame --------------------------------------------------------------------------------------------- //
+
+    // ---- mouse selection (`tui.ScreenLog.to_mark`) --------------------------------------------------------------------- //
+
+    /// The lines a frame draws, top to bottom: log viewport, typed rows, menu, help, footer.
+    ///
+    /// A press on the frame: starts a drag, or — within 0.4 s on the same cell — takes the word under it
+    /// (`tui.py:press`'s double-click branch).
+    pub fn mouse_press(&mut self, row: usize, col: usize) -> Option<String> {
+        let pos = crate::selection::Pos { row, col };
+        let double = self
+            .last_press
+            .take()
+            .filter(|(at, last)| at.elapsed() < std::time::Duration::from_millis(400) && *last == pos);
+        self.last_press = Some((std::time::Instant::now(), pos));
+        let line = self.frame().get(row).cloned().unwrap_or_default();
+        let mut selection = self.selection.unwrap_or_default();
+        if double.is_some() {
+            selection.select_word(pos, &line);
+        } else {
+            selection.press(pos);
+        }
+        self.selection = Some(selection);
+        None
+    }
+
+    /// A wheel report: three lines per notch, as `tui.ScreenLog.scroll` (`log.scroll(3)` / `log.scroll(-3)`).
+    pub fn mouse_wheel(&mut self, up: bool) {
+        self.log.scroll(if up { 3 } else { -3 });
+    }
+
+    /// A drag with the button held. At the top or bottom row the log scrolls under the drag (`tui.ScreenLog.bottom`).
+    pub fn mouse_drag(&mut self, row: usize, col: usize) {
+        let height = self.log.height.max(1);
+        let max_offset = self.log.lines.len().saturating_sub(height);
+        let mut row = row;
+        if row == 0 && self.log.offset < max_offset {
+            self.log.scroll(1);
+            if let Some(selection) = self.selection.as_mut() {
+                selection.shift_rows(1);
+            }
+        } else if row + 1 >= height && self.log.offset > 0 {
+            self.log.scroll(-1);
+            if let Some(selection) = self.selection.as_mut() {
+                selection.shift_rows(-1);
+            }
+            row = height.saturating_sub(1);
+        }
+        if let Some(selection) = self.selection.as_mut() {
+            selection.drag(crate::selection::Pos { row, col });
+        }
+    }
+
+    /// The button came up: the text the selection covers, ready for the clipboard (`tui.py:copy`).
+    pub fn mouse_release(&mut self, row: usize, col: usize) -> Option<String> {
+        let selection = self.selection.as_mut()?;
+        selection.drag(crate::selection::Pos { row, col });
+        selection.release()?;
+        let frame = self.frame();
+        // `frame()` just refreshed the viewport; `top` and `height` align `wraps` with the frame's log rows.
+        let mut wraps = vec![None; frame.len()];
+        let top = self.log.top;
+        let available = self.log.wraps.len().saturating_sub(top);
+        let count = self.log.height.min(available).min(wraps.len());
+        if count > 0 {
+            wraps[..count].copy_from_slice(&self.log.wraps[top..top + count]);
+        }
+        let text = crate::selection::extract_with_wraps(&frame, &self.selection?, &wraps);
+        if text.is_empty() {
+            None
+        } else {
+            Some(text)
+        }
+    }
+
+    /// A click that selected nothing clears the highlight (`tui.py:press` resets `sel` on every press).
+    pub fn clear_selection(&mut self) {
+        self.selection = None;
+    }
+
+    pub fn has_selection(&self) -> bool {
+        self.selection.is_some_and(|selection| selection.ordered().is_some())
+    }
+
+    pub fn frame(&mut self) -> Vec<String> {
+        // A width that changed without `resize` still has to re-wrap before the viewport is taken.
+        let width = self.layout.width;
+        if self.log.width != width {
+            self.with_renderer(move |renderer| renderer.set_width(width));
+        }
+        // A picker takes the input area's place while it is open (`tui.InputArea._bindings`: L5..L9 are replaced).
+        let asking = self.asking.is_some();
+        let menu = if !asking && self.menu_visible() {
+            self.layout.menu_rows(&self.visible_menu(), self.menu_selected)
+        } else {
+            Vec::new()
+        };
+        let help = if !asking && self.help_open {
+            self.layout.help_at(self.busy, self.help_page).lines
+        } else {
+            Vec::new()
+        };
+        let question = self.question_lines();
+        let mut typed = Vec::new();
+        if !asking && input::accepts_keys(self.mode) {
+            let selection = self
+                .input_anchor
+                .map(|anchor| (anchor.min(self.cursor), anchor.max(self.cursor)));
+            let mut offset = 0usize;
+            for (index, line) in self.input.split('\n').enumerate() {
+                let mark = if index == 0 { " › " } else { "   " };
+                typed.push(format!("{mark}{}", input_selection(line, offset, selection)));
+                offset += line.chars().count() + 1;
+            }
+        }
+        if !asking && input::accepts_keys(self.mode) && self.input.is_empty() {
+            // `tui.InputArea._layout.placeholder`: the empty input says what /, @ and ! do.
+            typed.clear();
+            typed.push(" › Ask anything · / commands · @ files".to_string());
+        }
+        let chrome = 1 + menu.len() + help.len() + typed.len() + question.len();
+        let log_height = self.layout.height.saturating_sub(chrome);
+        let view = self.log.view(log_height);
+        let mut lines = self.painted_lines(view);
+        if let Some((first, last)) = self.selection.and_then(|selection| selection.ordered()) {
+            // A selection can outlive the lines it was made on: resizing to one row empties the viewport without
+            // clearing the selection, and `0..=0` would then index `lines[0]` of an empty frame.
+            if let Some(last_row) = lines.len().checked_sub(1) {
+                let end = last.row.min(last_row);
+                for (row, line) in lines.iter_mut().enumerate().take(end + 1).skip(first.row) {
+                    let from = if row == first.row { first.col } else { 0 };
+                    let to = if row == last.row { last.col } else { usize::MAX };
+                    *line = crate::selection::highlight(line, from, to);
+                }
+            }
+        }
+        lines.extend(menu);
+        lines.extend(help);
+        lines.extend(self.painted_lines(typed));
+        lines.extend(question);
+        lines.push(self.footer());
+        lines
+    }
+
+    fn footer(&self) -> String {
+        let status = self.session.status();
+        let model = if status.model.is_empty() {
+            "freehand".to_string()
+        } else {
+            status.model.clone()
+        };
+        let mut state = FooterState::new(model, self.session.effort());
+        state.hint = if self.busy {
+            Hint::busy()
+        } else if self.finding.is_active() {
+            Hint::finding(false, 0, 0)
+        } else {
+            Hint::default()
+        };
+        state.flash = self.current_flash();
+        if let Some((reason, until)) = &self.retry {
+            let left = until.saturating_duration_since(Instant::now()).as_secs_f64();
+            state.flash = Some(if left > 0.0 {
+                format!("Retrying in {}s · {reason}", left.ceil() as u64)
+            } else {
+                "Retrying now".to_string()
+            });
+        } else if self.busy && self.busy_since.is_some_and(|at| at.elapsed() > Duration::from_secs(30)) {
+            // `ui.cost_text`: half a minute without a byte says what the screen is waiting for.
+            state.flash = Some("Waiting for the service to answer".to_string());
+        }
+        state.level = status
+            .context_window
+            .filter(|window| *window > 0)
+            .map(|window| status.context_used as f64 / window as f64);
+        state.tail = status.cost;
+        self.layout.footer(&state)
+    }
+
+    // ---- editing helpers ---------------------------------------------------------------------------------------- //
+
+    fn char_len(&self) -> usize {
+        self.input.chars().count()
+    }
+
+    /// The byte offset of character `at`, clamped to the end.
+    fn byte_at(&self, at: usize) -> usize {
+        self.input
+            .char_indices()
+            .nth(at)
+            .map_or(self.input.len(), |(index, _)| index)
+    }
+
+    fn selected_input(&self) -> Option<String> {
+        let anchor = self.input_anchor?;
+        if anchor == self.cursor {
+            return None;
+        }
+        let mut start = anchor.min(self.cursor);
+        let mut end = anchor.max(self.cursor);
+        let chars: Vec<char> = self.input.chars().collect();
+        // A selection that touches a paste/image token copies the token whole (`test_tui_audit.py`).
+        for marker in ["[Pasted text #", "[Image #"] {
+            let mut at = 0usize;
+            while let Some(found) = chars[at..].iter().position(|ch| *ch == '[') {
+                let open = at + found;
+                let Some(close) = chars[open..].iter().position(|ch| *ch == ']').map(|n| open + n + 1) else {
+                    break;
+                };
+                let token: String = chars[open..close].iter().collect();
+                if token.starts_with(marker) && open < end && close > start {
+                    start = start.min(open);
+                    end = end.max(close);
+                }
+                at = close;
+            }
+        }
+        Some(chars[start..end.min(chars.len())].iter().collect())
+    }
+
+    /// Expand a character range to whole paste/image tokens (`tui.InputBuffer.span`).
+    fn token_range(&self, start: usize, end: usize) -> (usize, usize) {
+        let chars: Vec<char> = self.input.chars().collect();
+        for marker in ["[Pasted text #", "[Image #"] {
+            let mut at = 0usize;
+            while let Some(found) = chars[at..].iter().position(|ch| *ch == '[') {
+                let open = at + found;
+                let Some(close) = chars[open..].iter().position(|ch| *ch == ']').map(|n| open + n + 1) else {
+                    break;
+                };
+                let token: String = chars[open..close].iter().collect();
+                if token.starts_with(marker) && open < end && close > start {
+                    return (start.min(open), end.max(close));
+                }
+                at = close;
+            }
+        }
+        (start, end)
+    }
+
+    fn remember(&mut self) {
+        if self.undo.len() >= 100 {
+            self.undo.remove(0);
+        }
+        self.undo.push((self.input.clone(), self.cursor));
+        self.redo.clear();
+    }
+
+    fn insert(&mut self, text: &str) {
+        self.input_anchor = None;
+        // `tui.InputBuffer.insert_text`: a caret inside a placeholder moves to its end first, so the token stays
+        // whole and the typed text lands after it.
+        if let Some((start, end)) = input::placeholder_at(&self.input, self.cursor, true) {
+            if start < self.cursor && self.cursor < end {
+                self.cursor = end;
+            }
+        }
+        self.remember();
+        let at = self.byte_at(self.cursor);
+        self.input.insert_str(at, text);
+        self.cursor += text.chars().count();
+        self.menu_dismissed = false;
+        self.menu_selected = 0;
+    }
+
+    fn backspace(&mut self) {
+        self.input_anchor = None;
+        if self.cursor == 0 {
+            return;
+        }
+        self.remember();
+        let start = self.byte_at(self.cursor - 1);
+        let end = self.byte_at(self.cursor);
+        self.input.replace_range(start..end, "");
+        self.cursor -= 1;
+        self.menu_dismissed = false;
+    }
+
+    fn delete(&mut self) {
+        self.input_anchor = None;
+        if self.cursor >= self.char_len() {
+            return;
+        }
+        self.remember();
+        let start = self.byte_at(self.cursor);
+        let end = self.byte_at(self.cursor + 1);
+        self.input.replace_range(start..end, "");
+        self.menu_dismissed = false;
+    }
+
+    fn history_prev(&mut self) {
+        if self.history.is_empty() {
+            return;
+        }
+        let at = match self.history_at {
+            None => {
+                self.draft = self.input.clone();
+                self.history.len() - 1
+            }
+            Some(0) => 0,
+            Some(index) => index - 1,
+        };
+        self.history_at = Some(at);
+        self.input = self.history[at].clone();
+        self.cursor = self.char_len();
+    }
+
+    fn history_next(&mut self) {
+        let Some(index) = self.history_at else { return };
+        if index + 1 < self.history.len() {
+            self.history_at = Some(index + 1);
+            self.input = self.history[index + 1].clone();
+        } else {
+            self.history_at = None;
+            self.input = self.draft.clone();
+        }
+        self.cursor = self.char_len();
+    }
+
+    fn scroll_page(&mut self, direction: isize) {
+        let height = if self.log.height > 0 {
+            self.log.height
+        } else {
+            self.layout.height.saturating_sub(1).max(1)
+        };
+        self.log.scroll(direction * height as isize);
+    }
+
+    // ---- the menu and help ------------------------------------------------------------------------------------- //
+
+    /// The menu rows: `/` commands, or `@` files when the word before the cursor starts with `@`.
+    ///
+    /// `(insert, label, description)`, as `tui.InputArea.play_slam.tick` builds them: a folder inserts `@dir/` without a trailing
+    /// space so the menu stays open inside it; a file inserts `@path ` and closes.
+    fn visible_menu(&self) -> Vec<(String, String, String)> {
+        let table = command_table();
+        let commands = Layout::suggest(&self.input, &table);
+        if !commands.is_empty() {
+            return commands
+                .into_iter()
+                .map(|(insert, about)| (insert.clone(), insert, about))
+                .collect();
+        }
+        let before = &self.input[..self.byte_at(self.cursor)];
+        let word = if before.chars().next_back().is_some_and(|ch| !ch.is_whitespace()) {
+            before.split_whitespace().next_back().unwrap_or("")
+        } else {
+            ""
+        };
+        if !word.starts_with('@') {
+            return Vec::new();
+        }
+        self.sync_files();
+        let mut slot = self.files.borrow_mut();
+        let Some(index) = slot.as_mut() else {
+            return Vec::new();
+        };
+        index
+            .matches(&word[1..], 30)
+            .into_iter()
+            .map(|path| {
+                let folder = path.ends_with('/');
+                let insert = format!("@{}{}", path, if folder { "" } else { " " });
+                let desc = if folder { "folder".to_string() } else { String::new() };
+                (insert, path, desc)
+            })
+            .collect()
+    }
+
+    /// Rebuild the index when the session's folder changed (`/new`, `/resume`, `/fork`).
+    fn sync_files(&self) {
+        let root = self.session.files_root();
+        let mut slot = self.files.borrow_mut();
+        let same = match (slot.as_ref(), root.as_ref()) {
+            (Some(index), Some(root)) => index.root() == root,
+            (None, None) => true,
+            _ => false,
+        };
+        if !same {
+            *slot = root.map(crate::files::FileIndex::new);
+        }
+    }
+
+    fn menu_visible(&self) -> bool {
+        !self.menu_dismissed && !self.help_open && !self.visible_menu().is_empty()
+    }
+
+    /// The command the selected row stands for; `None` for an `@file` row, which only completes.
+    fn selected_menu_name(&self) -> Option<String> {
+        if !self.menu_visible() {
+            return None;
+        }
+        let items = self.visible_menu();
+        let (insert, _, _) = items.get(self.menu_selected.min(items.len().saturating_sub(1)))?;
+        insert.starts_with('/').then(|| insert.clone())
+    }
+
+    fn complete(&mut self, space: bool) {
+        let items = self.visible_menu();
+        let Some((insert, _, _)) = items
+            .get(self.menu_selected.min(items.len().saturating_sub(1)))
+            .cloned()
+        else {
+            return;
+        };
+        if insert.starts_with('@') {
+            // `tui.InputArea.clear_input`: replace the word before the cursor, not the whole input; a folder keeps the menu.
+            let at = self.byte_at(self.cursor);
+            let before = &self.input[..at];
+            let token_start = before
+                .rfind(char::is_whitespace)
+                .map(|index| index + before[index..].chars().next().map_or(1, char::len_utf8))
+                .unwrap_or(0);
+            self.input.replace_range(token_start..at, &insert);
+            self.cursor = self.input[..token_start + insert.len()].chars().count();
+            self.menu_dismissed = !insert.ends_with('/');
+            self.menu_selected = 0;
+            return;
+        }
+        let mut name = insert;
+        if space {
+            name.push(' ');
+        }
+        self.input = name;
+        self.cursor = self.char_len();
+        self.menu_dismissed = true;
+    }
+
+    // ---- small state ------------------------------------------------------------------------------------------- //
+
+    fn flash(&mut self, text: impl Into<String>) {
+        self.flash = Some((text.into(), Instant::now()));
+    }
+
+    fn current_flash(&self) -> Option<String> {
+        self.flash
+            .as_ref()
+            .filter(|(_, at)| at.elapsed() < FLASH_WINDOW)
+            .map(|(text, _)| text.clone())
+    }
+
+    fn notice(&mut self, text: &str) {
+        self.log.push(vec![format!("  {text}")]);
+    }
+}
+
+/// `ui.COMMANDS` in the order `/` lists them.
+pub fn command_table() -> Vec<(&'static str, &'static str)> {
+    let mut out = Vec::new();
+    for (_, group) in commands::COMMAND_GROUPS {
+        for (name, about) in group.iter() {
+            out.push((*name, *about));
+        }
+    }
+    out
+}
+
+fn event_kind(event: &Value) -> &str {
+    event
+        .get("type")
+        .or_else(|| event.get("kind"))
+        .and_then(Value::as_str)
+        .unwrap_or("")
+}
+
+/// The start of the word before *cursor*: skip spaces, then non-spaces.
+fn word_left(text: &str, cursor: usize) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let mut at = cursor.min(chars.len());
+    while at > 0 && chars[at - 1].is_whitespace() {
+        at -= 1;
+    }
+    while at > 0 && !chars[at - 1].is_whitespace() {
+        at -= 1;
+    }
+    at
+}
+
+/// The end of the word after *cursor*: skip spaces, then non-spaces.
+fn word_right(text: &str, cursor: usize) -> usize {
+    let chars: Vec<char> = text.chars().collect();
+    let mut at = cursor.min(chars.len());
+    while at < chars.len() && chars[at].is_whitespace() {
+        at += 1;
+    }
+    while at < chars.len() && !chars[at].is_whitespace() {
+        at += 1;
+    }
+    at
+}
+
+/// `ui.Interactive.expand_pastes`: put each collapsed paste's body back where its token stands.
+fn expand_pastes(text: &str, pastes: &std::collections::BTreeMap<usize, String>) -> String {
+    let mut out = text.to_string();
+    for (n, body) in pastes {
+        let lines = body.trim_end_matches(char::from(10)).matches(char::from(10)).count() + 1;
+        let token = format!("[Pasted text #{n} +{lines} lines]");
+        if out.contains(&token) {
+            out = out.replace(&token, body);
+            continue;
+        }
+        // The person typed inside the placeholder: keep the body rather than send the literal token.
+        let prefix = format!("[Pasted text #{n}");
+        while let Some(start) = out.find(&prefix) {
+            let Some(end) = out[start..].find(']').map(|at| start + at + 1) else {
+                break;
+            };
+            out.replace_range(start..end, body);
+        }
+    }
+    out
+}
+
+/// Reverse-video the selected cells of one input line, whose first character is *offset* in the whole input.
+fn input_selection(line: &str, offset: usize, selection: Option<(usize, usize)>) -> String {
+    let Some((start, end)) = selection else {
+        return line.to_string();
+    };
+    let chars: Vec<char> = line.chars().collect();
+    let from = start.saturating_sub(offset).min(chars.len());
+    let to = end.saturating_sub(offset).min(chars.len());
+    if from >= to {
+        return line.to_string();
+    }
+    let before: String = chars[..from].iter().collect();
+    let middle: String = chars[from..to].iter().collect();
+    let after: String = chars[to..].iter().collect();
+    format!("{before}\u{1b}[7m{middle}\u{1b}[0m{after}")
+}
+
+#[cfg(test)]
+mod input_selection_tests {
+    use super::input_selection;
+
+    #[test]
+    fn selected_input_cells_are_reverse_videoed() {
+        assert_eq!(input_selection("abcdef", 0, Some((2, 4))), "ab\u{1b}[7mcd\u{1b}[0mef");
+        // A selection that only covers another line leaves this one alone.
+        assert_eq!(input_selection("abc", 0, Some((5, 7))), "abc");
+        assert_eq!(input_selection("abc", 0, None), "abc");
+    }
+}
+
+#[cfg(test)]
+mod viewport_tests {
+    use super::*;
+    use crate::selection::{Pos, Selection};
+
+    #[test]
+    fn a_selection_over_an_empty_viewport_does_not_panic() {
+        // The viewport is empty because the console was shrunk to one row; the selection was made before that.
+        let mut app = App::new(80, 1);
+        app.selection = Some(Selection {
+            anchor: Pos { row: 0, col: 0 },
+            cursor: Pos { row: 2, col: 3 },
+            pressed: true,
+            word: false,
+        });
+        let frame = app.frame();
+        assert!(!frame.is_empty(), "the frame still draws its footer");
+    }
+}
+
+/// What one rendered line means to the colour layer, and so which palette role paints it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum LineRole {
+    /// A code-fence delimiter: the `rule` colour, and it flips the fence state.
+    Rule,
+    /// Inside a fence (or a diff): handed to [`crate::theme::highlight`] instead of a whole-line role.
+    Code,
+    /// A whole-line palette role.
+    Role(&'static str),
+}
+
+/// Classify one rendered log line. Pure so the block-colour rules can be read (and tested) without an `App`:
+///
+/// * the fence delimiters are `rule`, and toggle the fence state; lines inside are syntax-highlighted;
+/// * the person's input line (` › …`) is `accent`;
+/// * a result marker anywhere in the line paints the whole line: `[stopped]` is `warn`, `[killed …]` and a non-zero
+///   `[exit N, …]` are `err`, `[exit 0, …]` is `ok`;
+/// * the harness and tool-block furniture — the `●` header dot, `[harness]` notes, horizontal rules, the `│`/`├─`/`╰─`
+///   gutters and `…` elision hints — is `dim`;
+/// * everything else is the ordinary `text` colour.
+fn classify_line(line: &str, in_fence: &mut bool) -> LineRole {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with("```") || trimmed.starts_with("~~~") {
+        *in_fence = !*in_fence;
+        return LineRole::Rule;
+    }
+    if *in_fence {
+        return LineRole::Code;
+    }
+    if line.starts_with(" › ") || trimmed.starts_with("› ") {
+        return LineRole::Role("accent");
+    }
+    if trimmed.contains(crate::render::STOPPED) {
+        return LineRole::Role("warn");
+    }
+    if trimmed.contains("[killed") {
+        return LineRole::Role("err");
+    }
+    if let Some(rest) = trimmed.split_once("[exit ").map(|(_, rest)| rest) {
+        let code = rest.split(',').next().unwrap_or("").trim();
+        return LineRole::Role(if code == "0" { "ok" } else { "err" });
+    }
+    if trimmed.starts_with(crate::render::DOT)
+        || trimmed.starts_with("[harness]")
+        || trimmed.starts_with('─')
+        || trimmed.starts_with('│')
+        || trimmed.starts_with('├')
+        || trimmed.starts_with('╰')
+        || trimmed.starts_with('…')
+    {
+        return LineRole::Role("dim");
+    }
+    LineRole::Role("text")
+}
+
+/// Paint one rendered log line with `palette`, tracking the code-fence state across the run.
+fn painted_line(palette: &[(&str, &str)], line: &str, in_fence: &mut bool) -> String {
+    match classify_line(line, in_fence) {
+        LineRole::Rule => crate::theme::paint(palette, "rule", line),
+        LineRole::Code => crate::theme::highlight(palette, line),
+        LineRole::Role(role) => crate::theme::paint(palette, role, line),
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::*;
+    use crate::theme::DARK;
+
+    fn sgr(hex: &str) -> String {
+        let hex = hex.trim_start_matches('#');
+        let r = u8::from_str_radix(&hex[0..2], 16).unwrap();
+        let g = u8::from_str_radix(&hex[2..4], 16).unwrap();
+        let b = u8::from_str_radix(&hex[4..6], 16).unwrap();
+        format!("\x1b[38;2;{r};{g};{b}m")
+    }
+
+    fn role_hex(role: &str) -> &'static str {
+        DARK.iter().find(|(name, _)| *name == role).expect("dark role").1
+    }
+
+    #[test]
+    fn block_roles_use_the_palette_and_fences_toggle_highlighting() {
+        let mut fence = false;
+        let painted = painted_line(&DARK, " ● bash echo hi", &mut fence);
+        assert!(painted.starts_with(&sgr(role_hex("dim"))), "{painted:?}");
+        let user = painted_line(&DARK, " › fix it", &mut fence);
+        assert!(user.starts_with(&sgr(role_hex("accent"))), "{user:?}");
+        let gutter = painted_line(&DARK, " │ output", &mut fence);
+        assert!(gutter.starts_with(&sgr(role_hex("dim"))), "{gutter:?}");
+        let elbow = painted_line(&DARK, " ╰─ … +2 lines", &mut fence);
+        assert!(elbow.starts_with(&sgr(role_hex("dim"))), "{elbow:?}");
+        let exit_ok = painted_line(&DARK, " ╰─ bash  [exit 0, 0.1s]", &mut fence);
+        assert!(exit_ok.starts_with(&sgr(role_hex("ok"))), "{exit_ok:?}");
+        let exit_bad = painted_line(&DARK, " ╰─ bash  [exit 2, 0.1s]", &mut fence);
+        assert!(exit_bad.starts_with(&sgr(role_hex("err"))), "{exit_bad:?}");
+        let killed = painted_line(&DARK, " │ [killed after 5s timeout]", &mut fence);
+        assert!(killed.starts_with(&sgr(role_hex("err"))), "{killed:?}");
+        let stopped = painted_line(&DARK, " ╰─ bash [stopped]", &mut fence);
+        assert!(stopped.starts_with(&sgr(role_hex("warn"))), "{stopped:?}");
+
+        let opener = painted_line(&DARK, "```rust", &mut fence);
+        assert!(opener.starts_with(&sgr(role_hex("rule"))), "{opener:?}");
+        assert!(fence, "the opener flips the fence state");
+        let code = painted_line(&DARK, "fn main() { let x = 1; }", &mut fence);
+        assert!(
+            code.contains(&sgr(role_hex("accent"))),
+            "keywords take the accent colour: {code:?}"
+        );
+        assert!(
+            code.contains(&sgr(role_hex("num"))),
+            "numbers take the num colour: {code:?}"
+        );
+        let closer = painted_line(&DARK, "```", &mut fence);
+        assert!(closer.starts_with(&sgr(role_hex("rule"))), "{closer:?}");
+        assert!(!fence, "the closer flips it back");
+        let text = painted_line(&DARK, "plain answer", &mut fence);
+        assert!(text.starts_with(&sgr(role_hex("text"))), "{text:?}");
+    }
+}

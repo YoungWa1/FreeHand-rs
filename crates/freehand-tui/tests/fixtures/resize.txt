@@ -1,0 +1,27 @@
+ › Question 0 about the repository layout                                                           
+ │
+ ├─ Answer 0: a fairly long sentence that will be wrapped differently once the pane gets narrower,
+ │  which is exactly what the anchor has to survive.
+ │
+ ╰─ ✓ Worked for 2s
+
+ › Question 1 about the repository layout                                                           
+ │
+ ├─ Answer 1: a fairly long sentence that will be wrapped differently once the pane gets narrower,
+ │  which is exactly what the anchor has to survive.
+ │
+ ╰─ ✓ Worked for 2s
+
+ › Question 2 about the repository layout                                                           
+ │
+ ├─ Answer 2: a fairly long sentence that will be wrapped differently once the pane gets narrower,
+ │  which is exactly what the anchor has to survive.
+ │
+ ╰─ ✓ Worked for 2s
+
+ › Question 3 about the repository layout                                                           
+ │
+ ├─ Answer 3: a fairly long sentence that will be wrapped differently once the pane gets narrower,
+ │  which is exactly what the anchor has to survive.
+ │
+ ╰─ ✓ Worked for 2s

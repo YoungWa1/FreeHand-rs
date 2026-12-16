@@ -1,0 +1,36 @@
+[package]
+name = "freehand-agent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The turn loop, transcript persistence and status line for the FreeHand port"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2 = "0.10"
+# The 422/stream-validation recovery branch is two regexes in `agent.py` (`562-575`) and the 200-image check
+# (`578-581`); porting them as word checks would change which transcripts are rolled back.
+  regex.workspace = true
+  freehand-providers = { path = "../freehand-providers" }
+# `transcript.json`/`meta.json` are session state: the module lives in `freehand-session` so that listing or forking a
+# session does not link the provider stack. `src/transcript.rs` re-exports it under the old paths.
+freehand-session = { path = "../freehand-session" }
+# `text::truncate_middle` is the same helper the status line and the loop use; reusing it keeps the character
+# counts identical instead of copying the function into this crate.
+freehand-core = { path = "../freehand-core" }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "fs", "io-util", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+
+# Windows never needs this: `taskkill /F /T` walks the tree and `CREATE_NEW_PROCESS_GROUP` comes from
+# `std::os::windows::process::CommandExt`. On Unix `kill(-pgid, SIGKILL)` is the only way to reach the group.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "process", "time", "fs", "io-util", "sync"] }
+# A-M3-01 replays the recorded SSE bytes through the real `freehand_providers::send::send`, which needs a
+# `transport::Response`. `Response`'s fields are `http::StatusCode`/`http::HeaderMap` (reqwest re-exports the same
+# `http` 1.x types freehand-providers is built on), so this is the only crate the test has to name — no HTTP client
+# and no new download.
+http = "1"

@@ -1,0 +1,5 @@
+# A few signatures and callback types are wide on purpose: they mirror the Python argument lists one-for-one
+# (`send_with_steer`, the observer callbacks). The defaults flag those, so the thresholds are raised rather than
+# splitting a faithful port into artificial structs.
+type-complexity-threshold = 500
+too-many-arguments-threshold = 8

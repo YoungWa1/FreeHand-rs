@@ -1,0 +1,32 @@
+[package]
+name = "freehand-providers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "SSE parsing and the provider transports (Responses, Chat, Anthropic) for the FreeHand port"
+
+[dependencies]
+# The Copilot parent-process transport (probe, status cache, `Bridge` line protocol) is a core module: the server,
+# the CLI and this crate's `send` must all speak the same protocol bytes.
+freehand-core = { path = "../freehand-core" }
+serde.workspace = true
+serde_json.workspace = true
+  sha2.workspace = true
+  base64.workspace = true
+  # RS256 for the Google service-account JWT grant. Already in the graph through rustls, so no new download.
+ring = "0.17"
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+tokio = { version = "1", features = ["time", "macros", "net"] }
+# `Stream` is the trait `post_stream` returns and `StreamExt` drives it; reqwest's `stream` feature already
+# depends on this exact version, so it is not a new download.
+futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
+# The real socket behind `ws::WsConn`. TLS is rustls, the same stack reqwest was built with, so no OpenSSL
+# appears in the graph. `connect` provides `client_async`; the root store comes from webpki-roots.
+tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+# `CancellationToken` is how a `next_event` is woken without the upstream's `_send_lock` deadlock.
+tokio-util = { version = "0.7", features = ["rt"] }
+# Splitting a URL into scheme/host/port/path and its userinfo. Already in the graph through reqwest.
+url = "2"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }

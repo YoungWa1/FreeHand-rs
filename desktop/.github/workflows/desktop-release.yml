@@ -1,0 +1,364 @@
+# FreeHand 桌面端发布流水线（Tauri v2）。
+#
+# 结构与上游 Electron 版一致：构建 job 只产出产物 + .sig，由 publish job 统一合并
+# latest.json，避免多个 job 各自写同一个文件互相覆盖。
+#
+# 三条防呆（release-updates.js: 版本单调、产物齐套、签名存在）:
+#   * 版本单调：tag 必须等于 v<tauri.conf.json 的 version>，且严格大于已发布的任何版本；
+#   * 产物齐套：四平台（windows-x86_64 / darwin-aarch64 / darwin-x86_64 / linux-x86_64）
+#     各必须恰好一个 updater 产物，缺一不可；
+#   * 签名存在：每个产物的 .sig 必须存在、非空、可被 scripts/verify-update-feed.ps1 识别。
+#
+# 密钥只从 secrets 读取，仓库里不存在任何私钥:
+#   TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PASSWORD  minisign 更新签名
+#   APPLE_CERTIFICATE / APPLE_CERTIFICATE_PASSWORD / APPLE_SIGNING_IDENTITY /
+#   APPLE_ID / APPLE_PASSWORD / APPLE_TEAM_ID                       macOS 签名与公证
+#
+# sidecar: 构建前 src-tauri/binaries/freehand-<target-triple>[.exe] 必须已就位
+# （由 Python 侧打包产出）。Tauri 的 externalBin 按三元组补后缀，名字错了打包直接失败。
+name: Desktop release
+
+on:
+  workflow_dispatch:
+    inputs:
+      channel:
+        description: 更新通道（preview 会把 release 标成 prerelease）
+        type: choice
+        options: [preview, stable]
+        default: preview
+      tag:
+        description: 发布 tag，必须是 v<version>，与 src-tauri/tauri.conf.json 一致
+        type: string
+        required: true
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: desktop-release-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  # push tag 时输入为空，视为正式发布；手工触发则用选的通道。
+  CHANNEL: ${{ inputs.channel || 'stable' }}
+  TAG: ${{ inputs.tag || github.ref_name }}
+  CARGO_TERM_COLOR: always
+  RUST_BACKTRACE: 1
+
+jobs:
+  build:
+    name: build (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: windows-x64
+            os: windows-latest
+            target: x86_64-pc-windows-msvc
+            bundles: nsis,msi
+          - name: macos-arm64
+            os: macos-latest
+            target: aarch64-apple-darwin
+            bundles: app,dmg
+          - name: macos-x64
+            os: macos-15-intel
+            target: x86_64-apple-darwin
+            bundles: app,dmg
+          - name: linux-x64
+            os: ubuntu-22.04
+            target: x86_64-unknown-linux-gnu
+            bundles: deb,appimage
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Read version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "版本：$version"
+
+      - name: Check sidecar is staged
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="freehand-${{ matrix.target }}"
+          case "${{ matrix.target }}" in
+            *windows*) name="$name.exe" ;;
+          esac
+          if [ ! -s "src-tauri/binaries/$name" ]; then
+            echo "::error::缺少 sidecar src-tauri/binaries/$name。externalBin 按目标三元组补后缀，文件名必须完全一致。"
+            exit 1
+          fi
+          echo "sidecar 就位：src-tauri/binaries/$name"
+
+      - name: Prepare macOS icon
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          set -euo pipefail
+          # 仓库里只有 ico/png；.app 需要 icns，按需在 CI 里生成，不往仓库写二进制。
+          mkdir -p src-tauri/icons/icon.iconset
+          for size in 16 32 128 256 512; do
+            sips -z "$size" "$size" src-tauri/icons/icon.png --out "src-tauri/icons/icon.iconset/icon_${size}x${size}.png" >/dev/null
+            double=$((size * 2))
+            sips -z "$double" "$double" src-tauri/icons/icon.png --out "src-tauri/icons/icon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+          done
+          iconutil -c icns src-tauri/icons/icon.iconset -o src-tauri/icons/icon.icns
+          cat > "$RUNNER_TEMP/freehand-macos-icons.conf.json" <<'JSON'
+          {"bundle":{"icon":["icons/icon.icns","icons/icon.png"]}}
+          JSON
+
+      - name: Install Linux dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev librsvg2-dev patchelf
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+
+      - name: Build, bundle and sign
+        uses: tauri-apps/tauri-action@v0
+        with:
+          # 项目没有 package.json，用 npx 拉官方 CLI，避免在 CI 里 cargo install（慢）。
+          tauriScript: npx --yes @tauri-apps/cli@^2
+          # 每个 job 只构建、不上传 release：latest.json 由 publish job 一次合并。
+          includeUpdaterJson: false
+          args: >-
+            --target ${{ matrix.target }}
+            --bundles ${{ matrix.bundles }}
+            --config src-tauri/tauri.release.conf.json
+            ${{ runner.os == 'macOS' && format('--config {0}/freehand-macos-icons.conf.json', runner.temp) || '' }}
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+
+      - name: Upload bundles
+        uses: actions/upload-artifact@v4
+        with:
+          name: desktop-${{ matrix.name }}
+          path: src-tauri/target/${{ matrix.target }}/release/bundle/**
+          if-no-files-found: error
+          retention-days: 5
+
+  publish:
+    name: publish (draft)
+    needs: build
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          pattern: desktop-*
+
+      # 先把合并脚本落盘，再在下一步用环境变量驱动执行，避免 run 块里嵌一长段 JS。
+      - name: Prepare merge script
+        shell: bash
+        run: |
+          cat > /tmp/merge-release.mjs <<'NODE'
+          import fs from 'node:fs';
+          import path from 'node:path';
+          import crypto from 'node:crypto';
+          import { execFileSync } from 'node:child_process';
+
+          const repo = process.env.REPO;
+          const version = process.env.VERSION;
+          const tag = process.env.TAG;
+          const channel = process.env.CHANNEL;
+          const root = process.env.ARTIFACTS;
+
+          const fail = (message) => {
+            console.error(`::error::${message}`);
+            process.exit(1);
+          };
+
+          if (tag !== `v${version}`) fail(`tag ${tag} 与版本 v${version} 不一致`);
+
+          // 逐个比较，只用于“版本单调”这一条防呆，不需要完整的 semver 实现。
+          const parse = (value) => {
+            const m = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?$/.exec(value);
+            return m ? { major: +m[1], minor: +m[2], patch: +m[3], pre: m[4] || '' } : null;
+          };
+          const compare = (a, b) => {
+            const x = parse(a);
+            const y = parse(b);
+            if (!x || !y) return 0;
+            for (const key of ['major', 'minor', 'patch']) {
+              if (x[key] !== y[key]) return Math.sign(x[key] - y[key]);
+            }
+            if (x.pre === y.pre) return 0;
+            if (!x.pre) return 1;
+            if (!y.pre) return -1;
+            return x.pre < y.pre ? -1 : 1;
+          };
+
+          const gh = (args) => execFileSync('gh', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+          const releases = JSON.parse(gh(['api', '--paginate', '--slurp', `repos/${repo}/releases?per_page=100`])).flat();
+          if (releases.some((release) => release.tag_name === tag)) {
+            fail(`release ${tag} 已存在；防呆拒绝覆盖（先显式删除草稿再重试）`);
+          }
+          const published = releases
+            .map((release) => release.tag_name)
+            .filter((name) => /^v\d+\.\d+\.\d+/.test(name))
+            .map((name) => name.slice(1))
+            .filter((value) => parse(value));
+          const previous = published.sort(compare).at(-1) || '';
+          for (const value of published) {
+            if (compare(value, version) >= 0) fail(`版本未单调：已发布 ${value} >= 本次 ${version}`);
+          }
+
+          // 产物齐套：四个平台键各对应一个 artifact 目录里唯一一份 updater 产物。
+          const wanted = {
+            'windows-x86_64': { dir: 'desktop-windows-x64', match: /-setup\.exe$/ },
+            'darwin-aarch64': { dir: 'desktop-macos-arm64', match: /\.app\.tar\.gz$/ },
+            'darwin-x86_64': { dir: 'desktop-macos-x64', match: /\.app\.tar\.gz$/ },
+            'linux-x86_64': { dir: 'desktop-linux-x64', match: /\.AppImage\.tar\.gz$/ },
+          };
+
+          const walk = (directory) => {
+            const out = [];
+            for (const entry of fs.readdirSync(directory, { withFileTypes: true })) {
+              const full = path.join(directory, entry.name);
+              if (entry.isDirectory()) out.push(...walk(full));
+              else out.push(full);
+            }
+            return out;
+          };
+
+          if (!fs.existsSync(root)) fail(`找不到 artifacts 目录：${root}`);
+
+          const dist = path.join(process.cwd(), 'dist');
+          fs.rmSync(dist, { recursive: true, force: true });
+          fs.mkdirSync(dist, { recursive: true });
+
+          const platforms = {};
+          const staged = [];
+          for (const [key, rule] of Object.entries(wanted)) {
+            const directory = path.join(root, rule.dir);
+            if (!fs.existsSync(directory)) fail(`缺少平台 ${key} 的 artifact：${rule.dir}`);
+            const candidates = walk(directory).filter((file) => rule.match.test(file) && !file.endsWith('.sig'));
+            if (candidates.length !== 1) {
+              fail(`平台 ${key} 应恰好有 1 个 updater 产物，实际 ${candidates.length} 个：${candidates.join(', ')}`);
+            }
+            const artifact = candidates[0];
+            const sig = `${artifact}.sig`;
+            if (!fs.existsSync(sig) || fs.statSync(sig).size === 0) {
+              fail(`平台 ${key} 缺少签名文件：${path.basename(sig)}`);
+            }
+            const signature = fs.readFileSync(sig, 'utf8');
+            const lines = signature.split(/\r?\n/).filter((line) => line.trim());
+            const body = lines[0]?.startsWith('untrusted comment:') ? lines[1] : lines[0];
+            if (!body || body.trim().length < 48 || !/^[A-Za-z0-9+/=]+$/.test(body.trim())) {
+              fail(`平台 ${key} 的 .sig 不像 minisign 签名：${path.basename(sig)}`);
+            }
+            const name = path.basename(artifact);
+            fs.copyFileSync(artifact, path.join(dist, name));
+            fs.copyFileSync(sig, path.join(dist, `${name}.sig`));
+            platforms[key] = {
+              signature,
+              url: `https://github.com/${repo}/releases/download/${tag}/${encodeURIComponent(name)}`,
+            };
+            staged.push(name, `${name}.sig`);
+          }
+
+          const feed = {
+            version,
+            notes: `Desktop ${channel} build. Verify installation and upgrades on each target before publishing.`,
+            pub_date: new Date().toISOString(),
+            platforms,
+          };
+          fs.writeFileSync(path.join(dist, 'latest.json'), `${JSON.stringify(feed, null, 2)}\n`);
+
+          const checksums = fs.readdirSync(dist).sort().map((name) => {
+            const hash = crypto.createHash('sha256').update(fs.readFileSync(path.join(dist, name))).digest('hex');
+            return `${hash}  ${name}`;
+          });
+          fs.writeFileSync(path.join(dist, 'SHA256SUMS-desktop.txt'), `${checksums.join('\n')}\n`);
+
+          console.log(`previous_version=${previous}`);
+          console.log(`platforms=${Object.keys(platforms).join(',')}`);
+          fs.appendFileSync(process.env.GITHUB_OUTPUT, `previous_version=${previous}\n`);
+          NODE
+
+      - name: Merge assets and build latest.json
+        id: merge
+        shell: bash
+        env:
+          REPO: ${{ github.repository }}
+          ARTIFACTS: artifacts
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          export VERSION
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          node /tmp/merge-release.mjs
+
+      - name: Verify feed offline
+        shell: pwsh
+        env:
+          PREVIOUS: ${{ steps.merge.outputs.previous_version }}
+        run: |
+          $verifyArgs = @('-NoProfile', '-File', 'scripts/verify-update-feed.ps1',
+              '-Feed', 'dist/latest.json', '-ArtifactDir', 'dist', '-Tag', $env:TAG)
+          if ($env:PREVIOUS) { $verifyArgs += @('-CurrentVersion', $env:PREVIOUS) }
+          & pwsh @verifyArgs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Check tag does not point elsewhere
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          ref=$(gh api "repos/$REPO/git/ref/tags/$TAG" 2>/dev/null || true)
+          if [ -z "$ref" ]; then
+            echo "tag $TAG 尚不存在，将由 release 创建"
+            exit 0
+          fi
+          sha=$(printf '%s' "$ref" | node -pe 'JSON.parse(require("fs").readFileSync(0,"utf8")).object.sha')
+          if [ "$sha" != "$GITHUB_SHA" ]; then
+            echo "::error::tag $TAG 指向 $sha，本次构建是 $GITHUB_SHA；拒绝覆盖"
+            exit 1
+          fi
+
+      - name: Create draft release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          VERSION=$(node -p "require('./src-tauri/tauri.conf.json').version")
+          notes="Desktop ${CHANNEL} build. Verify installation and upgrades on each target before publishing."
+          notes="$notes
+
+          Users of 0.1.0/0.1.1 must install a release containing the new updater manually once."
+          mapfile -t files < <(find dist -maxdepth 1 -type f | sort)
+          args=(release create "$TAG" "${files[@]}" --repo "$REPO" --draft
+                --target "$GITHUB_SHA" --title "FreeHand Desktop $VERSION" --notes "$notes")
+          if [ "$CHANNEL" = "preview" ]; then
+            args+=(--prerelease)
+          fi
+          gh "${args[@]}"

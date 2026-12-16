@@ -1,0 +1,39 @@
+{
+ "items": [
+  {
+   "role": "user",
+   "content": "<context>\n<environment>\ncwd: E:\\Agent\\freehand-rs\\target\\m3-parity\\work\nos: Windows 10 (AMD64)\nshell: sh (commands run in bash -lc)\ndate: 2026-12-04\ngit repository: E:\\Agent\\freehand-rs\n</environment>\n</context>\n\nM3 parity check: run the scripted tool call, then report what happened.\n"
+  },
+  {
+   "role": "assistant",
+   "content": "",
+   "tool_calls": [
+    {
+     "id": "call_0_0",
+     "type": "function",
+     "function": {
+      "name": "bash",
+      "arguments": "{\"command\": \"sleep 5\", \"timeout_s\": 1, \"probe\": 1e-05, \"big\": 1e+16}"
+     }
+    }
+   ]
+  },
+  {
+   "role": "tool",
+   "tool_call_id": "call_0_0",
+   "content": "[killed after 1s timeout]"
+  },
+  {
+   "role": "user",
+   "content": "[harness] turn 1 | context 1,234 tokens | total in 1,234 (cached 1,000) out 56 | 0.0 min elapsed"
+  },
+  {
+   "role": "assistant",
+   "content": "M3 parity run complete: the scripted command was killed at its 1 s timeout, then the model replied."
+  },
+  {
+   "role": "user",
+   "content": "[harness] turn 2 | context 1,234 tokens | total in 2,468 (cached 2,000) out 112 | 0.0 min elapsed"
+  }
+ ]
+}

@@ -1,0 +1,143 @@
+# 26 · 安全模型（用户向）
+
+这份文档面向**使用** Freehand 的人，回答"它能做什么、不能做什么、边界在哪里、我该信任什么"。它描述的是本仓库
+当前实现（0.1.5 等价移植）的实际行为，与源码一一对应；发现与描述不符请按仓库 issue 流程报告。
+
+> 一句话：**Freehand 是一个以你的权限在本机运行的编码代理。它没有沙箱，也没有逐条命令确认提示**——这是上游的
+> 设计选择。要不要给模型这么大的权限，由你决定；处理不信任的代码请在容器或虚拟机里使用 Freehand。
+
+---
+
+## 1. 模型能做什么
+
+- **命令以你的身份运行。** 模型只有一个工具：`bash`。它在会话工作目录里以你的账户执行命令，能读写你有权限的
+  任何文件、访问网络、使用你的凭据（SSH key、git、云 CLI）。没有沙箱、没有审批弹窗——终端、浏览器和 headless
+  运行都一样。
+- **hooks 由你配置，不从仓库加载。** 生命周期钩子（`on_session_start`、`pre_bash`、`post_bash`、`post_turn`）
+  只来自 `~/.freehand/config.json`；仓库不能添加或修改钩子。`pre_bash` 非零退出可以拒绝一条命令。钩子与其它
+  命令同权限，配置钩子等于信任它的代码。
+- **环境变量会被传给命令。** 默认继承你的环境（包括 API key）。在 `config.json` 里设置
+  `shell_environment_policy: {"ignore_default_excludes": false}` 会启用默认排除规则（丢弃 `*KEY*`、`*SECRET*`、
+  `*TOKEN*` 变量），也可用 `inherit` / `exclude` / `include` 精确控制。工具自己会注入 `FREEHAND_SESSION`，不受策略影响。
+- **仓库内容是不可信输入。**
+  - `AGENTS.md`（以及项目 skills、项目自定义命令）**只在已信任的文件夹里**加载进首条消息。第一次在某文件夹
+    开始会话会询问是否信任（web 侧为 `needs_trust` 的 409 + 显式 `/api/trust`；headless/`doctor` 这类未信任场景
+    直接不加载，并提示先运行一次交互式 `freehand` 确认）；
+  - 打开/列出文件夹不会执行仓库里的任何东西：`@` 提及与快照用的 `git` 调用带 `core.fsmonitor=false`，不会让
+    仓库的 `.git/config` 指定命令；
+  - 但模型仍然会读取它要求的文件与命令输出，恶意文件或网页内容可以尝试提示注入（prompt injection）。在没有
+    沙箱的前提下，被策反的模型能做的事与一条命令能做的事相同。
+- **MCP 服务器由你配置。** 来自你的 `config.json`（或 `freehand mcp add`），绝不从仓库读取；MCP 工具调用与普通
+  命令同权限。
+
+## 2. 工作目录、快照与 `/undo`
+
+- `/undo`、`/rewind`、`/diff` 基于每个工作目录的私有 git 快照仓库（`~/.freehand/snapshots/<name>-<hash>`），对
+  同一工作目录的并发会话用跨进程锁协调。
+- **`/undo` 是便利，不是备份**：`.gitignore` 排除的文件、超过 1 MB 的文件、依赖与缓存目录（`node_modules`、
+  `.venv` 等）、工作目录之外的文件、以及已经通过网络发出的内容，都不在恢复范围内。
+
+## 3. 凭据与小文件权限
+
+- **保存位置**：`~/.freehand/auth.json`（ChatGPT 登录状态与保存的 API key）。会话、日志、trace 在 `~/.freehand/`
+  下，均为**明文**，包含模型看到的一切（包括命令打印出的任何密钥）；它们的安全性靠目录/文件权限，不靠加密。
+- **文件权限**：
+  - Unix：`auth.json` 所在目录 0700、文件 0600，写入走临时文件 → `fsync` → `rename`；
+  - Windows：用 `icacls` 移除继承，只授予当前用户、SYSTEM、Administrators（目录带 `(OI)(CI)` 继承），其它用户
+    不可读。
+- **界面回显**：设置接口返回已存凭据时永不回传明文 key（仅名称/存在性）；`web.log` 把 query 里的 `ticket=` 值打码；
+  调用追踪（call trace）不记录请求头。命令本身以你的权限运行，因此它**能**读到 `auth.json`。
+- **第三方运行时**：GitHub Copilot 的登录状态由官方运行时管理，Freehand 只保存不含凭据的 `copilot-status.json`。
+
+## 4. 本地 Web 服务（`freehand web`）
+
+- **只监听环回** `127.0.0.1:<随机端口>`；终端/桌面壳打印的地址带一次性 `token`。页面从地址栏拿到 token 后存入
+  该 origin 的存储并改用 `Authorization: Bearer`。运行期间**谁知道这个地址谁就能以你的权限执行命令**。
+- **写请求四重校验**（顺序固定）：`Host` 必须是本机这个端口的 `127.0.0.1:<port>`/`localhost:<port>` → `Origin`
+  （若存在）必须是同一本机 origin → `Content-Type` 去掉 `;` 后严格等于 `application/json` → `Bearer` token 与
+  服务端 token 常量时间比较。被拒的 POST 不读请求体并直接关闭连接（防请求走私式的复用）。
+- **GET 的 ticket 是路径作用域**：图片/文件等只读资源可带 `?ticket=`，且只对生成它时指定的路径前缀（如
+  `/api/sessions/<sid>/images/`）有效，不能拿一张图的 URL 读整个会话。模型图标等公共品牌资源可匿名读取（仍需
+  正确 Host）。ticket 有过期时间。
+- **静态文件**是启动时的快照，只服务 4 种后缀（html/js/css/svg）；`index.html` 只在 `/`，`GET /index.html` 是 404。
+- **文件访问**：`file`、`file-info`、`file-preview`、`download` 先做与 Python `Path.resolve()` 等价的解析
+  （展开 `..`、跟随符号链接、去掉 Windows 的 `\?\` 前缀），再要求结果位于**会话工作目录、会话目录或临时目录**
+  之内；越界一律 404（不泄露"存在但无权"）。图片必须通过魔数检查。符号链接指向根外同样被拒。
+- **HTML 预览在独立 origin**：模型写出的 `.html` 不在应用 origin 上打开，而是在另一个随机环回端口、带 grant
+  片段路径的只读服务上；它只服务授予目录内、允许后缀的资产，校验 `Host`，对最终路径 `canonicalize` 后要求
+  位于授予目录内，并附带 `Content-Security-Policy: sandbox allow-scripts; default-src 'none'; …`（无
+  `allow-same-origin`，即脚本运行在不透明 origin 中）、`X-Content-Type-Options: nosniff`、`Referrer-Policy: no-referrer`。
+  预览源按连接起线程并限制并发（32），超限回 503。
+- **页面渲染**：Markdown 先整体转义再加少量标签；链接只接受 `http(s)`，本地路径是经服务端校验的按钮；页面 CSP 为
+  `default-src 'self'`、`frame-ancestors 'none'`。
+
+## 5. 桌面壳（Tauri）
+
+- 壳只加载本地服务页面（`http://127.0.0.1:<port>/?token=…`），并带 `on_navigation` 守卫：主窗口只能停留在服务
+  自身的 origin（或 `about:blank`），被重定向/跳到其它环回端口会被取消并记日志。
+- **IPC 调用方守卫**：Tauri capability 因端口动态而把远程授权写到 `http://127.0.0.1:*`；真正的收窄在每个命令的
+  运行时检查里（`trusted_caller`）：窗口标签必须是 `main`，其当前 URL 必须是本次服务端口上的 `http://127.0.0.1`
+  或 `http://localhost`，否则一律返回拒绝，不执行命令。页面面向的命令名（`cmd_*`）全部经 `guarded_command!`
+  生成；菜单直接调用的内部函数不经过桥，不受影响。
+- **页面 CSP**：`tauri.conf.json` 的 `csp` 不再是 `null`，而是与 Web 服务同级的严格策略（`default-src 'self'`、
+  外链图片仅 Google favicon、frame 仅本机回环的 HTML 预览、`connect-src 'self' ipc: http://ipc.localhost`）。
+- 暴露给页面的能力是白名单（dialog、通知、文件夹选择、重启服务、更新检查、UI 状态等）；`file_thumbnail` 只做
+  路径存在性判断，不读文件内容。
+- **更新**：壳读取更新 feed（`FREEHAND_UPDATE_FEED` 或 `$FREEHAND_HOME/update-feed.json`）。**未签名的自动安装
+  默认拒绝**：远程 URL 只在设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE` 时才会下载（下载文件名限制为安全字符集）；
+  本地路径分支也不接受任意可执行文件——必须是位于临时目录或 FreeHand home 内、扩展名为
+  `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的现有文件（`installer_path_allowed`），否则拒绝。
+- **`report` 命令**（冒烟测试钩子）只能写 FreeHand home 下的固定文件名 `shell-report.txt`；release 构建还要求
+  设置 `FREEHAND_ALLOW_REPORT`，否则不写任何文件。
+
+## 6. `freehand update` 与原生二进制自更新
+
+- 默认行为与上游一致：有 `uv-receipt.toml`/`pipx_metadata.json` 时调用对应安装器升级；从源码 checkout 运行则提示
+  `git pull`；否则回退 `python -m pip install --upgrade --force-reinstall …`。
+- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**：
+  1. 读取 `sha256sum` 格式清单（`<64 位十六进制>  <资产文件名>`，支持 `#` 注释与二进制模式的 `*` 前缀；格式不对
+     立即报错并指出行号）；
+  2. 按当前平台选择资产名（优先 `freehand-<target-triple>[.exe]`，回退 `freehand[.exe]`），没有匹配项则报错并列出
+     找过的名字；
+  3. 下载/读取资产（上限 512 MiB），**对完整字节计算 SHA-256 并与清单比对**；不一致时拒绝安装，原可执行文件
+     一个字节都不动；
+  4. 替换采用两步 rename：先把当前可执行文件改名为 `.<name>.old-<pid>`，再把校验过的文件改名到位；第二步失败就
+     改回去。旧镜像在进程退出后 best-effort 删除（Windows 运行中的旧镜像删不掉，留给下次清理）。
+- **信任边界**：清单与资产本身的真实性取决于你从哪里拿到这个清单（HTTPS 或受控的本地文件）。本仓库**没有内建
+  的签名验证**；需要签名发布链路时请使用带签名的发布物（桌面壳的签名 updater 同理）或自行校验清单。
+- 该原生路径不新增 CLI 选项（避免改变与上游 `--help` 对照的选项集），只由环境变量启用。
+
+## 7. 网络与外部请求（无遥测）
+
+Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网关与 MCP 服务器外，只有以下外部访问：
+
+- **web/桌面页面的站点图标**：回复里的公网网页链接会请求 `https://www.google.com/s2/favicons`（`no-referrer`）；
+  指向本机、私有网段、IP 字面量或主要代码托管站的主机**不会**出站（使用本地图标）。
+- **模型目录同步**：只有你运行 `freehand models --sync`（或源码中的目录同步入口）时才读取
+  `model_catalog_url`（默认 models.dev）；可设为空/null 关闭。
+- **更新**：你执行 `freehand update` 且配置了 `FREEHAND_UPDATE_MANIFEST` 时才访问该地址；桌面壳只在你配置了
+  更新 feed 时检查它。
+- **GitHub Copilot**：使用 Copilot 时，由官方运行时按其自身凭据与条款与 GitHub 通信。
+
+## 8. 已知边界与未实现项
+
+- **没有沙箱**：处理不可信代码请使用容器/虚拟机（例如 `docs/` 中记录的容器用法）；提示注入是本类工具的固有限制。
+- **不走签名的自动安装**：桌面端默认拒绝；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
+- **Web 端 ChatGPT 登录未实现**（CLI 有）；TUI 的语法高亮是近似分词器（见 `docs/18` L-23）。
+- **持久认证 MCP / ACP 私有 MCP** 上游仅 POSIX，本移植同；Windows 上这两项不可用。
+- Windows 的 bash 工具依赖 Git Bash；选择 shell 的顺序为 `FREEHAND_BASH` → Git for Windows 安装目录 → `PATH`
+  （缺 Bash 时 Linux 回退 `sh`），与上游一致的搜索规则。
+
+## 9. 安全检查清单（快速复核）
+
+```powershell
+. .\env.ps1
+pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast   # 含鉴权、路径、权限、进程树用例
+$py = $env:FREEHAND_TEST_PYTHON
+& $py tools\selfcheck.py --strict
+& $py tools\acceptance.py --strict
+& $py tools\parity_guard.py --strict                                             # 差分语料与反作弊静态检查
+```
+
+相关文档：`docs/25-build-test-release.md`（环境与发布）、`docs/18-implementation-differences.md`（与上游的差异登记）、
+`docs/audit/` 下的独立审计。

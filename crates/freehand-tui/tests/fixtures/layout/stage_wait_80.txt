@@ -1,0 +1,4 @@
+                                                                                
+ ◈ The model is editing its own context                                         
+  context ━━━━━━━━━━━━━━━━  42%                                                 
+                                                                                

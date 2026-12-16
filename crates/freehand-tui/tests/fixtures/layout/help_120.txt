@@ -1,0 +1,6 @@
+  /         commands           ctrl+r    search history     ctrl+v    paste an image   
+  @         mention a file     ctrl+g    edit in $EDITOR    pgup pgdn scroll           
+  !         shell command      alt+p     switch model       ctrl+f    search           
+  enter     send               esc       stop the model     alt+↑ ↓   your messages    
+  alt+enter new line           esc esc   rewind, or clear   ctrl+l    redraw           
+  ↑ ↓       history            ctrl+o    command output     ctrl+d    quit             

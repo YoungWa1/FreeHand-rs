@@ -1,0 +1,10 @@
+{
+ "turn": 3,
+ "model_calls": 7,
+ "tool_calls": 5,
+ "input_tokens": 1000,
+ "cached_tokens": 0,
+ "output_tokens": 250,
+ "cost_usd": 0.5,
+ "cost_known": false
+}

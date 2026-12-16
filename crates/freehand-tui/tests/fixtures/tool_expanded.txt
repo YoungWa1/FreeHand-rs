@@ -1,0 +1,27 @@
+ › List the files and run the tests.                                                                
+ │
+ ├─ $ ls -la                                                                                   0.1s
+ │    total 0
+ │    drwxr-xr-x  a
+ │    -rw-r--r--  b
+ │
+ ├─ $ cargo test --quiet                                                              exit 1 · 1.2s
+ │    running 12 tests
+ │    test a ... ok
+ │    test b ... FAILED
+ │    test c ... ok
+ │    test d ... ok
+ │    test e ... ok
+ │    test f ... ok
+ │    test g ... ok
+ │    test h ... ok
+ │    test i ... FAILED
+ │    failures:
+ │      b
+ │      i
+ │    
+ │    test result: FAILED
+ │
+ ├─ Everything but test b and test i passes.
+ │
+ ╰─ ✓ Worked for 4s

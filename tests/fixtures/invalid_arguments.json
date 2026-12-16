@@ -1,0 +1,107 @@
+[
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls"
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": 123
+  },
+  "out": "bash: missing or invalid argument(s) command; nothing was run. Received: {\"command\": 123}"
+ },
+ {
+  "name": "bash",
+  "args": {},
+  "out": "bash: missing or invalid argument(s) command; nothing was run. Received: {}"
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": "abc"
+  },
+  "out": "bash: timeout_s must be a number of seconds; nothing was run"
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": " 12 "
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": 12.5
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": true
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": [
+   "ls"
+  ],
+  "out": "bash: arguments must be a JSON object; nothing was run"
+ },
+ {
+  "name": "nope",
+  "args": {
+   "command": "ls"
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": null
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "extra": 1
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": "٣"
+  },
+  "out": null
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": "1e3"
+  },
+  "out": "bash: timeout_s must be a number of seconds; nothing was run"
+ },
+ {
+  "name": "bash",
+  "args": {
+   "command": "ls",
+   "timeout_s": ""
+  },
+  "out": "bash: timeout_s must be a number of seconds; nothing was run"
+ }
+]

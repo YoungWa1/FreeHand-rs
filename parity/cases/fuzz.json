@@ -1,0 +1,9 @@
+{
+ "source": {
+  "upstream": "UPSTREAM.lock 0.1.3 (src/freehand, 40 files)",
+  "spec": "docs/17-parity-strategy.md §2.5"
+ },
+ "seed": 20261207,
+ "http": {"count": 20},
+ "cli": {"count": 20}
+}

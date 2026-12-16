@@ -1,0 +1,155 @@
+{
+  "generated_by": "crates/freehand-providers/tests/replay/build_fixtures.py",
+  "note": "`index` orders replies per connection; the last reply repeats.",
+  "scenes": {
+    "a_429_is_not_retried_by_the_request_loop": {
+      "source": "agent.py:1155: `if exc.status < 500 ... raise`",
+      "replies": [
+        {
+          "status": 429,
+          "headers": [],
+          "body": "{\"error\": {\"code\": \"rate_limit_exceeded\"}}"
+        },
+        {
+          "status": 200,
+          "headers": [],
+          "body": "{\"ok\": true}"
+        }
+      ],
+      "policy": {
+        "max_retries": 4,
+        "scale": 0.001,
+        "jitter": false
+      },
+      "expect": {
+        "requests": 1,
+        "waits": [],
+        "error_status": 429,
+        "error_code": "rate_limit_exceeded"
+      }
+    },
+    "a_429_retries_at_the_call_layer_with_the_skeleton": {
+      "source": "agent.py:1263-1277 + L1157: `retry_delay(attempt)` = 0.2 * 2**attempt",
+      "status": 429,
+      "code": "rate_limit_exceeded",
+      "expect": {
+        "retryable": true,
+        "delays": [
+          0.2,
+          0.4,
+          0.8,
+          1.6
+        ],
+        "max_retries": 4
+      }
+    },
+    "a_500_retries_after_retry_after": {
+      "source": "providers.py:153-166 (`_retry_after`) and agent.py:1157",
+      "replies": [
+        {
+          "status": 500,
+          "headers": [
+            [
+              "Retry-After",
+              "2"
+            ]
+          ],
+          "body": "boom"
+        },
+        {
+          "status": 200,
+          "headers": [],
+          "body": "{\"ok\": true}"
+        }
+      ],
+      "policy": {
+        "max_retries": 4,
+        "scale": 0.001,
+        "jitter": false
+      },
+      "expect": {
+        "requests": 2,
+        "waits": [
+          2.0
+        ],
+        "ok": true
+      }
+    },
+    "a_500_spends_exactly_request_max_retries": {
+      "source": "agent.py:1155: `attempt == limit` raises; limit is `request_max_retries` = 4",
+      "replies": [
+        {
+          "status": 500,
+          "headers": [],
+          "body": "boom"
+        }
+      ],
+      "policy": {
+        "max_retries": 4,
+        "scale": 0.001,
+        "jitter": false
+      },
+      "expect": {
+        "requests": 5,
+        "waits": [
+          0.0002,
+          0.0004,
+          0.0008,
+          0.0016
+        ],
+        "error_status": 500
+      }
+    },
+    "a_500_with_a_final_code_fails_at_once": {
+      "source": "agent.py:1155: `err.code in NON_RETRYABLE_CODES` raises immediately",
+      "replies": [
+        {
+          "status": 500,
+          "headers": [],
+          "body": "{\"error\": {\"code\": \"insufficient_quota\"}}"
+        },
+        {
+          "status": 200,
+          "headers": [],
+          "body": "{\"ok\": true}"
+        }
+      ],
+      "policy": {
+        "max_retries": 4,
+        "scale": 0.001,
+        "jitter": false
+      },
+      "expect": {
+        "requests": 1,
+        "waits": [],
+        "error_status": 500,
+        "error_code": "insufficient_quota"
+      }
+    },
+    "a_400_is_never_retried": {
+      "source": "agent.py:1155: every status below 500 is final in the request loop",
+      "replies": [
+        {
+          "status": 400,
+          "headers": [],
+          "body": "{\"error\": {\"code\": \"bad_request\"}}"
+        },
+        {
+          "status": 200,
+          "headers": [],
+          "body": "{\"ok\": true}"
+        }
+      ],
+      "policy": {
+        "max_retries": 4,
+        "scale": 0.001,
+        "jitter": false
+      },
+      "expect": {
+        "requests": 1,
+        "waits": [],
+        "error_status": 400
+      }
+    }
+  }
+}

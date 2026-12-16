@@ -1,0 +1,10 @@
+{"ts": 1.0, "turn": 1, "kind": "user", "text": "<context>项目上下文</context>请把这个脚本重构成模块。", "queued": false, "images": 1}
+{"ts": 2.0, "turn": 1, "kind": "assistant", "text": "## 报告标题\n\n第一段包含 `inline code`、**粗体**、*斜体*、~~删除线~~ 和链接 [文档](https://example.test/a?b=1&c=2)。\n\n- 第一项\n- 第二项\n\n1. 一步\n2. 二步\n\n| 名称 | 数值 |\n|------|------|\n| 甲   | 1    |\n\n```rust\nfn main() { println!(\"你好\"); }\n```\n"}
+{"ts": 3.0, "turn": 1, "kind": "tool_call", "tool": "bash", "args": "{\"command\": \"ls -la\"}"}
+{"ts": 4.0, "turn": 1, "kind": "tool_result", "tool": "bash", "exit_code": 0, "duration_s": 1.5, "killed": false, "output": "{{PROJECT}}/session/log/bash-1.txt"}
+{"ts": 5.0, "turn": 1, "kind": "assistant", "text": "继续。"}
+{"ts": 6.0, "turn": 2, "kind": "tool_call", "tool": "apply_patch", "args": "{\"patch\": \"*** Begin Patch\\n*** Update File: src/main.rs\\n@@\\n-old line\\n+new line\\n*** End Patch\"}"}
+{"ts": 7.0, "turn": 2, "kind": "tool_result", "tool": "apply_patch", "ok": true, "files": ["{{PROJECT}}/src/main.rs"]}
+{"ts": 8.0, "turn": 2, "kind": "tool_call", "tool": "finish", "args": "{\"summary\": \"\\u5df2\\u5b8c\\u6210\\u91cd\\u6784\\u3002\"}"}
+{"ts": 9.0, "turn": 2, "kind": "model_call", "model": "claude-x", "input_tokens": 12345, "cached_tokens": 2345, "output_tokens": 678}
+{"ts": 10.0, "turn": 2, "kind": "turn_end", "status": "done", "summary": "ok"}

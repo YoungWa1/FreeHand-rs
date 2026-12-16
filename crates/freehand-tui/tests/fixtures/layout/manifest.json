@@ -1,0 +1,90 @@
+{
+  "source": "freehand tui.py/InputArea._footer|_menu|_help, meter.stage",
+  "model": "gpt-6.1-sol",
+  "effort": "high",
+  "level": 0.42,
+  "tail": "\u2248$1.23",
+  "fixtures": [
+    {
+      "name": "footer_40",
+      "kind": "footer",
+      "file": "footer_40.txt",
+      "columns": 40
+    },
+    {
+      "name": "footer_80",
+      "kind": "footer",
+      "file": "footer_80.txt",
+      "columns": 80
+    },
+    {
+      "name": "footer_120",
+      "kind": "footer",
+      "file": "footer_120.txt",
+      "columns": 120
+    },
+    {
+      "name": "footer_30",
+      "kind": "footer",
+      "file": "footer_30.txt",
+      "columns": 30
+    },
+    {
+      "name": "footer_20",
+      "kind": "footer",
+      "file": "footer_20.txt",
+      "columns": 20
+    },
+    {
+      "name": "menu_80",
+      "kind": "menu",
+      "file": "menu_80.txt",
+      "prefix": "/",
+      "selected": 0,
+      "columns": 80
+    },
+    {
+      "name": "menu_filter_80",
+      "kind": "menu",
+      "file": "menu_filter_80.txt",
+      "prefix": "/co",
+      "selected": 1,
+      "columns": 80
+    },
+    {
+      "name": "help_80",
+      "kind": "help",
+      "file": "help_80.txt",
+      "columns": 80,
+      "rows": 40
+    },
+    {
+      "name": "help_120",
+      "kind": "help",
+      "file": "help_120.txt",
+      "columns": 120,
+      "rows": 40
+    },
+    {
+      "name": "help_40",
+      "kind": "help",
+      "file": "help_40.txt",
+      "columns": 40,
+      "rows": 40
+    },
+    {
+      "name": "help_12_paged",
+      "kind": "help",
+      "file": "help_12_paged.txt",
+      "columns": 80,
+      "rows": 12
+    },
+    {
+      "name": "stage_wait_80",
+      "kind": "stage",
+      "file": "stage_wait_80.txt",
+      "columns": 80,
+      "frame": 80
+    }
+  ]
+}

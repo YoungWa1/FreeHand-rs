@@ -1,0 +1,381 @@
+//! The session lifecycle routes: `GET /api/state`, `GET /api/sessions/{sid}` and its `context`/`events`,
+//! `POST /api/sessions`, `/api/projects`, `/api/trust`, `/api/shutdown`, and the turn's
+//! `POST /api/sessions/{sid}/message`.
+//!
+//! Every other session route lives in its own module (`shell` in `routes_terminal`, `rewind`/`undo` in
+//! `routes_rewind`, `branch`/`delete`/`config` in `routes_actions`, …). Nothing here answers 501: a route that exists
+//! upstream is mounted by the module that owns it, and an unknown path is the router's 404.
+//!
+//! Everything follows the source: the 404 for an unknown session id, the 400s of `hub.folder`, the 409 `needs_trust`
+//! envelope with `project`, and the 409 `refused` for a settings file that cannot be read.
+
+use std::fs;
+use std::sync::Arc;
+
+use axum::extract::{Path, State};
+use axum::http::{HeaderMap, StatusCode, Uri};
+use axum::response::Response;
+use base64::Engine as _;
+use serde_json::{json, Map, Value};
+
+use crate::control::{self, RouteError};
+use crate::http::auth::{AllowedGet, AllowedPost};
+use crate::http::blocking;
+use crate::http::body::JsonBody;
+use crate::http::reply;
+use crate::hub::Hub;
+use crate::sse;
+use freehand_core::py::truthy_opt as truthy;
+
+/// `Hub.overview` for `GET /api/state` (`server.Hub.overview`).
+///
+/// `?projects=<int>` is the sidebar's page size (`isdigit()` only, so `-1` is the default); `?all=<newline
+/// separated paths>` and `?all_no_project=1` ask for every session of those projects rather than the first 60.
+pub(crate) async fn g_state(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Result<Response, RouteError> {
+    let query = crate::server::query_first(&uri);
+    let limit = query
+        .get("projects")
+        .filter(|value| !value.is_empty() && value.bytes().all(|byte| byte.is_ascii_digit()))
+        .and_then(|value| value.parse::<usize>().ok())
+        .unwrap_or(control::MAX_LISTED);
+    let mut every: Vec<Option<String>> = query
+        .get("all")
+        .map(|all| {
+            all.split('\n')
+                .filter(|part| !part.is_empty())
+                .map(|part| Some(part.to_string()))
+                .collect()
+        })
+        .unwrap_or_default();
+    if query.get("all_no_project").map(String::as_str) == Some("1") {
+        every.push(None);
+    }
+
+    let no_project = query.get("no_project").map(String::as_str) == Some("1");
+    // `hub.location(query)` upstream: on a GET the `cwd` is the query's, and only a POST carries a body.
+    let mut data = Map::new();
+    if let Some(cwd) = query.get("cwd") {
+        data.insert("cwd".to_string(), Value::String(cwd.clone()));
+    }
+    let location = control::location(&hub, no_project, &data)?;
+    // `overview` walks the sessions root and reads one `session.json` per row: disk work for a handler, so it takes
+    // the same detour as every other blocking call.
+    let state_hub = Arc::clone(&hub);
+    let body =
+        blocking::run(move || Ok::<_, RouteError>(control::overview(&state_hub, location.as_deref(), limit, &every)))
+            .await?;
+    Ok(reply::json(StatusCode::OK, body))
+}
+
+/// `GET /api/sessions/{sid}` (`server.Handler.body`): `{"state": …, "history": […]}`.
+pub(crate) async fn g_session(
+    _: AllowedGet,
+    Path(sid): Path<String>,
+    State(hub): State<Arc<Hub>>,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    // `server.Hub.files` (0.1.4): the page's asset ticket for images/PDF/EventSource URLs.
+    // `control.history` reads the transcript files; the state is taken first so the order of the two reads is the
+    // source's, and only the file read moves to the blocking pool.
+    let state = controller.state();
+    let dir = controller.dir().to_path_buf();
+    let history = blocking::run(move || Ok::<_, RouteError>(control::history(&dir))).await?;
+    Ok(reply::json(
+        StatusCode::OK,
+        json!({
+            "state": state,
+            "history": history,
+            "asset_ticket": hub.issue_ticket(&format!("/api/sessions/{sid}/"), ""),
+            "asset_ticket_expires_in": hub.config.ticket_ttl,
+        }),
+    ))
+}
+
+/// `GET /api/sessions/{sid}/context` (`server.Handler.get`, `control.Controller.context`).
+pub(crate) async fn g_context(
+    _: AllowedGet,
+    Path(sid): Path<String>,
+    State(hub): State<Arc<Hub>>,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    // `control.context` reads `meta.json`/`messages.json`: a file read, off the runtime.
+    let dir = controller.dir().to_path_buf();
+    let body = blocking::run(move || Ok::<_, RouteError>(control::context(&dir))).await?;
+    Ok(reply::json(StatusCode::OK, body))
+}
+
+/// `GET /api/sessions/{sid}/events` (`server.Handler.events`): the first slice's SSE, reused.
+///
+/// `Last-Event-ID` (browser reconnect) wins over `?after=`; a non-numeric value means "no cursor". The state in
+/// `hello` is refreshed first, because a controller's cached state is only as new as its last emit.
+pub(crate) async fn g_events(
+    _: AllowedGet,
+    Path(sid): Path<String>,
+    State(hub): State<Arc<Hub>>,
+    headers: HeaderMap,
+    uri: Uri,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    let after = after_from(&headers, &uri);
+    controller.refresh_state();
+    Ok(sse::response(&controller.session(), after, hub.config.ping))
+}
+
+/// `POST /api/sessions` (`server.Handler.get`, `621-644`): `{"id": sid}`.
+pub(crate) async fn p_sessions(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let no_project = data
+        .get("no_project")
+        .map(|value| value == &json!(true) || value == &json!("1"))
+        .unwrap_or(false);
+    let location = control::location(&hub, no_project, &data)?;
+    // `Hub::create` makes the session folder, writes `session.json`/`config.json`/`prompt.md` and may run
+    // `git worktree add`: directories, files and a child process, all of it off the async runtime like every other
+    // blocking call. The refusals are unchanged; only the thread that produces them moves.
+    let worktree = data.get("worktree").cloned();
+    let create_hub = Arc::clone(&hub);
+    match blocking::run(move || create_hub.create(location, worktree.as_ref())).await {
+        Ok(controller) => {
+            let id = controller
+                .dir()
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            Ok(reply::json(StatusCode::OK, json!({ "id": id })))
+        }
+        Err(error) => Err(error),
+    }
+}
+
+/// `POST /api/projects` (`server.Hub.projects`, `372-382`): put a folder on the sidebar, or take it off.
+pub(crate) async fn p_projects(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let listed = !truthy(data.get("remove"));
+    // `list_project` reads `config.json` and rewrites it when the folder is added or hidden: file IO, so the same
+    // rule as every other blocking call. `data` stays owned by the handler; only the path is cloned in.
+    let raw = data.get("path").cloned();
+    let project_hub = Arc::clone(&hub);
+    let path = blocking::run(move || list_project(&project_hub, raw.as_ref(), listed)).await?;
+    Ok(reply::json(StatusCode::OK, json!({ "path": path })))
+}
+
+/// `Hub.list_project` (`server.Hub.list_project`).
+fn list_project(hub: &Hub, raw: Option<&Value>, listed: bool) -> Result<String, RouteError> {
+    let path = if listed {
+        control::folder(hub, text_of(raw).as_deref()).map(|path| path.to_string_lossy().into_owned())?
+    } else {
+        text_of(raw).unwrap_or_default()
+    };
+    if path.is_empty() {
+        return Err(RouteError::api(StatusCode::BAD_REQUEST, "Which folder?"));
+    }
+    let Some(settings_path) = hub.settings_path.as_deref() else {
+        return Err(RouteError::api(
+            StatusCode::BAD_REQUEST,
+            "There is no settings file to remember this project in.",
+        ));
+    };
+    let settings = control::read_settings(Some(settings_path))?;
+    let saved = settings
+        .get("web_projects")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default();
+    let without = |key: &str| -> Vec<String> {
+        saved
+            .get(key)
+            .and_then(Value::as_array)
+            .map(|items| {
+                items
+                    .iter()
+                    .filter_map(Value::as_str)
+                    .filter(|item| *item != path)
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    };
+    let mut added = without("added");
+    let mut hidden = without("hidden");
+    if listed {
+        added.push(path.clone());
+    } else {
+        hidden.push(path.clone());
+    }
+    control::save_setting(
+        settings_path,
+        "web_projects",
+        json!({ "added": added, "hidden": hidden }),
+    )?;
+    Ok(path)
+}
+
+/// `POST /api/trust` (`server.Hub.list_project`): `{"ok": true}`.
+pub(crate) async fn p_trust(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let folder = control::folder(&hub, text_of(data.get("cwd")).as_deref())?;
+    let Some(settings_path) = hub.settings_path.clone() else {
+        return Ok(reply::json(StatusCode::OK, json!({ "ok": true })));
+    };
+    // `set_trust` rewrites `config.json`: a blocking write in an async handler, moved like the read side.
+    let trusted = truthy(data.get("trusted"));
+    blocking::run(move || control::set_trust(&settings_path, &folder, trusted)).await?;
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
+}
+
+/// `POST /api/shutdown` (`server.Handler.get`): 404 when this server was not started as a daemon, 409 when a turn is
+/// running, `{"ok": true}` otherwise. The caller's process exits afterwards; the hook decides how.
+pub(crate) async fn p_shutdown(_: AllowedPost, State(hub): State<Arc<Hub>>) -> Result<Response, RouteError> {
+    let Some(hook) = hub.shutdown_hook() else {
+        return Err(RouteError::api(StatusCode::NOT_FOUND, "Not found."));
+    };
+    if hub.busy() {
+        return Err(RouteError::api(StatusCode::CONFLICT, "Something is running here."));
+    }
+    hook();
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
+}
+
+/// `POST /api/sessions/{sid}/message` (P13, `server.Handler.events`, `control.Controller.shell.started`): `{"result": "started"}`
+/// or `{"result": "queued"}`.
+///
+/// The body is `{text, images: [{name, data}], pictures: [name], mode}`. The order of the refusals is the source's:
+/// a picture that cannot be read (**400**), one above 4 MB (**413**), a kept picture that is gone (**404**), then the
+/// mode check (**400**). `Controller::send` then answers "started" or "queued", or a **409** `refused` when there is
+/// nothing to sign a request with.
+///
+/// **Difference from upstream**: `hub.expand` (a `/review this` slash-command expansion) is not carried — the
+/// command module is not ported — so a message is always sent as written. Anything that is not a leading `/` is
+/// unaffected.
+pub(crate) async fn p_message(
+    _: AllowedPost,
+    Path(sid): Path<String>,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    // `server.Hub.pictures`: the posted pictures, then the ones already kept with the session.
+    let mut images: Vec<(String, Vec<u8>)> = Vec::new();
+    let posted = match data.get("images") {
+        Some(Value::Array(items)) => items.clone(),
+        _ => Vec::new(),
+    };
+    for image in posted.iter().take(IMAGES_MAX) {
+        let raw = image.get("data").and_then(Value::as_str).unwrap_or("");
+        let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(raw) else {
+            return Err(RouteError::api(StatusCode::BAD_REQUEST, "An image could not be read."));
+        };
+        let name = image
+            .get("name")
+            .and_then(Value::as_str)
+            .filter(|name| !name.is_empty())
+            .unwrap_or("An image");
+        if bytes.len() > hub.config.image_max {
+            return Err(RouteError::api(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("{name} is larger than 4 MB."),
+            ));
+        }
+        images.push((name.to_string(), bytes));
+    }
+    // `server.Hub.pictures`: the posted pictures, then the ones already kept with the session. Reading a kept
+    // picture is a file read (up to `image_max` each), so it happens off the runtime; `pictures` is only a list of
+    // file names, which `kept_pictures` validates before opening anything.
+    let names = data.get("pictures").cloned();
+    let images_dir = controller.dir().to_path_buf();
+    images.extend(blocking::run(move || kept_pictures(&images_dir, names.as_ref())).await?);
+    let mode = data.get("mode").and_then(Value::as_str).unwrap_or("steer");
+    if mode != "steer" && mode != "queue" {
+        // `server.Handler.events`: checked here, before `send`, exactly as the source does.
+        return Err(RouteError::api(
+            StatusCode::BAD_REQUEST,
+            "Message mode must be steer or queue.",
+        ));
+    }
+    let text = text_of(data.get("text")).unwrap_or_default();
+    match controller.send(&text, images, mode) {
+        Ok(result) => Ok(reply::json(StatusCode::OK, json!({ "result": result }))),
+        Err(error) => Err(error),
+    }
+}
+
+/// `Hub.pictures` (`server.Hub.pictures`): images kept with the session, by name, to send again.
+fn kept_pictures(dir: &std::path::Path, names: Option<&Value>) -> Result<Vec<(String, Vec<u8>)>, RouteError> {
+    let Some(Value::Array(names)) = names else {
+        return Ok(Vec::new());
+    };
+    let mut found = Vec::new();
+    for name in names.iter().take(IMAGES_MAX) {
+        let Some(name) = name.as_str() else {
+            return Err(no_picture());
+        };
+        // `PICTURE` (`server.PICTURE`): a plain file name, never a path.
+        let safe = !name.is_empty()
+            && !name.starts_with('.')
+            && name
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || c == '.' || c == '-' || c == '_');
+        let path = dir.join("images").join(name);
+        if !safe || !path.is_file() {
+            return Err(no_picture());
+        }
+        let bytes = fs::read(&path).map_err(|_| no_picture())?;
+        found.push((name.to_string(), bytes));
+    }
+    Ok(found)
+}
+
+fn no_picture() -> RouteError {
+    RouteError::api(StatusCode::NOT_FOUND, "An image of that message is no longer there.")
+}
+
+/// `POST /api/sessions/{sid}/interrupt` (P21, `server.Handler.events`, `control.Controller.interrupt`): `{"ok": true}`.
+///
+/// `Controller::interrupt` emits `stopping` once and cancels the turn's token; an idle session answers nothing, which
+/// is the source's behaviour too. This replaced `routes_extras::p_interrupt`, which had no turn to stop.
+pub(crate) async fn p_interrupt(
+    _: AllowedPost,
+    Path(sid): Path<String>,
+    State(hub): State<Arc<Hub>>,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    controller.interrupt();
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
+}
+
+/// `IMAGES_MAX` (`control.IMAGES_MAX`): a message carries at most eight pictures.
+const IMAGES_MAX: usize = 8;
+
+/// `Last-Event-ID` first, then `?after=` (`server.Hub.pictures`). `isdigit()` is ASCII digits only: `-1`, `1.5` and an
+/// empty value are "no cursor".
+fn after_from(headers: &HeaderMap, uri: &Uri) -> Option<u64> {
+    let raw = headers
+        .get("last-event-id")
+        .and_then(|value| value.to_str().ok())
+        .filter(|value| !value.is_empty())
+        .map(str::to_string)
+        .or_else(|| crate::server::query_first(uri).get("after").cloned())?;
+    if raw.is_empty() || !raw.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse().ok()
+}
+
+/// `data.get(key)` as the string `str(raw)` would produce: a number becomes its digits, `null` and a missing key are
+/// `None` (so `folder` falls back to the launch directory).
+fn text_of(value: Option<&Value>) -> Option<String> {
+    match value {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(other) => Some(other.to_string()),
+    }
+}

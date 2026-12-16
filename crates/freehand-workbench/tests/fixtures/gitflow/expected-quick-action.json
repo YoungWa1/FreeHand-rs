@@ -1,0 +1,335 @@
+[
+ {
+  "state": {
+   "repo": false,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "repo": false
+  },
+  "label": "Commit",
+  "action": null,
+  "hint": "This folder is not a Git repository."
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "",
+   "changes": 1,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "branch": "",
+   "changes": 1
+  },
+  "label": "Commit",
+  "action": null,
+  "hint": "Switch to a branch first (the repository is on a detached HEAD)."
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 2,
+   "remote": "",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "changes": 2,
+   "remote": ""
+  },
+  "label": "Commit",
+  "action": "commit",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 2,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 1,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "changes": 2,
+   "behind": 1
+  },
+  "label": "Commit",
+  "action": "commit",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "main",
+   "changes": 2,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "changes": 2,
+   "branch": "main"
+  },
+  "label": "Commit & push",
+  "action": "commit-push",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 2,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "changes": 2,
+   "branch": "feature"
+  },
+  "label": "Commit, push & PR",
+  "action": "commit-push-pr",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 2,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": {
+    "state": "OPEN"
+   }
+  },
+  "override": {
+   "changes": 2,
+   "branch": "feature",
+   "pr": {
+    "state": "OPEN"
+   }
+  },
+  "label": "Commit & push",
+  "action": "commit-push",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 3,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "behind": 3
+  },
+  "label": "Pull",
+  "action": "pull",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 1,
+   "behind": 3,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "behind": 3,
+   "ahead": 1
+  },
+  "label": "Sync",
+  "action": null,
+  "hint": "The branch and its upstream have diverged: pull or rebase in the terminal."
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "main",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 1,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "ahead": 1,
+   "branch": "main"
+  },
+  "label": "Push",
+  "action": "push",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 1,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "ahead": 1,
+   "branch": "feature"
+  },
+  "label": "Push & create PR",
+  "action": "push-pr",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": {
+    "state": "OPEN"
+   }
+  },
+  "override": {
+   "branch": "feature",
+   "pr": {
+    "state": "OPEN"
+   }
+  },
+  "label": "View PR",
+  "action": "view-pr",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "branch": "feature"
+  },
+  "label": "Create PR",
+  "action": "pr",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "main",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": null
+  },
+  "override": {
+   "branch": "main"
+  },
+  "label": "Up to date",
+  "action": null,
+  "hint": "Nothing to commit or push."
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "feature",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": {
+    "state": "open"
+   }
+  },
+  "override": {
+   "pr": {
+    "state": "open"
+   }
+  },
+  "label": "View PR",
+  "action": "view-pr",
+  "hint": null
+ },
+ {
+  "state": {
+   "repo": true,
+   "branch": "main",
+   "changes": 0,
+   "remote": "origin",
+   "upstream": "origin/x",
+   "ahead": 0,
+   "behind": 0,
+   "default": "main",
+   "pr": {
+    "state": "OPEN"
+   }
+  },
+  "override": {
+   "pr": {
+    "state": "OPEN"
+   },
+   "branch": "main",
+   "changes": 0
+  },
+  "label": "View PR",
+  "action": "view-pr",
+  "hint": null
+ }
+]

@@ -1,0 +1,8 @@
+data: {"choices": [{"index": 0, "delta": {"role": "assistant", "content": "M3 parity run complete: the scripted command was killed at its 1 s timeout, then the model replied."}}]}
+
+data: {"choices": [{"index": 0, "delta": {}, "finish_reason": "stop"}]}
+
+data: {"choices": [], "usage": {"prompt_tokens": 1234, "completion_tokens": 56, "prompt_tokens_details": {"cached_tokens": 1000}, "completion_tokens_details": {"reasoning_tokens": 7}}, "model": "m3-parity-model"}
+
+data: [DONE]
+

@@ -1,0 +1,86 @@
+{
+ "source": {
+  "upstream": "UPSTREAM.lock 0.1.3 (src/freehand, 45 files)",
+  "spec": "docs/17-parity-strategy.md §2.3; docs/03-interfaces-server.md G1-G27/P1-P25; fh-audit/v013-spec/server-workbench.md §P0-1/P0-2/P0-4/P0-10/§5.2"
+ },
+ "groups": [
+  {
+   "name": "read-basic",
+   "cases": [
+    {"name": "http-get-index", "method": "GET", "path": "/", "compare": "bytes"},
+    {"name": "http-get-ping", "method": "GET", "path": "/api/ping", "compare": "json"},
+    {"name": "http-get-ping-no-auth", "method": "GET", "path": "/api/ping", "auth": "none", "compare": "json"},
+    {"name": "http-get-state", "method": "GET", "path": "/api/state?no_project=1", "compare": "json"},
+    {"name": "http-get-settings", "method": "GET", "path": "/api/settings?no_project=1", "compare": "json"},
+    {"name": "http-get-commands", "method": "GET", "path": "/api/commands?no_project=1", "compare": "json"},
+    {"name": "http-get-archived", "method": "GET", "path": "/api/archived?no_project=1", "compare": "json"},
+    {"name": "http-get-search", "method": "GET", "path": "/api/search?q=parity&no_project=1", "compare": "json"},
+    {"name": "http-get-files", "method": "GET", "path": "/api/files?q=README&no_project=1", "compare": "json"},
+    {"name": "http-get-mcp-tools", "method": "GET", "path": "/api/mcp/fake/tools", "compare": "json"},
+    {"name": "http-get-workbench-state", "method": "GET", "path": "/api/workbench/state", "compare": "json"},
+    {"name": "http-get-workbench-health", "method": "GET", "path": "/api/workbench/health", "compare": "json"},
+    {"name": "http-get-workbench-bootstrap", "method": "GET", "path": "/api/workbench/bootstrap.js", "compare": "text"},
+    {"name": "http-get-workbench-limits", "method": "GET", "path": "/api/workbench/limits", "compare": "json", "note": "no codex on this host, so no credential reports a row"},
+    {"name": "http-get-workbench-model-metadata", "method": "GET", "path": "/api/workbench/model-metadata?model=gpt-6.1-sol", "compare": "json"},
+    {"name": "http-get-model-icon", "method": "GET", "path": "/api/model-icons/openai.svg", "compare": "bytes"},
+    {"name": "http-get-session", "method": "GET", "path": "/api/sessions/@SID@", "sid": "session_a", "compare": "json"},
+    {"name": "http-get-session-context", "method": "GET", "path": "/api/sessions/@SID@/context", "sid": "session_a", "compare": "json"},
+    {"name": "http-get-session-changes", "method": "GET", "path": "/api/sessions/@SID@/changes", "sid": "session_a", "compare": "json"},
+    {"name": "http-get-session-rewind-preview", "method": "GET", "path": "/api/sessions/@SID@/rewind-preview?n=1", "sid": "session_a", "compare": "json"},
+    {"name": "http-get-session-image", "method": "GET", "path": "/api/sessions/@SID@/images/0001.png", "sid": "session_a", "compare": "bytes"},
+    {"name": "http-get-session-models", "method": "GET", "path": "/api/sessions/@SID@/models", "sid": "session_a", "compare": "json"},
+    {"name": "http-get-session-file-info", "method": "GET", "path": "/api/sessions/@SID@/file-info?path=README.md", "sid": "session_a", "compare": "json", "note": "can_edit on a text file, can_browse off"},
+    {"name": "http-get-session-file-info-html", "method": "GET", "path": "/api/sessions/@SID@/file-info?path=page.html", "sid": "session_a", "compare": "json", "note": "can_browse on an HTML file"},
+    {"name": "http-get-session-file-preview-html", "method": "GET", "path": "/api/sessions/@SID@/file-preview?path=page.html", "sid": "session_a", "compare": "json", "note": "0.1.3 answers kind html plus a preview_url on the separate read-only origin; the volatile origin and grant are normalised"}
+   ]
+  },
+  {
+   "name": "models-discovery",
+   "provider": [{"content": "unused: the models route makes GET requests only"}],
+   "settings_patch": {"connections": {"parity-connection": {"name": "Parity connection", "config": {"provider": "openai-chat", "api_base": "@FAKE@", "api_key_env": "PARITY_FAKE_KEY", "model": "parity-model"}}}},
+   "note": "GET /api/models with connection= reads a saved connection and discovers through it; the connection points at this group's scripted provider, which answers GET /models",
+   "cases": [
+    {"name": "http-get-models", "method": "GET", "path": "/api/models?connection=parity-connection&no_project=1", "compare": "json"}
+   ]
+  },
+  {
+   "name": "mutate",
+   "cases": [
+    {"name": "http-post-settings", "method": "POST", "path": "/api/settings", "json": {"key": "model", "value": "parity-model"}, "compare": "json"},
+    {"name": "http-post-model-icons", "method": "POST", "path": "/api/model-icons", "json": {"models": ["parity-model"]}, "compare": "json"},
+    {"name": "http-post-provider", "method": "POST", "path": "/api/provider", "json": {"service": "openai"}, "compare": "json"},
+    {"name": "http-post-logout", "method": "POST", "path": "/api/logout", "json": {"service": "openai"}, "compare": "json"},
+    {"name": "http-post-login", "method": "POST", "path": "/api/login", "json": {"service": "openai", "key": "sk-parity-not-a-real-key", "default": true}, "compare": "json"},
+    {"name": "http-post-session-flag", "method": "POST", "path": "/api/sessions/@SID@/flag", "sid": "session_a", "json": {"name": "pinned", "on": true}, "compare": "json"},
+    {"name": "http-post-session-title", "method": "POST", "path": "/api/sessions/@SID@/title", "sid": "session_a", "json": {"title": "Parity Title"}, "compare": "json"},
+    {"name": "http-post-session-config", "method": "POST", "path": "/api/sessions/@SID@/config", "sid": "session_a", "json": {"key": "model", "value": "parity-model"}, "compare": "json"},
+    {"name": "http-post-session-interrupt", "method": "POST", "path": "/api/sessions/@SID@/interrupt", "sid": "session_a", "json": {}, "compare": "json"},
+    {"name": "http-post-session-unknown", "method": "POST", "path": "/api/sessions/no-such-session/title", "json": {"title": "nope"}, "compare": "json"}
+   ]
+  },
+  {
+   "name": "events",
+   "cases": [
+    {"name": "http-sse-hello", "kind": "sse", "path": "/api/sessions/@SID@/events", "sid": "session_a"},
+    {"name": "http-sse-last-event-id", "kind": "sse", "path": "/api/sessions/@SID@/events", "sid": "session_a", "headers": {"Last-Event-ID": "0"}}
+   ]
+  },
+  {
+   "name": "agent-message",
+   "provider": [{"content": "parity web reply"}],
+   "patch_sessions": ["session_a"],
+   "note": "the observation waits for the turn to be seen and for the post-turn auto-title thread to settle; an immediate state/journal read saw either the pre-turn state or a half-finished title call (the 4-vs-6 items race)",
+   "cases": [
+    {"name": "http-agent-message", "kind": "agent_message", "sid": "session_a", "json": {"text": "hello from parity"}, "settle_seconds": 0.8}
+   ]
+  },
+  {
+   "name": "heartbeat",
+   "baseline_only": true,
+   "note": "upstream waits 15s for the SSE comment frame; the port is compared with the recorded observation",
+   "cases": [
+    {"name": "http-sse-heartbeat", "kind": "heartbeat", "path": "/api/sessions/@SID@/events", "sid": "session_a", "seconds": 17}
+   ]
+  }
+ ]
+}

@@ -1,0 +1,520 @@
+//! Session actions: undo, rewind, revert-files, put-back, branch and configure.
+
+use super::*;
+
+impl Controller {
+    /// `idle()` (`control.Controller.turn`): a turn in flight refuses every one of these with the same sentence.
+    pub fn idle_guard(&self) -> Result<(), RouteError> {
+        if self.busy() {
+            return Err(control_error("This waits until the model is done."));
+        }
+        Ok(())
+    }
+
+    /// `self.agent.notes.append(...)`: what the model is told with the next message.
+    pub(super) fn note(&self, text: String) {
+        if let Some(agent) = self.lock_runtime().agent.as_mut() {
+            agent.notes.push(text);
+        }
+    }
+
+    /// `undo()` (`control.Controller.undo`): put every file back as it was before the person's last message.
+    ///
+    /// `require_end` is on: a checkpoint whose turn never recorded `end` cannot prove the files are its work, so it is
+    /// refused rather than restored (`A-M8-03`).
+    pub fn undo(&self, store: &snapshots::Store) -> Result<Value, RouteError> {
+        self.idle_guard()?;
+        // `control.Controller.work`: an unfinished snapshot means the entries below are not the turn's yet.
+        self.wait_snapshot(true);
+        if let Some(reason) = store.disabled_reason() {
+            return Err(control_error(reason));
+        }
+        let entries = store.entries().map_err(|error| control_error(error.to_string()))?;
+        if entries.is_empty() {
+            return Err(control_error("Nothing to undo in this session."));
+        }
+        // `self.snaps.undo(require_end=True) or (entries[-1], [])`
+        let fallback = entries[entries.len() - 1].clone();
+        let (last, done) = match snapshots::undo(store, true, false) {
+            Ok(Some((checkpoint, changes))) => (checkpoint, changes),
+            Ok(None) => (fallback, Vec::new()),
+            Err(error) => return Err(control_error(format!("The files could not be restored: {error}"))),
+        };
+        if !done.is_empty() {
+            self.note(format!(
+                "[harness] the user undid the file changes made since their message “{}”; these files are back to \
+                 their earlier state: {}.",
+                last.label,
+                listing(&done)
+            ));
+        }
+        Ok(json!({ "label": last.label, "files": files_json(&done) }))
+    }
+
+    /// `revert_files()` (`control.Controller.revert_files`): put back only `paths`, keeping the checkpoint.
+    pub fn revert_files(&self, store: &snapshots::Store, paths: &[String]) -> Result<Value, RouteError> {
+        self.idle_guard()?;
+        if let Some(reason) = store.disabled_reason() {
+            return Err(control_error(reason));
+        }
+        let entries = store.entries().map_err(|error| control_error(error.to_string()))?;
+        let Some(last) = entries.last().cloned() else {
+            return Err(control_error("There is no checkpoint to put these files back to."));
+        };
+        // `control.ControlError`: `ControlError(f"The files could not be restored: {exc}")`, with no `detail`.
+        let done = snapshots::restore_paths(store, &last.commit, paths)
+            .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
+        if !done.is_empty() {
+            self.note(format!(
+                "[harness] the user undid the file changes made since their message “{}”; these files are back to \
+                 their earlier state: {}.",
+                last.label,
+                listing(&done)
+            ));
+        }
+        Ok(json!({ "label": last.label, "files": files_json(&done) }))
+    }
+
+    /// `rewind()` (`control.Controller.rewind`): back to before the person's message number `n` — the conversation, the
+    /// code, or both.
+    ///
+    /// `store` is `None` when the checkpoint repository could not be opened; the conversation half still works, which
+    /// is what the source's `snaps.disabled` branch does. The reply is the source's `{text, files, conversation}`;
+    /// the route adds `pictures`, `state` and `history`.
+    pub fn rewind(
+        &self,
+        store: Option<&snapshots::Store>,
+        n: i64,
+        what: &str,
+        force: bool,
+    ) -> Result<Value, RouteError> {
+        self.idle_guard()?;
+        // `control.Controller.rewind`: rewind reads the same snapshot entries, so it waits the same way.
+        self.wait_snapshot(true);
+        let asked = asked_messages(&self.dir);
+        if n < 0 || what.is_empty() {
+            return Err(control_error("There is no such message to go back to."));
+        }
+        let index = n as usize;
+        if index >= asked.len() || !matches!(what, "conversation" | "code" | "both") {
+            return Err(control_error("There is no such message to go back to."));
+        }
+        let records = read_messages(&self.dir);
+        let offset = asked.len() as i64 - records.len() as i64;
+        let at = index as i64 - offset;
+        let record = if at >= 0 && (at as usize) < records.len() {
+            records.get(at as usize).cloned()
+        } else {
+            None
+        };
+        let firsts: Vec<String> = asked
+            .iter()
+            .map(|entry| entry.text.trim().lines().next().unwrap_or("").to_string())
+            .collect();
+        let text = asked[index].text.clone();
+        let nth = firsts[..index].iter().filter(|first| **first == firsts[index]).count();
+        let cut = {
+            let runtime = self.lock_runtime();
+            let items = runtime
+                .agent
+                .as_ref()
+                .map(|agent| agent.store.items.clone())
+                .unwrap_or_default();
+            cut_point(&items, record.as_ref(), &text, nth)
+        };
+        let commit = record
+            .as_ref()
+            .and_then(|record| record.get("commit"))
+            .and_then(Value::as_str)
+            .filter(|commit| !commit.is_empty())
+            .map(str::to_string);
+        let disabled = store.and_then(snapshots::Store::disabled_reason);
+        let changes: Vec<Change> = match (store, commit.as_deref()) {
+            (Some(store), Some(commit)) if disabled.is_none() => changes_of(store, commit),
+            _ => Vec::new(),
+        };
+        let code = matches!(what, "code" | "both");
+        let talk = matches!(what, "conversation" | "both");
+        if talk && cut.is_none() {
+            return Err(control_error(
+                "A context edit took this message out of the transcript; only the files can go back.",
+            ));
+        }
+        if code && !talk && changes.is_empty() {
+            return Err(control_error("The files have not changed since this message."));
+        }
+        let mut restored = changes.clone();
+        let mut listed = listing(&restored);
+        if code && !changes.is_empty() {
+            if let (Some(store), Some(commit)) = (store, commit.as_deref()) {
+                restored = snapshots::restore_to(store, commit, true, force)
+                    .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
+                listed = listing(&restored);
+            }
+        }
+        let mut given_back = String::new();
+        if talk {
+            // `cut` is `Some` here: the `talk && cut.is_none()` branch above refused.
+            let cut = cut.unwrap_or_default();
+            given_back = text;
+            let mut runtime = self.lock_runtime();
+            if let Some(agent) = runtime.agent.as_mut() {
+                agent.store.items.truncate(cut);
+                // `save_transcript()` defaults to `good=True` (`agent.Agent.save_transcript`).
+                let _ = save_transcript(&mut agent.store, &agent.dir.clone(), &mut agent.meta, true);
+                let turn = agent.meta.get("turn").cloned().unwrap_or(json!(0));
+                let _ = freehand_agent::journal::journal_event(
+                    &agent.dir.clone(),
+                    "rewind",
+                    json!({ "turn": turn, "users": n }),
+                );
+                let t0 = agent.meta.get("t0").and_then(Value::as_f64).unwrap_or_else(now_secs);
+                let _ = save_meta(&agent.dir.clone(), &mut agent.meta, t0);
+            }
+            drop(runtime);
+            let keep = (at.max(0)) as usize;
+            let _ = write_messages(&self.dir, &records[..keep.min(records.len())]);
+            if !code && !restored.is_empty() {
+                self.note(format!(
+                    "[harness] the user rewound the conversation to before one of their messages; the files kept \
+                     the changes made after it: {listed}."
+                ));
+            }
+        } else if code && !restored.is_empty() {
+            self.note(format!(
+                "[harness] the user put the files back as they were before their message “{}”: {listed}.",
+                firsts[index].chars().take(80).collect::<String>()
+            ));
+        }
+        let overwritten = store
+            .and_then(snapshots::overwritten)
+            .map(|(_, paths)| Value::Array(paths.into_iter().map(Value::String).collect()))
+            .unwrap_or_else(|| json!([]));
+        Ok(json!({
+            "text": if talk { Value::String(given_back) } else { Value::String(String::new()) },
+            "files": if code { restored.len() } else { 0 },
+            "conversation": talk,
+            "overwritten": overwritten,
+        }))
+    }
+
+    /// `put_back()` (`control.Controller.put_back`): restore only the person's files a forced rewind overwrote.
+    pub fn put_back(&self, store: &snapshots::Store) -> Result<Value, RouteError> {
+        self.idle_guard()?;
+        let done = snapshots::put_back(store)
+            .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
+        if !done.is_empty() {
+            let files = done
+                .iter()
+                .take(20)
+                .map(|change| change.path.as_str())
+                .collect::<Vec<_>>()
+                .join(", ");
+            self.note(format!(
+                "[harness] the user put back their own changes to these files: {files}."
+            ));
+        }
+        Ok(json!({
+            "files": done.iter().map(|change| json!({"status": change.status, "path": change.path})).collect::<Vec<_>>(),
+        }))
+    }
+
+    /// `branch()` (`control.Controller.shell.started`): a new session holding this one up to the end of the turn the person's
+    /// message number `n` started.
+    ///
+    /// The new folder is left to be opened lazily by the next request, exactly like `session.create`'s: nothing is
+    /// registered on the hub here, and this session and the files in its folder are left alone.
+    pub fn branch(&self, root: &Path, n: i64) -> Result<PathBuf, RouteError> {
+        self.idle_guard()?;
+        let shown = asked_messages(&self.dir);
+        if n < 0 || n as usize >= shown.len() {
+            return Err(control_error("There is no such reply to branch from."));
+        }
+        let index = n as usize;
+        let records = read_messages(&self.dir);
+        let offset = shown.len() as i64 - records.len() as i64;
+        // `records[:max(n + 1 - offset, 0)]`: records line up with the newest messages.
+        let kept = records[..((index as i64 + 1 - offset).max(0) as usize).min(records.len())].to_vec();
+        let mut items = {
+            let runtime = self.lock_runtime();
+            runtime
+                .agent
+                .as_ref()
+                .map(|agent| agent.store.items.clone())
+                .unwrap_or_else(|| {
+                    read_json(&freehand_session::paths::transcript_json(&self.dir))
+                        .and_then(|value| value.get("items").and_then(Value::as_array).cloned())
+                        .unwrap_or_default()
+                })
+        };
+        if index + 1 < shown.len() {
+            // A reply before the last: cut before the next message, as a rewind cuts it.
+            let next = index + 1;
+            let at = next as i64 - offset;
+            let record = if at >= 0 && (at as usize) < records.len() {
+                records.get(at as usize).cloned()
+            } else {
+                None
+            };
+            let firsts: Vec<String> = shown
+                .iter()
+                .map(|entry| entry.text.trim().lines().next().unwrap_or("").to_string())
+                .collect();
+            let nth = firsts[..next].iter().filter(|first| **first == firsts[next]).count();
+            let cut = cut_point(&items, record.as_ref(), &shown[next].text, nth).ok_or_else(|| {
+                control_error(
+                    "A context edit took the next message out of the transcript, so the conversation cannot be \
+                     cut after this reply.",
+                )
+            })?;
+            items.truncate(cut);
+        }
+
+        let info = read_session(&self.dir).unwrap_or_else(|| json!({}));
+        let cwd = info
+            .get("cwd")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(PathBuf::from)
+            .unwrap_or_else(|| self.cwd.clone());
+        let created = freehand_session::store::LocalTime::now();
+        let session = freehand_session::store::create_at(
+            root,
+            freehand_session::store::CreateOptions {
+                cwd,
+                project: project_path(&info).map(PathBuf::from),
+                interactive: true,
+                created,
+                suffix: freehand_session::store::random_suffix(),
+                worktree: None,
+                title: String::new(),
+                preview: String::new(),
+            },
+        )
+        .map_err(io_refusal)?;
+        let fresh = session.dir;
+
+        for name in ["config.json", "prompt.md", "snapshots.json"] {
+            let from = self.dir.join(name);
+            if from.is_file() {
+                fs::copy(&from, fresh.join(name)).map_err(io_refusal)?;
+            }
+        }
+        for name in ["images", "snapshots.git"] {
+            let from = self.dir.join(name);
+            if from.is_dir() {
+                copy_dir(&from, &fresh.join(name)).map_err(io_refusal)?;
+            }
+        }
+        fs::create_dir_all(fresh.join("log")).map_err(io_refusal)?;
+        let journal = self.dir.join("log").join("journal.jsonl");
+        if journal.is_file() {
+            fs::copy(&journal, fresh.join("log/journal.jsonl")).map_err(io_refusal)?;
+        }
+        if index + 1 < shown.len() {
+            // What came after is taken back as a rewind takes it back, so the page shows the same cut.
+            let turn = read_json(&freehand_session::paths::meta_json(&self.dir))
+                .and_then(|meta| meta.get("turn").cloned())
+                .unwrap_or_else(|| json!(0));
+            let line = json!({
+                "ts": round1(now_secs()),
+                "turn": turn,
+                "kind": "rewind",
+                "users": index + 1,
+            });
+            let mut text = fs::read_to_string(fresh.join("log/journal.jsonl")).unwrap_or_default();
+            text.push_str(&serde_json::to_string(&line).unwrap_or_default());
+            text.push('\n');
+            fs::write(fresh.join("log/journal.jsonl"), text).map_err(io_refusal)?;
+        }
+        write_messages(&fresh, &kept).map_err(io_refusal)?;
+        fs::create_dir_all(fresh.join(".state")).map_err(io_refusal)?;
+        let old_meta = read_json(&freehand_session::paths::meta_json(&self.dir))
+            .and_then(|value| value.as_object().cloned())
+            .unwrap_or_default();
+        let mut meta = old_meta;
+        meta.insert("status".into(), json!("idle"));
+        meta.insert("finish_summary".into(), Value::Null);
+        // `control.Controller.branch`: `session._atomic_write_json(path, meta)`.
+        freehand_session::store::atomic_write_json(&freehand_session::paths::meta_json(&fresh), &Value::Object(meta))
+            .map_err(io_refusal)?;
+
+        // `copy = Agent(d); copy.start(); copy.items = items; copy.save_transcript(); copy.save_meta()`.
+        let config = read_json(&freehand_session::paths::config_json(&fresh)).unwrap_or_else(|| json!({}));
+        let mut copy = Agent::open(&fresh, config).map_err(io_refusal)?;
+        copy.store.items = items;
+        save_transcript(&mut copy.store, &fresh, &mut copy.meta, true).map_err(io_refusal)?;
+        let t0 = copy.meta.get("t0").and_then(Value::as_f64).unwrap_or_else(now_secs);
+        save_meta(&fresh, &mut copy.meta, t0).map_err(io_refusal)?;
+
+        // `session.info(...)["title"]` falls back to the first words of the transcript (`session.info`).
+        let title = info
+            .get("title")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string)
+            .unwrap_or_else(|| freehand_session::store::transcript_preview(&self.dir));
+        let title = if title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            title
+        };
+        let title = if title.ends_with("(branch)") {
+            title
+        } else {
+            format!("{title} (branch)")
+        };
+        freehand_session::store::set_title(&fresh, &title).map_err(io_refusal)?;
+        Ok(fresh)
+    }
+
+    /// `configure()` (`control.Controller.configure`): the model or the reasoning effort of this session.
+    ///
+    /// The key set and every message are the source's. Chosen while a turn runs, the value waits in `pending` and is
+    /// applied by [`finish_turn`], because a turn does not change model halfway. `settings_path` is the document the
+    /// choice is saved to outside the session (`None` leaves it unsaved, as a test hub has no settings file).
+    pub fn configure(&self, key: &str, value: Value, settings_path: Option<&Path>) -> Result<(), RouteError> {
+        let value = validate_setting(key, value)?;
+        // `control.Controller.turn`: an effort is only settable when the model's service offers it, and the refusal names
+        // the levels it does offer. The model is the one a running turn already chose (`self.pending`), else this
+        // session's.
+        if key == "reasoning_effort" {
+            let config = config_of(&self.dir);
+            let pending_model = {
+                let runtime = self.lock_runtime();
+                runtime
+                    .pending
+                    .iter()
+                    .find(|(name, _)| name == "model")
+                    .map(|(_, value)| value.clone())
+                    .filter(|value| truthy(Some(value)))
+            };
+            let model_value = pending_model
+                .or_else(|| config.get("model").cloned())
+                .unwrap_or(Value::Null);
+            let model = (!model_value.is_null()).then(|| py_str_of_value(&model_value));
+            let cache = freehand_session::models::models_cache_under(&self.home);
+            let offered = freehand_session::models::model_efforts_with(&config, model.as_deref(), &cache);
+            let wanted = value.as_str().unwrap_or("");
+            if !offered.iter().any(|level| level == wanted) {
+                let shown = model.clone().unwrap_or_else(|| "None".to_string());
+                return Err(control_error(if offered.is_empty() {
+                    format!("The reasoning effort of {shown} cannot be set.")
+                } else {
+                    format!("{shown} takes the effort {}.", efforts_text(&offered))
+                }));
+            }
+        }
+        {
+            let mut runtime = self.lock_runtime();
+            if runtime.busy {
+                // `control.Controller.configure`: remember it, and let `finish_turn` apply it.
+                match runtime.pending.iter_mut().find(|(name, _)| name == key) {
+                    Some(slot) => slot.1 = value,
+                    None => runtime.pending.push((key.to_string(), value)),
+                }
+                return Ok(());
+            }
+        }
+        self.apply_setting(key, value, settings_path)
+    }
+
+    /// The part of `configure` that runs with no turn in flight (`control.Controller.configure`).
+    pub(super) fn apply_setting(
+        &self,
+        key: &str,
+        value: Value,
+        settings_path: Option<&Path>,
+    ) -> Result<(), RouteError> {
+        let config = config_of(&self.dir);
+        let mut changes = Map::new();
+        changes.insert(key.to_string(), value.clone());
+        if key == "model" {
+            let model = value.as_str().unwrap_or("").to_string();
+            let settings = load_settings(settings_path);
+            let gateway = settings
+                .get("gateway")
+                .and_then(Value::as_object)
+                .filter(|gw| gw.get("api_base").and_then(Value::as_str).is_some());
+            if let Some(gateway) = gateway {
+                for (name, route) in gateway_route(&model, gateway) {
+                    changes.insert(name, route);
+                }
+            }
+            // `control.Controller.changes`: a gateway route that names another provider changes the transcript's format;
+            // convert it before `model_changes` is applied, or the next call would send Responses items to Anthropic.
+            let current_provider = config
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or(freehand_providers::RESPONSES);
+            let target_provider = changes
+                .get("provider")
+                .and_then(Value::as_str)
+                .unwrap_or(current_provider);
+            if target_provider != current_provider && !model.is_empty() {
+                let settings: Map<String, Value> = changes
+                    .iter()
+                    .filter(|(name, _)| name.as_str() != "model")
+                    .map(|(name, value)| (name.clone(), value.clone()))
+                    .collect();
+                // A live agent owns the in-memory transcript; converting only the files would leave it sending the
+                // old format on the next turn. No agent between turns falls back to the files.
+                let mut switched_live = false;
+                {
+                    let mut runtime = self.lock_runtime();
+                    if let Some(agent) = runtime.agent.as_mut() {
+                        agent
+                            .switch_api(&model, target_provider, settings.clone())
+                            .map_err(|message| RouteError::Settings { message })?;
+                        switched_live = true;
+                    }
+                }
+                if !switched_live {
+                    let mut switched = Value::Object(config.clone());
+                    freehand_agent::agent::switch_api_in_dir(
+                        &self.dir,
+                        &mut switched,
+                        &model,
+                        target_provider,
+                        settings,
+                    )
+                    .map_err(|message| RouteError::Settings { message })?;
+                }
+            }
+            for (name, changed) in model_changes(&config, &model) {
+                changes.insert(name, changed);
+            }
+        }
+        let mut body = Value::Object(config.clone());
+        if let Value::Object(map) = &mut body {
+            for (name, changed) in &changes {
+                map.insert(name.clone(), changed.clone());
+            }
+        }
+        // `control.Controller.context`: `session._atomic_write_json(self.dir / "config.json", cfg)`.
+        freehand_session::store::atomic_write_json(&freehand_session::paths::config_json(&self.dir), &body)
+            .map_err(io_refusal)?;
+        {
+            let mut runtime = self.lock_runtime();
+            if let Some(agent) = runtime.agent.as_mut() {
+                if let Value::Object(map) = &mut agent.cfg {
+                    for (name, changed) in &changes {
+                        map.insert(name.clone(), changed.clone());
+                    }
+                }
+                // `control.Controller.context`: the prompt is rebuilt when what it says changed.
+                if key == "progress_updates" {
+                    freehand_agent::agent::load_prompt(&self.dir, &mut agent.cfg);
+                }
+            }
+        }
+        let Some(path) = settings_path else {
+            return Ok(());
+        };
+        if matches!(key, "model" | "reasoning_effort") {
+            save_session_setting(path, &Value::Object(config), key, value)
+        } else {
+            save_setting(path, key, value)
+        }
+    }
+}

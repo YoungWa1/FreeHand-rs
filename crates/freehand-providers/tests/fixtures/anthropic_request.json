@@ -1,0 +1,882 @@
+{
+  "cases": [
+    {
+      "name": "text",
+      "cfg": {
+        "model": "gw-claude-opus-5-5",
+        "accounts": {
+          "gw-": "team-a"
+        },
+        "prompt": "You are a coding agent.",
+        "reasoning_effort": "high",
+        "reasoning_summary": "auto"
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hello"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "what is 2+2?"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "gw/claude-opus-5-5@team-a",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "what is 2+2?"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive",
+          "display": "summarized"
+        },
+        "output_config": {
+          "effort": "high"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "tool_use",
+      "cfg": {
+        "model": "claude-haiku-4-5-20251001",
+        "prompt": "You are a coding agent.",
+        "parallel_tool_calls": false
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "read a.txt"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "Reading."
+            },
+            {
+              "type": "tool_use",
+              "id": "toolu_01",
+              "name": "read",
+              "input": {
+                "path": "a.txt"
+              }
+            },
+            {
+              "type": "text",
+              "text": ""
+            },
+            {
+              "type": "thinking",
+              "thinking": "hmm",
+              "signature": null
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "toolu_01",
+              "content": "body"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "name": "read",
+          "description": "Read a file",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "model": "claude-haiku-4-5-20251001",
+        "max_tokens": 64000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "read a.txt"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Reading."
+              },
+              {
+                "type": "tool_use",
+                "id": "toolu_01",
+                "name": "read",
+                "input": {
+                  "path": "a.txt"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "toolu_01",
+                "content": "body"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "name": "read",
+            "description": "Read a file",
+            "input_schema": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            },
+            "eager_input_streaming": true
+          }
+        ],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "tool_choice": {
+          "type": "auto",
+          "disable_parallel_tool_use": true
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "system_note",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent.",
+        "max_output_tokens": 4096
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "one"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "two"
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": "note before user"
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "three"
+            }
+          ]
+        },
+        {
+          "role": "system",
+          "content": "note at the end"
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 4096,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "one"
+              }
+            ]
+          },
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "two"
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": "note before user"
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "three"
+              }
+            ]
+          },
+          {
+            "role": "system",
+            "content": "note at the end"
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "effort_none",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent.",
+        "reasoning_effort": "none"
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "disabled"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "effort_off",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent.",
+        "reasoning_effort": "off",
+        "reasoning_summary": "auto"
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "disabled"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "effort_missing",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent."
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hi"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "hi"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "images_passthrough",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent.",
+        "workdir": "."
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image",
+              "source": {
+                "type": "base64",
+                "media_type": "image/png",
+                "data": "AAAA"
+              }
+            },
+            {
+              "type": "image",
+              "source": {
+                "type": "url",
+                "url": "https://example.com/a.png"
+              }
+            },
+            {
+              "type": "image",
+              "source": {
+                "type": "base64",
+                "media_type": "text/plain",
+                "data": "x"
+              },
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "t1",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "inner"
+                },
+                {
+                  "type": "image",
+                  "source": {
+                    "type": "base64",
+                    "media_type": "image/gif",
+                    "data": "BBBB"
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "AAAA"
+                }
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "url",
+                  "url": "https://example.com/a.png"
+                }
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: missing or invalid source and no local image path.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "inner"
+                  },
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/gif",
+                      "data": "BBBB"
+                    }
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "images_paths",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent.",
+        "workdir": "."
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/one.png"
+            },
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/one.png",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            },
+            {
+              "type": "image",
+              "source": {
+                "type": "base64",
+                "media_type": "image/png",
+                "data": ""
+              }
+            },
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/missing.png"
+            },
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/not_image.txt"
+            },
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/one\u0000.png"
+            },
+            {
+              "type": "image",
+              "path": "\u0000",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "t1",
+              "content": [
+                {
+                  "type": "text",
+                  "text": "inner"
+                },
+                {
+                  "type": "image",
+                  "path": "tests/fixtures/images/one.png"
+                },
+                {
+                  "type": "image",
+                  "path": "tests/fixtures/images/not_image.txt"
+                }
+              ]
+            },
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/missing.png"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                }
+              },
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                },
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: missing or invalid source and no local image path."
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: 'tests/fixtures/images/missing.png' does not exist or is not a regular file."
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: 'tests/fixtures/images/not_image.txt' is not a supported PNG, JPEG, GIF or WEBP image."
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: local image path contains a NUL byte."
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: local image path contains a NUL byte.",
+                "cache_control": {
+                  "type": "ephemeral"
+                }
+              }
+            ]
+          },
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "tool_result",
+                "tool_use_id": "t1",
+                "content": [
+                  {
+                    "type": "text",
+                    "text": "inner"
+                  },
+                  {
+                    "type": "image",
+                    "source": {
+                      "type": "base64",
+                      "media_type": "image/png",
+                      "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                    }
+                  },
+                  {
+                    "type": "text",
+                    "text": "[harness] image not sent: 'tests/fixtures/images/not_image.txt' is not a supported PNG, JPEG, GIF or WEBP image."
+                  }
+                ]
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: 'tests/fixtures/images/missing.png' does not exist or is not a regular file."
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "images_absolute_path",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent.",
+        "workdir": "ignored-because-the-path-is-absolute"
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image",
+              "path": "E:\\Agent\\freehand-rs\\crates\\freehand-providers\\tests\\fixtures\\images\\one.png"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "image",
+                "source": {
+                  "type": "base64",
+                  "media_type": "image/png",
+                  "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                }
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        },
+        "stream": true
+      }
+    },
+    {
+      "name": "images_default_workdir",
+      "cfg": {
+        "model": "claude-sonnet-5-5",
+        "prompt": "You are a coding agent."
+      },
+      "items": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "image",
+              "path": "tests/fixtures/images/one.png"
+            },
+            {
+              "type": "image",
+              "path": ""
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "claude-sonnet-5-5",
+        "max_tokens": 128000,
+        "system": "You are a coding agent.",
+        "messages": [
+          {
+            "role": "user",
+            "content": [
+              {
+                "type": "text",
+                "text": "[harness] image not sent: 'tests/fixtures/images/one.png' does not exist or is not a regular file."
+              },
+              {
+                "type": "text",
+                "text": "[harness] image not sent: missing or invalid source and no local image path."
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "cache_control": {
+          "type": "ephemeral"
+        },
+        "thinking": {
+          "type": "adaptive"
+        },
+        "output_config": {
+          "effort": "medium"
+        },
+        "stream": true
+      }
+    }
+  ]
+}

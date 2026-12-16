@@ -1,0 +1,10 @@
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "id": "call_0_0", "type": "function", "function": {"name": "bash", "arguments": "{\"com"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {"tool_calls": [{"index": 0, "function": {"arguments": "mand\": \"sleep 5\", \"timeout_s\": 1, \"probe\": 1e-05, \"big\": 1e+16}"}}]}}]}
+
+data: {"choices": [{"index": 0, "delta": {}, "finish_reason": "tool_calls"}]}
+
+data: {"choices": [], "usage": {"prompt_tokens": 1234, "completion_tokens": 56, "prompt_tokens_details": {"cached_tokens": 1000}, "completion_tokens_details": {"reasoning_tokens": 7}}, "model": "m3-parity-model"}
+
+data: [DONE]
+

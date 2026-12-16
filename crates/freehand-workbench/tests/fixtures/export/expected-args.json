@@ -1,0 +1,77 @@
+[
+ {
+  "raw": "",
+  "known": {},
+  "args": {}
+ },
+ {
+  "raw": "{\"command\": \"ls\"}",
+  "known": {},
+  "args": {
+   "command": "ls"
+  }
+ },
+ {
+  "raw": "[]",
+  "known": {},
+  "args": {}
+ },
+ {
+  "raw": "\"123\"",
+  "known": {},
+  "args": {}
+ },
+ {
+  "raw": "{\"command\": \"echo hello",
+  "known": {},
+  "args": {
+   "command": "echo hello",
+   "_partial": true
+  }
+ },
+ {
+  "raw": "{\"command\": \"echo hel\\",
+  "known": {},
+  "args": {
+   "command": "echo hel",
+   "_partial": true
+  }
+ },
+ {
+  "raw": "{\"x\": 1",
+  "known": {
+   "{\"x\": 1": {
+    "x": 1,
+    "y": 2
+   }
+  },
+  "args": {
+   "x": 1,
+   "y": 2
+  }
+ },
+ {
+  "raw": "{\"cmd\": \"a\\\"b",
+  "known": {},
+  "args": {
+   "cmd": "a\"b",
+   "_partial": true
+  }
+ },
+ {
+  "raw": "{\"note\": \"中文截断",
+  "known": {},
+  "args": {
+   "note": "中文截断",
+   "_partial": true
+  }
+ },
+ {
+  "raw": "{\"a\": \"b\", \"c\": 3}",
+  "known": {},
+  "args": {
+   "a": "b",
+   "c": 3
+  }
+ }
+]

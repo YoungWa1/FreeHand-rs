@@ -1,0 +1,12 @@
+ ├─ Answer 1: a fairly long sentence that will be wrapped differently once the pane gets narrower,
+ │  which is exactly what the anchor has to survive.
+ │
+ ╰─ ✓ Worked for 2s
+
+ › Question 2 about the repository layout                                                           
+ │
+ ├─ Answer 2: a fairly long sentence that will be wrapped differently once the pane gets narrower,
+ │  which is exactly what the anchor has to survive.
+ │
+ ╰─ ✓ Worked for 2s
+  ↓ 6 newer lines · scroll down, PgDn or End

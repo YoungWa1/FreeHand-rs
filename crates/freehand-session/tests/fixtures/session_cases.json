@@ -1,0 +1,246 @@
+{
+ "generator": "tools/gen session fixtures from E:\\Agent\\FreeHand\\src (Python 3) \u2014 json.dumps(indent=1), no ensure_ascii=False; timestamps fixed",
+ "created": [
+  {
+   "offset_minutes": 480,
+   "year": 2026,
+   "month": 12,
+   "day": 3,
+   "hour": 15,
+   "minute": 0,
+   "second": 0,
+   "iso": "2026-12-03T15:00:00+0800",
+   "stamp": "20261203-150000"
+  },
+  {
+   "offset_minutes": -300,
+   "year": 2026,
+   "month": 12,
+   "day": 3,
+   "hour": 15,
+   "minute": 0,
+   "second": 0,
+   "iso": "2026-12-03T15:00:00-0500",
+   "stamp": "20261203-150000"
+  },
+  {
+   "offset_minutes": 0,
+   "year": 2026,
+   "month": 12,
+   "day": 3,
+   "hour": 15,
+   "minute": 0,
+   "second": 0,
+   "iso": "2026-12-03T15:00:00+0000",
+   "stamp": "20261203-150000"
+  },
+  {
+   "offset_minutes": 330,
+   "year": 2026,
+   "month": 12,
+   "day": 3,
+   "hour": 15,
+   "minute": 0,
+   "second": 0,
+   "iso": "2026-12-03T15:00:00+0530",
+   "stamp": "20261203-150000"
+  },
+  {
+   "offset_minutes": -570,
+   "year": 2026,
+   "month": 12,
+   "day": 3,
+   "hour": 15,
+   "minute": 0,
+   "second": 0,
+   "iso": "2026-12-03T15:00:00-0930",
+   "stamp": "20261203-150000"
+  },
+  {
+   "offset_minutes": 480,
+   "year": 2027,
+   "month": 1,
+   "day": 9,
+   "hour": 7,
+   "minute": 5,
+   "second": 3,
+   "iso": "2027-01-09T07:05:03+0800",
+   "stamp": "20270109-070503"
+  }
+ ],
+ "session_json": [
+  {
+   "case": "project",
+   "body": {
+    "id": "20261203-150000-abcdef",
+    "cwd": "C:\\\u5de5\u4f5c\\demo",
+    "project": "C:\\\u5de5\u4f5c\\demo",
+    "created": "2026-12-03T15:00:00+0800",
+    "interactive": true
+   },
+   "local": {
+    "year": 2026,
+    "month": 12,
+    "day": 3,
+    "hour": 15,
+    "minute": 0,
+    "second": 0,
+    "offset_minutes": 480
+   },
+   "suffix": "abcdef",
+   "bytes": "{\n \"id\": \"20261203-150000-abcdef\",\n \"cwd\": \"C:\\\\\\u5de5\\u4f5c\\\\demo\",\n \"project\": \"C:\\\\\\u5de5\\u4f5c\\\\demo\",\n \"created\": \"2026-12-03T15:00:00+0800\",\n \"interactive\": true\n}\n"
+  },
+  {
+   "case": "no_project",
+   "body": {
+    "id": "20261203-150001-123456",
+    "cwd": "D:\\repo\\sub",
+    "project": null,
+    "created": "2026-12-03T15:00:01+0800",
+    "interactive": false
+   },
+   "local": {
+    "year": 2026,
+    "month": 12,
+    "day": 3,
+    "hour": 15,
+    "minute": 0,
+    "second": 1,
+    "offset_minutes": 480
+   },
+   "suffix": "123456",
+   "bytes": "{\n \"id\": \"20261203-150001-123456\",\n \"cwd\": \"D:\\\\repo\\\\sub\",\n \"project\": null,\n \"created\": \"2026-12-03T15:00:01+0800\",\n \"interactive\": false\n}\n"
+  },
+  {
+   "case": "worktree",
+   "body": {
+    "id": "20261203-150002-0f0f0f",
+    "cwd": "C:\\work\\wt",
+    "project": "C:\\work\\main",
+    "created": "2026-12-03T15:00:02+0800",
+    "interactive": true,
+    "worktree": {
+     "branch": "feature/login",
+     "base": "main"
+    }
+   },
+   "local": {
+    "year": 2026,
+    "month": 12,
+    "day": 3,
+    "hour": 15,
+    "minute": 0,
+    "second": 2,
+    "offset_minutes": 480
+   },
+   "suffix": "0f0f0f",
+   "bytes": "{\n \"id\": \"20261203-150002-0f0f0f\",\n \"cwd\": \"C:\\\\work\\\\wt\",\n \"project\": \"C:\\\\work\\\\main\",\n \"created\": \"2026-12-03T15:00:02+0800\",\n \"interactive\": true,\n \"worktree\": {\n  \"branch\": \"feature/login\",\n  \"base\": \"main\"\n }\n}\n"
+  },
+  {
+   "case": "titled",
+   "body": {
+    "id": "20261203-150000-abcdef",
+    "cwd": "C:\\\u5de5\u4f5c\\demo",
+    "project": "C:\\\u5de5\u4f5c\\demo",
+    "created": "2026-12-03T15:00:00+0800",
+    "interactive": true,
+    "title": "\u4fee\u590d \u767b\u5f55 bug"
+   },
+   "local": {
+    "year": 2026,
+    "month": 12,
+    "day": 3,
+    "hour": 15,
+    "minute": 0,
+    "second": 0,
+    "offset_minutes": 480
+   },
+   "suffix": "abcdef",
+   "bytes": "{\n \"id\": \"20261203-150000-abcdef\",\n \"cwd\": \"C:\\\\\\u5de5\\u4f5c\\\\demo\",\n \"project\": \"C:\\\\\\u5de5\\u4f5c\\\\demo\",\n \"created\": \"2026-12-03T15:00:00+0800\",\n \"interactive\": true,\n \"title\": \"\\u4fee\\u590d \\u767b\\u5f55 bug\"\n}\n"
+  },
+  {
+   "case": "previewed",
+   "body": {
+    "id": "20261203-150000-abcdef",
+    "cwd": "C:\\\u5de5\u4f5c\\demo",
+    "project": "C:\\\u5de5\u4f5c\\demo",
+    "created": "2026-12-03T15:00:00+0800",
+    "interactive": true,
+    "title": "\u4fee\u590d \u767b\u5f55 bug",
+    "preview": "Fix the login bug that blocks sign-in"
+   },
+   "local": {
+    "year": 2026,
+    "month": 12,
+    "day": 3,
+    "hour": 15,
+    "minute": 0,
+    "second": 0,
+    "offset_minutes": 480
+   },
+   "suffix": "abcdef",
+   "bytes": "{\n \"id\": \"20261203-150000-abcdef\",\n \"cwd\": \"C:\\\\\\u5de5\\u4f5c\\\\demo\",\n \"project\": \"C:\\\\\\u5de5\\u4f5c\\\\demo\",\n \"created\": \"2026-12-03T15:00:00+0800\",\n \"interactive\": true,\n \"title\": \"\\u4fee\\u590d \\u767b\\u5f55 bug\",\n \"preview\": \"Fix the login bug that blocks sign-in\"\n}\n"
+  }
+ ],
+ "clip_title": [
+  {
+   "line": "Fix the login bug",
+   "out": "Fix the login bug"
+  },
+  {
+   "line": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+  },
+  {
+   "line": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+   "out": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\u2026"
+  },
+  {
+   "line": "word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word word ",
+   "out": "word word word word word word word word word word word word word word word\u2026"
+  },
+  {
+   "line": "\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d",
+   "out": "\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u4e2d\u2026"
+  },
+  {
+   "line": "C:\\Users\\Ada\\Projects\\freehand-rs\\crates\\freehand-session\\src\\store.rs",
+   "out": "C:\\Users\\Ada\\Projects\\freehand-rs\\crates\\freehand-session\\src\\store.rs"
+  },
+  {
+   "line": "Trailing punctuation, and more words here, Trailing punctuation, and more words here, Trailing punctuation, and more words here, ",
+   "out": "Trailing punctuation, and more words here, Trailing punctuation, and more\u2026"
+  },
+  {
+   "line": "  leading spaces and a long tail that keeps going for quite a while",
+   "out": "  leading spaces and a long tail that keeps going for quite a while"
+  }
+ ],
+ "unknown_keys_after_set_title": {
+  "before": {
+   "id": "20261203-150000-abcdef",
+   "cwd": "C:\\\u5de5\u4f5c\\demo",
+   "project": "C:\\\u5de5\u4f5c\\demo",
+   "created": "2026-12-03T15:00:00+0800",
+   "interactive": true,
+   "x": 1
+  },
+  "after": {
+   "id": "20261203-150000-abcdef",
+   "cwd": "C:\\\u5de5\u4f5c\\demo",
+   "project": "C:\\\u5de5\u4f5c\\demo",
+   "created": "2026-12-03T15:00:00+0800",
+   "interactive": true,
+   "x": 1,
+   "title": "Named by hand"
+  },
+  "bytes_lf": "{\n \"id\": \"20261203-150000-abcdef\",\n \"cwd\": \"C:\\\\\u5de5\u4f5c\\\\demo\",\n \"project\": \"C:\\\\\u5de5\u4f5c\\\\demo\",\n \"created\": \"2026-12-03T15:00:00+0800\",\n \"interactive\": true,\n \"x\": 1,\n \"title\": \"Named by hand\"\n}\n",
+  "note": "session._atomic_write_json: json.dumps(indent=1, ensure_ascii=False) + newline; LF kept by the port"
+ },
+ "fork_title": {
+  "stored_title": null,
+  "first_user_text": "\u88f8\u5217\u8868\u6807\u9898",
+  "expected_title": "\u88f8\u5217\u8868\u6807\u9898 (branch)",
+  "branch_of_branch": "Already (branch)"
+ }
+}

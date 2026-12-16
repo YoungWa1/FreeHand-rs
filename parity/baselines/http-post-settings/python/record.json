@@ -1,0 +1,300 @@
+{
+ "case": "http-post-settings",
+ "expect": {
+  "body": {
+   "json": {
+    "code": "error",
+    "error": "model cannot be set to that here."
+   }
+  },
+  "headers": {
+   "cache-control": [
+    "no-store"
+   ],
+   "content-type": [
+    "application/json; charset=utf-8"
+   ],
+   "referrer-policy": [
+    "no-referrer"
+   ],
+   "x-content-type-options": [
+    "nosniff"
+   ]
+  },
+  "status": 400,
+  "strategy": "json",
+  "transport_headers": {
+   "connection": [
+    "close"
+   ],
+   "content-length": [
+    "63"
+   ],
+   "date": [
+    "Fri, 11 Dec 2026 <TIME> GMT"
+   ],
+   "server": [
+    "freehand Python/3.13.9"
+   ]
+  }
+ },
+ "input": {
+  "kind": "http",
+  "method": "POST",
+  "path": "/api/settings"
+ },
+ "schema": 1,
+ "source": {
+  "lock": {
+   "captured": "2026-12-09",
+   "files": 47,
+   "lines": 21888,
+   "note": "Fingerprint of the baseline snapshot the port is measured against. When it changes, the fixtures, the documentation's file:line references and the verified acceptance results all have to be re-checked; nothing will fail loudly on its own.",
+   "paths": [
+    {
+     "lines": 3,
+     "path": "__init__.py",
+     "sha256": "c9457adcb704f30a4a0bea3d1b112bc0a3caeee650eb8095f1c7ec5137e140c2"
+    },
+    {
+     "lines": 5,
+     "path": "__main__.py",
+     "sha256": "183a73bcfed72f7561f3184937496f3d38e6ac2cfae0808385e9abf8540535a1"
+    },
+    {
+     "lines": 459,
+     "path": "acp.py",
+     "sha256": "99ed0769a75630371df492af0ac0c4b798c5c7a3ef39373fc4c24f37f2b032fc"
+    },
+    {
+     "lines": 336,
+     "path": "acp_mcp.py",
+     "sha256": "5cca15f48f367f033181edcbcb208c0ba650ae9be4c6f10c08e9ba2fd3e0480e"
+    },
+    {
+     "lines": 65,
+     "path": "brand.py",
+     "sha256": "0082f2cee9d056a1cc43146b76cc7c875a7261d981e25d09dcf7845ed05cfe5c"
+    },
+    {
+     "lines": 1362,
+     "path": "cli.py",
+     "sha256": "cf7fb02d723d1ea9490d12b8e2590ef5ead3b407b75548e786e536e80e5caa95"
+    },
+    {
+     "lines": 383,
+     "path": "connections.py",
+     "sha256": "bdb5ffedc287c132ef188b728602dd910513024d394e76aaa327a48b76128dff"
+    },
+    {
+     "lines": 1134,
+     "path": "control.py",
+     "sha256": "dd6f9efe64679ca14c1f80afadc55a252513d65f8d3f093e9311412e732b65c6"
+    },
+    {
+     "lines": 321,
+     "path": "copilot_bridge.py",
+     "sha256": "9d3e2b8d6ee4116c3d8601496e6e428fa93e4d02bfaf59ea246f6ae068ad8540"
+    },
+    {
+     "lines": 172,
+     "path": "daemon.py",
+     "sha256": "b796ce1a9399fd4b9f8956c5b158b5830b096307ffb93274e36108bb941faf9b"
+    },
+    {
+     "lines": 375,
+     "path": "export.py",
+     "sha256": "2c785020dc285622d65aeca5f258420e73aa12b872348a38305666df99f58cbf"
+    },
+    {
+     "lines": 230,
+     "path": "gitflow.py",
+     "sha256": "c33c872dd229e03bbdbe2d9a81ae5a81de27e69220dbae7a2be205f43b106130"
+    },
+    {
+     "lines": 113,
+     "path": "hooks.py",
+     "sha256": "61480fd5e931c77a34fc2cc4efa6bb1a3dddbb6a28035c0fa2933f85e461e1c8"
+    },
+    {
+     "lines": 106,
+     "path": "html_preview.py",
+     "sha256": "ece4bd29a7c0400f76a1dfc8e017a015a5be18ba1a3286f256fbcc78b4d6a359"
+    },
+    {
+     "lines": 288,
+     "path": "inputs.py",
+     "sha256": "8bba5b9f16431319a321d8d03b6f1867a7018e355aa3eba87294d2b940fdbc9e"
+    },
+    {
+     "lines": 1,
+     "path": "integrations/__init__.py",
+     "sha256": "4fa00b2fc836e57628e90974f38ba846bfa8374febba1a0ce7566ee66ece8128"
+    },
+    {
+     "lines": 232,
+     "path": "integrations/harbor.py",
+     "sha256": "c1a8980749d4008e932c987577d434bb198c776981139f07b3b261a2b7edbb66"
+    },
+    {
+     "lines": 190,
+     "path": "limits.py",
+     "sha256": "76dc5c7aad067d09768581a164802cc5e528d73b1d80c05846289af80cc34cf4"
+    },
+    {
+     "lines": 511,
+     "path": "mcp.py",
+     "sha256": "c14b106e6dc0f07808d43032e8b6fca3b5eb2590269b41c32b036c5b82cb9b15"
+    },
+    {
+     "lines": 333,
+     "path": "meter.py",
+     "sha256": "183e2430cb18c54da3ff584448fdd2c2922e8f2634176c8a47625ab1dc0f704e"
+    },
+    {
+     "lines": 156,
+     "path": "modelicons.py",
+     "sha256": "5b5ea26b997d461a366fdf3a4058d398cd1f8681ab6c2138be868a99d5b0c600"
+    },
+    {
+     "lines": 172,
+     "path": "modelmetadata.py",
+     "sha256": "866b7ec53f4e07d646343ad10335239dfc951221675cfd448c560528d6f5ad11"
+    },
+    {
+     "lines": 1,
+     "path": "runtime/__init__.py",
+     "sha256": "23cca71ed66bbd86eeef4b75359163caac7aab2e26e61f5d07c6cfe74d549b58"
+    },
+    {
+     "lines": 1873,
+     "path": "runtime/agent.py",
+     "sha256": "73819d3650071281267440c6fbc0d4c82e5a5d0cc36139f66874d4d2fe25edd8"
+    },
+    {
+     "lines": 522,
+     "path": "runtime/auth.py",
+     "sha256": "e3cd08555c5c46209cadc600c3065ee07df11a00a97b7900446448000ae49e3c"
+    },
+    {
+     "lines": 182,
+     "path": "runtime/calltrace.py",
+     "sha256": "3c5a169fbcd62eae40617717a2c4673092ba7cf2116e92784066eac128b694f9"
+    },
+    {
+     "lines": 261,
+     "path": "runtime/compaction.py",
+     "sha256": "0ad7fe3786ed42e9aea368d79c4ed0f330bfb518df3a8bb27e22bb02561f1188"
+    },
+    {
+     "lines": 211,
+     "path": "runtime/copilot.py",
+     "sha256": "0f3639d06bfc57b418cf65a68166c279daf1096ac00706dcaf95a33d0fc93d9a"
+    },
+    {
+     "lines": 52,
+     "path": "runtime/progress.py",
+     "sha256": "25f60499c29b53dd9c724105b07adda95262461de8b622378760844184957542"
+    },
+    {
+     "lines": 1812,
+     "path": "runtime/providers.py",
+     "sha256": "31b23f98df428ab5b32720c74636a2c4d331d807887c1abdfe21e7a154edcc6a"
+    },
+    {
+     "lines": 43,
+     "path": "runtime/shellenv.py",
+     "sha256": "05350892dd6ba03e971f3a09627491728dc404ef2c740a5a6212248aab5fdeff"
+    },
+    {
+     "lines": 86,
+     "path": "runtime/wincompat.py",
+     "sha256": "2b85c4a9b99a308d886ae0ff0623be8594d9464475f880af64a6fffa7cee2fb0"
+    },
+    {
+     "lines": 210,
+     "path": "runtime/wsclient.py",
+     "sha256": "fd24c9e236e3ffc841ce02cdf85473a56d2e3a212c88fd365bbb4024ae2e5821"
+    },
+    {
+     "lines": 1289,
+     "path": "server.py",
+     "sha256": "a8aae1b822765bff487e129d184a479fd0c357696781a0446eed2224b05bf029"
+    },
+    {
+     "lines": 1092,
+     "path": "session.py",
+     "sha256": "f3dd862f807d6b75fc96671551c0e52da7a8a7742d8481ac7123f0fa82820581"
+    },
+    {
+     "lines": 575,
+     "path": "snapshots.py",
+     "sha256": "c3f0f0691636bd3dd323a4927e8a8921935889f4c802b8597d31aeb0322cc901"
+    },
+    {
+     "lines": 150,
+     "path": "stats.py",
+     "sha256": "99cce60d41298686619282b0a4d7d640f8057b7bb41632d5b0d7de1b2a21c5a1"
+    },
+    {
+     "lines": 170,
+     "path": "style.py",
+     "sha256": "e81ec07a7c2d38728ebb38b8762bda5dc770386b3b6470bdd60029c9030dede5"
+    },
+    {
+     "lines": 155,
+     "path": "suggestions.py",
+     "sha256": "4425a85478b9755ba854e40206f67e9de235c6d00fa2c58cf3427b1f76e3e61c"
+    },
+    {
+     "lines": 17,
+     "path": "terminal_child.py",
+     "sha256": "a25f8308b4929e404bfc065cb57b4b21faca3c07e8915f0f34132af05370b837"
+    },
+    {
+     "lines": 123,
+     "path": "terminal_theme.py",
+     "sha256": "2a8a42ce9655eb5fd1d36a048aecd69f03acb91635c1729dcab9f948741717ab"
+    },
+    {
+     "lines": 108,
+     "path": "terminals.py",
+     "sha256": "1f667a32fa7d94c8153de24e934a013e3bc92c3e40c9fc4487b9703fd0da0598"
+    },
+    {
+     "lines": 1737,
+     "path": "tui.py",
+     "sha256": "c25421c7e53f0a5e6fcc7d849d1971f798dc1277cc2e679d7911f07544f81f84"
+    },
+    {
+     "lines": 3303,
+     "path": "ui.py",
+     "sha256": "0f2143b8742853031a7fbfb26ad1024ffdbb7f40763f1125f9dda4c33c997609"
+    },
+    {
+     "lines": 106,
+     "path": "usercommands.py",
+     "sha256": "06aabc81c4b0f8371a85de85c0a84134b6b09f69035cac7e552054fa132b729e"
+    },
+    {
+     "lines": 774,
+     "path": "workbench.py",
+     "sha256": "117d97a5e0bc2d3e6b0e85b37a36a5c67becdc8fcb1c4a73692a9f4ee5ba318c"
+    },
+    {
+     "lines": 89,
+     "path": "workbench_state.py",
+     "sha256": "f2568b48fda1793d9965bbd72110c2a40457b7e5b082f885a333824e6e8b3f24"
+    }
+   ],
+   "tree_sha256": "11401dfd44a2bf5d9e3ffd21726e7dadd2491cf8fc3162cf1e1aac4f89a45368",
+   "upstream": "microsoft/FreeHand",
+   "version": "0.1.4"
+  },
+  "upstream": {
+   "spec": "docs/17-parity-strategy.md §2.3; docs/03-interfaces-server.md G1-G27/P1-P25; fh-audit/v013-spec/server-workbench.md §P0-1/P0-2/P0-4/P0-10/§5.2",
+   "upstream": "UPSTREAM.lock 0.1.3 (src/freehand, 45 files)"
+  }
+ },
+ "suite": "http"
+}

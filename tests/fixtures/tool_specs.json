@@ -1,0 +1,61 @@
+{
+ "root": [
+  {
+   "type": "function",
+   "name": "bash",
+   "description": "Run a bash command (bash -lc) as root in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     },
+     "timeout_s": {
+      "type": "integer",
+      "description": "seconds before the command is killed"
+     },
+     "description": {
+      "type": "string",
+      "description": "Required: a clear, concise description of what this command does, in active voice and in the person's language. Never use words like 'complex' or 'risk'; just describe what it does. Use plain words, not internal reasoning. Do not echo the command's text, flags or file paths: the person often reads this description without seeing the command. For simple commands (git, npm, standard CLI tools), keep it brief (about 5–10 English words, or similarly concise in the person's language): ls → 'List files in current directory'; git status → 'Show working tree status'; npm install → 'Install package dependencies'. For commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to clarify what they do: find . -name '*.tmp' -delete → 'Find and delete temporary files recursively'; git reset --hard origin/main → 'Discard all local changes and match remote main'; curl -s url | jq '.data[]' → 'Fetch JSON from URL and extract data array elements'."
+     }
+    },
+    "required": [
+     "command",
+     "description"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "alice": [
+  {
+   "type": "function",
+   "name": "bash",
+   "description": "Run a bash command (bash -lc) as alice in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.",
+   "parameters": {
+    "type": "object",
+    "properties": {
+     "command": {
+      "type": "string"
+     },
+     "timeout_s": {
+      "type": "integer",
+      "description": "seconds before the command is killed"
+     },
+     "description": {
+      "type": "string",
+      "description": "Required: a clear, concise description of what this command does, in active voice and in the person's language. Never use words like 'complex' or 'risk'; just describe what it does. Use plain words, not internal reasoning. Do not echo the command's text, flags or file paths: the person often reads this description without seeing the command. For simple commands (git, npm, standard CLI tools), keep it brief (about 5–10 English words, or similarly concise in the person's language): ls → 'List files in current directory'; git status → 'Show working tree status'; npm install → 'Install package dependencies'. For commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to clarify what they do: find . -name '*.tmp' -delete → 'Find and delete temporary files recursively'; git reset --hard origin/main → 'Discard all local changes and match remote main'; curl -s url | jq '.data[]' → 'Fetch JSON from URL and extract data array elements'."
+     }
+    },
+    "required": [
+     "command",
+     "description"
+    ],
+    "additionalProperties": false
+   }
+  }
+ ],
+ "root_bytes": "[{\"type\": \"function\", \"name\": \"bash\", \"description\": \"Run a bash command (bash -lc) as root in the workdir from config.json. Returns combined stdout+stderr and the exit code; the process group is killed after timeout_s seconds (default from config.json). For a job that should keep running, start it detached and log to a file: nohup CMD > LOG 2>&1 &  then read LOG later.\", \"parameters\": {\"type\": \"object\", \"properties\": {\"command\": {\"type\": \"string\"}, \"timeout_s\": {\"type\": \"integer\", \"description\": \"seconds before the command is killed\"}, \"description\": {\"type\": \"string\", \"description\": \"Required: a clear, concise description of what this command does, in active voice and in the person's language. Never use words like 'complex' or 'risk'; just describe what it does. Use plain words, not internal reasoning. Do not echo the command's text, flags or file paths: the person often reads this description without seeing the command. For simple commands (git, npm, standard CLI tools), keep it brief (about 5\\u201310 English words, or similarly concise in the person's language): ls \\u2192 'List files in current directory'; git status \\u2192 'Show working tree status'; npm install \\u2192 'Install package dependencies'. For commands harder to parse at a glance (pipes, obscure flags, etc.), add enough context to clarify what they do: find . -name '*.tmp' -delete \\u2192 'Find and delete temporary files recursively'; git reset --hard origin/main \\u2192 'Discard all local changes and match remote main'; curl -s url | jq '.data[]' \\u2192 'Fetch JSON from URL and extract data array elements'.\"}}, \"required\": [\"command\", \"description\"], \"additionalProperties\": false}}]",
+ "root_bytes_len": 1675,
+ "root_sha256": "c8edeccfa337ba7260339e3b7267b05713b45303522e2b31119970ac67b9476d"
+}

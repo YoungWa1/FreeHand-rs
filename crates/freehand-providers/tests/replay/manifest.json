@@ -1,0 +1,100 @@
+{
+  "generated_by": "hand-written mapping; tools/acceptance/m2.py checks it mechanically",
+  "replay_test": "crates/freehand-providers/tests/replay.rs",
+  "fixture_dir": "crates/freehand-providers/tests/replay",
+  "note": "Every entry names the integration test that discharges the criterion, the fixtures it reads, the minimum number of assert! macros in that function, and the exact assertion fragments that must appear. A missing test, a missing fragment, an under-asserted function or a missing/unparseable fixture is an auto-fail; the mapping itself is the acceptance evidence.",
+  "criteria": {
+    "A-M2-01": {
+      "tests": ["a_m2_01_request_bytes_and_reply_payloads_round_trip"],
+      "fixtures": [
+        "streams.json",
+        "../fixtures/providers_responses_request.json",
+        "../fixtures/chat_request.json",
+        "../fixtures/anthropic_request.json"
+      ],
+      "min_asserts": 8,
+      "must_contain": [
+        "jsonpy::dumps_ascii",
+        "parsed.body.as_bytes()",
+        "parsed.body",
+        "responses_tool_call",
+        "chat_tool_call",
+        "anthropic_blocks",
+        "send_expect"
+      ]
+    },
+    "A-M2-02": {
+      "tests": ["a_m2_02_a_cut_stream_is_an_interruption_with_upstreams_words"],
+      "fixtures": ["streams.json"],
+      "min_asserts": 5,
+      "must_contain": ["error.0", "BodyError::Interrupted", "cut before the reply was finished", "truncate_at", "is_retryable()"]
+    },
+    "A-M2-03": {
+      "tests": ["a_m2_03_a_429_is_retried_at_the_call_layer_not_by_the_request_loop"],
+      "fixtures": ["retry.json"],
+      "min_asserts": 6,
+      "must_contain": ["post_json_with", "is_retryable", "log.waits()", "delays", "request_count"]
+    },
+    "A-M2-04": {
+      "tests": ["a_m2_04_a_500_retries_until_the_budget_is_spent_and_final_codes_do_not"],
+      "fixtures": ["retry.json"],
+      "min_asserts": 8,
+      "must_contain": ["log.waits()", "request_count", "error_code", "a_500_spends_exactly_request_max_retries", "a_400_is_never_retried"]
+    },
+    "A-M2-05": {
+      "tests": ["a_m2_05_an_error_event_inside_a_200_is_a_failure"],
+      "fixtures": ["streams.json"],
+      "min_asserts": 2,
+      "must_contain": ["responses_error_event", "responses_failed_event", "err.body", "expected[\"message\"]"]
+    },
+    "A-M2-06": {
+      "tests": ["a_m2_06_responses_needs_its_completed_event"],
+      "fixtures": ["streams.json"],
+      "min_asserts": 4,
+      "must_contain": ["responses_missing_completed", "assemble(", "expect_err", "providers.py:127"]
+    },
+    "A-M2-07": {
+      "tests": ["a_m2_07_chat_accepts_a_finish_reason_without_done"],
+      "fixtures": ["streams.json"],
+      "min_asserts": 6,
+      "must_contain": ["StreamState", "finish_reason", "ended()", "chat_missing_finish", "expect_err"]
+    },
+    "A-M2-08": {
+      "tests": ["a_m2_08_anthropic_aggregates_blocks_and_sums_cache_into_input"],
+      "fixtures": ["streams.json"],
+      "min_asserts": 7,
+      "must_contain": [
+        "anthropic_blocks",
+        "input_tokens",
+        "cached_tokens",
+        "cache_write_tokens",
+        "stop_reason",
+        "anthropic_error"
+      ]
+    },
+    "A-M2-09": {
+      "tests": ["a_m2_09_usage_follows_each_providers_shape"],
+      "fixtures": ["streams.json"],
+      "min_asserts": 7,
+      "must_contain": ["responses_text", "chat_completion", "anthropic_blocks", "cost_usd", "cached_tokens"]
+    },
+    "A-M2-10": {
+      "tests": ["a_m2_10_a_recorded_calltrace_replays_and_checks"],
+      "fixtures": ["../fixtures/calltrace_sample.jsonl"],
+      "min_asserts": 7,
+      "must_contain": ["calltrace_sample.jsonl", "calltrace::check", "calltrace::check_trace", "rebuild", "\"<items>\""]
+    },
+    "A-M2-11": {
+      "tests": ["a_m2_11_headers_match_upstream_except_the_whitelist"],
+      "fixtures": ["headers.json"],
+      "min_asserts": 6,
+      "must_contain": ["send::request_headers", "Accept-Encoding", "USER_AGENT", "whitelist", "sent_header"]
+    },
+    "A-M2-12": {
+      "tests": ["a_m2_12_ws_falls_back_to_http_and_resets_the_counters"],
+      "fixtures": ["ws.json"],
+      "min_asserts": 7,
+      "must_contain": ["TransportState", "fallbacks", "ws_off", "session_http_calls", "ws_connects"]
+    }
+  }
+}

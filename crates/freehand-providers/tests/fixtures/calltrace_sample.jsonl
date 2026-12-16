@@ -1,0 +1,16 @@
+{"h":"0325efb06255a0dd2f02d731de030571c7353613b55933db7cb7e972b6ed8b1f","v":{"type":"message","role":"user","content":[{"type":"input_text","text":"列出 files，用中文回答。"}]}}
+{"h":"5ed5c94c768b8013180257465f151eeb7c8af784e35d1799362b1a737caa25f8","v":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"好的"}]}}
+{"h":"2fda46dbb0a373380f9734dddca614acd35143b44c24b5c060f91213f2bb1cf0","v":{"model":"gpt-5","instructions":"你是 Freehand。\n保持简洁，不要解释工具。","tools":[{"type":"function","name":"bash","description":"Run a shell command.","parameters":{"type":"object","properties":{"cmd":{"type":"string"}},"required":["cmd"]}}],"input":"<items>","temperature":0.7,"max_output_tokens":128000,"stream":true}}
+{"h":"8a6c1ac9cf981bbf8ab0c3cb2e9af2246218aa8afdabacf3df8b07a101f42e07","v":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"已完成"}]}}
+{"h":"affa9ac69c798536839452479a838f77e6b6e8b7b048deb6aea5bafb4e02875d","v":{"type":"message","role":"user","content":[{"type":"input_text","text":"再跑一次"}]}}
+{"h":"734a8cb6f1677f330a2e9fd0a8a8db31c30eac41648813199bb81c168ea727ac","v":{"role":"user","content":[{"type":"text","text":"hi"}]}}
+{"h":"59ea3df2bfc47dc9f357631c0d2311b4829180564ba977d45f4fde5c6f27fc77","v":{"model":"claude-x","max_tokens":64000,"system":"sys","messages":"<items>"}}
+{"h":"59aeafa564efb2dec1ad26be01872d3ac132e96fc9cb3b53cba4c62cde0dc188","v":{"type":"text","text":"hello"}}
+{"n":1,"kind":"request","ts":1796298102.77,"turn":1,"frame":"2fda46dbb0a373380f9734dddca614acd35143b44c24b5c060f91213f2bb1cf0","key":"input","keep":0,"add":["0325efb06255a0dd2f02d731de030571c7353613b55933db7cb7e972b6ed8b1f","5ed5c94c768b8013180257465f151eeb7c8af784e35d1799362b1a737caa25f8"],"items":2,"sha":"7bbf96225cb23effba0a1e9f5fc93a0f14ee63aadaf38ade5c9c16ee59fb86d3","bytes":651}
+{"n":1,"kind":"response","ts":1796298102.771,"ok":true,"latency_s":1.25,"output":["8a6c1ac9cf981bbf8ab0c3cb2e9af2246218aa8afdabacf3df8b07a101f42e07"],"usage":{"input_tokens":42,"output_tokens":7,"total_tokens":49}}
+{"n":2,"kind":"request","ts":1796298102.771,"turn":1,"frame":"2fda46dbb0a373380f9734dddca614acd35143b44c24b5c060f91213f2bb1cf0","key":"input","keep":2,"add":["affa9ac69c798536839452479a838f77e6b6e8b7b048deb6aea5bafb4e02875d"],"items":3,"sha":"f542f3e2cf50eb98f997e46d42ce364fe558d951a1854291dff7a8b418e6e2c6","bytes":761}
+{"n":2,"kind":"response","ts":1796298102.771,"ok":false,"status":429,"error":"rate limited: 稍后重试"}
+{"n":2,"kind":"summary","ts":1796298102.771,"text":"**Checking** 两个文件\n第二行"}
+{"n":3,"kind":"request","ts":1796298102.772,"turn":3,"frame":"59ea3df2bfc47dc9f357631c0d2311b4829180564ba977d45f4fde5c6f27fc77","key":"messages","keep":0,"add":["734a8cb6f1677f330a2e9fd0a8a8db31c30eac41648813199bb81c168ea727ac"],"items":1,"sha":"8e1043e142454dfb42a1f0815314696073785f89c439864fadd689a5d2efc497","bytes":176,"cache_points":[0]}
+{"n":3,"kind":"response","ts":1796298102.772,"ok":true,"latency_s":0.5,"output":["59aeafa564efb2dec1ad26be01872d3ac132e96fc9cb3b53cba4c62cde0dc188"],"usage":{}}
+{"kind":"edit","ts":1796298102.772,"turn":2,"when":"compaction","removed":["5ed5c94c768b8013180257465f151eeb7c8af784e35d1799362b1a737caa25f8"],"added":[],"after":["0325efb06255a0dd2f02d731de030571c7353613b55933db7cb7e972b6ed8b1f"]}

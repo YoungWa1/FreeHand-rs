@@ -1,0 +1,28 @@
+# Built artifacts of the Rust port once the crates exist.
+target/
+.cargo-home/
+dist/
+dist/portable-home/
+build/
+
+# Generated Python caches and scratch fixtures (the harness sources are tracked).
+__pycache__/
+*.pyc
+# Scratch tree the journal-parity tests write under TMP; not a source artifact.
+.tmp-test/
+tools/web/.scratch/
+tools/desktop/out/
+
+
+# Unrelated local skill bundles; not part of the port.
+.agents/
+
+# Local tool/verification leftovers that must never be committed.
+%SystemDrive%/
+desktop/verify-out*/
+desktop/*.log
+desktop/drag-report.json
+desktop/r1-report.json
+desktop/shell-report.txt
+desktop/probe/__pycache__/
+*.tmp

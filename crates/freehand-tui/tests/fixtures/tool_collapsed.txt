@@ -1,0 +1,16 @@
+ › List the files and run the tests.                                                                
+ │
+ ├─ Listed 1 directory, ran 1 shell command · 1 failed
+ │    $ cargo test --quiet                                                            exit 1 · 1.2s
+ │      … +8 earlier lines (ctrl+o for all of it)
+ │      test h ... ok
+ │      test i ... FAILED
+ │      failures:
+ │        b
+ │        i
+ │      
+ │      test result: FAILED
+ │
+ ├─ Everything but test b and test i passes.
+ │
+ ╰─ ✓ Worked for 4s

@@ -1,0 +1,246 @@
+{
+ "generated_by": "CPython 3.13 json.dumps / repr(float)",
+ "values": [
+  {
+   "label": "null",
+   "input": "null",
+   "dumps": "null",
+   "dumps_ascii": "null",
+   "dumps_sorted": "null"
+  },
+  {
+   "label": "true",
+   "input": "true",
+   "dumps": "true",
+   "dumps_ascii": "true",
+   "dumps_sorted": "true"
+  },
+  {
+   "label": "int",
+   "input": "42",
+   "dumps": "42",
+   "dumps_ascii": "42",
+   "dumps_sorted": "42"
+  },
+  {
+   "label": "negative int",
+   "input": "-7",
+   "dumps": "-7",
+   "dumps_ascii": "-7",
+   "dumps_sorted": "-7"
+  },
+  {
+   "label": "big int",
+   "input": "123456789012345678901234567890",
+   "dumps": "123456789012345678901234567890",
+   "dumps_ascii": "123456789012345678901234567890",
+   "dumps_sorted": "123456789012345678901234567890"
+  },
+  {
+   "label": "float",
+   "input": "1.5",
+   "dumps": "1.5",
+   "dumps_ascii": "1.5",
+   "dumps_sorted": "1.5"
+  },
+  {
+   "label": "integral float",
+   "input": "1.0",
+   "dumps": "1.0",
+   "dumps_ascii": "1.0",
+   "dumps_sorted": "1.0"
+  },
+  {
+   "label": "negative zero float",
+   "input": "-0.0",
+   "dumps": "-0.0",
+   "dumps_ascii": "-0.0",
+   "dumps_sorted": "-0.0"
+  },
+  {
+   "label": "small",
+   "input": "1e-07",
+   "dumps": "1e-07",
+   "dumps_ascii": "1e-07",
+   "dumps_sorted": "1e-07"
+  },
+  {
+   "label": "threshold",
+   "input": "0.0001",
+   "dumps": "0.0001",
+   "dumps_ascii": "0.0001",
+   "dumps_sorted": "0.0001"
+  },
+  {
+   "label": "scientific",
+   "input": "1e+16",
+   "dumps": "1e+16",
+   "dumps_ascii": "1e+16",
+   "dumps_sorted": "1e+16"
+  },
+  {
+   "label": "scientific above",
+   "input": "1e+17",
+   "dumps": "1e+17",
+   "dumps_ascii": "1e+17",
+   "dumps_sorted": "1e+17"
+  },
+  {
+   "label": "max float",
+   "input": "1.7976931348623157e+308",
+   "dumps": "1.7976931348623157e+308",
+   "dumps_ascii": "1.7976931348623157e+308",
+   "dumps_sorted": "1.7976931348623157e+308"
+  },
+  {
+   "label": "min positive",
+   "input": "5e-324",
+   "dumps": "5e-324",
+   "dumps_ascii": "5e-324",
+   "dumps_sorted": "5e-324"
+  },
+  {
+   "label": "repeating",
+   "input": "0.1",
+   "dumps": "0.1",
+   "dumps_ascii": "0.1",
+   "dumps_sorted": "0.1"
+  },
+  {
+   "label": "string",
+   "input": "\"hello\"",
+   "dumps": "\"hello\"",
+   "dumps_ascii": "\"hello\"",
+   "dumps_sorted": "\"hello\""
+  },
+  {
+   "label": "quotes",
+   "input": "\"a\\\"b\\\\c\"",
+   "dumps": "\"a\\\"b\\\\c\"",
+   "dumps_ascii": "\"a\\\"b\\\\c\"",
+   "dumps_sorted": "\"a\\\"b\\\\c\""
+  },
+  {
+   "label": "controls",
+   "input": "\"\\u0000\\u0001\\b\\f\\n\\r\\t\\u001f\"",
+   "dumps": "\"\\u0000\\u0001\\b\\f\\n\\r\\t\\u001f\"",
+   "dumps_ascii": "\"\\u0000\\u0001\\b\\f\\n\\r\\t\\u001f\"",
+   "dumps_sorted": "\"\\u0000\\u0001\\b\\f\\n\\r\\t\\u001f\""
+  },
+  {
+   "label": "unicode",
+   "input": "\"中–→\"",
+   "dumps": "\"中–→\"",
+   "dumps_ascii": "\"\\u4e2d\\u2013\\u2192\"",
+   "dumps_sorted": "\"中–→\""
+  },
+  {
+   "label": "emoji",
+   "input": "\"😀\"",
+   "dumps": "\"😀\"",
+   "dumps_ascii": "\"\\ud83d\\ude00\"",
+   "dumps_sorted": "\"😀\""
+  },
+  {
+   "label": "array",
+   "input": "[1, \"a\", null, true]",
+   "dumps": "[1, \"a\", null, true]",
+   "dumps_ascii": "[1, \"a\", null, true]",
+   "dumps_sorted": "[1, \"a\", null, true]"
+  },
+  {
+   "label": "object",
+   "input": "{\"b\": 1, \"a\": 2}",
+   "dumps": "{\"b\": 1, \"a\": 2}",
+   "dumps_ascii": "{\"b\": 1, \"a\": 2}",
+   "dumps_sorted": "{\"a\": 2, \"b\": 1}"
+  },
+  {
+   "label": "nested",
+   "input": "{\"a\": [1, {\"b\": \"中\"}]}",
+   "dumps": "{\"a\": [1, {\"b\": \"中\"}]}",
+   "dumps_ascii": "{\"a\": [1, {\"b\": \"\\u4e2d\"}]}",
+   "dumps_sorted": "{\"a\": [1, {\"b\": \"中\"}]}"
+  }
+ ],
+ "floats": [
+  {
+   "label": "zero",
+   "value": "0.0",
+   "repr": "0.0",
+   "expected": "0.0"
+  },
+  {
+   "label": "negative zero",
+   "value": "-0.0",
+   "repr": "-0.0",
+   "expected": "-0.0"
+  },
+  {
+   "label": "one",
+   "value": "1.0",
+   "repr": "1.0",
+   "expected": "1.0"
+  },
+  {
+   "label": "small",
+   "value": "1e-07",
+   "repr": "1e-07",
+   "expected": "1e-07"
+  },
+  {
+   "label": "threshold",
+   "value": "0.0001",
+   "repr": "0.0001",
+   "expected": "0.0001"
+  },
+  {
+   "label": "scientific",
+   "value": "1e+16",
+   "repr": "1e+16",
+   "expected": "1e+16"
+  },
+  {
+   "label": "scientific above",
+   "value": "1e+17",
+   "repr": "1e+17",
+   "expected": "1e+17"
+  },
+  {
+   "label": "max",
+   "value": "1.7976931348623157e+308",
+   "repr": "1.7976931348623157e+308",
+   "expected": "1.7976931348623157e+308"
+  },
+  {
+   "label": "min positive",
+   "value": "5e-324",
+   "repr": "5e-324",
+   "expected": "5e-324"
+  },
+  {
+   "label": "repeating",
+   "value": "0.1",
+   "repr": "0.1",
+   "expected": "0.1"
+  },
+  {
+   "label": "inf",
+   "value": "inf",
+   "repr": "Infinity",
+   "expected": "Infinity"
+  },
+  {
+   "label": "negative inf",
+   "value": "-inf",
+   "repr": "-Infinity",
+   "expected": "-Infinity"
+  },
+  {
+   "label": "nan",
+   "value": "NaN",
+   "repr": "nan",
+   "expected": "NaN"
+  }
+ ]
+}

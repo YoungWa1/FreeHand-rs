@@ -1,0 +1,1285 @@
+//! The real provider behind [`ModelClient`], and the credentials check that guards it.
+//!
+//! This is the one adapter from the loop to `freehand_providers::send`; it lives here rather than in a caller
+//! because two callers need it — `freehand -p` (headless.rs) and the web server's turn engine — and a second copy
+//! would be a second place for the three APIs' item shapes to drift.
+//!
+//! The `call` future is driven on a blocking thread with a runtime of its own: `send::send` takes `&dyn HttpOnce`,
+//! and that trait object is not `Sync`, so its future cannot be `Send` — while [`ModelClient::call`]'s return type
+//! must be. That is also where the request's own reactor (which `reqwest` needs) lives.
+
+use std::future::Future;
+use std::path::{Path, PathBuf};
+use std::pin::Pin;
+use std::sync::{Arc, Mutex};
+
+use freehand_core::copilot::CopilotError;
+use freehand_core::tools::tool_specs;
+use freehand_providers::cleanup::Cleanup;
+use freehand_providers::convert::Api;
+use freehand_providers::copilot::{Copilot, INSTALL};
+use freehand_providers::provider::Provider;
+use freehand_providers::send::{self, ReqwestHttp, SendConfig, StreamObserver};
+use serde_json::{json, Map, Value};
+use tokio_util::sync::CancellationToken;
+
+use crate::turn::{self, digest_with, Digest, ModelClient, ModelFailure, ModelReply};
+
+/// One session's provider call, exactly as `Agent.call_model` would make it in Python.
+///
+/// The trait's default `digest`/`user`/`note`/`tool_result` are the Responses shapes; Chat and Anthropic override
+/// them here because the transcript's format is the session's, not the loop's (`docs/06-impl-agentloop.md` §1.3).
+pub struct SendClient {
+    provider: Provider,
+    api: Api,
+    session_id: String,
+    tools: Vec<Value>,
+    http: ReqwestHttp,
+    /// `auth.json`'s `api_keys[api_key_env]`, read when the client is built. Upstream's order is explicit token,
+    /// then the environment, then this (`providers.Anthropic.api_key_env`); leaving it out meant a key saved by `login` was
+    /// never used and the gateway answered 401 "requires an API key".
+    stored_key: Option<String>,
+    /// `plan_signs(config)`: the ChatGPT sign-in signs this client's calls (`agent.plan_signs`). The token is read
+    /// and refreshed per call, because it expires while a session stays open.
+    plan: bool,
+    /// `~/.freehand/auth.json`, the file the plan token is read from and refreshed into.
+    auth_json: Option<PathBuf>,
+    /// A Copilot session's one adapter ([`Copilot`]): `providers.Copilot.bridge` (`providers.Copilot`) is session
+    /// state upstream, so the child is started once and reused by every turn. It is created on the first Copilot call
+    /// (the object itself starts no process) and `None` for every HTTP provider. The `Mutex` is what lets the shared
+    /// [`ModelClient`] call the `&mut self` transport.
+    copilot: Arc<Mutex<Option<Copilot>>>,
+    /// The home whose `copilot-status.json` keys the adapter's identity: `$FREEHAND_HOME` in a real run.
+    copilot_home: PathBuf,
+    /// The sticky WebSocket state (`_ws_off`, the fallback counters) across the session's calls.
+    ws: Arc<tokio::sync::Mutex<freehand_providers::ws::TransportState>>,
+    /// Text typed while a call is in flight, drained into the socket between frames.
+    steers: freehand_providers::ws::SteerQueue,
+    /// Text the socket reported as steered, for [`ModelClient::take_steered`].
+    delivered: Arc<Mutex<Vec<String>>>,
+    /// `agent._trace`: the session's call trace, written as each request goes out.
+    trace: Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>,
+    /// `meta["turn"]`, set by the loop before each call so the trace's `turn` field is current.
+    turn: Arc<std::sync::atomic::AtomicI64>,
+}
+
+impl ModelClient for SendClient {
+    fn call<'a>(
+        &'a self,
+        items: &'a [Value],
+        cfg: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.request(items.to_vec(), cfg.clone(), None, None)
+    }
+
+    fn call_streaming<'a>(
+        &'a self,
+        items: &'a [Value],
+        cfg: &'a Value,
+        observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.request(items.to_vec(), cfg.clone(), observer, None)
+    }
+
+    /// The stop button reaches the Copilot adapter's polled `check` (`providers.Copilot`); the HTTP providers
+    /// abort when their future is dropped and need nothing here.
+    fn call_streaming_cancellable<'a>(
+        &'a self,
+        items: &'a [Value],
+        cfg: &'a Value,
+        observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+        cancel: Option<CancellationToken>,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.request(items.to_vec(), cfg.clone(), observer, cancel)
+    }
+
+    /// `agent._inbox`'s text half for a live call: a message with images is not steered, so it stays in the inbox.
+    fn steer(&self, text: &str) {
+        self.steers.push(text);
+    }
+
+    fn take_steered(&self) -> Vec<String> {
+        let mut delivered = self.delivered.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::mem::take(&mut *delivered)
+    }
+
+    /// The `Retry-After` the failure already carries.
+    ///
+    /// The provider layer parses the header (and a stream failure's `error.retry_after_ms`) and stores it on
+    /// `ModelError`; [`ModelFailure::from_model_error`] keeps it. This seam existed but had no production
+    /// implementation, so the retry skeleton's "the service said when to come back" branches were dead code.
+    fn retry_after(&self, failure: &ModelFailure) -> Option<f64> {
+        failure.retry_after.map(f64::from)
+    }
+
+    fn set_turn(&self, turn: i64) {
+        self.turn.store(turn, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn trace_note(&self, kind: &str, fields: Map<String, Value>) {
+        let mut guard = self.trace.lock().unwrap_or_else(|error| error.into_inner());
+        let Some(trace) = guard.as_mut() else { return };
+        let n = trace.n();
+        if n > 0 {
+            let _ = trace.note(Some(n), kind, fields);
+        }
+    }
+
+    fn trace_edit(&self, turn: u64, when: &str, old: &[Value], new: &[Value]) {
+        let mut guard = self.trace.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some(trace) = guard.as_mut() {
+            let _ = trace.edit(turn, when, old, new);
+        }
+    }
+
+    fn digest(&self, reply: &ModelReply, keep_reasoning: bool) -> Digest {
+        digest_with(self.api, reply, keep_reasoning)
+    }
+
+    fn user(&self, text: &str) -> Value {
+        self.user_parts(text, &[])
+    }
+
+    fn user_parts(&self, text: &str, images: &[Value]) -> Value {
+        match self.api {
+            // `Responses.user` (`providers.Responses.user`): the parts list as given, `input_text` first.
+            Api::Responses => {
+                if images.is_empty() {
+                    return turn::user_message(text);
+                }
+                let mut content = vec![json!({"type": "input_text", "text": text})];
+                content.extend(images.iter().cloned());
+                json!({"type": "message", "role": "user", "content": content})
+            }
+            // `Chat.user` (`providers.Chat.user`): all-text parts collapse to one string; an `input_image` becomes
+            // an `image_url` part and everything else a `text` part.
+            Api::Chat => {
+                if images.is_empty() {
+                    return json!({"role": "user", "content": text});
+                }
+                let mut content = vec![json!({"type": "text", "text": text})];
+                for image in images {
+                    if image.get("type").and_then(Value::as_str) == Some("input_image") {
+                        content.push(json!({
+                            "type": "image_url",
+                            "image_url": {"url": image.get("image_url").cloned().unwrap_or(Value::Null)},
+                        }));
+                    } else {
+                        content.push(json!({
+                            "type": "text",
+                            "text": image.get("text").cloned().unwrap_or_else(|| json!("")),
+                        }));
+                    }
+                }
+                json!({"role": "user", "content": content})
+            }
+            // `Anthropic.user` (`providers.Anthropic.user`): inline data URLs become base64 image blocks, everything
+            // else is text. A URL that is not inline stays a text block with an empty body, as upstream leaves it.
+            Api::Anthropic => {
+                let mut content = Vec::new();
+                for image in images {
+                    let inline = image
+                        .get("type")
+                        .and_then(Value::as_str)
+                        .is_some_and(|kind| kind == "input_image")
+                        .then(|| image.get("image_url").and_then(Value::as_str))
+                        .flatten()
+                        .and_then(data_url);
+                    match inline {
+                        Some((media, data)) => content.push(json!({
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": media, "data": data},
+                        })),
+                        None => content.push(
+                            json!({"type": "text", "text": image.get("text").cloned().unwrap_or_else(|| json!(""))}),
+                        ),
+                    }
+                }
+                content.insert(0, json!({"type": "text", "text": text}));
+                json!({"role": "user", "content": content})
+            }
+        }
+    }
+
+    fn note(&self, text: &str) -> Value {
+        match self.api {
+            Api::Responses => freehand_core::tokens::dev_message(text),
+            Api::Chat => json!({"role": "user", "content": text}),
+            Api::Anthropic => json!({"role": "user", "content": [{"type": "text", "text": text}]}),
+        }
+    }
+
+    fn tool_result(&self, call_id: Option<&str>, output: &str) -> Value {
+        match self.api {
+            Api::Responses => json!({"type": "function_call_output", "call_id": call_id, "output": output}),
+            Api::Chat => json!({"role": "tool", "tool_call_id": call_id, "content": output}),
+            Api::Anthropic => json!({
+                "role": "user",
+                "content": [{"type": "tool_result", "tool_use_id": call_id, "content": output}],
+            }),
+        }
+    }
+
+    /// `provider.strip_images(items)` (`providers.Anthropic.materialize_images.image`): the image-recovery branch of `run_turn`
+    /// (`agent.text_size.strip`) needs the transcript-format-aware strip, and the provider crate already owns it.
+    fn strip_images(&self, items: &mut [Value]) -> usize {
+        Cleanup::new(self.api).strip_images(items).len()
+    }
+
+    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize {
+        Cleanup::new(self.api).pair_calls(items, text)
+    }
+
+    fn strip_reasoning(&self, items: &mut Vec<Value>) -> usize {
+        Cleanup::new(self.api).strip_reasoning(items)
+    }
+}
+
+impl SendClient {
+    /// The one request path behind [`ModelClient::call`] and [`ModelClient::call_streaming`].
+    ///
+    /// Everything is cloned into the future, so it owns only `Send` values; the actual POST runs on a blocking
+    /// thread because `send::send` takes a `&dyn HttpOnce`, which is not `Sync`.
+    // The WebSocket state is a `tokio::sync::Mutex`: an async lock held across the send await is allowed, and it
+    // replaces the standard mutex guard that used to sit across the await.
+    fn request(
+        &self,
+        items: Vec<Value>,
+        config: Value,
+        observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+        cancel: Option<CancellationToken>,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'static>> {
+        let provider = self.provider;
+        let session_id = self.session_id.clone();
+        let tools = self.tools.clone();
+        let http_config = self.http.config.clone();
+        let stored_key = self.stored_key.clone();
+        let plan = self.plan;
+        let auth_json = self.auth_json.clone();
+        let copilot = Arc::clone(&self.copilot);
+        let copilot_home = self.copilot_home.clone();
+        let ws_state = Arc::clone(&self.ws);
+        let steers = self.steers.clone();
+        let delivered = Arc::clone(&self.delivered);
+        let trace = Arc::clone(&self.trace);
+        let stream_trace = Arc::clone(&self.trace);
+        // `agent._summary` (`agent.Agent.take_pending`): reasoning-summary deltas accumulate until the summary part done
+        // event writes one `summary` note on the trace. This is display/audit state, so it stays beside the
+        // observer instead of the turn loop.
+        let summary = Arc::new(Mutex::new(String::new()));
+        let turn = self.turn.load(std::sync::atomic::Ordering::Relaxed);
+        Box::pin(async move {
+            let joined = tokio::task::spawn_blocking(move || {
+                let mut config = config;
+                if plan {
+                    // `providers.Responses` forces streaming and drops `max_output_tokens` when this is true
+                    // (`providers.Responses`); upstream sets it from `kind == "chatgpt"` (`agent.Agent.load_state`).
+                    config["plan"] = Value::Bool(true);
+                }
+                let mut send_cfg = SendConfig::new(provider, config);
+                send_cfg.session_id = Some(session_id);
+                send_cfg.stored_api_key = stored_key.clone();
+                send_cfg.turn = turn;
+                send_cfg.trace = Some(trace);
+                let http = ReqwestHttp::new(http_config);
+                let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
+                    Ok(runtime) => runtime,
+                    Err(error) => {
+                        return Err(ModelFailure::new(format!(
+                            "could not start the request runtime: {error}"
+                        )))
+                    }
+                };
+                // `agent._on_stream` (`agent.Agent._on_stream`) wraps the provider's event in the one observer kind the
+                // interface knows: `("stream", {"event": kind, "data": data})`.
+                let stream_trace = Arc::clone(&stream_trace);
+                let stream_summary = Arc::clone(&summary);
+                let handler = observer;
+                // The stop button must also silence the display: the request itself is dropped by the caller, but a
+                // transport that is mid-read (or the Copilot adapter) keeps delivering events for a moment. Upstream
+                // drops the callback with the socket, so nothing reaches the interface after a stop.
+                let observer_cancel = cancel.clone();
+                // The wrapper exists even without a display listener: `agent._on_stream` always maintains the
+                // trace's summary note (`agent.Agent._on_stream`); only the final observer call is conditional.
+                let stream: Option<StreamObserver> = Some(Arc::new(move |event: &str, data: Value| {
+                    if observer_cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
+                        return;
+                    }
+                    if event == "response.reasoning_summary_text.delta" {
+                        if let Some(delta) = data.get("delta").and_then(Value::as_str) {
+                            stream_summary
+                                .lock()
+                                .unwrap_or_else(|error| error.into_inner())
+                                .push_str(delta);
+                        }
+                    } else if event == "response.reasoning_summary_part.done" {
+                        let text =
+                            std::mem::take(&mut *stream_summary.lock().unwrap_or_else(|error| error.into_inner()));
+                        if !text.is_empty() {
+                            if let Ok(mut guard) = stream_trace.lock() {
+                                if let Some(trace) = guard.as_mut() {
+                                    let n = trace.n();
+                                    if n > 0 {
+                                        let mut fields = Map::new();
+                                        fields.insert("text".to_string(), Value::String(text));
+                                        let _ = trace.note(Some(n), "summary", fields);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                    if let Some(handler) = handler.as_ref() {
+                        handler("stream", json!({"event": event, "data": data}));
+                    }
+                }) as StreamObserver);
+                runtime.block_on(async move {
+                    if plan {
+                        // `agent.credentials` (`agent.Agent.credentials`): the sign-in is the token, refreshed with the
+                        // 300-second margin. A `NeedLogin` keeps its sentence and is not retried by the loop.
+                        let Some(auth_json) = auth_json.as_deref() else {
+                            return Err(ModelFailure::new("not signed in with ChatGPT; run `freehand login`"));
+                        };
+                        match freehand_providers::chatgpt::access_token(&http, auth_json, false).await {
+                            Ok(token) => send_cfg.api_key = Some(token),
+                            Err(error) => return Err(ModelFailure::from_model_error(error.into_model_error())),
+                        }
+                    }
+                    // `providers.Copilot.send` is the adapter branch: no URL, no HTTP body,
+                    // and the session-scoped `Copilot` is what keeps the child process alive between turns. Doing
+                    // this through `send_with_observer` would call `copilot::send_once` and start a child per turn.
+                    if provider == Provider::Copilot {
+                        return copilot_turn(
+                            &copilot,
+                            &copilot_home,
+                            &items,
+                            &send_cfg,
+                            &tools,
+                            stream.as_ref(),
+                            cancel,
+                        );
+                    }
+                    // The async guard is held across the send on purpose: this whole block runs inside the
+                    // `spawn_blocking` closure, and upstream serialises the socket the same way (`_send_lock`). The
+                    // async mutex keeps the exclusion without holding a standard guard across an await.
+                    let mut ws_state = ws_state.lock().await;
+                    let retry_stream = stream.clone();
+                    let mut result = send::send_with_steer(
+                        &items,
+                        &send_cfg,
+                        &tools,
+                        &http,
+                        stream,
+                        &mut ws_state,
+                        &steers,
+                        cancel.as_ref(),
+                    )
+                    .await;
+                    // `agent.Agent.call_model`: a 401 on the ChatGPT sign-in forces one refresh and one retry; the token
+                    // can be revoked server-side while its expiry still looks valid.
+                    if plan && matches!(&result, Err(error) if error.status() == 401) {
+                        if let Some(auth_json) = auth_json.as_deref() {
+                            if let Ok(token) = freehand_providers::chatgpt::access_token(&http, auth_json, true).await {
+                                send_cfg.api_key = Some(token);
+                                result = send::send_with_steer(
+                                    &items,
+                                    &send_cfg,
+                                    &tools,
+                                    &http,
+                                    retry_stream,
+                                    &mut ws_state,
+                                    &steers,
+                                    cancel.as_ref(),
+                                )
+                                .await;
+                            }
+                        }
+                    }
+                    drop(ws_state);
+                    match result {
+                        Ok(reply) => {
+                            if !reply.steered.is_empty() {
+                                delivered
+                                    .lock()
+                                    .unwrap_or_else(|poisoned| poisoned.into_inner())
+                                    .extend(reply.steered.iter().cloned());
+                            }
+                            Ok(ModelReply::from(reply))
+                        }
+                        // `agent.ModelError`: the provider's `ModelError` is the runtime's `ModelError`. Keeping
+                        // `code` is what lets `rejects_transcript_edit()` recognise a 200-stream validation error.
+                        Err(error) => Err(ModelFailure::from_model_error(error)),
+                    }
+                })
+            })
+            .await;
+            match joined {
+                Ok(result) => result,
+                Err(error) => Err(ModelFailure::new(format!("the request task failed: {error}"))),
+            }
+        })
+    }
+}
+
+/// `providers.Copilot.send` over the session-scoped adapter: validate, reuse/start the child, relay its events, and
+/// map its `CopilotError` exactly as the provider layer already does (`status` becomes the HTTP status and `message`
+/// the body, `providers.Copilot.send`).
+///
+/// `cancel` is upstream's `check=agent._check_cancel`: the adapter transport polls it every `min(remaining, 100 ms)`,
+/// and returning an error there closes the child before the turn unwinds.
+fn copilot_turn(
+    copilot: &Mutex<Option<Copilot>>,
+    home: &Path,
+    items: &[Value],
+    cfg: &SendConfig,
+    tools: &[Value],
+    observer: Option<&StreamObserver>,
+    cancel: Option<CancellationToken>,
+) -> Result<ModelReply, ModelFailure> {
+    // A panic while another turn held the lock must not turn every later call into a transport failure.
+    let mut slot = copilot.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let copilot = slot.get_or_insert_with(|| Copilot::new(home));
+    let has_cancel = cancel.is_some();
+    let mut check = move || -> Result<(), CopilotError> {
+        match &cancel {
+            Some(token) if token.is_cancelled() => {
+                // `_check_cancel` raises `Cancelled`, which never becomes an HTTPStatusError upstream. The caller
+                // turns this into `TurnEnd::Cancelled` before the failure is examined; the status keeps any race from
+                // looking retryable in the meantime.
+                Err(CopilotError::with_status(CANCELLED, 499))
+            }
+            _ => Ok(()),
+        }
+    };
+    let checked: Option<&mut dyn FnMut() -> Result<(), CopilotError>> = if has_cancel {
+        Some(&mut check as &mut dyn FnMut() -> Result<(), CopilotError>)
+    } else {
+        None
+    };
+    match copilot.send_checked(items, cfg, tools, observer, checked) {
+        Ok(reply) => Ok(ModelReply::from(reply)),
+        Err(error) => Err(ModelFailure::from_model_error(error)),
+    }
+}
+
+/// The sentence the Copilot adapter's `check` returns when the turn was cancelled; never shown as an error.
+const CANCELLED: &str = "the turn was cancelled";
+
+/// `_data_url(url)` for the Anthropic user shape: `data:<media>;base64,<data>`, media type kept as written.
+fn data_url(url: &str) -> Option<(&str, &str)> {
+    let rest = url.strip_prefix("data:")?;
+    let (media, data) = rest.split_once(";base64,")?;
+    if media.is_empty() || data.is_empty() {
+        return None;
+    }
+    Some((media, data))
+}
+
+/// A session's client from its `config.json`: the provider names the API, and the tool description is the command
+/// a server is reached with (`agent.DEFAULT_CONFIG`).
+pub fn build_client(cfg: &Value, session_id: &str) -> Result<Arc<dyn ModelClient>, String> {
+    build_client_full(cfg, session_id, None, None, None)
+}
+
+/// A session's client with its call trace directed exactly like `calltrace.trace_dir(root)`.
+///
+/// `build_client` cannot know the session directory from `session_id` (one is a 32-hex header id, the other a
+/// timestamped folder name), and writing `trace/<session_id>` made `gc` report every trace as orphaned. Production
+/// callers pass the root; tests that do not care about tracing keep using [`build_client`] and write none.
+pub fn build_client_for_session(
+    cfg: &Value,
+    session_id: &str,
+    session_dir: &Path,
+    auth_json: Option<&Path>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    build_client_full(cfg, session_id, Some(session_dir), auth_json, None)
+}
+
+/// [`build_client`] with the `auth.json` to read a saved key from.
+pub fn build_client_with_auth(
+    cfg: &Value,
+    session_id: &str,
+    auth_json: Option<&Path>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    build_client_with_copilot_home(cfg, session_id, auth_json, None)
+}
+
+/// [`build_client_with_auth`] with the Copilot home named by the caller.
+///
+/// The home is only where `copilot-status.json` lives (`$FREEHAND_HOME` upstream), so a caller that already knows it
+/// passes it here instead of relying on the environment. Resolving from the path of `auth.json` keeps the existing
+/// two call sites — the CLI and the web server — working unchanged.
+pub fn build_client_with_copilot_home(
+    cfg: &Value,
+    session_id: &str,
+    auth_json: Option<&Path>,
+    copilot_home: Option<PathBuf>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    build_client_full(cfg, session_id, None, auth_json, copilot_home)
+}
+
+fn build_client_full(
+    cfg: &Value,
+    session_id: &str,
+    session_dir: Option<&Path>,
+    auth_json: Option<&Path>,
+    copilot_home: Option<PathBuf>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    let name = cfg
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(freehand_providers::RESPONSES);
+    let provider = Provider::get(Some(name))?;
+    let api = provider.transcript_api();
+    // With no server configured the description is used as it is, which is the same bytes the Python
+    // `tool_specs` produces.
+    let tools = tool_specs(&freehand_core::tools::current_user());
+    let copilot_home = copilot_home.unwrap_or_else(|| resolve_copilot_home(auth_json));
+    let plan = plan_signs(cfg, auth_json);
+    // The trace lives beside the session (`calltrace.trace_dir`, `$FREEHAND_HOME/trace/<session folder>`); a caller
+    // with no session root (a fixture) gets none, and a trace that cannot be created is simply not written.
+    let trace = session_dir
+        .filter(|_root| !session_id.is_empty())
+        .map(freehand_providers::calltrace::trace_dir)
+        .and_then(|dir| freehand_providers::calltrace::Trace::new(dir).ok());
+    Ok(Arc::new(SendClient {
+        provider,
+        api,
+        session_id: session_id.to_string(),
+        tools,
+        http: ReqwestHttp::new(cfg.clone()),
+        stored_key: stored_key(cfg, provider, auth_json),
+        plan,
+        auth_json: auth_json.map(|path| path.to_path_buf()),
+        copilot: Arc::new(Mutex::new(None)),
+        copilot_home,
+        ws: Arc::new(tokio::sync::Mutex::new(freehand_providers::ws::TransportState::new())),
+        steers: freehand_providers::ws::SteerQueue::new(),
+        delivered: Arc::new(Mutex::new(Vec::new())),
+        trace: Arc::new(Mutex::new(trace)),
+        turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+    }))
+}
+
+/// The home whose `copilot-status.json` keys the adapter identity: an explicit value, `$FREEHAND_HOME`, the directory
+/// `auth.json` lives in, then `~/.freehand` (`auth.home()`, `auth.home`).
+fn resolve_copilot_home(auth_json: Option<&Path>) -> PathBuf {
+    if let Some(value) = std::env::var_os("FREEHAND_HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(value);
+    }
+    if let Some(parent) = auth_json
+        .and_then(Path::parent)
+        .filter(|parent| !parent.as_os_str().is_empty())
+    {
+        return parent.to_path_buf();
+    }
+    // `~/.freehand` without depending on `freehand-session`: same rule as `paths::home` (`HOME`, then `USERPROFILE`,
+    // then `HOMEDRIVE`+`HOMEPATH`).
+    let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    if let Some(home) = nonempty("HOME") {
+        return PathBuf::from(home).join(".freehand");
+    }
+    if let Some(home) = nonempty("USERPROFILE") {
+        return PathBuf::from(home).join(".freehand");
+    }
+    if let (Some(drive), Some(path)) = (nonempty("HOMEDRIVE"), nonempty("HOMEPATH")) {
+        let mut home = drive;
+        home.push(path);
+        return PathBuf::from(home).join(".freehand");
+    }
+    PathBuf::from(".freehand")
+}
+
+/// `plan_signs(cfg)` (`agent.plan_signs`): only OpenAI's own responses address, only when no key is named, and only
+/// when there is a ChatGPT sign-in.
+fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
+    let name = cfg
+        .get("provider")
+        .and_then(Value::as_str)
+        .unwrap_or(freehand_providers::RESPONSES);
+    if name != freehand_providers::RESPONSES {
+        return false;
+    }
+    let mode = cfg.get("auth").and_then(Value::as_str).unwrap_or("auto");
+    if mode != "auto" {
+        return mode == "chatgpt";
+    }
+    let base = cfg
+        .get("api_base")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or_else(|| Provider::Responses.api_base());
+    let own = Provider::Responses.api_base();
+    if base.trim_end_matches('/') != own.trim_end_matches('/') {
+        return false;
+    }
+    let env = cfg
+        .get("api_key_env")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty());
+    let default_env = Provider::Responses.api_key_env();
+    if let Some(env) = env.filter(|env| *env != default_env) {
+        if std::env::var_os(env).is_some_and(|value| !value.is_empty()) || saved_key(env, auth_json).is_some() {
+            return false;
+        }
+    }
+    auth_json.is_some_and(freehand_providers::chatgpt::has_login)
+}
+
+/// One key saved in `auth.json:api_keys[env]`, without the provider/key-env indirection.
+fn saved_key(env: &str, auth_json: Option<&Path>) -> Option<String> {
+    let text = std::fs::read_to_string(auth_json?).ok()?;
+    let value: Value = serde_json::from_str(&text).ok()?;
+    value
+        .get("api_keys")?
+        .get(env)?
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+}
+
+/// `auth.Store().api_keys()[api_key_env]` (`providers.Anthropic.api_key_env`), for the service this config names.
+fn stored_key(cfg: &Value, provider: Provider, auth_json: Option<&Path>) -> Option<String> {
+    let auth_json = auth_json?;
+    let bytes = std::fs::read(auth_json).ok()?;
+    let root: Value = serde_json::from_slice(&bytes).ok()?;
+    let env = freehand_providers::send::key_env(cfg, provider)?;
+    root.get("api_keys")
+        .and_then(|keys| keys.get(env))
+        .and_then(Value::as_str)
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// Credentials (`session.model_changes`)
+
+/// `session.model_changes`: the exact sentence for a present Copilot runtime with no signed-in identity.
+const NOT_SIGNED_IN_COPILOT: &str = "Not signed in with GitHub Copilot. Run `freehand login copilot`.";
+
+/// Why a session with this config has nothing to sign its requests with, in the person's words.
+///
+/// `auth_json` is `~/.freehand/auth.json` (or the injected home's): this crate must not depend on
+/// `freehand-session` just to name a path, and both callers already know where their home is.
+///
+/// `None` for any service but the two public ones: a gateway or a local server may need no key at all. The two
+/// sign-ins are credentials too: a ChatGPT login when `auth` is `auto`/`chatgpt` on OpenAI's own address, and the
+/// Google Cloud login when `auth == "google"` (`session.gateway`).
+pub fn credentials_problem(cfg: &Map<String, Value>, auth_json: &Path) -> Option<String> {
+    let name = cfg
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(freehand_providers::RESPONSES)
+        .to_string();
+    let provider = Provider::get(Some(&name)).ok()?;
+    // `session.credentials_problem`: Copilot's official-SDK sign-in is not an API key and not an endpoint, so its branch sits
+    // before the auth-mode and base-address checks. `available()` false is the install sentence; a present runtime
+    // that has never signed in is the exact `freehand login copilot` sentence.
+    if provider == Provider::Copilot {
+        if !freehand_core::copilot::available() {
+            return Some(INSTALL.to_string());
+        }
+        let home = resolve_copilot_home(Some(auth_json));
+        return if freehand_core::copilot::ready(&home) {
+            None
+        } else {
+            Some(NOT_SIGNED_IN_COPILOT.to_string())
+        };
+    }
+    let mode = cfg
+        .get("auth")
+        .and_then(Value::as_str)
+        .filter(|mode| !mode.is_empty())
+        .unwrap_or("auto")
+        .to_string();
+    // `session.credentials_problem`: the Google Cloud sign-in is the credential for the two Vertex services, checked before
+    // the "no key needed" branch (a Vertex `openai-chat` service has no `api_key_env`, so the order matters).
+    if mode == "google" {
+        return freehand_providers::google::problem();
+    }
+    let cfg_value = Value::Object(cfg.clone());
+    let env = freehand_providers::send::key_env(&cfg_value, provider).unwrap_or_default();
+    if mode == "none" || name == freehand_providers::CHAT {
+        return None;
+    }
+    let base = cfg
+        .get("api_base")
+        .and_then(Value::as_str)
+        .filter(|base| !base.is_empty())
+        .unwrap_or(provider.api_base())
+        .trim_end_matches('/')
+        .to_string();
+    if base != provider.api_base().trim_end_matches('/') {
+        return None;
+    }
+    // `session.credentials_problem`: only OpenAI's own address gets the sign-in (`agent.plan_signs`), and a login is a
+    // credential even when no API key exists.
+    if provider == Provider::Responses
+        && (mode == "auto" || mode == "chatgpt")
+        && freehand_providers::chatgpt::has_login(auth_json)
+    {
+        return None;
+    }
+    if (mode == "auto" || mode == "api_key") && api_key(&env, auth_json).is_some() {
+        return None;
+    }
+    if provider == Provider::Anthropic {
+        return Some(format!(
+            "No Anthropic API key. Save one with `freehand login anthropic`, or set {env}.\n\
+             (Claude subscriptions cannot be used; Claude models need an API key.)"
+        ));
+    }
+    if mode == "chatgpt" {
+        return Some("Not signed in with ChatGPT. Run `freehand login`.".to_string());
+    }
+    Some(format!(
+        "Not signed in. One of these sets Freehand up:\n\
+         \x20 freehand login             sign in with ChatGPT (uses your Plus or Pro plan)\n\
+         \x20 freehand login openai      save an OpenAI API key (or set {env})\n\
+         \x20 freehand login anthropic   save an Anthropic API key and use Claude models"
+    ))
+}
+
+/// `providers.api_key`: the environment first, then the key `auth.json` saved under that name.
+fn api_key(env: &str, auth_json: &Path) -> Option<String> {
+    if let Some(value) = std::env::var(env).ok().filter(|value| !value.is_empty()) {
+        return Some(value);
+    }
+    let saved = std::fs::read_to_string(auth_json).ok()?;
+    let value: Value = serde_json::from_str(&saved).ok()?;
+    value
+        .get("api_keys")?
+        .get(env)?
+        .as_str()
+        .filter(|key| !key.is_empty())
+        .map(str::to_string)
+}
+
+#[cfg(test)]
+#[allow(clippy::await_holding_lock)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_gateway_needs_no_key() {
+        let mut cfg = Map::new();
+        cfg.insert("api_base".into(), Value::String("http://127.0.0.1:9/v1".into()));
+        assert_eq!(credentials_problem(&cfg, Path::new("missing.json")), None);
+    }
+
+    #[test]
+    fn auth_none_needs_no_key() {
+        let mut cfg = Map::new();
+        cfg.insert("auth".into(), Value::String("none".into()));
+        assert_eq!(credentials_problem(&cfg, Path::new("missing.json")), None);
+    }
+
+    #[test]
+    fn a_chatgpt_login_is_a_credential_and_plan_signs() {
+        let dir = std::env::temp_dir().join(format!("fh-plan-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let auth = dir.join("auth.json");
+        std::fs::write(
+            &auth,
+            serde_json::json!({
+                "active": "acct",
+                "accounts": {"acct": {
+                    "access_token": "token", "refresh_token": "refresh",
+                    "expires_at": 9_999_999_999.0, "plan_usage": true,
+                }},
+                "api_keys": {},
+            })
+            .to_string(),
+        )
+        .unwrap();
+        let cfg = json!({
+            "provider": "openai-responses",
+            "api_base": "https://api.openai.com/v1",
+            "auth": "auto",
+            "model": "gpt-6.1-sol",
+        });
+        assert_eq!(credentials_problem(cfg.as_object().unwrap(), &auth), None);
+        assert!(plan_signs(&cfg, Some(&auth)));
+        // A named key of its own stops the sign-in from being used, as `agent.plan_signs` does.
+        let mut named = cfg.as_object().unwrap().clone();
+        named.insert("api_key_env".into(), json!("MY_KEY"));
+        std::fs::write(&auth, json!({"active":"acct","accounts":{"acct":{"refresh_token":"r","plan_usage":true}},"api_keys":{"MY_KEY":"k"}}).to_string()).unwrap();
+        assert!(!plan_signs(&Value::Object(named), Some(&auth)));
+        let _ = std::fs::remove_dir_all(dir);
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::await_holding_lock)]
+mod credentials_tests {
+    use super::*;
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("freehand-auth-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        dir.join("auth.json")
+    }
+
+    #[test]
+    fn a_saved_key_is_read_from_auth_json() {
+        let path = scratch("saved");
+        std::fs::write(
+            &path,
+            br#"{"active":null,"accounts":{},"api_keys":{"OPENCODEGO_API_KEY":"oc_sk_test"}}"#,
+        )
+        .expect("auth.json");
+        let cfg = json!({"provider": "openai-chat", "api_key_env": "OPENCODEGO_API_KEY"});
+        let provider = Provider::get(Some("openai-chat")).expect("provider");
+        assert_eq!(stored_key(&cfg, provider, Some(&path)).as_deref(), Some("oc_sk_test"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn the_config_names_the_variable_when_it_differs_from_the_service() {
+        let path = scratch("named");
+        std::fs::write(&path, br#"{"api_keys":{"MY_GATEWAY_KEY":"gw_sk"}}"#).expect("auth.json");
+        let cfg = json!({"provider": "openai-chat", "api_key_env": "MY_GATEWAY_KEY"});
+        let provider = Provider::get(Some("openai-chat")).expect("provider");
+        assert_eq!(stored_key(&cfg, provider, Some(&path)).as_deref(), Some("gw_sk"));
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn a_missing_or_empty_entry_is_not_a_key() {
+        let path = scratch("empty");
+        std::fs::write(&path, br#"{"api_keys":{"OPENCODEGO_API_KEY":""}}"#).expect("auth.json");
+        let cfg = json!({"provider": "openai-chat", "api_key_env": "OPENCODEGO_API_KEY"});
+        let provider = Provider::get(Some("openai-chat")).expect("provider");
+        assert_eq!(
+            stored_key(&cfg, provider, Some(&path)),
+            None,
+            "an empty value is not a credential"
+        );
+        assert_eq!(
+            stored_key(&cfg, provider, None),
+            None,
+            "no auth.json means no stored key"
+        );
+        std::fs::remove_file(&path).expect("remove");
+        assert_eq!(
+            stored_key(&cfg, provider, Some(&path)),
+            None,
+            "a missing file is not an error"
+        );
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+}
+
+#[cfg(test)]
+#[allow(clippy::await_holding_lock)]
+mod copilot_tests {
+    //! The Copilot branch of the real client: the absent-runtime failure, a whole adapter round trip through a
+    //! [`ModelClient`] (which is the layer this crate owns), adapter reuse, the polled cancel, and the credentials
+    //! words. The fake adapter is the `freehand-providers` fixture, run as a plain script exactly as its own provider
+    //! tests do; every test that needs Python prints `SKIP` when none is available, and fails instead when
+    //! `FREEHAND_REQUIRE_DEPS=1` is set (CI sets it), like the provider tests.
+
+    use super::*;
+    use std::ffi::OsString;
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::{Duration, Instant};
+
+    use freehand_core::copilot::Bridge;
+    use freehand_providers::copilot::INSTALL;
+    use freehand_providers::send::StreamObserver;
+
+    /// Environment mutation and the process-wide `available()` cache are shared by every test in this binary.
+    static SERIAL: Mutex<()> = Mutex::new(());
+
+    fn serial() -> MutexGuard<'static, ()> {
+        SERIAL.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    struct TempDir {
+        path: PathBuf,
+    }
+
+    impl TempDir {
+        fn new(tag: &str) -> Self {
+            let path = std::env::temp_dir().join(format!(
+                "fh-agent-copilot-{tag}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map(|elapsed| elapsed.as_nanos())
+                    .unwrap_or(0)
+            ));
+            std::fs::create_dir_all(&path).expect("create temporary directory");
+            Self { path }
+        }
+
+        fn path(&self) -> &Path {
+            &self.path
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+
+    struct EnvGuard {
+        key: String,
+        previous: Option<OsString>,
+    }
+
+    impl EnvGuard {
+        fn set(key: &str, value: &Path) -> Self {
+            let previous = std::env::var_os(key);
+            std::env::set_var(key, value);
+            Self {
+                key: key.to_string(),
+                previous,
+            }
+        }
+
+        fn remove(key: &str) -> Self {
+            let previous = std::env::var_os(key);
+            std::env::remove_var(key);
+            Self {
+                key: key.to_string(),
+                previous,
+            }
+        }
+    }
+
+    impl Drop for EnvGuard {
+        fn drop(&mut self) {
+            match self.previous.take() {
+                Some(value) => std::env::set_var(&self.key, value),
+                None => std::env::remove_var(&self.key),
+            }
+        }
+    }
+
+    fn fixture() -> PathBuf {
+        Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join("freehand-providers")
+            .join("tests")
+            .join("fixtures")
+            .join("fake_copilot_bridge.py")
+    }
+
+    fn find_on_path(name: &str) -> Option<PathBuf> {
+        let path = std::env::var_os("PATH")?;
+        for directory in std::env::split_paths(&path) {
+            for candidate in [directory.join(name), directory.join(format!("{name}.exe"))] {
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        None
+    }
+
+    /// A test that needs an external dependency skips loudly by default and fails when `FREEHAND_REQUIRE_DEPS=1`
+    /// is set (CI sets it), so a green run there means every case really ran.
+    fn skip_without_dependency(test: &str, reason: &str) {
+        if std::env::var_os("FREEHAND_REQUIRE_DEPS").is_some() {
+            panic!("{test}: {reason} (FREEHAND_REQUIRE_DEPS is set)");
+        }
+        eprintln!("SKIP {test}: {reason}");
+    }
+
+    fn find_python() -> Option<PathBuf> {
+        for key in ["FREEHAND_TEST_PYTHON", "FREEHAND_TEST_PYTHON_BASE"] {
+            if let Some(value) = std::env::var_os(key) {
+                let candidate = PathBuf::from(value);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        if let Some(found) = find_on_path("python").or_else(|| find_on_path("python3")) {
+            return Some(found);
+        }
+        let bundled = PathBuf::from(r"E:\Agent\.py-embed\python.exe");
+        bundled.is_file().then_some(bundled)
+    }
+
+    /// A client holding the injected fake adapter instead of spawning `FREEHAND_COPILOT_PYTHON`.
+    fn client_with_copilot(cfg: &Value, session_id: &str, copilot: Copilot) -> SendClient {
+        SendClient {
+            provider: Provider::Copilot,
+            api: Provider::Copilot.transcript_api(),
+            session_id: session_id.to_string(),
+            tools: freehand_core::tools::tool_specs(&freehand_core::tools::current_user()),
+            http: ReqwestHttp::new(cfg.clone()),
+            stored_key: None,
+            plan: false,
+            auth_json: None,
+            copilot: Arc::new(Mutex::new(Some(copilot))),
+            copilot_home: std::env::temp_dir(),
+            ws: Arc::new(tokio::sync::Mutex::new(freehand_providers::ws::TransportState::new())),
+            steers: freehand_providers::ws::SteerQueue::new(),
+            delivered: Arc::new(Mutex::new(Vec::new())),
+            trace: Arc::new(Mutex::new(None)),
+            turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+        }
+    }
+
+    fn recording_observer() -> (StreamObserver, Arc<Mutex<Vec<(String, Value)>>>) {
+        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&seen);
+        let observer: StreamObserver =
+            Arc::new(move |event: &str, data: Value| sink.lock().unwrap().push((event.to_string(), data)));
+        (observer, seen)
+    }
+
+    fn read_log(path: &Path) -> Vec<Value> {
+        let text = std::fs::read_to_string(path).expect("the fake adapter wrote its request log");
+        text.lines()
+            .filter(|line| !line.trim().is_empty())
+            .map(|line| serde_json::from_str(line).expect("a logged request line is JSON"))
+            .collect()
+    }
+
+    fn start_count(path: &Path) -> usize {
+        std::fs::read_to_string(path)
+            .map(|text| text.lines().filter(|line| line == &"start").count())
+            .unwrap_or(0)
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // The unavailable runtime branch (no Python required).
+
+    #[tokio::test]
+    async fn a_missing_copilot_runtime_is_the_install_sentence_and_a_400() {
+        let _guard = serial();
+        let temp = TempDir::new("absent");
+        freehand_core::copilot::set_available_cache(Some(false));
+        let _env = EnvGuard::remove(freehand_core::copilot::ENV_PYTHON);
+
+        let cfg = json!({"provider": "copilot", "model": "auto", "prompt": "p"});
+        // `session.credentials_problem` first: no adapter means the install sentence, before anything is sent.
+        assert_eq!(
+            credentials_problem(cfg.as_object().unwrap(), &temp.path().join("auth.json")).as_deref(),
+            Some(INSTALL)
+        );
+
+        let client = build_client(&cfg, "session-1").expect("a Copilot client");
+        let failure = match client.call(&[json!({"role": "user", "content": "hi"})], &cfg).await {
+            Ok(reply) => panic!("an absent runtime cannot answer, got {:?}", reply.items),
+            Err(failure) => failure,
+        };
+        // `providers.Copilot.send`: `Bridge.start` fails with `CopilotError(INSTALL)`, which becomes `400`/INSTALL.
+        assert_eq!(failure.status, 400);
+        assert_eq!(failure.body, INSTALL);
+        assert_eq!(failure.layer, "request");
+        assert!(
+            !freehand_providers::retry::is_retryable(failure.status, failure.code.as_deref()),
+            "missing runtime is not a retryable transport failure"
+        );
+        assert!(failure.message.starts_with("HTTP 400: "), "{}", failure.message);
+
+        freehand_core::copilot::set_available_cache(None);
+    }
+
+    /// Upstream rejects the five unsupported settings before the adapter is touched (`providers.Anthropic.params`).
+    #[tokio::test]
+    async fn copilot_rejects_custom_settings_with_the_upstream_400() {
+        let _guard = serial();
+        let temp = TempDir::new("reject");
+        freehand_core::copilot::set_available_cache(Some(false));
+        let cfg = json!({
+            "provider": "copilot",
+            "model": "auto",
+            "api_base": "https://example.com",
+        });
+        let client = build_client(&cfg, "session-1").expect("a Copilot client");
+        let failure = match client.call(&[json!({"role": "user", "content": "hi"})], &cfg).await {
+            Ok(reply) => panic!("a custom endpoint is rejected, got {:?}", reply.items),
+            Err(failure) => failure,
+        };
+        assert_eq!(failure.status, 400);
+        assert_eq!(failure.body, freehand_providers::copilot::REJECT);
+        freehand_core::copilot::set_available_cache(None);
+        drop(temp);
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // A whole turn through the injected fake adapter.
+
+    /// The fake adapter, started the way production starts the real one.
+    ///
+    /// The test's tool list is the real [`freehand_core::tools::tool_specs`], whose descriptions contain `→`/`–`, so
+    /// this also proves the request line survives the child's stdin decoding: the core transport now injects
+    /// `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` into the adapter, which is what keeps a non-UTF-8 Windows locale
+    /// from decoding the raw UTF-8 request as GBK.
+    fn injected_bridge(python: &Path, home: &Path) -> Bridge {
+        Bridge::with_command_for_test(
+            home.to_path_buf(),
+            python.to_path_buf(),
+            vec![fixture().to_string_lossy().into_owned()],
+        )
+    }
+
+    #[tokio::test]
+    async fn a_copilot_turn_goes_through_the_adapter_and_reuses_it() {
+        let _guard = serial();
+        let Some(python) = find_python() else {
+            skip_without_dependency(
+                "a_copilot_turn_goes_through_the_adapter_and_reuses_it",
+                "no Python interpreter",
+            );
+            return;
+        };
+        let temp = TempDir::new("round-trip");
+        let log = temp.path().join("requests.log");
+        let counter = temp.path().join("starts.log");
+        let _log_env = EnvGuard::set("FAKE_BRIDGE_LOG", &log);
+        let _counter_env = EnvGuard::set("FAKE_BRIDGE_COUNTER", &counter);
+        let bridge = injected_bridge(&python, temp.path());
+        let cfg = json!({"provider": "copilot", "model": "test-model", "prompt": "__stream__"});
+        let client = client_with_copilot(
+            &cfg,
+            "session-1",
+            Copilot::with_bridge_for_test(temp.path().to_path_buf(), bridge),
+        );
+        let items = [json!({"role": "user", "content": "hello"})];
+
+        let (observer, seen) = recording_observer();
+        let reply = client
+            .call_streaming(&items, &cfg, Some(observer))
+            .await
+            .expect("a completed adapter turn");
+        // The adapter's result is read by the same `reply_from_normalised` the Chat path uses.
+        assert_eq!(reply.items, vec![json!({"text": "ab"})]);
+        assert_eq!(reply.status, "completed");
+        assert_eq!(reply.model.as_deref(), Some("test-model"));
+        // The observer sees the interface's one event shape, with the adapter's own event name inside it.
+        assert_eq!(
+            *seen.lock().unwrap(),
+            vec![
+                (
+                    "stream".to_string(),
+                    json!({"event": "response.output_text.delta", "data": {"delta": "a"}})
+                ),
+                (
+                    "stream".to_string(),
+                    json!({"event": "response.output_text.delta", "data": {"delta": "b"}})
+                ),
+            ]
+        );
+        // The request line carries upstream's five body keys after `operation`, and the Chat-shaped items.
+        let logged = read_log(&log);
+        assert_eq!(logged.len(), 1);
+        let keys: Vec<&str> = logged[0].as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(keys, ["operation", "model", "prompt", "items", "tools", "effort"]);
+        assert_eq!(logged[0]["operation"], json!("call"));
+        assert_eq!(logged[0]["model"], json!("test-model"));
+        assert_eq!(logged[0]["items"], json!(items));
+
+        // The second turn reuses the same child, which is the whole reason `SendClient` holds the provider.
+        let second = client
+            .call_streaming(&items, &cfg, None)
+            .await
+            .expect("a reused adapter turn");
+        assert_eq!(second.items, vec![json!({"text": "ab"})]);
+        assert_eq!(read_log(&log).len(), 2);
+        assert_eq!(start_count(&counter), 1, "the adapter is reused across turns");
+    }
+
+    /// `check=agent._check_cancel` (`providers.Anthropic.send`): a cancelled turn ends the adapter wait early and closes
+    /// the child, so the next turn starts a fresh one instead of talking to a half-answered process.
+    #[tokio::test]
+    async fn cancelling_the_turn_ends_the_adapter_wait_through_the_check_hook() {
+        let _guard = serial();
+        let Some(python) = find_python() else {
+            skip_without_dependency(
+                "cancelling_the_turn_ends_the_adapter_wait_through_the_check_hook",
+                "no Python interpreter",
+            );
+            return;
+        };
+        let temp = TempDir::new("cancel");
+        let counter = temp.path().join("starts.log");
+        let _counter_env = EnvGuard::set("FAKE_BRIDGE_COUNTER", &counter);
+        let bridge = injected_bridge(&python, temp.path());
+        let cfg = json!({"provider": "copilot", "model": "m", "prompt": "__hang__"});
+        let client = client_with_copilot(
+            &cfg,
+            "session-1",
+            Copilot::with_bridge_for_test(temp.path().to_path_buf(), bridge),
+        );
+        let token = CancellationToken::new();
+        let canceller = token.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(Duration::from_millis(150)).await;
+            canceller.cancel();
+        });
+
+        let started = Instant::now();
+        let failure = match client
+            .call_streaming_cancellable(&[json!({"role": "user", "content": "hi"})], &cfg, None, Some(token))
+            .await
+        {
+            Ok(reply) => panic!("a cancelled call is not a reply, got {:?}", reply.items),
+            Err(failure) => failure,
+        };
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "the check must end the adapter wait, not the 60 s fake sleep"
+        );
+        assert_eq!(failure.status, 499);
+        assert_eq!(failure.body, "the turn was cancelled");
+
+        // The error closed the child; the next turn starts a new one (the fake logged a second start).
+        let next = json!({"provider": "copilot", "model": "m", "prompt": "__stream__"});
+        let reply = client
+            .call_streaming(&[json!({"role": "user", "content": "hi"})], &next, None)
+            .await
+            .expect("a turn after the cancelled one");
+        assert_eq!(reply.items, vec![json!({"text": "ab"})]);
+        assert_eq!(start_count(&counter), 2, "the closed adapter is restarted");
+    }
+
+    // -----------------------------------------------------------------------------------------------------------------
+    // `credentials_problem` (`session.credentials_problem`).
+
+    #[test]
+    fn copilot_credentials_follow_the_install_and_sign_in_state() {
+        let _guard = serial();
+        let temp = TempDir::new("credentials");
+        let auth = temp.path().join("auth.json");
+        let cfg = json!({"provider": "copilot"});
+        let map = cfg.as_object().unwrap();
+
+        // Not installed: the `INSTALL` sentence, not a sign-in one.
+        freehand_core::copilot::set_available_cache(Some(false));
+        assert_eq!(
+            credentials_problem(map, &auth).as_deref(),
+            Some(INSTALL),
+            "no adapter is an install problem"
+        );
+
+        // Installed, nothing signed in: upstream's exact `freehand login copilot` sentence.
+        freehand_core::copilot::set_available_cache(Some(true));
+        let _home = EnvGuard::set("FREEHAND_HOME", temp.path());
+        let _copilot_token = EnvGuard::remove("COPILOT_GITHUB_TOKEN");
+        let _gh_token = EnvGuard::remove("GH_TOKEN");
+        let _github_token = EnvGuard::remove("GITHUB_TOKEN");
+        assert_eq!(
+            credentials_problem(map, &auth).as_deref(),
+            Some("Not signed in with GitHub Copilot. Run `freehand login copilot`.")
+        );
+
+        // A remembered sign-in (`copilot-status.json`) clears it.
+        std::fs::write(
+            temp.path().join(freehand_core::copilot::STATUS_FILE),
+            br#"{"authenticated":true,"login":"octocat"}"#,
+        )
+        .expect("copilot-status.json");
+        assert_eq!(credentials_problem(map, &auth), None);
+
+        freehand_core::copilot::set_available_cache(None);
+    }
+}

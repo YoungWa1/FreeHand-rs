@@ -1,0 +1,45 @@
+[package]
+name = "freehand-server"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The web backend the desktop shell and the browser talk to"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "net", "signal"] }
+axum = { version = "0.7", features = ["macros"] }
+tower = { version = "0.5", features = ["util"] }
+tower-http = { version = "0.6", features = ["fs", "trace"] }
+futures-util = "0.3"
+base64 = "0.22"
+rand = "0.8"
+sha2 = "0.10"
+# `GET /api/models` asks an OpenAI-compatible service for its list (`auth.list_models`); the same client the CLI
+# already links for its sign-in requests.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+freehand-core = { path = "../freehand-core" }
+freehand-providers = { path = "../freehand-providers" }
+freehand-agent = { path = "../freehand-agent" }
+freehand-session = { path = "../freehand-session" }
+# The workbench actions, snapshots, export and the MCP client: the M6 routes call these instead of reimplementing them.
+freehand-workbench = { path = "../freehand-workbench" }
+portable-pty = "0.9.0"
+
+# `portable-pty` 0.9 only knows how to kill the shell itself: its Unix `ChildKiller::kill` signals one pid
+# (SIGHUP, a ~250 ms grace period, SIGKILL) and its Windows child is a bare `TerminateProcess` with no Job
+# Object. Upstream (`terminals.py:98-108`) hangs up the whole process group with `killpg`; on Windows the
+# whole tree is kept in a `KILL_ON_JOB_CLOSE` Job Object. Both need the platform API directly.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# `CreateJobObjectW` takes a `SECURITY_ATTRIBUTES` pointer, so its declaration lives behind `Win32_Security`.
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_System_JobObjects",
+    "Win32_System_Threading",
+] }

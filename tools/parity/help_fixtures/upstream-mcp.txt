@@ -1,0 +1,16 @@
+usage: freehand mcp [-h] {list,add,remove,_daemon,tools,call} ...
+
+positional arguments:
+  {list,add,remove,_daemon,tools,call}
+    list                the servers in config.json
+    add                 add a server: `add NAME -- COMMAND [ARGS...]` or `add
+                        NAME --url URL`
+    remove              remove a server
+    _daemon             ==SUPPRESS==
+    tools               a server's tools; with a tool's name, its description
+                        and input schema
+    call                call a tool: `call NAME TOOL '{"key": "value"}'` (`-`
+                        reads the JSON from stdin)
+
+options:
+  -h, --help            show this help message and exit

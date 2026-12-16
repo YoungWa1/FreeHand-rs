@@ -1,0 +1,254 @@
+[
+ {
+  "label": "text_size_empty",
+  "value": [],
+  "out": [
+   2,
+   0
+  ]
+ },
+ {
+  "label": "text_size_image_only",
+  "value": [
+   {
+    "type": "input_image"
+   }
+  ],
+  "out": [
+   25,
+   1
+  ]
+ },
+ {
+  "label": "text_size_text_100",
+  "value": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   }
+  ],
+  "out": [
+   186,
+   0
+  ]
+ },
+ {
+  "label": "text_size_text_100_plus_image",
+  "value": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   },
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_image",
+      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgAAAAAAAAAAA=",
+      "detail": "auto"
+     }
+    ]
+   }
+  ],
+  "out": [
+   261,
+   1
+  ]
+ },
+ {
+  "label": "estimate_t0_zero",
+  "t0": 0,
+  "before": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   }
+  ],
+  "after": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   },
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_image",
+      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgAAAAAAAAAAA=",
+      "detail": "auto"
+     }
+    ]
+   }
+  ],
+  "text_size_before": [
+   186,
+   0
+  ],
+  "text_size_after": [
+   261,
+   1
+  ],
+  "out": [
+   null,
+   0,
+   1
+  ]
+ },
+ {
+  "label": "estimate_t0_1000",
+  "t0": 1000,
+  "before": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   }
+  ],
+  "after": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   },
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_image",
+      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgAAAAAAAAAAA=",
+      "detail": "auto"
+     }
+    ]
+   }
+  ],
+  "text_size_before": [
+   186,
+   0
+  ],
+  "text_size_after": [
+   261,
+   1
+  ],
+  "out": [
+   2903,
+   0,
+   1
+  ]
+ },
+ {
+  "label": "estimate_t0_5000",
+  "t0": 5000,
+  "before": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   }
+  ],
+  "after": [
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_text",
+      "text": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
+     }
+    ]
+   },
+   {
+    "type": "message",
+    "role": "user",
+    "content": [
+     {
+      "type": "input_image",
+      "image_url": "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAoAAAAHgAAAAAAAAAAA=",
+      "detail": "auto"
+     }
+    ]
+   }
+  ],
+  "text_size_before": [
+   186,
+   0
+  ],
+  "text_size_after": [
+   261,
+   1
+  ],
+  "out": [
+   8516,
+   0,
+   1
+  ]
+ },
+ {
+  "label": "estimate_t0_one",
+  "t0": 1,
+  "before": [
+   {
+    "a": 1
+   }
+  ],
+  "after": [
+   {
+    "a": 2
+   }
+  ],
+  "text_size_before": [
+   10,
+   0
+  ],
+  "text_size_after": [
+   10,
+   0
+  ],
+  "out": [
+   1,
+   0,
+   0
+  ]
+ }
+]

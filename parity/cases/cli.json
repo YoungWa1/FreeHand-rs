@@ -1,0 +1,409 @@
+{
+ "source": {
+  "upstream": "UPSTREAM.lock 0.1.3 (src/freehand, 40 files)",
+  "spec": "docs/17-parity-strategy.md §2.2; fh-audit/v013-spec/session-cli.md §4, §7, §11.2",
+  "generated_by": "parity/cases are inputs only; expectations come from --update-baselines"
+ },
+ "cases": [
+  {
+   "name": "cli-version",
+   "argv": [
+    "--version"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-help",
+   "argv": [
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-status",
+   "argv": [
+    "status"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-sessions-list",
+   "argv": [
+    "sessions",
+    "list"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-doctor",
+   "argv": [
+    "doctor"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-gc-dry-run",
+   "argv": [
+    "gc",
+    "--dry-run"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-skills-list",
+   "argv": [
+    "skills"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-mcp-list",
+   "argv": [
+    "mcp",
+    "list"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-mcp-tools-fake",
+   "argv": [
+    "mcp",
+    "tools",
+    "fake"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-sessions-list-all",
+   "argv": [
+    "sessions",
+    "list",
+    "--all"
+   ],
+   "compare": "text",
+   "note": "--all lists every directory and appends the cwd column; runs before the headless cases so the list only holds the fixture's sessions"
+  },
+  {
+   "name": "cli-sessions-list-limit",
+   "argv": [
+    "sessions",
+    "list",
+    "--limit",
+    "1"
+   ],
+   "compare": "text",
+   "note": "runs before the headless cases so the cwd has one fixture session"
+  },
+  {
+   "name": "cli-headless-basic",
+   "argv": [
+    "-p",
+    "parity task",
+    "--provider",
+    "openai-chat",
+    "--api-base",
+    "@FAKE@",
+    "--api-key-env",
+    "PARITY_FAKE_KEY",
+    "--model",
+    "parity-model"
+   ],
+   "compare": "headless",
+   "script": [
+    {
+     "content": "parity reply"
+    }
+   ]
+  },
+  {
+   "name": "cli-headless-cjk",
+   "argv": [
+    "-p",
+    "中文任务",
+    "--provider",
+    "openai-chat",
+    "--api-base",
+    "@FAKE@",
+    "--api-key-env",
+    "PARITY_FAKE_KEY",
+    "--model",
+    "parity-model"
+   ],
+   "compare": "headless",
+   "script": [
+    {
+     "content": "中文回复"
+    }
+   ]
+  },
+  {
+   "name": "cli-missing-command",
+   "argv": [
+    "definitely-not-a-command"
+   ],
+   "compare": "exit",
+   "note": "Upstream on Windows runs prompt_toolkit for a bare word and dies with a traceback in a non-TTY; only the exit status is a portable contract (see docs/17 §5)."
+  },
+  {
+   "name": "cli-sessions-rm-missing",
+   "argv": [
+    "sessions",
+    "rm",
+    "no-such-session"
+   ],
+   "compare": "text",
+   "stdin": "y\n"
+  },
+  {
+   "name": "cli-help-login",
+   "argv": [
+    "login",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-logout",
+   "argv": [
+    "logout",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-status",
+   "argv": [
+    "status",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-models",
+   "argv": [
+    "models",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-sessions",
+   "argv": [
+    "sessions",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-trace",
+   "argv": [
+    "trace",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-skills",
+   "argv": [
+    "skills",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-mcp",
+   "argv": [
+    "mcp",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-web",
+   "argv": [
+    "web",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-stats",
+   "argv": [
+    "stats",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-doctor",
+   "argv": [
+    "doctor",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-gc",
+   "argv": [
+    "gc",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-update",
+   "argv": [
+    "update",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-help-check",
+   "argv": [
+    "check",
+    "--help"
+   ],
+   "compare": "help"
+  },
+  {
+   "name": "cli-sessions-list-bare",
+   "argv": [
+    "sessions",
+    "list"
+   ],
+   "compare": "text",
+   "cwd": "bare",
+   "note": "transcript.json is a bare list: 0.1.3 falls back to its first user message for the title"
+  },
+  {
+   "name": "cli-sessions-export-html",
+   "argv": [
+    "sessions",
+    "export",
+    "@SID@",
+    "--html",
+    "-o",
+    "parity-export.html"
+   ],
+   "compare": "text",
+   "capture_files": [
+    "parity-export.html"
+   ],
+   "note": "--html writes a self-contained page; its text is compared after normalisation"
+  },
+  {
+   "name": "cli-gc-trashed-at",
+   "argv": [
+    "gc",
+    "--dry-run",
+    "--days",
+    "30"
+   ],
+   "compare": "text",
+   "note": "the trash entry's directory is 90 days old but .trashed-at is new, so 0.1.3 keeps it, and its trace with it"
+  },
+  {
+   "name": "cli-gc-fresh-snapshot",
+   "argv": [
+    "gc",
+    "--dry-run",
+    "--days",
+    "45"
+   ],
+   "compare": "text",
+   "note": "a snapshot whose workdir is gone but whose repo is new is kept: an unmounted drive must not look deleted"
+  },
+  {
+   "name": "cli-gc-days",
+   "argv": [
+    "gc",
+    "--dry-run",
+    "--days",
+    "365"
+   ],
+   "compare": "text",
+   "note": "--days is honoured: nothing under ~/.freehand is old enough"
+  },
+  {
+   "name": "cli-check-fake",
+   "argv": [
+    "check",
+    "--provider",
+    "openai-chat",
+    "--api-base",
+    "@FAKE@",
+    "--api-key-env",
+    "PARITY_FAKE_KEY",
+    "--model",
+    "parity-model",
+    "--effort",
+    "low"
+   ],
+   "compare": "text",
+   "script": [
+    {
+     "content": "",
+     "tool_calls": [
+      [
+       "bash",
+       {
+        "command": "echo freehand-check && cat check_token.txt"
+       }
+      ]
+     ]
+    },
+    {
+     "content": "check done"
+    }
+   ],
+   "timeout": 240,
+   "note": "live check against the scripted provider; the host sandbox blocks Git bash (WinError 5 signal pipe), so the bash step's outcome is this host's"
+  },
+  {
+   "name": "cli-web-json",
+   "argv": [
+    "web",
+    "--json",
+    "--port",
+    "0",
+    "--no-open"
+   ],
+   "compare": "text",
+   "kind": "web",
+   "startup_timeout": 60,
+   "note": "foreground server: the single JSON line is read and the process is stopped; no browser is opened"
+  },
+  {
+   "name": "cli-effort-invalid",
+   "argv": [
+    "-p",
+    "task",
+    "--effort",
+    "bogus"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-provider-invalid",
+   "argv": [
+    "-p",
+    "task",
+    "--provider",
+    "bogus"
+   ],
+   "compare": "text"
+  },
+  {
+   "name": "cli-sessions-rm-yes",
+   "argv": [
+    "sessions",
+    "rm",
+    "@SID@",
+    "-y"
+   ],
+   "compare": "text",
+   "note": "permanent delete with -y; runs last because it removes the fixture's session A"
+  }
+ ]
+}

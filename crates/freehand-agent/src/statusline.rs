@@ -1,0 +1,140 @@
+//! The status line: the meter the model reads at the end of every turn and the person sees in the CLI.
+//!
+//! Ported from `agent.Agent.run_turn` and the formatting helpers beside it. It is a single line of text, which is
+//! exactly why it is easy to get subtly wrong: thousands separators, two decimals on money, and a cost that is
+//! omitted rather than shown as unknown when the price table has no entry.
+//!
+//! The exact upstream shape (`agent.Agent.run_turn`):
+//!
+//! ```text
+//! [harness] turn {turn} | context {last_context_tokens:,}{window} tokens | total in {input_tokens:,} \
+//! (cached {cached_tokens:,}) out {output_tokens:,}{cost} | {(now - t0) / 60:.1f} min elapsed
+//! ```
+//!
+//! where `window` is `" / {context_window:,}"` only when a context window is configured (a falsy `0`/`None`
+//! drops it), and `cost` is `" | ${cost_usd:.2f}"` only when the cost is known. When the price table has no entry
+//! for the model the Python runtime sets `meta.cost_known = False` (`agent.Agent.sending`) and the whole cost
+//! segment — including its leading `" | "` — disappears (`agent.Agent.sending`). It is *not* printed as `unknown`.
+
+/// What the status line needs to know. Names follow the Python `meta` / `cfg` fields so the mapping stays obvious.
+#[derive(Debug, Clone, Default)]
+pub struct Meter {
+    /// `meta.turn` — incremented once per model call (`agent.Agent.submit`).
+    pub turns: u64,
+    /// `meta.bash_calls` — carried for the caller, not rendered by the status line.
+    pub bash_calls: u64,
+    /// `meta.input_tokens` — cumulative input tokens billed, separators applied.
+    pub input_tokens: u64,
+    /// `meta.cached_tokens` — cumulative input tokens read from the prompt cache (`agent.Agent.account`).
+    pub cached_tokens: u64,
+    /// `meta.output_tokens` — cumulative output tokens, separators applied.
+    pub output_tokens: u64,
+    /// `meta.last_context_tokens` — the input size of the most recent request.
+    pub context_tokens: u64,
+    /// `cfg.context_window` — `0` when no window is configured, which drops the `" / N"` segment.
+    pub context_window: u64,
+    /// `None` when the price table has no entry for the model: the cost is then left out, not printed as unknown.
+    ///
+    /// Upstream this is `meta.cost_known == False` (`agent.Agent._outcome`); a known zero cost is `Some(0.0)` and does
+    /// render as `" | $0.00"`.
+    pub cost: Option<f64>,
+    /// `now() - meta.t0`, in seconds. The line shows it in minutes with one decimal (`agent.Agent._outcome`).
+    pub elapsed_s: f64,
+}
+
+/// The status line, without the `[harness] ` prefix the caller adds.
+///
+/// `model` and `provider` are accepted for symmetry with the rest of the port but do not appear in the line:
+/// upstream `status_line()` reads only `self.meta` and `self.cfg['context_window']` (`agent.Agent.status_line`).
+pub fn status_line(meter: &Meter, model: &str, provider: &str) -> String {
+    let _ = (model, provider); // the upstream line carries neither
+
+    let mut out = String::with_capacity(160);
+    out.push_str("[harness] turn ");
+    out.push_str(&meter.turns.to_string());
+    // " / {context_window:,}" only when a window is configured (agent.Agent.status_line)
+    out.push_str(" | context ");
+    out.push_str(&thousands(meter.context_tokens));
+    if meter.context_window != 0 {
+        out.push_str(" / ");
+        out.push_str(&thousands(meter.context_window));
+    }
+    out.push_str(" tokens | total in ");
+    out.push_str(&thousands(meter.input_tokens));
+    out.push_str(" (cached ");
+    out.push_str(&thousands(meter.cached_tokens));
+    out.push_str(") out ");
+    out.push_str(&thousands(meter.output_tokens));
+    // " | ${cost_usd:.2f}" only when the cost is known (agent.Agent.status_line); no "unknown" placeholder, no " | ".
+    if let Some(cost) = meter.cost {
+        out.push_str(" | $");
+        out.push_str(&fixed(cost, 2));
+    }
+    out.push_str(" | ");
+    out.push_str(&fixed(meter.elapsed_s / 60.0, 1));
+    out.push_str(" min elapsed");
+    out
+}
+
+/// Thousands separators, as Python's `f"{n:,}"`: `1234567` -> `1,234,567`.
+pub fn thousands(n: u64) -> String {
+    let digits = n.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    let first = digits.len() % 3;
+    for (i, ch) in digits.chars().enumerate() {
+        if i != 0 && (i == first || (i > first && (i - first).is_multiple_of(3))) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+/// Python's `f"{x:.Nf}"`: the decimal expansion of the *exact* binary value, correctly rounded, ties to even.
+///
+/// This is deliberately not `format!` followed by string truncation: Rust's `{:.*}` formatter (like CPython's
+/// dtoa) expands the exact value of the `f64` and applies round-half-to-even, so `0.125` -> `"0.12"`,
+/// `2.675` -> `"2.67"` and `1.005` -> `"1.00"` match CPython byte for byte. The fixture
+/// `tests/fixtures/statusline.json` carries boundary values generated by CPython to keep that claim checkable.
+fn fixed(x: f64, decimals: usize) -> String {
+    // Python spells the non-finite cases differently from Rust's default formatting.
+    if x.is_nan() {
+        return "nan".to_string();
+    }
+    if x.is_infinite() {
+        return if x.is_sign_negative() { "-inf" } else { "inf" }.to_string();
+    }
+    format!("{x:.decimals$}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn thousands_inserts_commas_like_python() {
+        assert_eq!(thousands(0), "0");
+        assert_eq!(thousands(7), "7");
+        assert_eq!(thousands(999), "999");
+        assert_eq!(thousands(1_000), "1,000");
+        assert_eq!(thousands(1_234), "1,234");
+        assert_eq!(thousands(12_345), "12,345");
+        assert_eq!(thousands(123_456), "123,456");
+        assert_eq!(thousands(1_234_567), "1,234,567");
+        assert_eq!(thousands(u64::MAX), "18,446,744,073,709,551,615");
+    }
+
+    #[test]
+    fn fixed_matches_python_rounding() {
+        assert_eq!(fixed(0.125, 2), "0.12");
+        assert_eq!(fixed(2.675, 2), "2.67");
+        assert_eq!(fixed(1.005, 2), "1.00");
+        assert_eq!(fixed(0.005, 2), "0.01");
+        assert_eq!(fixed(-0.0, 2), "-0.00");
+        assert_eq!(fixed(0.25, 1), "0.2");
+        assert_eq!(fixed(0.35, 1), "0.3");
+        assert_eq!(fixed(f64::NAN, 2), "nan");
+        assert_eq!(fixed(f64::INFINITY, 2), "inf");
+        assert_eq!(fixed(f64::NEG_INFINITY, 2), "-inf");
+    }
+}

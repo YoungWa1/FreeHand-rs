@@ -1,0 +1,233 @@
+//! The OpenAI Responses API: request body, stream assembly.
+//!
+//! Ported from `providers.Responses`. The request body is built here as JSON values rather
+//! than typed structs, because the transcript already is JSON and unknown fields must survive.
+
+use freehand_core::py::py_int;
+use freehand_core::py::py_str;
+use freehand_core::py::truthy as py_truthy;
+use serde_json::{Map, Value};
+
+/// Item types whose `id` is dropped before sending: with `store=false` nothing refers to
+/// them, and an upstream that pools connections rejects an ID minted on another connection
+/// (`providers.Responses.digest`).
+const UNSENT_ID: [&str; 3] = ["message", "reasoning", "function_call"];
+
+/// The request body for one call.
+///
+/// * `items` is the transcript as the runtime holds it (already in Responses format).
+/// * `cfg` is the session's `config.json` as a JSON object: `model`, `api_base`, `reasoning_effort`, `stream`,
+///   `service_tier`, `prompt_cache_key`, `max_output_tokens`, `parallel_tool_calls`, `request_extra`, `session_id`,
+///   `prompt` (the instructions), `accounts`, and `plan` (true for the ChatGPT sign-in route, which replaces
+///   `kind == "chatgpt"`).
+///
+/// Field order matters for byte-level comparison with the Python runtime, so this must be assembled in the same
+/// order upstream inserts the keys (`providers.Responses.UNSENT_ID`).
+pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
+    let plan = cfg_get(cfg, "plan").map(py_truthy).unwrap_or(false);
+    let effort = cfg_get(cfg, "reasoning_effort")
+        .filter(|v| py_truthy(v))
+        .cloned()
+        .unwrap_or_else(|| Value::String("medium".into()));
+
+    // `model, instructions, input, tools, parallel_tool_calls, reasoning, store, include, stream`
+    let mut body = Map::new();
+    body.insert(
+        "model".into(),
+        deployment(cfg_get(cfg, "model"), cfg_get(cfg, "accounts")),
+    );
+    body.insert(
+        "instructions".into(),
+        cfg_get(cfg, "prompt").cloned().unwrap_or(Value::Null),
+    );
+    body.insert("input".into(), Value::Array(sendable_input(items)));
+    body.insert("tools".into(), Value::Array(tools.to_vec()));
+    body.insert(
+        "parallel_tool_calls".into(),
+        Value::Bool(cfg_get(cfg, "parallel_tool_calls").map(py_truthy).unwrap_or(true)),
+    );
+    let mut reasoning = Map::new();
+    reasoning.insert("effort".into(), effort);
+    body.insert("reasoning".into(), Value::Object(reasoning));
+    body.insert("store".into(), Value::Bool(false));
+    body.insert(
+        "include".into(),
+        Value::Array(vec![Value::String("reasoning.encrypted_content".into())]),
+    );
+    body.insert(
+        "stream".into(),
+        Value::Bool(cfg_get(cfg, "stream").map(py_truthy).unwrap_or(true) || plan),
+    );
+
+    // Conditional keys keep their upstream order: service_tier, reasoning.summary, prompt_cache_key,
+    // max_output_tokens (`providers.Responses.sendable`).
+    if let Some(tier) = cfg_get(cfg, "service_tier").filter(|v| !v.is_null()) {
+        // `if cfg.get("service_tier") is not None` (`providers.Responses.sendable`): only an absent/null key means "do not
+        // send it", a value goes through verbatim (e.g. `"priority"`).
+        body.insert("service_tier".into(), tier.clone());
+    }
+    if let Some(summary) = cfg_get(cfg, "reasoning_summary").filter(|v| py_truthy(v)) {
+        if let Some(Value::Object(reasoning)) = body.get_mut("reasoning") {
+            reasoning.insert("summary".into(), summary.clone());
+        }
+    }
+    if cfg_get(cfg, "prompt_cache_key").map(py_truthy).unwrap_or(true) {
+        // The raw session_id, not the normalized UUID the header carries (`providers.Responses.strip_images`, providers.Responses.sendable).
+        body.insert(
+            "prompt_cache_key".into(),
+            cfg_get(cfg, "session_id").cloned().unwrap_or(Value::Null),
+        );
+    }
+    if !plan {
+        if let Some(tokens) = cfg_get(cfg, "max_output_tokens")
+            .filter(|v| py_truthy(v))
+            .and_then(py_int)
+        {
+            body.insert("max_output_tokens".into(), Value::from(tokens));
+        }
+    }
+
+    Value::Object(body)
+}
+
+/// What of the transcript can go out: a reasoning item verifies only by its encrypted content, so one without it
+/// (cut off, or written by hand) would fail every later request; it stays in the transcript (`providers.Anthropic.materialize_images.content`).
+fn sendable_input(items: &[Value]) -> Vec<Value> {
+    items
+        .iter()
+        .filter(|it| {
+            !(is_object(it)
+                && it.get("type").and_then(Value::as_str) == Some("reasoning")
+                && !py_truthy(it.get("encrypted_content").unwrap_or(&Value::Null)))
+        })
+        .map(strip_id)
+        .collect()
+}
+
+/// Output items go back without their IDs (`providers.Responses.strip_images`). Rebuilding the map keeps the other keys' order;
+/// `swap_remove` would not.
+fn strip_id(item: &Value) -> Value {
+    let Some(map) = item.as_object() else {
+        return item.clone();
+    };
+    let typed = map
+        .get("type")
+        .and_then(Value::as_str)
+        .is_some_and(|t| UNSENT_ID.contains(&t));
+    if !typed || !map.contains_key("id") {
+        return item.clone();
+    }
+    let mut rebuilt = map.clone();
+    rebuilt.shift_remove("id");
+    Value::Object(rebuilt)
+}
+
+/// `deployment()` (`providers.deployment`): a gateway prefix with an account becomes
+/// `<prefix without its dash>/<model>@<account>`; everything else goes as it is.
+fn deployment(model: Option<&Value>, accounts: Option<&Value>) -> Value {
+    let name = py_str(model.unwrap_or(&Value::Null));
+    if let Some(accounts) = accounts.and_then(Value::as_object) {
+        for (prefix, account) in accounts {
+            if !py_truthy(&Value::String(prefix.clone())) || !py_truthy(account) {
+                continue;
+            }
+            if name.starts_with(prefix.as_str()) && name.len() > prefix.len() {
+                let stripped = prefix.trim_end_matches('-');
+                return Value::String(format!("{stripped}/{}@{}", &name[prefix.len()..], py_str(account)));
+            }
+        }
+    }
+    Value::String(name)
+}
+
+fn is_object(v: &Value) -> bool {
+    v.is_object()
+}
+
+/// `cfg.get(key)` for a cfg that may not be an object.
+fn cfg_get<'a>(cfg: &'a Value, key: &str) -> Option<&'a Value> {
+    cfg.as_object()?.get(key)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn default_body_keeps_the_upstream_key_order() {
+        let cfg = json!({"model": "m", "prompt": "p", "session_id": "s"});
+        let body = request_body(&[], &cfg, &[]);
+        let keys: Vec<_> = body.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "model",
+                "instructions",
+                "input",
+                "tools",
+                "parallel_tool_calls",
+                "reasoning",
+                "store",
+                "include",
+                "stream",
+                "prompt_cache_key"
+            ]
+        );
+    }
+
+    #[test]
+    fn service_tier_lands_between_stream_and_prompt_cache_key() {
+        // `providers.Responses.sendable`: inserted right after `stream`, before `reasoning.summary`/`prompt_cache_key`.
+        let cfg = json!({
+            "model": "m",
+            "prompt": "p",
+            "session_id": "s",
+            "service_tier": "priority",
+            "reasoning_summary": "auto"
+        });
+        let body = request_body(&[], &cfg, &[]);
+        let keys: Vec<_> = body.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "model",
+                "instructions",
+                "input",
+                "tools",
+                "parallel_tool_calls",
+                "reasoning",
+                "store",
+                "include",
+                "stream",
+                "service_tier",
+                "prompt_cache_key"
+            ]
+        );
+        assert_eq!(body["service_tier"], "priority");
+
+        // A null service_tier is "not set": the key is absent, as upstream's `is not None` decides.
+        let null = json!({"model": "m", "prompt": "p", "session_id": "s", "service_tier": null});
+        let body = request_body(&[], &null, &[]);
+        assert!(body.get("service_tier").is_none());
+    }
+
+    #[test]
+    fn reasoning_without_encryption_is_not_sent() {
+        let cfg = json!({"model": "m", "prompt": "p", "session_id": "s"});
+        let items = vec![
+            json!({"type": "reasoning", "id": "r1", "summary": []}),
+            json!({"type": "message", "role": "user", "id": "m1", "content": []}),
+        ];
+        let body = request_body(&items, &cfg, &[]);
+        assert_eq!(body["input"].as_array().unwrap().len(), 1);
+        assert_eq!(body["input"][0]["role"], "user");
+        assert!(body["input"][0].get("id").is_none());
+    }
+
+    #[test]
+    fn a_prefix_with_an_account_renames_the_model() {
+        let cfg = json!({"model": "gw-gpt", "accounts": {"gw-": "team"}, "prompt": "p", "session_id": "s"});
+        assert_eq!(request_body(&[], &cfg, &[])["model"], "gw/gpt@team");
+    }
+}

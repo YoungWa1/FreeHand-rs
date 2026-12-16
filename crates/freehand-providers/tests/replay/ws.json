@@ -1,0 +1,71 @@
+{
+  "generated_by": "crates/freehand-providers/tests/replay/build_fixtures.py",
+  "source": "providers.py:326-335 (fallback reasons), agent.py:1119-1123, :1311-1319 (counters)",
+  "scenes": {
+    "a_refused_upgrade_falls_back": {
+      "ws": {
+        "kind": "refused",
+        "status": 403
+      },
+      "setting": "on",
+      "expect": {
+        "transport": "http",
+        "ws_off": true,
+        "fallbacks": 1,
+        "ws_connects": 1,
+        "ws_exchanges": 0,
+        "http_calls": 1,
+        "event": "Falling back from WebSockets to HTTPS transport. WebSocket mode refused (HTTP 403)."
+      }
+    },
+    "a_connection_failure_falls_back": {
+      "ws": {
+        "kind": "io",
+        "detail": "the connection could not be made"
+      },
+      "setting": "on",
+      "expect": {
+        "transport": "http",
+        "ws_off": true,
+        "fallbacks": 1,
+        "ws_connects": 1,
+        "ws_exchanges": 0,
+        "http_calls": 1,
+        "event": "Falling back from WebSockets to HTTPS transport. WebSocket connection failed (the connection could not be made)."
+      }
+    },
+    "an_auth_status_keeps_the_websocket": {
+      "ws": {
+        "kind": "refused",
+        "status": 401
+      },
+      "setting": "on",
+      "expect": {
+        "transport": "error",
+        "status": 401,
+        "ws_off": false,
+        "fallbacks": 0,
+        "ws_connects": 1,
+        "ws_exchanges": 0,
+        "http_calls": 0
+      }
+    },
+    "a_sticky_session_stays_on_http": {
+      "ws": {
+        "kind": "io",
+        "detail": "the socket closed"
+      },
+      "setting": "on",
+      "expect": {
+        "transport": "http",
+        "ws_off": true,
+        "fallbacks": 1,
+        "ws_connects": 1,
+        "ws_exchanges": 0,
+        "http_calls": 1,
+        "second_events_empty": true,
+        "session_http_calls": 2
+      }
+    }
+  }
+}

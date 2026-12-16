@@ -1,0 +1,25 @@
+[package]
+name = "freehand-workbench"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Snapshots, export, MCP and the workbench actions"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+sha2 = "0.10"
+# The MCP client is synchronous on purpose (`docs/06-impl-extras.md` §1.10): the CLI and
+# `session.context_block` both call it from blocking code. `blocking` + rustls keeps the same TLS
+# stack `freehand-providers` already uses, so no OpenSSL is pulled in.
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls"] }
+# `workbench_state.py` keeps the page's drafts in `workbench.sqlite3`; the GET actions read it. `bundled`
+# compiles sqlite in, so Windows needs no system library; it costs ~1.5 MB in the binary.
+rusqlite = { version = "0.43", features = ["bundled"] }
+freehand-core = { path = "../freehand-core" }
+freehand-agent = { path = "../freehand-agent" }
+freehand-session = { path = "../freehand-session" }
+# The connections panel reports whether the Google Cloud sign-in Vertex AI needs is present (`google::problem`), which
+# is the one provider-layer question the workbench asks.
+freehand-providers = { path = "../freehand-providers" }

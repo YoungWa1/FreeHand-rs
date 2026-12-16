@@ -1,0 +1,392 @@
+{
+ "fixtures": [
+  {
+   "name": "reply_basic",
+   "width": 100,
+   "lines": "reply_basic.txt",
+   "events": [
+    {
+     "type": "user",
+     "text": "What does the repo look like?"
+    },
+    {
+     "type": "model_call",
+     "turn": 1
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "It is a small Rust workspace:\n\n"
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "- `freehand-core` holds the pricing\n- `freehand-tui` holds the screen\n\n"
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "`cargo test` runs the **whole** workspace, and the [docs](https://example.com/docs) say so."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 3.2
+    }
+   ],
+   "expanded": false
+  },
+  {
+   "name": "tool_long_output",
+   "width": 100,
+   "lines": "tool_long_output.txt",
+   "events": [
+    {
+     "type": "user",
+     "text": "Run the long build."
+    },
+    {
+     "type": "model_call",
+     "turn": 1
+    },
+    {
+     "type": "tool_start",
+     "name": "bash",
+     "args": {
+      "command": "cargo build --verbose"
+     }
+    },
+    {
+     "type": "tool_end",
+     "name": "bash",
+     "args": {
+      "command": "cargo build --verbose"
+     },
+     "result": "compiling crate_001\ncompiling crate_002\ncompiling crate_003\ncompiling crate_004\ncompiling crate_005\ncompiling crate_006\ncompiling crate_007\ncompiling crate_008\ncompiling crate_009\ncompiling crate_010\ncompiling crate_011\ncompiling crate_012\ncompiling crate_013\ncompiling crate_014\ncompiling crate_015\ncompiling crate_016\ncompiling crate_017\ncompiling crate_018\ncompiling crate_019\ncompiling crate_020\ncompiling crate_021\ncompiling crate_022\ncompiling crate_023\ncompiling crate_024\ncompiling crate_025\ncompiling crate_026\ncompiling crate_027\ncompiling crate_028\ncompiling crate_029\ncompiling crate_030\ncompiling crate_031\ncompiling crate_032\ncompiling crate_033\ncompiling crate_034\ncompiling crate_035\ncompiling crate_036\ncompiling crate_037\ncompiling crate_038\ncompiling crate_039\ncompiling crate_040\ncompiling crate_041\ncompiling crate_042\ncompiling crate_043\ncompiling crate_044\ncompiling crate_045\ncompiling crate_046\ncompiling crate_047\ncompiling crate_048\ncompiling crate_049\ncompiling crate_050\ncompiling crate_051\ncompiling crate_052\ncompiling crate_053\ncompiling crate_054\ncompiling crate_055\ncompiling crate_056\ncompiling crate_057\ncompiling crate_058\ncompiling crate_059\ncompiling crate_060\ncompiling crate_061\ncompiling crate_062\ncompiling crate_063\ncompiling crate_064\ncompiling crate_065\ncompiling crate_066\ncompiling crate_067\ncompiling crate_068\ncompiling crate_069\ncompiling crate_070\ncompiling crate_071\ncompiling crate_072\ncompiling crate_073\ncompiling crate_074\ncompiling crate_075\ncompiling crate_076\ncompiling crate_077\ncompiling crate_078\ncompiling crate_079\ncompiling crate_080\ncompiling crate_081\ncompiling crate_082\ncompiling crate_083\ncompiling crate_084\ncompiling crate_085\ncompiling crate_086\ncompiling crate_087\ncompiling crate_088\ncompiling crate_089\ncompiling crate_090\ncompiling crate_091\ncompiling crate_092\ncompiling crate_093\ncompiling crate_094\ncompiling crate_095\ncompiling crate_096\ncompiling crate_097\ncompiling crate_098\ncompiling crate_099\ncompiling crate_100\ncompiling crate_101\ncompiling crate_102\ncompiling crate_103\ncompiling crate_104\ncompiling crate_105\ncompiling crate_106\ncompiling crate_107\ncompiling crate_108\ncompiling crate_109\ncompiling crate_110\ncompiling crate_111\ncompiling crate_112\ncompiling crate_113\ncompiling crate_114\ncompiling crate_115\ncompiling crate_116\ncompiling crate_117\ncompiling crate_118\ncompiling crate_119\ncompiling crate_120\ncompiling crate_121\ncompiling crate_122\ncompiling crate_123\ncompiling crate_124\ncompiling crate_125\ncompiling crate_126\ncompiling crate_127\ncompiling crate_128\ncompiling crate_129\ncompiling crate_130\ncompiling crate_131\ncompiling crate_132\ncompiling crate_133\ncompiling crate_134\ncompiling crate_135\ncompiling crate_136\ncompiling crate_137\ncompiling crate_138\ncompiling crate_139\ncompiling crate_140\ncompiling crate_141\ncompiling crate_142\ncompiling crate_143\ncompiling crate_144\ncompiling crate_145\ncompiling crate_146\ncompiling crate_147\ncompiling crate_148\ncompiling crate_149\ncompiling crate_150\ncompiling crate_151\ncompiling crate_152\ncompiling crate_153\ncompiling crate_154\ncompiling crate_155\ncompiling crate_156\ncompiling crate_157\ncompiling crate_158\ncompiling crate_159\ncompiling crate_160\ncompiling crate_161\ncompiling crate_162\ncompiling crate_163\ncompiling crate_164\ncompiling crate_165\ncompiling crate_166\ncompiling crate_167\ncompiling crate_168\ncompiling crate_169\ncompiling crate_170\ncompiling crate_171\ncompiling crate_172\ncompiling crate_173\ncompiling crate_174\ncompiling crate_175\ncompiling crate_176\ncompiling crate_177\ncompiling crate_178\ncompiling crate_179\ncompiling crate_180\ncompiling crate_181\ncompiling crate_182\ncompiling crate_183\ncompiling crate_184\ncompiling crate_185\ncompiling crate_186\ncompiling crate_187\ncompiling crate_188\ncompiling crate_189\ncompiling crate_190\ncompiling crate_191\ncompiling crate_192\ncompiling crate_193\ncompiling crate_194\ncompiling crate_195\ncompiling crate_196\ncompiling crate_197\ncompiling crate_198\ncompiling crate_199\ncompiling crate_200\ncompiling crate_201\ncompiling crate_202\ncompiling crate_203\ncompiling crate_204\ncompiling crate_205\ncompiling crate_206\ncompiling crate_207\ncompiling crate_208\ncompiling crate_209\ncompiling crate_210\ncompiling crate_211\ncompiling crate_212\ncompiling crate_213\ncompiling crate_214\ncompiling crate_215\ncompiling crate_216\ncompiling crate_217\ncompiling crate_218\ncompiling crate_219\ncompiling crate_220\ncompiling crate_221\ncompiling crate_222\ncompiling crate_223\ncompiling crate_224\ncompiling crate_225\ncompiling crate_226\ncompiling crate_227\ncompiling crate_228\ncompiling crate_229\ncompiling crate_230\ncompiling crate_231\ncompiling crate_232\ncompiling crate_233\ncompiling crate_234\ncompiling crate_235\ncompiling crate_236\ncompiling crate_237\ncompiling crate_238\ncompiling crate_239\ncompiling crate_240\ncompiling crate_241\ncompiling crate_242\ncompiling crate_243\ncompiling crate_244\ncompiling crate_245\ncompiling crate_246\ncompiling crate_247\ncompiling crate_248\ncompiling crate_249\ncompiling crate_250\ncompiling crate_251\ncompiling crate_252\ncompiling crate_253\ncompiling crate_254\ncompiling crate_255\ncompiling crate_256\ncompiling crate_257\ncompiling crate_258\ncompiling crate_259\ncompiling crate_260\ncompiling crate_261\ncompiling crate_262\ncompiling crate_263\ncompiling crate_264\ncompiling crate_265\ncompiling crate_266\ncompiling crate_267\ncompiling crate_268\ncompiling crate_269\ncompiling crate_270\ncompiling crate_271\ncompiling crate_272\ncompiling crate_273\ncompiling crate_274\ncompiling crate_275\ncompiling crate_276\ncompiling crate_277\ncompiling crate_278\ncompiling crate_279\ncompiling crate_280\ncompiling crate_281\ncompiling crate_282\ncompiling crate_283\ncompiling crate_284\ncompiling crate_285\ncompiling crate_286\ncompiling crate_287\ncompiling crate_288\ncompiling crate_289\ncompiling crate_290\ncompiling crate_291\ncompiling crate_292\ncompiling crate_293\ncompiling crate_294\ncompiling crate_295\ncompiling crate_296\ncompiling crate_297\ncompiling crate_298\ncompiling crate_299\ncompiling crate_300\ncompiling crate_301\ncompiling crate_302\ncompiling crate_303\ncompiling crate_304\ncompiling crate_305\ncompiling crate_306\ncompiling crate_307\ncompiling crate_308\ncompiling crate_309\ncompiling crate_310\ncompiling crate_311\ncompiling crate_312\ncompiling crate_313\ncompiling crate_314\ncompiling crate_315\ncompiling crate_316\ncompiling crate_317\ncompiling crate_318\ncompiling crate_319\ncompiling crate_320\ncompiling crate_321\ncompiling crate_322\ncompiling crate_323\ncompiling crate_324\ncompiling crate_325\ncompiling crate_326\ncompiling crate_327\ncompiling crate_328\ncompiling crate_329\ncompiling crate_330\ncompiling crate_331\ncompiling crate_332\ncompiling crate_333\ncompiling crate_334\ncompiling crate_335\ncompiling crate_336\ncompiling crate_337\ncompiling crate_338\ncompiling crate_339\ncompiling crate_340\ncompiling crate_341\ncompiling crate_342\ncompiling crate_343\ncompiling crate_344\ncompiling crate_345\ncompiling crate_346\ncompiling crate_347\ncompiling crate_348\ncompiling crate_349\ncompiling crate_350\ncompiling crate_351\ncompiling crate_352\ncompiling crate_353\ncompiling crate_354\ncompiling crate_355\ncompiling crate_356\ncompiling crate_357\ncompiling crate_358\ncompiling crate_359\ncompiling crate_360\ncompiling crate_361\ncompiling crate_362\ncompiling crate_363\ncompiling crate_364\ncompiling crate_365\ncompiling crate_366\ncompiling crate_367\ncompiling crate_368\ncompiling crate_369\ncompiling crate_370\ncompiling crate_371\ncompiling crate_372\ncompiling crate_373\ncompiling crate_374\ncompiling crate_375\ncompiling crate_376\ncompiling crate_377\ncompiling crate_378\ncompiling crate_379\ncompiling crate_380\ncompiling crate_381\ncompiling crate_382\ncompiling crate_383\ncompiling crate_384\ncompiling crate_385\ncompiling crate_386\ncompiling crate_387\ncompiling crate_388\ncompiling crate_389\ncompiling crate_390\ncompiling crate_391\ncompiling crate_392\ncompiling crate_393\ncompiling crate_394\ncompiling crate_395\ncompiling crate_396\ncompiling crate_397\ncompiling crate_398\ncompiling crate_399\ncompiling crate_400\ncompiling crate_401\ncompiling crate_402\ncompiling crate_403\ncompiling crate_404\ncompiling crate_405\ncompiling crate_406\ncompiling crate_407\ncompiling crate_408\ncompiling crate_409\ncompiling crate_410\ncompiling crate_411\ncompiling crate_412\ncompiling crate_413\ncompiling crate_414\ncompiling crate_415\ncompiling crate_416\ncompiling crate_417\ncompiling crate_418\ncompiling crate_419\ncompiling crate_420\ncompiling crate_421\ncompiling crate_422\ncompiling crate_423\ncompiling crate_424\ncompiling crate_425\ncompiling crate_426\ncompiling crate_427\ncompiling crate_428\ncompiling crate_429\ncompiling crate_430\ncompiling crate_431\ncompiling crate_432\ncompiling crate_433\ncompiling crate_434\ncompiling crate_435\ncompiling crate_436\ncompiling crate_437\ncompiling crate_438\ncompiling crate_439\ncompiling crate_440\ncompiling crate_441\ncompiling crate_442\ncompiling crate_443\ncompiling crate_444\ncompiling crate_445\ncompiling crate_446\ncompiling crate_447\ncompiling crate_448\ncompiling crate_449\ncompiling crate_450\ncompiling crate_451\ncompiling crate_452\ncompiling crate_453\ncompiling crate_454\ncompiling crate_455\ncompiling crate_456\ncompiling crate_457\ncompiling crate_458\ncompiling crate_459\ncompiling crate_460\ncompiling crate_461\ncompiling crate_462\ncompiling crate_463\ncompiling crate_464\ncompiling crate_465\ncompiling crate_466\ncompiling crate_467\ncompiling crate_468\ncompiling crate_469\ncompiling crate_470\ncompiling crate_471\ncompiling crate_472\ncompiling crate_473\ncompiling crate_474\ncompiling crate_475\ncompiling crate_476\ncompiling crate_477\ncompiling crate_478\ncompiling crate_479\ncompiling crate_480\ncompiling crate_481\ncompiling crate_482\ncompiling crate_483\ncompiling crate_484\ncompiling crate_485\ncompiling crate_486\ncompiling crate_487\ncompiling crate_488\ncompiling crate_489\ncompiling crate_490\ncompiling crate_491\ncompiling crate_492\ncompiling crate_493\ncompiling crate_494\ncompiling crate_495\ncompiling crate_496\ncompiling crate_497\ncompiling crate_498\ncompiling crate_499\ncompiling crate_500\ncompiling crate_501\ncompiling crate_502\ncompiling crate_503\ncompiling crate_504\ncompiling crate_505\ncompiling crate_506\ncompiling crate_507\ncompiling crate_508\ncompiling crate_509\ncompiling crate_510\ncompiling crate_511\ncompiling crate_512\ncompiling crate_513\ncompiling crate_514\ncompiling crate_515\ncompiling crate_516\ncompiling crate_517\ncompiling crate_518\ncompiling crate_519\ncompiling crate_520\n[exit 1, 12.0s]"
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "The build failed early on."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 12.0
+    }
+   ],
+   "expanded": true
+  },
+  {
+   "name": "tool_collapsed",
+   "width": 100,
+   "lines": "tool_collapsed.txt",
+   "events": [
+    {
+     "type": "user",
+     "text": "List the files and run the tests."
+    },
+    {
+     "type": "model_call",
+     "turn": 1
+    },
+    {
+     "type": "tool_start",
+     "name": "bash",
+     "args": {
+      "command": "ls -la"
+     }
+    },
+    {
+     "type": "tool_end",
+     "name": "bash",
+     "args": {
+      "command": "ls -la"
+     },
+     "result": "total 0\ndrwxr-xr-x  a\n-rw-r--r--  b\n[exit 0, 0.1s]"
+    },
+    {
+     "type": "tool_start",
+     "name": "bash",
+     "args": {
+      "command": "cargo test --quiet"
+     }
+    },
+    {
+     "type": "tool_end",
+     "name": "bash",
+     "args": {
+      "command": "cargo test --quiet"
+     },
+     "result": "running 12 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\ntest d ... ok\ntest e ... ok\ntest f ... ok\ntest g ... ok\ntest h ... ok\ntest i ... FAILED\nfailures:\n  b\n  i\n\ntest result: FAILED\n[exit 1, 1.2s]"
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "Everything but `test b` and `test i` passes."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 4.0
+    }
+   ],
+   "expanded": false
+  },
+  {
+   "name": "tool_expanded",
+   "width": 100,
+   "lines": "tool_expanded.txt",
+   "events": [
+    {
+     "type": "user",
+     "text": "List the files and run the tests."
+    },
+    {
+     "type": "model_call",
+     "turn": 1
+    },
+    {
+     "type": "tool_start",
+     "name": "bash",
+     "args": {
+      "command": "ls -la"
+     }
+    },
+    {
+     "type": "tool_end",
+     "name": "bash",
+     "args": {
+      "command": "ls -la"
+     },
+     "result": "total 0\ndrwxr-xr-x  a\n-rw-r--r--  b\n[exit 0, 0.1s]"
+    },
+    {
+     "type": "tool_start",
+     "name": "bash",
+     "args": {
+      "command": "cargo test --quiet"
+     }
+    },
+    {
+     "type": "tool_end",
+     "name": "bash",
+     "args": {
+      "command": "cargo test --quiet"
+     },
+     "result": "running 12 tests\ntest a ... ok\ntest b ... FAILED\ntest c ... ok\ntest d ... ok\ntest e ... ok\ntest f ... ok\ntest g ... ok\ntest h ... ok\ntest i ... FAILED\nfailures:\n  b\n  i\n\ntest result: FAILED\n[exit 1, 1.2s]"
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "Everything but `test b` and `test i` passes."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 4.0
+    }
+   ],
+   "expanded": true
+  },
+  {
+   "name": "empty_session",
+   "width": 80,
+   "lines": "empty_session.txt",
+   "events": [],
+   "expanded": false
+  },
+  {
+   "name": "wide_chars",
+   "width": 40,
+   "lines": "wide_chars.txt",
+   "events": [
+    {
+     "type": "user",
+     "text": "请解释一下这个函数的用途"
+    },
+    {
+     "type": "model_call",
+     "turn": 1
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "这个函数负责把配置读进来。\n\n"
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "它遍历每一个键，中文很长的段落需要在这里被正确地折行显示，不能按字符数硬切 🚀 emoji 也要占两格。\n\n"
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "- 第一项：中文\n- 第二项：emoji 🚀"
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 3.0
+    }
+   ],
+   "expanded": false
+  },
+  {
+   "name": "resize",
+   "width": 100,
+   "lines": "resize.txt",
+   "events": [
+    {
+     "type": "user",
+     "text": "Question 0 about the repository layout"
+    },
+    {
+     "type": "model_call",
+     "turn": 1
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "Answer 0: a fairly long sentence that will be wrapped differently once the pane gets narrower, which is exactly what the anchor has to survive."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 2.0
+    },
+    {
+     "type": "user",
+     "text": "Question 1 about the repository layout"
+    },
+    {
+     "type": "model_call",
+     "turn": 2
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "Answer 1: a fairly long sentence that will be wrapped differently once the pane gets narrower, which is exactly what the anchor has to survive."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 2.0
+    },
+    {
+     "type": "user",
+     "text": "Question 2 about the repository layout"
+    },
+    {
+     "type": "model_call",
+     "turn": 3
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "Answer 2: a fairly long sentence that will be wrapped differently once the pane gets narrower, which is exactly what the anchor has to survive."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 2.0
+    },
+    {
+     "type": "user",
+     "text": "Question 3 about the repository layout"
+    },
+    {
+     "type": "model_call",
+     "turn": 4
+    },
+    {
+     "type": "stream",
+     "event": "response.output_text.delta",
+     "data": {
+      "delta": "Answer 3: a fairly long sentence that will be wrapped differently once the pane gets narrower, which is exactly what the anchor has to survive."
+     }
+    },
+    {
+     "type": "stream",
+     "event": "response.completed",
+     "data": {}
+    },
+    {
+     "type": "turn_end",
+     "status": "replied",
+     "elapsed_s": 2.0
+    }
+   ],
+   "expanded": false,
+   "view_height": 12,
+   "scroll_before_resize": 6,
+   "resize_to": 60,
+   "before": "resize_before.txt",
+   "after": "resize_after.txt"
+  }
+ ]
+}

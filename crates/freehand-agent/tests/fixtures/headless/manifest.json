@@ -1,0 +1,38 @@
+{
+ "generated_by": "tools/m3_parity/make_golden.py",
+ "python": "3.14.7 (main, Aug  7 2026, 02:26:22) [MSC v.1944 64 bit (AMD64)]",
+ "argv": [
+  "E:\\Agent\\FreeHand\\.venv\\Scripts\\python.exe",
+  "-m",
+  "freehand",
+  "-p",
+  "M3 parity check: run the scripted tool call, then report what happened.",
+  "--provider",
+  "openai-chat",
+  "--api-base",
+  "http://127.0.0.1:61206/v1",
+  "--api-key-env",
+  "M3_PARITY_API_KEY",
+  "--model",
+  "m3-parity-model"
+ ],
+ "workdir": "E:\\Agent\\freehand-rs\\target\\m3-parity\\work",
+ "freehand_home": "E:\\Agent\\freehand-rs\\target\\m3-parity\\home",
+ "session": "20261204-100959-6a3870",
+ "transcript_bytes": 1182,
+ "transcript_sha256": "61bd665b9e8539e6d91a791c074481a9f4d4efee2fad8be6c216de3f472ef78f",
+ "meta_transcript_sha": "61bd665b9e8539e6d91a791c074481a9f4d4efee2fad8be6c216de3f472ef78f",
+ "sse_sha256": {
+  "turn-1.response.sse": "af66bb01211488e543b942f0428112f100c5273dd62778ab6c47f5d63be35ef7",
+  "turn-2.response.sse": "a86c453b17f1ad2df5eebcb8d3bb2f8fdd3af493db6585d01db8d9b63da4babf"
+ },
+ "newline_evidence": {
+  "result.md.on-disk_sha256": "b4013e069aa85f6f84f91ad038c5d0d42eb1899aaf7c621f91e3f83a6e4f2e29",
+  "task.md.on-disk_sha256": "80f55725de0cd8970be2a182ac80118b9de106c39d30e296cdc3d1036f1bdecb"
+ },
+ "notes": [
+  "The scripted tool call is a command the harness kills at its 1 s timeout. A command that exits normally ends its tool result with '[exit {rc}, {dur:.1f}s]', which carries wall-clock time and therefore cannot be byte-equal between two processes; the timeout tail ('[killed after 1s timeout]') is the only duration-free tool result, so it is the one A-M3-01 can compare byte for byte.",
+  "task.md carries the absolute workdir and the date, so the Rust side reads this exact fixture instead of re-rendering a context block; that keeps the first transcript item identical without normalisation.",
+  "result.md and task.md are stored with LF. Python's Path.write_text() translated them to CRLF on Windows; the on-disk bytes are kept in record/*.on-disk. LF is the form the specification states (A-M3-03) and the form a POSIX run produces, so the comparison is against the contract, not against a Windows text-mode artefact."
+ ]
+}

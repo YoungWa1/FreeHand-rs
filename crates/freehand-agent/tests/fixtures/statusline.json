@@ -1,0 +1,554 @@
+{
+ "source": "E:/Agent/FreeHand/src/freehand/runtime/agent.py:1577-1583",
+ "python": "3.14.7",
+ "cases": [
+  {
+   "name": "small",
+   "meta": {
+    "status": "running",
+    "turn": 3,
+    "model_calls": 3,
+    "tool_calls": 1,
+    "bash_calls": 1,
+    "input_tokens": 1234,
+    "cached_tokens": 900,
+    "cache_write_tokens": 0,
+    "output_tokens": 567,
+    "reasoning_tokens": 0,
+    "cost_usd": 0.0123,
+    "cost_known": true,
+    "last_context_tokens": 1234,
+    "t0": 1700000000.0
+   },
+   "cfg": {},
+   "elapsed_s": 45.2,
+   "expected": "[harness] turn 3 | context 1,234 tokens | total in 1,234 (cached 900) out 567 | $0.01 | 0.8 min elapsed"
+  },
+  {
+   "name": "million_tokens",
+   "meta": {
+    "status": "running",
+    "turn": 42,
+    "model_calls": 42,
+    "tool_calls": 30,
+    "bash_calls": 4,
+    "input_tokens": 1234567,
+    "cached_tokens": 1100000,
+    "cache_write_tokens": 0,
+    "output_tokens": 12345,
+    "reasoning_tokens": 0,
+    "cost_usd": 12.34,
+    "cost_known": true,
+    "last_context_tokens": 987654,
+    "t0": 1700000000.0
+   },
+   "cfg": {
+    "context_window": 400000
+   },
+   "elapsed_s": 3600.0,
+   "expected": "[harness] turn 42 | context 987,654 / 400,000 tokens | total in 1,234,567 (cached 1,100,000) out 12,345 | $12.34 | 60.0 min elapsed"
+  },
+  {
+   "name": "cost_unknown",
+   "meta": {
+    "status": "running",
+    "turn": 7,
+    "model_calls": 7,
+    "tool_calls": 2,
+    "bash_calls": 1,
+    "input_tokens": 45678,
+    "cached_tokens": 40000,
+    "cache_write_tokens": 0,
+    "output_tokens": 3210,
+    "reasoning_tokens": 0,
+    "cost_usd": 0.0,
+    "cost_known": false,
+    "last_context_tokens": 45678,
+    "t0": 1700000000.0
+   },
+   "cfg": {
+    "context_window": 400000
+   },
+   "elapsed_s": 754.8,
+   "expected": "[harness] turn 7 | context 45,678 / 400,000 tokens | total in 45,678 (cached 40,000) out 3,210 | 12.6 min elapsed"
+  },
+  {
+   "name": "zero",
+   "meta": {
+    "status": "running",
+    "turn": 1,
+    "model_calls": 1,
+    "tool_calls": 0,
+    "bash_calls": 0,
+    "input_tokens": 0,
+    "cached_tokens": 0,
+    "cache_write_tokens": 0,
+    "output_tokens": 0,
+    "reasoning_tokens": 0,
+    "cost_usd": 0.0,
+    "cost_known": true,
+    "last_context_tokens": 0,
+    "t0": 1700000000.0
+   },
+   "cfg": {
+    "context_window": 400000
+   },
+   "elapsed_s": 0.0,
+   "expected": "[harness] turn 1 | context 0 / 400,000 tokens | total in 0 (cached 0) out 0 | $0.00 | 0.0 min elapsed"
+  },
+  {
+   "name": "large_cost",
+   "meta": {
+    "status": "running",
+    "turn": 99,
+    "model_calls": 99,
+    "tool_calls": 88,
+    "bash_calls": 12,
+    "input_tokens": 2500000,
+    "cached_tokens": 2400000,
+    "cache_write_tokens": 0,
+    "output_tokens": 345678,
+    "reasoning_tokens": 0,
+    "cost_usd": 1234.5678,
+    "cost_known": true,
+    "last_context_tokens": 123456,
+    "t0": 1700000000.0
+   },
+   "cfg": {
+    "context_window": 1000000
+   },
+   "elapsed_s": 12345.6,
+   "expected": "[harness] turn 99 | context 123,456 / 1,000,000 tokens | total in 2,500,000 (cached 2,400,000) out 345,678 | $1234.57 | 205.8 min elapsed"
+  },
+  {
+   "name": "context_near_limit",
+   "meta": {
+    "status": "running",
+    "turn": 15,
+    "model_calls": 15,
+    "tool_calls": 6,
+    "bash_calls": 2,
+    "input_tokens": 3456789,
+    "cached_tokens": 3000000,
+    "cache_write_tokens": 0,
+    "output_tokens": 45678,
+    "reasoning_tokens": 0,
+    "cost_usd": 87.65,
+    "cost_known": true,
+    "last_context_tokens": 399999,
+    "t0": 1700000000.0
+   },
+   "cfg": {
+    "context_window": 400000
+   },
+   "elapsed_s": 901.0,
+   "expected": "[harness] turn 15 | context 399,999 / 400,000 tokens | total in 3,456,789 (cached 3,000,000) out 45,678 | $87.65 | 15.0 min elapsed"
+  }
+ ],
+ "float_samples": {
+  "two_decimals": [
+   {
+    "value": 0.125,
+    "expected": "0.12"
+   },
+   {
+    "value": 2.675,
+    "expected": "2.67"
+   },
+   {
+    "value": 1.005,
+    "expected": "1.00"
+   },
+   {
+    "value": 0.005,
+    "expected": "0.01"
+   },
+   {
+    "value": -0.0,
+    "expected": "-0.00"
+   },
+   {
+    "value": 1234.5678,
+    "expected": "1234.57"
+   },
+   {
+    "value": 0.0,
+    "expected": "0.00"
+   },
+   {
+    "value": 999.995,
+    "expected": "1000.00"
+   },
+   {
+    "value": 1000.0,
+    "expected": "1000.00"
+   },
+   {
+    "value": 1234567.891,
+    "expected": "1234567.89"
+   },
+   {
+    "value": 323832.76483316236,
+    "expected": "323832.76"
+   },
+   {
+    "value": 150849.17392450193,
+    "expected": "150849.17"
+   },
+   {
+    "value": 650934.4730398537,
+    "expected": "650934.47"
+   },
+   {
+    "value": 72436.28666754276,
+    "expected": "72436.29"
+   },
+   {
+    "value": 535882.0043066893,
+    "expected": "535882.00"
+   },
+   {
+    "value": 365688.91691258556,
+    "expected": "365688.92"
+   },
+   {
+    "value": 57998.92477470681,
+    "expected": "57998.92"
+   },
+   {
+    "value": 507435.73318942025,
+    "expected": "507435.73"
+   },
+   {
+    "value": 37495.65844198488,
+    "expected": "37495.66"
+   },
+   {
+    "value": 433645.68366238585,
+    "expected": "433645.68"
+   },
+   {
+    "value": 69855.42357461894,
+    "expected": "69855.42"
+   },
+   {
+    "value": 90713.01334386505,
+    "expected": "90713.01"
+   },
+   {
+    "value": 424519.18914251396,
+    "expected": "424519.19"
+   },
+   {
+    "value": 826852.124672038,
+    "expected": "826852.12"
+   },
+   {
+    "value": 123801.96114964559,
+    "expected": "123801.96"
+   },
+   {
+    "value": 223238.96460701452,
+    "expected": "223238.96"
+   },
+   {
+    "value": 627433.2224055893,
+    "expected": "627433.22"
+   },
+   {
+    "value": 947708.9424570056,
+    "expected": "947708.94"
+   },
+   {
+    "value": 577102.9486174986,
+    "expected": "577102.95"
+   },
+   {
+    "value": 396680.47465078015,
+    "expected": "396680.47"
+   },
+   {
+    "value": 976255.1055929201,
+    "expected": "976255.11"
+   },
+   {
+    "value": 46582.680617756276,
+    "expected": "46582.68"
+   },
+   {
+    "value": 858468.4590486796,
+    "expected": "858468.46"
+   },
+   {
+    "value": 289609.28633167624,
+    "expected": "289609.29"
+   },
+   {
+    "value": 144255.08335743754,
+    "expected": "144255.08"
+   },
+   {
+    "value": 117792.23807836836,
+    "expected": "117792.24"
+   },
+   {
+    "value": 308481.8241019344,
+    "expected": "308481.82"
+   },
+   {
+    "value": 816126.3591200314,
+    "expected": "816126.36"
+   },
+   {
+    "value": 180726.37992393746,
+    "expected": "180726.38"
+   },
+   {
+    "value": 581600.1636624662,
+    "expected": "581600.16"
+   },
+   {
+    "value": 638913.4689261841,
+    "expected": "638913.47"
+   },
+   {
+    "value": 372397.5427257312,
+    "expected": "372397.54"
+   },
+   {
+    "value": 547744.4657095579,
+    "expected": "547744.47"
+   },
+   {
+    "value": 62788.974973323144,
+    "expected": "62788.97"
+   },
+   {
+    "value": 59601.16996623266,
+    "expected": "59601.17"
+   },
+   {
+    "value": 205958.71281932655,
+    "expected": "205958.71"
+   },
+   {
+    "value": 680399.9731817859,
+    "expected": "680399.97"
+   },
+   {
+    "value": 427592.3056694029,
+    "expected": "427592.31"
+   },
+   {
+    "value": 314147.1703767915,
+    "expected": "314147.17"
+   },
+   {
+    "value": 585561.8635076387,
+    "expected": "585561.86"
+   }
+  ],
+  "one_decimal": [
+   {
+    "seconds": 0.0,
+    "expected": "0.0"
+   },
+   {
+    "seconds": 15.0,
+    "expected": "0.2"
+   },
+   {
+    "seconds": 21.0,
+    "expected": "0.3"
+   },
+   {
+    "seconds": 27.0,
+    "expected": "0.5"
+   },
+   {
+    "seconds": 33.0,
+    "expected": "0.6"
+   },
+   {
+    "seconds": 747.0,
+    "expected": "12.4"
+   },
+   {
+    "seconds": 3597.0,
+    "expected": "60.0"
+   },
+   {
+    "seconds": 3600.0,
+    "expected": "60.0"
+   },
+   {
+    "seconds": 740736.0,
+    "expected": "12345.6"
+   },
+   {
+    "seconds": 2.94,
+    "expected": "0.0"
+   },
+   {
+    "seconds": 45318.437637077535,
+    "expected": "755.3"
+   },
+   {
+    "seconds": 29976.699686368236,
+    "expected": "499.6"
+   },
+   {
+    "seconds": 79437.94815224911,
+    "expected": "1324.0"
+   },
+   {
+    "seconds": 69899.44337295713,
+    "expected": "1165.0"
+   },
+   {
+    "seconds": 24409.65107221529,
+    "expected": "406.8"
+   },
+   {
+    "seconds": 57442.3710258671,
+    "expected": "957.4"
+   },
+   {
+    "seconds": 52519.65038114515,
+    "expected": "875.3"
+   },
+   {
+    "seconds": 87513.74955734289,
+    "expected": "1458.6"
+   },
+   {
+    "seconds": 72944.52894392176,
+    "expected": "1215.7"
+   },
+   {
+    "seconds": 28793.77648901865,
+    "expected": "479.9"
+   },
+   {
+    "seconds": 98017.4847492582,
+    "expected": "1633.6"
+   },
+   {
+    "seconds": 11806.577825496212,
+    "expected": "196.8"
+   },
+   {
+    "seconds": 41812.28217852272,
+    "expected": "696.9"
+   },
+   {
+    "seconds": 75714.09295652494,
+    "expected": "1261.9"
+   },
+   {
+    "seconds": 15198.453466050476,
+    "expected": "253.3"
+   },
+   {
+    "seconds": 48896.31004758056,
+    "expected": "814.9"
+   },
+   {
+    "seconds": 3920.725704743766,
+    "expected": "65.3"
+   },
+   {
+    "seconds": 66821.58565343951,
+    "expected": "1113.7"
+   },
+   {
+    "seconds": 76457.08662128131,
+    "expected": "1274.3"
+   },
+   {
+    "seconds": 57302.59402773839,
+    "expected": "955.0"
+   },
+   {
+    "seconds": 87547.78118308882,
+    "expected": "1459.1"
+   },
+   {
+    "seconds": 31374.751284809678,
+    "expected": "522.9"
+   },
+   {
+    "seconds": 69529.53662736593,
+    "expected": "1158.8"
+   },
+   {
+    "seconds": 59436.987710501846,
+    "expected": "990.6"
+   },
+   {
+    "seconds": 57989.52042824922,
+    "expected": "966.5"
+   },
+   {
+    "seconds": 45620.5331301413,
+    "expected": "760.3"
+   },
+   {
+    "seconds": 83996.77805125414,
+    "expected": "1399.9"
+   },
+   {
+    "seconds": 94468.10951079374,
+    "expected": "1574.5"
+   },
+   {
+    "seconds": 47409.833741964445,
+    "expected": "790.2"
+   },
+   {
+    "seconds": 66415.22054746744,
+    "expected": "1106.9"
+   },
+   {
+    "seconds": 6066.942759721972,
+    "expected": "101.1"
+   },
+   {
+    "seconds": 70149.20213044238,
+    "expected": "1169.2"
+   },
+   {
+    "seconds": 64712.88545276688,
+    "expected": "1078.5"
+   },
+   {
+    "seconds": 99309.59394666342,
+    "expected": "1655.2"
+   },
+   {
+    "seconds": 82192.4786609715,
+    "expected": "1369.9"
+   },
+   {
+    "seconds": 28459.553209414924,
+    "expected": "474.3"
+   },
+   {
+    "seconds": 38579.14424467108,
+    "expected": "643.0"
+   },
+   {
+    "seconds": 66865.27158841882,
+    "expected": "1114.4"
+   },
+   {
+    "seconds": 2256.2928055588573,
+    "expected": "37.6"
+   },
+   {
+    "seconds": 46169.52862997659,
+    "expected": "769.5"
+   }
+  ]
+ }
+}

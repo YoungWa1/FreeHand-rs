@@ -1,0 +1,145 @@
+{
+ "version": "0.1.5",
+ "cases": [
+  {
+   "dir": "session",
+   "title": "重构导出的中文示例 · v2",
+   "md": {
+    "filename": "freehand-重构导出的中文示例-·-v2.md",
+    "ascii": "freehand-v2.md",
+    "disposition": "attachment; filename=\"freehand-v2.md\"; filename*=UTF-8''freehand-%E9%87%8D%E6%9E%84%E5%AF%BC%E5%87%BA%E7%9A%84%E4%B8%AD%E6%96%87%E7%A4%BA%E4%BE%8B-%C2%B7-v2.md"
+   },
+   "html": {
+    "filename": "freehand-重构导出的中文示例-·-v2.html",
+    "ascii": "freehand-v2.html",
+    "disposition": "attachment; filename=\"freehand-v2.html\"; filename*=UTF-8''freehand-%E9%87%8D%E6%9E%84%E5%AF%BC%E5%87%BA%E7%9A%84%E4%B8%AD%E6%96%87%E7%A4%BA%E4%BE%8B-%C2%B7-v2.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "a\\b/c:d*e?f\"g<h>i|j\u0001k",
+   "md": {
+    "filename": "freehand-abcdefghijk.md",
+    "ascii": "freehand-abcdefghijk.md",
+    "disposition": "attachment; filename=\"freehand-abcdefghijk.md\"; filename*=UTF-8''freehand-abcdefghijk.md"
+   },
+   "html": {
+    "filename": "freehand-abcdefghijk.html",
+    "ascii": "freehand-abcdefghijk.html",
+    "disposition": "attachment; filename=\"freehand-abcdefghijk.html\"; filename*=UTF-8''freehand-abcdefghijk.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "  a   b...c  ",
+   "md": {
+    "filename": "freehand-a-b-c.md",
+    "ascii": "freehand-a-b-c.md",
+    "disposition": "attachment; filename=\"freehand-a-b-c.md\"; filename*=UTF-8''freehand-a-b-c.md"
+   },
+   "html": {
+    "filename": "freehand-a-b-c.html",
+    "ascii": "freehand-a-b-c.html",
+    "disposition": "attachment; filename=\"freehand-a-b-c.html\"; filename*=UTF-8''freehand-a-b-c.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "中文只此一个",
+   "md": {
+    "filename": "freehand-中文只此一个.md",
+    "ascii": "freehand-session.md",
+    "disposition": "attachment; filename=\"freehand-session.md\"; filename*=UTF-8''freehand-%E4%B8%AD%E6%96%87%E5%8F%AA%E6%AD%A4%E4%B8%80%E4%B8%AA.md"
+   },
+   "html": {
+    "filename": "freehand-中文只此一个.html",
+    "ascii": "freehand-session.html",
+    "disposition": "attachment; filename=\"freehand-session.html\"; filename*=UTF-8''freehand-%E4%B8%AD%E6%96%87%E5%8F%AA%E6%AD%A4%E4%B8%80%E4%B8%AA.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "md": {
+    "filename": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md",
+    "ascii": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md",
+    "disposition": "attachment; filename=\"freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md\"; filename*=UTF-8''freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md"
+   },
+   "html": {
+    "filename": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html",
+    "ascii": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html",
+    "disposition": "attachment; filename=\"freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html\"; filename*=UTF-8''freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+   "md": {
+    "filename": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md",
+    "ascii": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md",
+    "disposition": "attachment; filename=\"freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md\"; filename*=UTF-8''freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.md"
+   },
+   "html": {
+    "filename": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html",
+    "ascii": "freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html",
+    "disposition": "attachment; filename=\"freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html\"; filename*=UTF-8''freehand-xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-b",
+   "md": {
+    "filename": "freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-.md",
+    "ascii": "freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md",
+    "disposition": "attachment; filename=\"freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.md\"; filename*=UTF-8''freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-.md"
+   },
+   "html": {
+    "filename": "freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-.html",
+    "ascii": "freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.html",
+    "disposition": "attachment; filename=\"freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.html\"; filename*=UTF-8''freehand-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa-.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "",
+   "md": {
+    "filename": "freehand-session.md",
+    "ascii": "freehand-session.md",
+    "disposition": "attachment; filename=\"freehand-session.md\"; filename*=UTF-8''freehand-session.md"
+   },
+   "html": {
+    "filename": "freehand-session.html",
+    "ascii": "freehand-session.html",
+    "disposition": "attachment; filename=\"freehand-session.html\"; filename*=UTF-8''freehand-session.html"
+   }
+  },
+  {
+   "dir": "session",
+   "title": "全角　空白 与点.",
+   "md": {
+    "filename": "freehand-全角-空白-与点.md",
+    "ascii": "freehand-session.md",
+    "disposition": "attachment; filename=\"freehand-session.md\"; filename*=UTF-8''freehand-%E5%85%A8%E8%A7%92-%E7%A9%BA%E7%99%BD-%E4%B8%8E%E7%82%B9.md"
+   },
+   "html": {
+    "filename": "freehand-全角-空白-与点.html",
+    "ascii": "freehand-session.html",
+    "disposition": "attachment; filename=\"freehand-session.html\"; filename*=UTF-8''freehand-%E5%85%A8%E8%A7%92-%E7%A9%BA%E7%99%BD-%E4%B8%8E%E7%82%B9.html"
+   }
+  },
+  {
+   "dir": "abc123",
+   "title": "",
+   "md": {
+    "filename": "freehand-abc123.md",
+    "ascii": "freehand-abc123.md",
+    "disposition": "attachment; filename=\"freehand-abc123.md\"; filename*=UTF-8''freehand-abc123.md"
+   },
+   "html": {
+    "filename": "freehand-abc123.html",
+    "ascii": "freehand-abc123.html",
+    "disposition": "attachment; filename=\"freehand-abc123.html\"; filename*=UTF-8''freehand-abc123.html"
+   }
+  }
+ ]
+}

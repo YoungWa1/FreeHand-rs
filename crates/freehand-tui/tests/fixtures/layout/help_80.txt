@@ -1,0 +1,9 @@
+  /         commands           esc       stop the model   
+  @         mention a file     esc esc   rewind, or clear 
+  !         shell command      ctrl+o    command output   
+  enter     send               ctrl+v    paste an image   
+  alt+enter new line           pgup pgdn scroll           
+  ↑ ↓       history            ctrl+f    search           
+  ctrl+r    search history     alt+↑ ↓   your messages    
+  ctrl+g    edit in $EDITOR    ctrl+l    redraw           
+  alt+p     switch model       ctrl+d    quit             

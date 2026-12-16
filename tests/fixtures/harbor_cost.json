@@ -1,0 +1,289 @@
+{
+ "source": {
+  "file": "src/freehand/integrations/harbor.py",
+  "line": 87,
+  "expr": "cfg.update(pricing_per_token={...})",
+  "long_context_above": 272000
+ },
+ "pricing_per_token": {
+  "input": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "cached_input": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "output": {
+   "value": 5e-05,
+   "repr": "5e-05",
+   "bits": "2d431cebe2360a3f"
+  }
+ },
+ "harbor_cases": [
+  {
+   "name": "input_1m",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 1000000,
+    "cached": 0,
+    "written": 0,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 10.0,
+    "repr": "10.0",
+    "bits": "0000000000002440"
+   },
+   "cost_known": true,
+   "input_tokens": 1000000,
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "output_tokens": 0
+  },
+  {
+   "name": "cached_1m",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 1000000,
+    "cached": 1000000,
+    "written": 0,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 1.0,
+    "repr": "1.0",
+    "bits": "000000000000f03f"
+   },
+   "cost_known": true,
+   "input_tokens": 1000000,
+   "cached_tokens": 1000000,
+   "cache_write_tokens": 0,
+   "output_tokens": 0
+  },
+  {
+   "name": "output_1m",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 0,
+    "cached": 0,
+    "written": 0,
+    "output": 1000000
+   },
+   "cost_usd": {
+    "value": 50.0,
+    "repr": "50.0",
+    "bits": "0000000000004940"
+   },
+   "cost_known": true,
+   "input_tokens": 0,
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "output_tokens": 1000000
+  },
+  {
+   "name": "cache_write_1m",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 1000000,
+    "cached": 0,
+    "written": 1000000,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 10.0,
+    "repr": "10.0",
+    "bits": "0000000000002440"
+   },
+   "cost_known": true,
+   "input_tokens": 1000000,
+   "cached_tokens": 0,
+   "cache_write_tokens": 1000000,
+   "output_tokens": 0
+  },
+  {
+   "name": "over_long_threshold",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 400000,
+    "cached": 100000,
+    "written": 20000,
+    "output": 50000
+   },
+   "cost_usd": {
+    "value": 5.6,
+    "repr": "5.6",
+    "bits": "6666666666661640"
+   },
+   "cost_known": true,
+   "input_tokens": 400000,
+   "cached_tokens": 100000,
+   "cache_write_tokens": 20000,
+   "output_tokens": 50000
+  },
+  {
+   "name": "far_over_long_threshold",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 2000000,
+    "cached": 1500000,
+    "written": 100000,
+    "output": 300000
+   },
+   "cost_usd": {
+    "value": 21.5,
+    "repr": "21.5",
+    "bits": "0000000000803540"
+   },
+   "cost_known": true,
+   "input_tokens": 2000000,
+   "cached_tokens": 1500000,
+   "cache_write_tokens": 100000,
+   "output_tokens": 300000
+  },
+  {
+   "name": "just_over_long_threshold",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 272001,
+    "cached": 0,
+    "written": 0,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 2.72001,
+    "repr": "2.72001",
+    "bits": "fb57569a94c20540"
+   },
+   "cost_known": true,
+   "input_tokens": 272001,
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "output_tokens": 0
+  },
+  {
+   "name": "exactly_at_long_threshold",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 272000,
+    "cached": 0,
+    "written": 0,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 2.72,
+    "repr": "2.72",
+    "bits": "c3f5285c8fc20540"
+   },
+   "cost_known": true,
+   "input_tokens": 272000,
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "output_tokens": 0
+  },
+  {
+   "name": "zero_usage",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 0,
+    "cached": 0,
+    "written": 0,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 0.0,
+    "repr": "0.0",
+    "bits": "0000000000000000"
+   },
+   "cost_known": true,
+   "input_tokens": 0,
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "output_tokens": 0
+  },
+  {
+   "name": "flat_price_wins_over_table",
+   "model": "gpt-6.2-astra",
+   "usage": {
+    "input": 500000,
+    "cached": 50000,
+    "written": 0,
+    "output": 20000
+   },
+   "cost_usd": {
+    "value": 5.55,
+    "repr": "5.55",
+    "bits": "3333333333331640"
+   },
+   "cost_known": true,
+   "input_tokens": 500000,
+   "cached_tokens": 50000,
+   "cache_write_tokens": 0,
+   "output_tokens": 20000
+  }
+ ],
+ "table_cases": [
+  {
+   "name": "table_base",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 100000,
+    "cached": 20000,
+    "written": 10000,
+    "output": 5000
+   },
+   "cost_usd": {
+    "value": 1.095,
+    "repr": "1.095",
+    "bits": "85eb51b81e85f13f"
+   },
+   "cost_known": true,
+   "input_tokens": 100000,
+   "cached_tokens": 20000,
+   "cache_write_tokens": 10000,
+   "output_tokens": 5000
+  },
+  {
+   "name": "table_long",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 400000,
+    "cached": 100000,
+    "written": 20000,
+    "output": 50000
+   },
+   "cost_usd": {
+    "value": 10.05,
+    "repr": "10.05",
+    "bits": "9a99999999192440"
+   },
+   "cost_known": true,
+   "input_tokens": 400000,
+   "cached_tokens": 100000,
+   "cache_write_tokens": 20000,
+   "output_tokens": 50000
+  },
+  {
+   "name": "table_at_threshold_stays_base",
+   "model": "gpt-6-astra",
+   "usage": {
+    "input": 272000,
+    "cached": 0,
+    "written": 0,
+    "output": 0
+   },
+   "cost_usd": {
+    "value": 2.72,
+    "repr": "2.72",
+    "bits": "c3f5285c8fc20540"
+   },
+   "cost_known": true,
+   "input_tokens": 272000,
+   "cached_tokens": 0,
+   "cache_write_tokens": 0,
+   "output_tokens": 0
+  }
+ ]
+}

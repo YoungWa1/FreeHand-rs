@@ -1,0 +1,172 @@
+//! The page's files, read once at startup.
+//!
+//! Ported from `server.Hub.files` and `741-751`. Three properties are the contract, and every one of them is a
+//! reason not to reach for `ServeDir`:
+//!
+//! * the snapshot is taken once, so an update on disk is not paired with the old API until a restart;
+//! * only the four suffixes in [`TYPES`] are served (`file-icons.LICENSE` is not part of the page);
+//! * `index.html` is served at `/` and at nothing else, so `GET /index.html` is a 404.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use axum::body::Bytes;
+use serde_json::Value;
+
+/// `server`. Suffixes are compared exactly, as Python's `p.suffix` does: `APP.JS` is not `app.js`.
+pub const TYPES: [(&str, &str); 4] = [
+    ("html", "text/html; charset=utf-8"),
+    ("js", "text/javascript; charset=utf-8"),
+    ("css", "text/css; charset=utf-8"),
+    ("svg", "image/svg+xml"),
+];
+
+/// `server.TYPES`, byte for byte (the source builds it from adjacent literals with no stray spaces).
+pub const CSP: &str = "default-src 'self'; img-src 'self' data: blob: \
+https://www.google.com https://*.gstatic.com; \
+frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; \
+frame-ancestors 'none'";
+
+/// The opening tag `themed()` rewrites; `index.html:2`, with no trailing space.
+const OPEN: &[u8] = b"<html lang=\"en\">";
+
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub body: Bytes,
+    pub ctype: &'static str,
+}
+
+/// The startup snapshot: address (`/`, `/app.js`, ...) to bytes and content type.
+#[derive(Debug, Default)]
+pub struct StaticFiles {
+    entries: BTreeMap<String, Entry>,
+    dir: Option<PathBuf>,
+}
+
+impl StaticFiles {
+    /// Read *dir* once, top level only, keeping the four suffixes of [`TYPES`].
+    ///
+    /// A read failure is returned rather than skipped: a server that quietly drops a script serves a page that
+    /// cannot run, and the desktop shell would never notice because its repair check is a 404.
+    pub fn load(dir: &Path) -> io::Result<Self> {
+        let mut entries = BTreeMap::new();
+        for entry in fs::read_dir(dir)? {
+            let path = entry?.path();
+            if !path.is_file() {
+                continue;
+            }
+            let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
+                continue;
+            };
+            let Some((_, ctype)) = TYPES.iter().find(|(suffix, _)| *suffix == ext) else {
+                continue;
+            };
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+                continue;
+            };
+            let address = if name == "index.html" {
+                "/".to_string()
+            } else {
+                format!("/{name}")
+            };
+            entries.insert(
+                address,
+                Entry {
+                    body: Bytes::from(fs::read(&path)?),
+                    ctype,
+                },
+            );
+        }
+        Ok(Self {
+            entries,
+            dir: Some(dir.to_path_buf()),
+        })
+    }
+
+    /// No page at all (a missing `web/`): the API still starts, every static address is a 404.
+    pub fn empty() -> Self {
+        Self::default()
+    }
+
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    pub fn get(&self, address: &str) -> Option<&Entry> {
+        self.entries.get(address)
+    }
+
+    pub fn paths(&self) -> impl Iterator<Item = &str> {
+        self.entries.keys().map(String::as_str)
+    }
+
+    pub fn dir(&self) -> Option<&Path> {
+        self.dir.as_deref()
+    }
+}
+
+/// `themed()`: put the chosen theme on the opening tag, once.
+///
+/// Only `light`/`dark` rewrite anything (`system` is a valid setting that deliberately leaves the page to the
+/// system colours). The opening animation and the first paint happen before the script that asks for settings.
+pub fn themed(page: &[u8], theme: Option<&str>) -> Bytes {
+    let Some(theme) = theme.filter(|t| *t == "light" || *t == "dark") else {
+        return Bytes::copy_from_slice(page);
+    };
+    let Some(at) = find(page, OPEN) else {
+        return Bytes::copy_from_slice(page);
+    };
+    let replacement = format!("<html lang=\"en\" data-theme=\"{theme}\">");
+    let mut out = Vec::with_capacity(page.len() + replacement.len());
+    out.extend_from_slice(&page[..at]);
+    out.extend_from_slice(replacement.as_bytes());
+    out.extend_from_slice(&page[at + OPEN.len()..]);
+    Bytes::from(out)
+}
+
+/// What `themed()` should inject: `Some("dark")` when the settings cannot be read (`server.themed`),
+/// `Some(theme)` for `light`/`dark`, and `None` when the setting exists but is not one of the two.
+pub fn theme_for(settings: Option<&Path>) -> Option<String> {
+    let Some(path) = settings else {
+        return Some("dark".to_string());
+    };
+    let Ok(text) = fs::read_to_string(path) else {
+        return Some("dark".to_string());
+    };
+    let Ok(Value::Object(map)) = serde_json::from_str::<Value>(&text) else {
+        return Some("dark".to_string());
+    };
+    let theme = match map.get("web_theme") {
+        None => "dark".to_string(),
+        Some(value) if falsy(value) => "dark".to_string(),
+        Some(Value::String(name)) => name.clone(),
+        Some(other) => other.to_string(),
+    };
+    if theme == "light" || theme == "dark" {
+        Some(theme)
+    } else {
+        None
+    }
+}
+
+/// Python's `or`: `None`, `False`, `0`, `""`, `[]` and `{}` fall back to the default theme.
+fn falsy(value: &Value) -> bool {
+    match value {
+        Value::Null => true,
+        Value::Bool(flag) => !*flag,
+        Value::Number(number) => number.as_f64() == Some(0.0),
+        Value::String(text) => text.is_empty(),
+        Value::Array(items) => items.is_empty(),
+        Value::Object(map) => map.is_empty(),
+    }
+}
+
+fn find(haystack: &[u8], needle: &[u8]) -> Option<usize> {
+    haystack.windows(needle.len()).position(|window| window == needle)
+}

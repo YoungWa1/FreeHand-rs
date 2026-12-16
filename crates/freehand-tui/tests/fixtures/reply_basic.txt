@@ -1,0 +1,10 @@
+ › What does the repo look like?                                                                    
+ │
+ ├─ It is a small Rust workspace:
+ │
+ │  - freehand-core holds the pricing
+ │  - freehand-tui holds the screen
+ │
+ │  cargo test runs the whole workspace, and the docs (https://example.com/docs) say so.
+ │
+ ╰─ ✓ Worked for 3s

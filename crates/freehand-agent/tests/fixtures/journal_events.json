@@ -1,0 +1,681 @@
+{
+ "source": "E:/Agent/FreeHand/src/freehand/runtime/agent.py:882-885 (journal), agent.py:1588 (result.md), agent.py:718-727 (meta counters)",
+ "python": "3.13.13",
+ "generator": "Generate crates/freehand-agent/tests/fixtures/journal_events.json from the upstream runtime.\n\nThe journal lines in this fixture are not hand-written: each one is produced by calling\n`freehand.runtime.agent.Agent.journal` itself (src/freehand/runtime/agent.py:882-885) with the field\nlist of the real call site, a patched clock and a fake `self`.  result.md bytes are produced by the\nsame expression the upstream `finish()` uses (agent.py:1588).",
+ "ts": 1790000000.123,
+ "turn": 7,
+ "journal": {
+  "path": "log/journal.jsonl",
+  "append": true,
+  "ensure_ascii": false,
+  "separators": [
+   ", ",
+   ": "
+  ],
+  "trailing_newline": true
+ },
+ "events": [
+  {
+   "source": "agent.py:1642",
+   "kind": "user",
+   "fields": {
+    "text": "你好，看看这个文件",
+    "images": 1
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"user\", \"text\": \"你好，看看这个文件\", \"images\": 1}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "text",
+    "images"
+   ]
+  },
+  {
+   "source": "agent.py:1682",
+   "kind": "user",
+   "fields": {
+    "text": "接着看下一行",
+    "queued": true,
+    "images": 0
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"user\", \"text\": \"接着看下一行\", \"queued\": true, \"images\": 0}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "text",
+    "queued",
+    "images"
+   ]
+  },
+  {
+   "source": "agent.py:841",
+   "kind": "user",
+   "fields": {
+    "text": "停一下，改用 FG 主连",
+    "queued": true,
+    "steered": true
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"user\", \"text\": \"停一下，改用 FG 主连\", \"queued\": true, \"steered\": true}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "text",
+    "queued",
+    "steered"
+   ]
+  },
+  {
+   "source": "agent.py:1627",
+   "kind": "user",
+   "fields": {
+    "text": "!git status",
+    "context_only": true
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"user\", \"text\": \"!git status\", \"context_only\": true}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "text",
+    "context_only"
+   ]
+  },
+  {
+   "source": "agent.py:1792",
+   "kind": "assistant",
+   "fields": {
+    "text": "完成。\n第二行 contains \"quotes\" and a \\ backslash"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"assistant\", \"text\": \"完成。\\n第二行 contains \\\"quotes\\\" and a \\\\ backslash\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "text"
+   ]
+  },
+  {
+   "source": "agent.py:1143",
+   "kind": "reasoning",
+   "fields": {
+    "text": "先确认缓存目录，再决定是否换月。"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"reasoning\", \"text\": \"先确认缓存目录，再决定是否换月。\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "text"
+   ]
+  },
+  {
+   "source": "agent.py:1805",
+   "kind": "tool_call",
+   "fields": {
+    "tool": "bash",
+    "args": "{\"command\": \"echo 你好\"}"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"tool_call\", \"tool\": \"bash\", \"args\": \"{\\\"command\\\": \\\"echo 你好\\\"}\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "tool",
+    "args"
+   ]
+  },
+  {
+   "source": "agent.py:1819",
+   "kind": "tool_error",
+   "fields": {
+    "tool": "bash",
+    "error": "bash: the tool call failed (RuntimeError: boom)"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"tool_error\", \"tool\": \"bash\", \"error\": \"bash: the tool call failed (RuntimeError: boom)\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "tool",
+    "error"
+   ]
+  },
+  {
+   "source": "agent.py:1554",
+   "kind": "tool_result",
+   "fields": {
+    "tool": "bash",
+    "exit_code": 0,
+    "killed": false,
+    "duration_s": 0.3,
+    "chars": 42,
+    "output": "E:\\Agent\\sessions\\s1\\log\\outputs\\t001_c1.txt"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"tool_result\", \"tool\": \"bash\", \"exit_code\": 0, \"killed\": false, \"duration_s\": 0.3, \"chars\": 42, \"output\": \"E:\\\\Agent\\\\sessions\\\\s1\\\\log\\\\outputs\\\\t001_c1.txt\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "tool",
+    "exit_code",
+    "killed",
+    "duration_s",
+    "chars",
+    "output"
+   ]
+  },
+  {
+   "source": "agent.py:1369",
+   "kind": "model_call",
+   "fields": {
+    "request": 12,
+    "model": "gpt-5",
+    "request_model": "gpt-5",
+    "status": "completed",
+    "input_tokens": 1200,
+    "cached_tokens": 0,
+    "cache_write_tokens": 0,
+    "output_tokens": 34,
+    "reasoning_tokens": 0,
+    "cost_usd": 0.012345,
+    "latency_s": 1.5,
+    "incomplete": null
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"model_call\", \"request\": 12, \"model\": \"gpt-5\", \"request_model\": \"gpt-5\", \"status\": \"completed\", \"input_tokens\": 1200, \"cached_tokens\": 0, \"cache_write_tokens\": 0, \"output_tokens\": 34, \"reasoning_tokens\": 0, \"cost_usd\": 0.012345, \"latency_s\": 1.5, \"incomplete\": null}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "request",
+    "model",
+    "request_model",
+    "status",
+    "input_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+    "cost_usd",
+    "latency_s",
+    "incomplete"
+   ]
+  },
+  {
+   "source": "agent.py:1369-1374",
+   "kind": "model_call",
+   "fields": {
+    "request": 13,
+    "model": "gpt-5",
+    "request_model": "gpt-5",
+    "purpose": "compaction",
+    "status": "completed",
+    "input_tokens": 41000,
+    "cached_tokens": 40000,
+    "cache_write_tokens": 0,
+    "output_tokens": 900,
+    "reasoning_tokens": 0,
+    "cost_usd": null,
+    "latency_s": 12.0,
+    "incomplete": {
+     "reason": "max_output_tokens"
+    }
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"model_call\", \"request\": 13, \"model\": \"gpt-5\", \"request_model\": \"gpt-5\", \"purpose\": \"compaction\", \"status\": \"completed\", \"input_tokens\": 41000, \"cached_tokens\": 40000, \"cache_write_tokens\": 0, \"output_tokens\": 900, \"reasoning_tokens\": 0, \"cost_usd\": null, \"latency_s\": 12.0, \"incomplete\": {\"reason\": \"max_output_tokens\"}}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "request",
+    "model",
+    "request_model",
+    "purpose",
+    "status",
+    "input_tokens",
+    "cached_tokens",
+    "cache_write_tokens",
+    "output_tokens",
+    "reasoning_tokens",
+    "cost_usd",
+    "latency_s",
+    "incomplete"
+   ]
+  },
+  {
+   "source": "agent.py:1589",
+   "kind": "finish",
+   "fields": {
+    "status": "done",
+    "summary": "Done."
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"finish\", \"status\": \"done\", \"summary\": \"Done.\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "status",
+    "summary"
+   ]
+  },
+  {
+   "source": "agent.py:1649",
+   "kind": "turn_end",
+   "fields": {
+    "status": "error",
+    "summary": "the API key was rejected"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"turn_end\", \"status\": \"error\", \"summary\": \"the API key was rejected\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "status",
+    "summary"
+   ]
+  },
+  {
+   "source": "agent.py:1658",
+   "kind": "interrupt",
+   "fields": {},
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"interrupt\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind"
+   ]
+  },
+  {
+   "source": "agent.py:942",
+   "kind": "api_switch",
+   "fields": {
+    "model": "claude-sonnet-4",
+    "before": "openai",
+    "after": "anthropic",
+    "items_before": 6,
+    "items_after": 6
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"api_switch\", \"model\": \"claude-sonnet-4\", \"before\": \"openai\", \"after\": \"anthropic\", \"items_before\": 6, \"items_after\": 6}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "model",
+    "before",
+    "after",
+    "items_before",
+    "items_after"
+   ]
+  },
+  {
+   "source": "agent.py:1037",
+   "kind": "transcript_edit",
+   "fields": {
+    "when": "before the call",
+    "items_before": 4,
+    "items_after": 5,
+    "tail": 1,
+    "bytes_before": 812,
+    "bytes_after": 900,
+    "tokens_before": null,
+    "tokens_after_est": 1234,
+    "images_before": 0,
+    "images_after": 0,
+    "viewed": null
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"transcript_edit\", \"when\": \"before the call\", \"items_before\": 4, \"items_after\": 5, \"tail\": 1, \"bytes_before\": 812, \"bytes_after\": 900, \"tokens_before\": null, \"tokens_after_est\": 1234, \"images_before\": 0, \"images_after\": 0, \"viewed\": null}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "when",
+    "items_before",
+    "items_after",
+    "tail",
+    "bytes_before",
+    "bytes_after",
+    "tokens_before",
+    "tokens_after_est",
+    "images_before",
+    "images_after",
+    "viewed"
+   ]
+  },
+  {
+   "source": "agent.py:1714",
+   "kind": "transcript_revert",
+   "fields": {
+    "error": "400 invalid transcript"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"transcript_revert\", \"error\": \"400 invalid transcript\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "error"
+   ]
+  },
+  {
+   "source": "agent.py:1731",
+   "kind": "image_strip",
+   "fields": {
+    "error": "400 image input not supported"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"image_strip\", \"error\": \"400 image input not supported\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "error"
+   ]
+  },
+  {
+   "source": "agent.py:1740",
+   "kind": "reasoning_strip",
+   "fields": {
+    "error": "400 reasoning signature invalid"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"reasoning_strip\", \"error\": \"400 reasoning signature invalid\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "error"
+   ]
+  },
+  {
+   "source": "agent.py:984",
+   "kind": "refusal",
+   "fields": {
+    "details": {
+     "type": "refusal",
+     "category": "cyber"
+    },
+    "discarded_blocks": 2
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"refusal\", \"details\": {\"type\": \"refusal\", \"category\": \"cyber\"}, \"discarded_blocks\": 2}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "details",
+    "discarded_blocks"
+   ]
+  },
+  {
+   "source": "agent.py:963",
+   "kind": "tool_result_repair",
+   "fields": {
+    "added": 1
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"tool_result_repair\", \"added\": 1}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "added"
+   ]
+  },
+  {
+   "source": "agent.py:1693",
+   "kind": "progress_reminder",
+   "fields": {
+    "count": 2
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"progress_reminder\", \"count\": 2}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "count"
+   ]
+  },
+  {
+   "source": "agent.py:1794",
+   "kind": "input_transformations",
+   "fields": {
+    "entries": [
+     {
+      "type": "thinking_dropped",
+      "index": 3
+     }
+    ]
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"input_transformations\", \"entries\": [{\"type\": \"thinking_dropped\", \"index\": 3}]}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "entries"
+   ]
+  },
+  {
+   "source": "agent.py:1440",
+   "kind": "compaction_failed",
+   "fields": {
+    "error": "the summary was empty, incomplete, refused, or contained tool calls"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"compaction_failed\", \"error\": \"the summary was empty, incomplete, refused, or contained tool calls\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "error"
+   ]
+  },
+  {
+   "source": "agent.py:1468",
+   "kind": "compaction",
+   "fields": {
+    "tokens_before": 52000,
+    "estimated_tokens_after": 8000,
+    "old_items": 40,
+    "new_items": 6,
+    "archive": "E:\\Agent\\sessions\\s1\\log\\outputs\\compaction-0007-ab12cd34.json",
+    "reason": "threshold"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"compaction\", \"tokens_before\": 52000, \"estimated_tokens_after\": 8000, \"old_items\": 40, \"new_items\": 6, \"archive\": \"E:\\\\Agent\\\\sessions\\\\s1\\\\log\\\\outputs\\\\compaction-0007-ab12cd34.json\", \"reason\": \"threshold\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "tokens_before",
+    "estimated_tokens_after",
+    "old_items",
+    "new_items",
+    "archive",
+    "reason"
+   ]
+  },
+  {
+   "source": "control.py:959",
+   "kind": "rewind",
+   "fields": {
+    "users": 1
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"rewind\", \"users\": 1}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "users"
+   ]
+  },
+  {
+   "source": "control.py:748",
+   "kind": "changes",
+   "fields": {
+    "files": [
+     "src/a.py",
+     "src/b.py"
+    ],
+    "commit": "abc1234",
+    "to": "HEAD"
+   },
+   "line": "{\"ts\": 1790000000.123, \"turn\": 7, \"kind\": \"changes\", \"files\": [\"src/a.py\", \"src/b.py\"], \"commit\": \"abc1234\", \"to\": \"HEAD\"}",
+   "keys": [
+    "ts",
+    "turn",
+    "kind",
+    "files",
+    "commit",
+    "to"
+   ]
+  }
+ ],
+ "result_md": [
+  {
+   "status": "ok",
+   "summary": "Done.",
+   "bytes": "# ok\n\nDone.\n"
+  },
+  {
+   "status": "done",
+   "summary": "Done.\nsecond line stays",
+   "bytes": "# done\n\nDone.\nsecond line stays\n"
+  },
+  {
+   "status": "error",
+   "summary": "the API key was rejected",
+   "bytes": "# error\n\nthe API key was rejected\n"
+  },
+  {
+   "status": "context_full",
+   "summary": "the context no longer fits the model's window of 400,000 tokens (last request: 401,230 tokens before this turn)",
+   "bytes": "# context_full\n\nthe context no longer fits the model's window of 400,000 tokens (last request: 401,230 tokens before this turn)\n"
+  }
+ ],
+ "meta_sample": {
+  "turn": 7,
+  "t0": 1789999990.5,
+  "status": "done",
+  "finish_summary": null,
+  "model_calls": 12,
+  "input_tokens": 52000,
+  "cached_tokens": 40960,
+  "cache_write_tokens": 0,
+  "output_tokens": 3400,
+  "reasoning_tokens": 512,
+  "cost_usd": 0.012345,
+  "last_context_tokens": 48000,
+  "model_latency_s": 95.4,
+  "throttle_waits": 1,
+  "throttle_wait_s": 2.0,
+  "tool_calls": 9,
+  "bash_calls": 4,
+  "patches": 0,
+  "images": 2,
+  "restarts": 1,
+  "crashes": 1,
+  "transcript_edits": 2,
+  "config_reloads": 0,
+  "prompt_reloads": 0,
+  "src_hash": "9f2c0e",
+  "transcript_sha": "a1b2c3",
+  "version": "0.1.3",
+  "cost_known": true,
+  "session_id": "0123456789abcdef0123456789abcdef",
+  "auth": "chatgpt",
+  "elapsed_s": 12.3,
+  "transcript_edit_pending": false
+ },
+ "counters": {
+  "keys": [
+   "turn",
+   "model_calls",
+   "input_tokens",
+   "cached_tokens",
+   "cache_write_tokens",
+   "output_tokens",
+   "reasoning_tokens",
+   "cost_usd",
+   "last_context_tokens",
+   "throttle_waits",
+   "tool_calls",
+   "bash_calls",
+   "patches",
+   "images",
+   "restarts",
+   "crashes",
+   "transcript_edits",
+   "config_reloads",
+   "prompt_reloads"
+  ],
+  "expected": {
+   "turn": 7,
+   "model_calls": 12,
+   "input_tokens": 52000,
+   "cached_tokens": 40960,
+   "cache_write_tokens": 0,
+   "output_tokens": 3400,
+   "reasoning_tokens": 512,
+   "cost_usd": 0.012345,
+   "last_context_tokens": 48000,
+   "throttle_waits": 1,
+   "tool_calls": 9,
+   "bash_calls": 4,
+   "patches": 0,
+   "images": 2,
+   "restarts": 1,
+   "crashes": 1,
+   "transcript_edits": 2,
+   "config_reloads": 0,
+   "prompt_reloads": 0
+  },
+  "excluded": [
+   {
+    "key": "t0",
+    "why": "N2 time stamp (epoch seconds)"
+   },
+   {
+    "key": "elapsed_s",
+    "why": "N2/N3 elapsed seconds, written by save_meta"
+   },
+   {
+    "key": "model_latency_s",
+    "why": "N3 latency"
+   },
+   {
+    "key": "throttle_wait_s",
+    "why": "N3 duration"
+   },
+   {
+    "key": "status",
+    "why": "state, not a counter"
+   },
+   {
+    "key": "finish_summary",
+    "why": "text, not a counter"
+   },
+   {
+    "key": "src_hash",
+    "why": "code fingerprint, not a counter"
+   },
+   {
+    "key": "transcript_sha",
+    "why": "content hash, not a counter"
+   },
+   {
+    "key": "version",
+    "why": "identity, not a counter"
+   },
+   {
+    "key": "cost_known",
+    "why": "boolean flag, not a counter"
+   },
+   {
+    "key": "session_id",
+    "why": "N4 random id, not a counter"
+   },
+   {
+    "key": "auth",
+    "why": "identity, not a counter"
+   },
+   {
+    "key": "transcript_edit_pending",
+    "why": "transient flag, not a counter"
+   }
+  ]
+ }
+}

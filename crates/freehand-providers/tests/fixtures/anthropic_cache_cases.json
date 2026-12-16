@@ -1,0 +1,1714 @@
+{
+  "generated_by": "gen_anthropic_cache_cases.py (FreeHand venv, upstream providers.py)",
+  "cache_points": [
+    {
+      "name": "no_cacheable_position",
+      "note": "string content and an empty block list can never take a breakpoint",
+      "ends": [
+        1,
+        2,
+        3
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": "plain"
+        },
+        {
+          "role": "assistant",
+          "content": []
+        },
+        {
+          "role": "user",
+          "content": "again"
+        }
+      ],
+      "expected": [],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": "plain"
+        },
+        {
+          "role": "assistant",
+          "content": []
+        },
+        {
+          "role": "user",
+          "content": "again"
+        }
+      ]
+    },
+    {
+      "name": "multi_turn_by_ends",
+      "note": "three earlier request ends become three breakpoints, returned ascending",
+      "ends": [
+        2,
+        4,
+        6
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q1"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a1"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "t1",
+              "content": "out"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a2"
+            },
+            {
+              "type": "tool_use",
+              "id": "t2",
+              "name": "x",
+              "input": {}
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q2"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a3"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        1,
+        3,
+        4
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q1"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a1",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "tool_result",
+              "tool_use_id": "t1",
+              "content": "out"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a2"
+            },
+            {
+              "type": "tool_use",
+              "id": "t2",
+              "name": "x",
+              "input": {},
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q2",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty_text_block_excluded",
+      "note": "an empty text block is not a legal breakpoint, so the scan walks back (L1150)",
+      "ends": [
+        3
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            },
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        0
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            },
+            {
+              "type": "text",
+              "text": ""
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "existing_cache_control_not_reused",
+      "note": "a block that already has cache_control is skipped and counts toward the API limit",
+      "ends": [
+        2,
+        4
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "d"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        0,
+        2
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "d"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "thinking_block_excluded",
+      "note": "thinking and redacted_thinking tails are never breakpoints",
+      "ends": [
+        2,
+        3
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "x",
+              "signature": "s"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        0,
+        2
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "thinking",
+              "thinking": "x",
+              "signature": "s"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "limit_exhausted_by_existing_breakpoints",
+      "note": "three existing cache_control blocks leave 4-1-3 = 0 explicit points",
+      "ends": [
+        4
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "d"
+            }
+          ]
+        }
+      ],
+      "expected": [],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "d"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "end_beyond_length_clamped",
+      "note": "min(end-1, len-2): the last message keeps the automatic breakpoint",
+      "ends": [
+        10
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        1
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "single_message_has_no_point",
+      "note": "len(messages)-2 underflows to -1, so nothing is cacheable",
+      "ends": [
+        1
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        }
+      ],
+      "expected": [],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "duplicate_and_unsorted_ends",
+      "note": "sorted(set(ends), reverse=True) de-duplicates before the scan",
+      "ends": [
+        4,
+        2,
+        4,
+        6
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q1"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a1"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q2"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a2"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q3"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a3"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        1,
+        3,
+        4
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q1"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a1",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q2"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a2",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q3",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a3"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "role_must_be_user_or_assistant",
+      "note": "a system message with a well-formed block is still not cacheable",
+      "ends": [
+        1,
+        2
+      ],
+      "messages": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "sys"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q"
+            }
+          ]
+        }
+      ],
+      "expected": [],
+      "expected_marked": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "sys"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "non_dict_tail_block",
+      "note": "last block must be a dict; a bare string tail is rejected",
+      "ends": [
+        2
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            "bare"
+          ]
+        }
+      ],
+      "expected": [
+        0
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            "bare"
+          ]
+        }
+      ]
+    },
+    {
+      "name": "redacted_thinking_tail",
+      "note": "redacted_thinking is excluded exactly like thinking",
+      "ends": [
+        2
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "redacted_thinking",
+              "data": "x"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        0
+      ],
+      "expected_marked": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "redacted_thinking",
+              "data": "x"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "mark_cache_points": [
+    {
+      "name": "no_points_no_change",
+      "note": "an empty point list returns the input untouched",
+      "points": [],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "mark_last_block_of_each_point",
+      "note": "the breakpoint lands on the last content block, not on the message",
+      "points": [
+        0,
+        2
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a1"
+            },
+            {
+              "type": "text",
+              "text": "a2"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a1"
+            },
+            {
+              "type": "text",
+              "text": "a2",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "c",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "already_marked_is_same_value",
+      "note": "point 0 already carries the exact ephemeral mark; point 1 is new (both match the Python output)",
+      "points": [
+        0,
+        1
+      ],
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "b",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "openrouter": [
+    {
+      "name": "string_content_becomes_one_text_block",
+      "note": "L753-754: a non-empty string becomes a single marked text block",
+      "messages": [
+        {
+          "role": "user",
+          "content": "hi there"
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "hi there",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "string_first_and_last_message",
+      "note": "L750: targets are the first message and, when there are two or more, the last one",
+      "messages": [
+        {
+          "role": "system",
+          "content": "sys"
+        },
+        {
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "role": "assistant",
+          "content": "a"
+        }
+      ],
+      "expected": [
+        {
+          "role": "system",
+          "content": [
+            {
+              "type": "text",
+              "text": "sys",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "user",
+          "content": "q"
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_content_marks_last_block",
+      "note": "L755-758: a list whose last dict block has no cache_control gets one",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q1"
+            },
+            {
+              "type": "text",
+              "text": "q2"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a"
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q1"
+            },
+            {
+              "type": "text",
+              "text": "q2",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "list_last_block_already_marked",
+      "note": "L755: a last block that already carries cache_control is left as it is",
+      "messages": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q"
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": [
+            {
+              "type": "text",
+              "text": "q",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        },
+        {
+          "role": "assistant",
+          "content": [
+            {
+              "type": "text",
+              "text": "a",
+              "cache_control": {
+                "type": "ephemeral"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "name": "empty_string_content_is_left_alone",
+      "note": "L753 requires a truthy string; an empty one stays a string",
+      "messages": [
+        {
+          "role": "user",
+          "content": ""
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": ""
+        }
+      ]
+    },
+    {
+      "name": "empty_list_content_is_left_alone",
+      "note": "L755 requires a non-empty list",
+      "messages": [
+        {
+          "role": "user",
+          "content": []
+        },
+        {
+          "role": "assistant",
+          "content": []
+        }
+      ],
+      "expected": [
+        {
+          "role": "user",
+          "content": []
+        },
+        {
+          "role": "assistant",
+          "content": []
+        }
+      ]
+    }
+  ],
+  "relay": [
+    {
+      "name": "full_turn_with_thinking",
+      "note": "text and thinking blocks are forwarded in the Responses event names; kinds tracks block types",
+      "events": [
+        {
+          "type": "message_start",
+          "message": {
+            "id": "m"
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "text",
+            "text": ""
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": "Hello"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "citations_delta",
+            "citation": {}
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 0
+        },
+        {
+          "type": "content_block_start",
+          "index": 1,
+          "content_block": {
+            "type": "thinking",
+            "thinking": ""
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 1,
+          "delta": {
+            "type": "thinking_delta",
+            "thinking": "why"
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 1
+        },
+        {
+          "type": "content_block_start",
+          "index": 2,
+          "content_block": {
+            "type": "tool_use",
+            "id": "t",
+            "name": "x"
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 2
+        },
+        {
+          "type": "message_delta",
+          "delta": {
+            "stop_reason": "end_turn"
+          }
+        },
+        {
+          "type": "message_stop"
+        },
+        {
+          "type": "ping"
+        }
+      ],
+      "expected_emits": [
+        {
+          "emit": "check_cancel"
+        },
+        {
+          "emit": "stream",
+          "event": "response.output_text.delta",
+          "data": {
+            "delta": "Hello"
+          }
+        },
+        {
+          "emit": "check_cancel"
+        },
+        {
+          "emit": "stream",
+          "event": "response.output_item.done",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.reasoning_summary_part.added",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.reasoning_summary_text.delta",
+          "data": {
+            "delta": "why"
+          }
+        },
+        {
+          "emit": "stream",
+          "event": "response.reasoning_summary_part.done",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.output_item.done",
+          "data": {}
+        },
+        {
+          "emit": "check_cancel"
+        },
+        {
+          "emit": "stream",
+          "event": "response.completed",
+          "data": {}
+        },
+        {
+          "emit": "check_cancel"
+        }
+      ],
+      "expected_cancel_calls": 4,
+      "expected_kinds": {
+        "0": "text",
+        "1": "thinking",
+        "2": "tool_use"
+      }
+    },
+    {
+      "name": "thinking_only_turn",
+      "note": "a thinking block is announced on start and closed on stop; no text deltas are forwarded",
+      "events": [
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "thinking",
+            "thinking": ""
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 0
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "expected_emits": [
+        {
+          "emit": "stream",
+          "event": "response.reasoning_summary_part.added",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.reasoning_summary_part.done",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.completed",
+          "data": {}
+        }
+      ],
+      "expected_cancel_calls": 0,
+      "expected_kinds": {
+        "0": "thinking"
+      }
+    },
+    {
+      "name": "text_only_turn",
+      "note": "content_block_start for text emits nothing; its stop emits output_item.done",
+      "events": [
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "text",
+            "text": ""
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "text_delta",
+            "text": "hi"
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 0
+        },
+        {
+          "type": "message_stop"
+        }
+      ],
+      "expected_emits": [
+        {
+          "emit": "stream",
+          "event": "response.output_text.delta",
+          "data": {
+            "delta": "hi"
+          }
+        },
+        {
+          "emit": "stream",
+          "event": "response.output_item.done",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.completed",
+          "data": {}
+        }
+      ],
+      "expected_cancel_calls": 0,
+      "expected_kinds": {
+        "0": "text"
+      }
+    },
+    {
+      "name": "unknown_event_only_checks_cancel",
+      "note": "L1373-1374: every unrecognised event is a cancellation checkpoint and nothing else",
+      "events": [
+        {
+          "type": "message_start",
+          "message": {
+            "id": "m"
+          }
+        },
+        {
+          "type": "some_future_event"
+        }
+      ],
+      "expected_emits": [
+        {
+          "emit": "check_cancel"
+        },
+        {
+          "emit": "check_cancel"
+        }
+      ],
+      "expected_cancel_calls": 2,
+      "expected_kinds": {}
+    },
+    {
+      "name": "input_json_delta_is_a_cancel_checkpoint",
+      "note": "a delta that is neither text_delta nor thinking_delta only calls check_cancel (L1365-1366)",
+      "events": [
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "tool_use",
+            "id": "t",
+            "name": "x"
+          }
+        },
+        {
+          "type": "content_block_delta",
+          "index": 0,
+          "delta": {
+            "type": "input_json_delta",
+            "partial_json": "{\"a\""
+          }
+        }
+      ],
+      "expected_emits": [
+        {
+          "emit": "check_cancel"
+        }
+      ],
+      "expected_cancel_calls": 1,
+      "expected_kinds": {
+        "0": "tool_use"
+      }
+    },
+    {
+      "name": "kinds_map_index_to_block_type",
+      "note": "kinds is the relay's only state: index -> content_block.type from content_block_start",
+      "events": [
+        {
+          "type": "content_block_start",
+          "index": 0,
+          "content_block": {
+            "type": "text",
+            "text": ""
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 1,
+          "content_block": {
+            "type": "thinking",
+            "thinking": ""
+          }
+        },
+        {
+          "type": "content_block_start",
+          "index": 7,
+          "content_block": {
+            "type": "tool_use",
+            "id": "t",
+            "name": "x"
+          }
+        },
+        {
+          "type": "content_block_stop",
+          "index": 7
+        }
+      ],
+      "expected_emits": [
+        {
+          "emit": "stream",
+          "event": "response.reasoning_summary_part.added",
+          "data": {}
+        },
+        {
+          "emit": "stream",
+          "event": "response.output_item.done",
+          "data": {}
+        }
+      ],
+      "expected_cancel_calls": 0,
+      "expected_kinds": {
+        "0": "text",
+        "1": "thinking",
+        "7": "tool_use"
+      }
+    }
+  ]
+}

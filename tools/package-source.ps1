@@ -1,0 +1,41 @@
+# Source archive helper: the "package the source tree" step that was missing from build.ps1.
+#
+# 用法：
+#   pwsh -File tools\package-source.ps1                 # 输出到 <repo>\dist\freehand-rs-src.zip
+#   pwsh -File tools\package-source.ps1 -Out E:\x.zip   # 指定输出
+#
+# 打进去的是"读得懂的东西"：源码、文档、脚本、夹具。不打进去的是"环境"：构建产物、依赖、运行时数据。
+# 排除清单写死在这里，任何人跑同一条命令得到同一棵树；新增顶层产物目录时同步这份清单，不要临时手写 robocopy。
+param(
+    [string]$Out = (Join-Path (Split-Path $PSScriptRoot -Parent) 'dist\freehand-rs-src.zip')
+)
+$ErrorActionPreference = 'Stop'
+
+$repo = Split-Path $PSScriptRoot -Parent
+$directories = @(
+    'target', 'target-build', '.git', '.cargo-home', 'node_modules', '__pycache__', 'freehand-rs',
+    '.freehand-home', '.webview-data', '.tmp-test', 'build', 'dist'
+)
+$files = @('*.pyc')
+
+$staging = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-src-" + [guid]::NewGuid().ToString('N'))
+$tree = Join-Path $staging 'freehand-rs'
+New-Item -ItemType Directory -Path $tree -Force | Out-Null
+
+$robocopyArgs = @($repo, $tree, '/E', '/NFL', '/NDL', '/NJH', '/NP', '/XD') + $directories + @('/XF') + $files
+& robocopy @robocopyArgs | Out-Null
+# robocopy: 0-7 是成功（有差异），>=8 才是失败。
+if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
+
+# 预编译产物（desktop/src-tauri/binaries 下的 sidecar exe）属于环境，不属于源码。
+$binaries = Join-Path $tree 'desktop\src-tauri\binaries'
+if (Test-Path -LiteralPath $binaries) { Remove-Item -LiteralPath $binaries -Recurse -Force }
+
+New-Item -ItemType Directory -Path (Split-Path $Out -Parent) -Force | Out-Null
+if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Force }
+Add-Type -AssemblyName System.IO.Compression.FileSystem
+[System.IO.Compression.ZipFile]::CreateFromDirectory($tree, $Out, [System.IO.Compression.CompressionLevel]::Optimal, $true)
+Remove-Item -LiteralPath $staging -Recurse -Force
+
+$count = (Get-ChildItem -LiteralPath $Out).Length
+Write-Host ("source archive: {0} ({1:N1} KB)" -f $Out, ($count / 1KB))

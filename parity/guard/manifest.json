@@ -1,0 +1,49 @@
+{
+  "heldout": {
+    "cases": 13,
+    "files": {
+      "parity/guard/heldout.jsonl": {
+        "bytes": 3532,
+        "sha256": "2a2168e7584ecc6ec39f469624d5c253a11a66c7516d40459a1a913b9d574b3d"
+      }
+    }
+  },
+  "recorded": {
+    "cases": 45,
+    "files": {
+      "crates/freehand-agent/tests/fixtures/headless/record/turn-1.response.sse": {
+        "bytes": 653,
+        "sha256": "af66bb01211488e543b942f0428112f100c5273dd62778ab6c47f5d63be35ef7"
+      },
+      "crates/freehand-agent/tests/fixtures/headless/record/turn-2.response.sse": {
+        "bytes": 482,
+        "sha256": "a86c453b17f1ad2df5eebcb8d3bb2f8fdd3af493db6585d01db8d9b63da4babf"
+      },
+      "crates/freehand-providers/tests/replay/manifest.json": {
+        "bytes": 4317,
+        "sha256": "985007bf5dbb90ad56cf6cb120230e8589a41d9b192c99ee1417a3588a36189e"
+      },
+      "crates/freehand-providers/tests/replay/streams.json": {
+        "bytes": 16154,
+        "sha256": "48da62774a5da91352c6bacccb53a00967d99e5f1d01e85aa69434e242a51227"
+      },
+      "parity/cases/cli.json": {
+        "bytes": 7335,
+        "sha256": "55e4081d877b40dfe3d9a5c71c818ebf3bc1729207e70982e3884d3f773c5509"
+      },
+      "parity/cases/fuzz.json": {
+        "bytes": 202,
+        "sha256": "b0ee6c21bc29a78738d02c72964275c9b7c323b8d45c99d608b1cab72ab877b2"
+      },
+      "parity/cases/http.json": {
+        "bytes": 7154,
+        "sha256": "4ad193a9b5b706c4974258c96c942d58955c226b174c5b173464442f39815835"
+      },
+      "parity/cases/session.json": {
+        "bytes": 1534,
+        "sha256": "3c960e143944f4facd5d0144427fb03a7207137aa46b7782f13af8b3a0c0465d"
+      }
+    }
+  },
+  "schema": 1
+}

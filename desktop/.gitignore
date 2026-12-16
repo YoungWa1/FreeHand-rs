@@ -1,0 +1,20 @@
+# Build output and per-machine state: none of it belongs in a commit.
+target/
+src-tauri/target/
+
+# The sidecar binaries are copies of the FreeHand CLI, rebuilt per target triplet.
+src-tauri/binaries/
+
+# Local service state and the WebView2 profile live beside the project on this machine.
+.freehand-home/
+.webview-data/
+
+# Acceptance runs and the smoke reports they read and write.
+verify-out/
+verify-out-*/
+shell-report.txt
+drag-report.json
+r1-report.json
+
+node_modules/
+wd-err*.log

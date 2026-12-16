@@ -1,0 +1,341 @@
+//! Suggestions and automatic titles: the one background prediction and the one naming call.
+
+use super::*;
+
+/// `suggestions.clean` (`suggestions.Suggestions`): a quote-wrapped one-liner, or nothing. A prediction that wraps,
+/// starts with Markdown or breaks 160 characters is not something the composer may show.
+pub fn clean_suggestion(text: &str) -> String {
+    // `text.strip().strip('"“”「」')`: whitespace first, then the quote characters the model likes to add.
+    let trimmed = text.trim();
+    let trimmed = trimmed.trim_matches(|character: char| matches!(character, '"' | '“' | '”' | '「' | '」'));
+    if trimmed.chars().count() > 160
+        || trimmed.contains('\n')
+        || trimmed.starts_with("```")
+        || trimmed.starts_with('#')
+        || trimmed.starts_with("- ")
+        || trimmed.starts_with('<')
+    {
+        return String::new();
+    }
+    trimmed.to_string()
+}
+
+/// `suggestions.context` (`suggestions.MAX_CONTEXT_CHARS`): only public conversation text, the last eight messages, each cut
+/// to its last 3000 characters, then the oldest dropped until the JSON fits `MAX_CONTEXT_CHARS`.
+///
+/// Tool output, reasoning, instructions and pictures never enter it: a suggestion may be billed and shown, so it
+/// must not carry what the person did not write for another person to read.
+pub fn suggestion_context(entries: &Value) -> String {
+    let mut recent: Vec<Value> = entries
+        .as_array()
+        .map(Vec::as_slice)
+        .unwrap_or_default()
+        .iter()
+        .filter(|entry| {
+            matches!(
+                entry.get("type").and_then(Value::as_str),
+                Some("user") | Some("assistant")
+            )
+        })
+        .map(|entry| {
+            let text = entry.get("text").and_then(Value::as_str).unwrap_or("");
+            json!({
+                "role": entry.get("type").cloned().unwrap_or(Value::Null),
+                "text": last_chars(text, 3000),
+            })
+        })
+        .collect();
+    let skip = recent.len().saturating_sub(8);
+    recent.drain(..skip);
+    while !recent.is_empty() && py_json_dumps(&recent).chars().count() > SUGGESTION_MAX_CONTEXT_CHARS {
+        recent.remove(0);
+    }
+    py_json_dumps(&recent)
+}
+
+/// The last `count` characters (`s[-3000:]` under Python's character indexing).
+pub fn last_chars(text: &str, count: usize) -> String {
+    let total = text.chars().count();
+    text.chars().skip(total.saturating_sub(count)).collect()
+}
+
+/// `suggestions.Suggestions` without the thread: the saved answer, and the stop flag of
+/// the attempt in flight. At most one attempt per completed turn, even across reloads.
+pub(super) struct SuggestionStore {
+    /// `self.saved`: `{"turn", "status", "text"}`. `pending`, `ready`, `empty`, `failed` and `cancelled` are the five
+    /// statuses; an empty object means nothing was ever asked.
+    pub(super) saved: Value,
+    /// `self.stop`: the attempt in flight, so `cancel` can tell it to discard its answer.
+    pub(super) stop: Option<Arc<AtomicBool>>,
+}
+
+impl SuggestionStore {
+    /// `Suggestions.__init__` (`suggestions.Suggestions.__init__`): a service restart must not silently retry a request that may
+    /// have been billed, so a persisted `pending` becomes `cancelled`.
+    pub fn open(path: &Path) -> Self {
+        let mut saved = read_json(path).filter(Value::is_object).unwrap_or_else(|| json!({}));
+        if saved.get("status").and_then(Value::as_str) == Some("pending") {
+            saved["status"] = json!("cancelled");
+            saved["text"] = json!("");
+        }
+        Self { saved, stop: None }
+    }
+
+    /// `self._cancel()` (`suggestions.Suggestions._cancel`): stop the attempt and forget it, so its result is discarded.
+    pub fn cancel_running(&mut self) {
+        if let Some(stop) = self.stop.take() {
+            stop.store(true, Ordering::SeqCst);
+        }
+    }
+}
+
+/// `<session>/.state/suggestion.json` (`suggestions.Suggestions.__init__`), the one file a suggestion is saved in.
+pub fn suggestion_state_path(dir: &Path) -> PathBuf {
+    dir.join(".state").join("suggestion.json")
+}
+
+/// The turn `emit`'s `turn_end` left in `.state/workbench.json` (`control.Controller.state`): only a turn that replied or
+/// was done has one, and it is the turn the next suggestion belongs to.
+pub fn saved_suggestion_turn(dir: &Path) -> Option<String> {
+    let marker = read_json(&dir.join(".state").join("workbench.json"))?;
+    let outcome = marker.get("outcome").and_then(Value::as_str)?;
+    if !matches!(outcome, "replied" | "done") {
+        return None;
+    }
+    marker
+        .get("turn_id")
+        .and_then(Value::as_str)
+        .filter(|turn| !turn.is_empty())
+        .map(str::to_string)
+}
+
+/// The config an independent suggestion call runs with (`suggestions.Suggestions.work`): the session's own model and
+/// provider, with the turn machinery turned off. Nothing here reaches the session's `Agent`, so nothing here can
+/// change a transcript or a cost.
+pub fn suggestion_config(dir: &Path, workdir: &Path) -> Value {
+    let mut config = Value::Object(config_of(dir));
+    if let Value::Object(map) = &mut config {
+        // `start()` reads the temporary root's `prompt.md` into `cfg["prompt"]`; this is that file's text.
+        map.insert("prompt".into(), json!(SUGGESTION_PROMPT));
+        map.insert("workdir".into(), json!(workdir.to_string_lossy()));
+        map.insert("status_line".into(), json!(false));
+        map.insert("progress_updates".into(), json!(false));
+        map.insert("reasoning_effort".into(), json!("low"));
+        map.insert("max_output_tokens".into(), json!(512));
+        map.insert("request_extra".into(), json!({}));
+        map.insert("parallel_tool_calls".into(), json!(true));
+        map.insert("stream_idle_timeout_ms".into(), json!(SUGGESTION_TIMEOUT_S * 1000));
+    }
+    config
+}
+
+/// `Suggestions.work` (`suggestions.Suggestions.work`): one attempt, its own client, and no way back into the session.
+///
+/// The call is made **outside** the agent loop: no tools, no hooks, no retries, no transcript write and no cost
+/// counted into the session's meta. The client comes from the same injectable factory a turn uses, so a test scripts
+/// it; production builds a fresh one and never touches the `Agent` in [`Runtime`].
+pub fn suggestion_work(
+    this: Arc<Controller>,
+    turn: String,
+    cfg: Value,
+    text: String,
+    stop: Arc<AtomicBool>,
+    workdir: PathBuf,
+) {
+    let outcome = run_suggestion(&this, &cfg, &text, &stop);
+    let _ = fs::remove_dir_all(&workdir);
+    let (mut status, mut answer) = match outcome {
+        Ok(Some(text)) => ("ready", text),
+        Ok(None) => ("empty", String::new()),
+        Err(SuggestionError::Failed) => ("failed", String::new()),
+        Err(SuggestionError::Cancelled) => ("cancelled", String::new()),
+    };
+    // The `finally` of `suggestions.Suggestions.work`: only the attempt that is still current may be saved and published.
+    let mut published = None;
+    {
+        let mut store = lock_or_recover(&this.suggestions);
+        let current = store
+            .stop
+            .as_ref()
+            .map(|running| Arc::ptr_eq(running, &stop))
+            .unwrap_or(false)
+            && store.saved.get("turn").and_then(Value::as_str) == Some(turn.as_str());
+        if current {
+            if stop.load(Ordering::SeqCst) {
+                status = "cancelled";
+                answer.clear();
+            }
+            let mut value = json!({ "turn": turn, "status": status, "text": answer });
+            if write_json_atomic(&suggestion_state_path(&this.dir), &value).is_err() {
+                value = json!({ "turn": turn, "status": "failed", "text": "" });
+            }
+            store.saved = value.clone();
+            published = Some(value);
+        }
+    }
+    if let Some(value) = published {
+        this.publish_suggestion(&value);
+    }
+}
+
+/// One model call from start to finish, under the 15-second deadline of `suggestions.Suggestions.work`.
+pub(crate) fn run_suggestion(
+    this: &Controller,
+    cfg: &Value,
+    text: &str,
+    stop: &Arc<AtomicBool>,
+) -> Result<Option<String>, SuggestionError> {
+    if stop.load(Ordering::SeqCst) {
+        return Err(SuggestionError::Cancelled);
+    }
+    // `Agent(root)` + `start()` in the source: a client of its own, with no `Agent` of this session involved.
+    let client =
+        (this.client_factory)(cfg, &freehand_agent::agent::session_id()).map_err(|_| SuggestionError::Failed)?;
+    // `agent.provider.user([{"type": "input_text", "text": text}])`: the client's own person-message shape.
+    let items = vec![client.user(text)];
+    let runner = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|_| SuggestionError::Failed)?;
+    let call = client.call(&items, cfg);
+    let outcome = runner.block_on(async {
+        tokio::time::timeout(Duration::from_secs(SUGGESTION_TIMEOUT_S), call)
+            .await
+            .ok()
+    });
+    let Some(reply) = outcome else {
+        // `Suggestions.expire` (`suggestions.Suggestions.expire`): the deadline stops the attempt; it counts as cancelled.
+        stop.store(true, Ordering::SeqCst);
+        return Err(SuggestionError::Cancelled);
+    };
+    let reply = reply.map_err(|_| SuggestionError::Failed)?;
+    // `if not calls and response["status"] == "completed"`: a tool call or a cut-off reply is not a prediction.
+    let digest = client.digest(&reply, false);
+    if !digest.calls.is_empty() || reply.status != "completed" {
+        return Ok(None);
+    }
+    let cleaned = clean_suggestion(&digest.reply);
+    Ok(if cleaned.is_empty() { None } else { Some(cleaned) })
+}
+
+/// `session.auto_titles`: titles are on unless the settings say `session_titles: "off"`.
+pub fn auto_titles(settings_path: Option<&Path>) -> bool {
+    let settings = load_settings(settings_path);
+    settings.get("session_titles").and_then(Value::as_str).unwrap_or("auto") != "off"
+}
+
+/// `session.auto_title`: one small call to the session's own model names it after the first
+/// exchange, in a throwaway home so the session's transcript, cost and turn count never see it. Any failure leaves
+/// the session as it was; a title the person set meanwhile wins.
+pub fn auto_title(dir: &Path, home: &Path, client_factory: &Arc<ClientFactory>) -> Option<String> {
+    let _ = home;
+    let session_path = dir.join("session.json");
+    let body: Value = fs::read(&session_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null);
+    if truthy(body.get("title")) {
+        return None;
+    }
+    let entries = timeline(dir);
+    let asked = entries
+        .iter()
+        .find_map(|entry| match entry {
+            TimelineEntry::User { text, queued, .. } if !queued => Some(text.trim().to_string()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    if asked.is_empty() {
+        return None;
+    }
+    let said = entries
+        .iter()
+        .find_map(|entry| match entry {
+            TimelineEntry::Assistant { text, .. } => Some(text.trim().to_string()),
+            _ => None,
+        })
+        .unwrap_or_default();
+    let mut config = config_of(dir);
+    let stem = format!("freehand-title-{}-{:016x}", std::process::id(), rand::random::<u64>());
+    let temp = std::env::temp_dir().join(stem);
+    let title_home = temp.join("title");
+    fs::create_dir_all(&title_home).ok()?;
+    config.insert("workdir".into(), Value::String(temp.to_string_lossy().into_owned()));
+    config.insert("reasoning_effort".into(), Value::String("low".into()));
+    config.insert("max_turns".into(), json!(1));
+    config.insert("status_line".into(), Value::Bool(false));
+    config.insert("progress_updates".into(), Value::Bool(false));
+    fs::write(
+        title_home.join("config.json"),
+        serde_json::to_vec(&Value::Object(config.clone())).ok()?,
+    )
+    .ok()?;
+    fs::write(title_home.join("prompt.md"), TITLE_PROMPT).ok()?;
+    let result = (|| {
+        let mut agent = Agent::open(&title_home, Value::Object(config)).ok()?;
+        freehand_agent::agent::load_prompt(&title_home, &mut agent.cfg);
+        let client = client_factory(&agent.cfg, &freehand_agent::agent::session_id()).ok()?;
+        let mut text = format!("The person wrote:\n{}", asked.chars().take(2000).collect::<String>());
+        if !said.is_empty() {
+            text.push_str(&format!(
+                "\n\nThe reply began:\n{}",
+                said.chars().take(1000).collect::<String>()
+            ));
+        }
+        agent.submit(&text).ok()?;
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .ok()?;
+        runtime.block_on(agent.run(client));
+        let reply = agent.last_summary.clone();
+        Some(clean_title(&reply))
+    })();
+    let _ = fs::remove_dir_all(&temp);
+    let title = result.filter(|title| !title.is_empty())?;
+    // A person may have named it while the call ran; theirs stays.
+    let body: Value = fs::read(&session_path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null);
+    if truthy(body.get("title")) {
+        return None;
+    }
+    freehand_session::store::set_title(dir, &title).ok()?;
+    Some(title)
+}
+
+/// `session.clean_title`: one line, the Markdown dressing and a `Title:` label removed, no
+/// closing punctuation, 80 characters at most.
+pub fn clean_title(reply: &str) -> String {
+    let mut line = reply
+        .lines()
+        .find(|line| !line.trim().is_empty())
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    for _ in 0..2 {
+        line = line
+            .trim()
+            .trim_start_matches('#')
+            .trim()
+            .trim_matches(|ch| "*_`\"'“”‘’「」『』".contains(ch))
+            .trim()
+            .to_string();
+        let lowered = line.to_lowercase();
+        for label in ["title", "标题"] {
+            if lowered.starts_with(label) {
+                let rest = line[label.len()..].trim_start();
+                if let Some(after) = rest.strip_prefix(':').or_else(|| rest.strip_prefix('：')) {
+                    line = after.trim().to_string();
+                    break;
+                }
+            }
+        }
+    }
+    line.trim_end_matches(['.', '。', '!', '！'])
+        .trim()
+        .chars()
+        .take(80)
+        .collect()
+}

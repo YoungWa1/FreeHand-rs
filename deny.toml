@@ -1,0 +1,18 @@
+# `cargo deny check` policy: advisories, licences and duplicate crates.
+# Nothing here is enforced by CI yet — the tool is not installed on the build hosts (`AGENTS.md`: do not install
+# software); this file is the policy the moment it is.
+
+[advisories]
+yanked = "deny"
+
+[licenses]
+# The project is MIT; the dependency tree is MIT/Apache-2.0/BSD/ISC/Unicode/Zlib throughout.
+allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0", "CC0-1.0", "Unlicense"]
+
+[bans]
+# Two versions of the same crate are a size and audit cost; `cargo tree -d` is the current manual check.
+multiple-versions = "warn"
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"

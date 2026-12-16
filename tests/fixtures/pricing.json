@@ -1,0 +1,1458 @@
+{
+ "gpt-6.2-astra": {
+  "input": {
+   "value": 8e-06,
+   "repr": "8e-06",
+   "bits": "8dedb5a0f7c6e03e"
+  },
+  "cached_input": {
+   "value": 4.0000000000000003e-07,
+   "repr": "4.0000000000000003e-07",
+   "bits": "49afbc9af2d79a3e"
+  },
+  "cache_write": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "output": {
+   "value": 4e-05,
+   "repr": "4e-05",
+   "bits": "f168e388b5f8043f"
+  },
+  "long": {
+   "input": {
+    "value": 1.6e-05,
+    "repr": "1.6e-05",
+    "bits": "8dedb5a0f7c6f03e"
+   },
+   "cached_input": {
+    "value": 8.000000000000001e-07,
+    "repr": "8.000000000000001e-07",
+    "bits": "49afbc9af2d7aa3e"
+   },
+   "cache_write": {
+    "value": 2e-05,
+    "repr": "2e-05",
+    "bits": "f168e388b5f8f43e"
+   },
+   "output": {
+    "value": 6e-05,
+    "repr": "6e-05",
+    "bits": "691d554d10750f3f"
+   }
+  }
+ },
+ "gpt-6.2-sol": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "long": {
+   "input": {
+    "value": 4e-06,
+    "repr": "4e-06",
+    "bits": "8dedb5a0f7c6d03e"
+   },
+   "cached_input": {
+    "value": 2.0000000000000002e-07,
+    "repr": "2.0000000000000002e-07",
+    "bits": "49afbc9af2d78a3e"
+   },
+   "cache_write": {
+    "value": 5e-06,
+    "repr": "5e-06",
+    "bits": "f168e388b5f8d43e"
+   },
+   "output": {
+    "value": 1.5e-05,
+    "repr": "1.5e-05",
+    "bits": "691d554d1075ef3e"
+   }
+  }
+ },
+ "gpt-6.1-sol": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "long": {
+   "input": {
+    "value": 4e-06,
+    "repr": "4e-06",
+    "bits": "8dedb5a0f7c6d03e"
+   },
+   "cached_input": {
+    "value": 2.0000000000000002e-07,
+    "repr": "2.0000000000000002e-07",
+    "bits": "49afbc9af2d78a3e"
+   },
+   "cache_write": {
+    "value": 5e-06,
+    "repr": "5e-06",
+    "bits": "f168e388b5f8d43e"
+   },
+   "output": {
+    "value": 1.5e-05,
+    "repr": "1.5e-05",
+    "bits": "691d554d1075ef3e"
+   }
+  }
+ },
+ "gpt-6.1-terra": {
+  "input": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "cached_input": {
+   "value": 5.0000000000000004e-08,
+   "repr": "5.0000000000000004e-08",
+   "bits": "49afbc9af2d76a3e"
+  },
+  "cache_write": {
+   "value": 1.25e-06,
+   "repr": "1.25e-06",
+   "bits": "f168e388b5f8b43e"
+  },
+  "output": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "long": {
+   "input": {
+    "value": 2e-06,
+    "repr": "2e-06",
+    "bits": "8dedb5a0f7c6c03e"
+   },
+   "cached_input": {
+    "value": 1.0000000000000001e-07,
+    "repr": "1.0000000000000001e-07",
+    "bits": "49afbc9af2d77a3e"
+   },
+   "cache_write": {
+    "value": 2.5e-06,
+    "repr": "2.5e-06",
+    "bits": "f168e388b5f8c43e"
+   },
+   "output": {
+    "value": 7.5e-06,
+    "repr": "7.5e-06",
+    "bits": "691d554d1075df3e"
+   }
+  }
+ },
+ "gpt-6-astra": {
+  "input": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "cached_input": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "cache_write": {
+   "value": 1.25e-05,
+   "repr": "1.25e-05",
+   "bits": "2d431cebe236ea3e"
+  },
+  "output": {
+   "value": 5e-05,
+   "repr": "5e-05",
+   "bits": "2d431cebe2360a3f"
+  },
+  "long": {
+   "input": {
+    "value": 2e-05,
+    "repr": "2e-05",
+    "bits": "f168e388b5f8f43e"
+   },
+   "cached_input": {
+    "value": 2e-06,
+    "repr": "2e-06",
+    "bits": "8dedb5a0f7c6c03e"
+   },
+   "cache_write": {
+    "value": 2.5e-05,
+    "repr": "2.5e-05",
+    "bits": "2d431cebe236fa3e"
+   },
+   "output": {
+    "value": 7.5e-05,
+    "repr": "7.5e-05",
+    "bits": "613255302aa9133f"
+   }
+  }
+ },
+ "gpt-6-sol": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "long": {
+   "input": {
+    "value": 4e-06,
+    "repr": "4e-06",
+    "bits": "8dedb5a0f7c6d03e"
+   },
+   "cached_input": {
+    "value": 4.0000000000000003e-07,
+    "repr": "4.0000000000000003e-07",
+    "bits": "49afbc9af2d79a3e"
+   },
+   "cache_write": {
+    "value": 5e-06,
+    "repr": "5e-06",
+    "bits": "f168e388b5f8d43e"
+   },
+   "output": {
+    "value": 1.5e-05,
+    "repr": "1.5e-05",
+    "bits": "691d554d1075ef3e"
+   }
+  }
+ },
+ "gpt-6-luna": {
+  "input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cached_input": {
+   "value": 1e-08,
+   "repr": "1e-08",
+   "bits": "3a8c30e28e79453e"
+  },
+  "cache_write": {
+   "value": 1.25e-07,
+   "repr": "1.25e-07",
+   "bits": "8dedb5a0f7c6803e"
+  },
+  "output": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "long": {
+   "input": {
+    "value": 2.0000000000000002e-07,
+    "repr": "2.0000000000000002e-07",
+    "bits": "49afbc9af2d78a3e"
+   },
+   "cached_input": {
+    "value": 2e-08,
+    "repr": "2e-08",
+    "bits": "3a8c30e28e79553e"
+   },
+   "cache_write": {
+    "value": 2.5e-07,
+    "repr": "2.5e-07",
+    "bits": "8dedb5a0f7c6903e"
+   },
+   "output": {
+    "value": 7.5e-07,
+    "repr": "7.5e-07",
+    "bits": "54e41071732aa93e"
+   }
+  }
+ },
+ "gpt-5.6-sol": {
+  "input": {
+   "value": 4e-06,
+   "repr": "4e-06",
+   "bits": "8dedb5a0f7c6d03e"
+  },
+  "cached_input": {
+   "value": 4.0000000000000003e-07,
+   "repr": "4.0000000000000003e-07",
+   "bits": "49afbc9af2d79a3e"
+  },
+  "cache_write": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "output": {
+   "value": 2e-05,
+   "repr": "2e-05",
+   "bits": "f168e388b5f8f43e"
+  },
+  "long": {
+   "input": {
+    "value": 8e-06,
+    "repr": "8e-06",
+    "bits": "8dedb5a0f7c6e03e"
+   },
+   "cached_input": {
+    "value": 8.000000000000001e-07,
+    "repr": "8.000000000000001e-07",
+    "bits": "49afbc9af2d7aa3e"
+   },
+   "cache_write": {
+    "value": 1e-05,
+    "repr": "1e-05",
+    "bits": "f168e388b5f8e43e"
+   },
+   "output": {
+    "value": 3e-05,
+    "repr": "3e-05",
+    "bits": "691d554d1075ff3e"
+   }
+  }
+ },
+ "gpt-5.6-terra": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 1.2e-05,
+   "repr": "1.2e-05",
+   "bits": "54e41071732ae93e"
+  },
+  "long": {
+   "input": {
+    "value": 4e-06,
+    "repr": "4e-06",
+    "bits": "8dedb5a0f7c6d03e"
+   },
+   "cached_input": {
+    "value": 4.0000000000000003e-07,
+    "repr": "4.0000000000000003e-07",
+    "bits": "49afbc9af2d79a3e"
+   },
+   "cache_write": {
+    "value": 5e-06,
+    "repr": "5e-06",
+    "bits": "f168e388b5f8d43e"
+   },
+   "output": {
+    "value": 1.8e-05,
+    "repr": "1.8e-05",
+    "bits": "3fabcc94d6dff23e"
+   }
+  }
+ },
+ "gpt-5.6-luna": {
+  "input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cached_input": {
+   "value": 2e-08,
+   "repr": "2e-08",
+   "bits": "3a8c30e28e79553e"
+  },
+  "cache_write": {
+   "value": 2.5e-07,
+   "repr": "2.5e-07",
+   "bits": "8dedb5a0f7c6903e"
+  },
+  "output": {
+   "value": 1.2e-06,
+   "repr": "1.2e-06",
+   "bits": "76830df4f521b43e"
+  },
+  "long": {
+   "input": {
+    "value": 4.0000000000000003e-07,
+    "repr": "4.0000000000000003e-07",
+    "bits": "49afbc9af2d79a3e"
+   },
+   "cached_input": {
+    "value": 4e-08,
+    "repr": "4e-08",
+    "bits": "3a8c30e28e79653e"
+   },
+   "cache_write": {
+    "value": 5e-07,
+    "repr": "5e-07",
+    "bits": "8dedb5a0f7c6a03e"
+   },
+   "output": {
+    "value": 1.8000000000000001e-06,
+    "repr": "1.8000000000000001e-06",
+    "bits": "324514eef032be3e"
+   }
+  }
+ },
+ "claude-fable-5-2": {
+  "input": {
+   "value": 8e-06,
+   "repr": "8e-06",
+   "bits": "8dedb5a0f7c6e03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "output": {
+   "value": 4e-05,
+   "repr": "4e-05",
+   "bits": "f168e388b5f8043f"
+  }
+ },
+ "claude-fable-5-1": {
+  "input": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "cached_input": {
+   "value": 2.5e-07,
+   "repr": "2.5e-07",
+   "bits": "8dedb5a0f7c6903e"
+  },
+  "cache_write": {
+   "value": 1.25e-05,
+   "repr": "1.25e-05",
+   "bits": "2d431cebe236ea3e"
+  },
+  "output": {
+   "value": 5e-05,
+   "repr": "5e-05",
+   "bits": "2d431cebe2360a3f"
+  }
+ },
+ "claude-fable-5": {
+  "input": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "cached_input": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "cache_write": {
+   "value": 1.25e-05,
+   "repr": "1.25e-05",
+   "bits": "2d431cebe236ea3e"
+  },
+  "output": {
+   "value": 5e-05,
+   "repr": "5e-05",
+   "bits": "2d431cebe2360a3f"
+  }
+ },
+ "claude-opus-5-5": {
+  "input": {
+   "value": 4e-06,
+   "repr": "4e-06",
+   "bits": "8dedb5a0f7c6d03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "output": {
+   "value": 2e-05,
+   "repr": "2e-05",
+   "bits": "f168e388b5f8f43e"
+  }
+ },
+ "claude-opus-5": {
+  "input": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "cached_input": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "cache_write": {
+   "value": 6.25e-06,
+   "repr": "6.25e-06",
+   "bits": "2d431cebe236da3e"
+  },
+  "output": {
+   "value": 2.5e-05,
+   "repr": "2.5e-05",
+   "bits": "2d431cebe236fa3e"
+  }
+ },
+ "claude-opus-4-8": {
+  "input": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "cached_input": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "cache_write": {
+   "value": 6.25e-06,
+   "repr": "6.25e-06",
+   "bits": "2d431cebe236da3e"
+  },
+  "output": {
+   "value": 2.5e-05,
+   "repr": "2.5e-05",
+   "bits": "2d431cebe236fa3e"
+  }
+ },
+ "claude-opus-4-7": {
+  "input": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "cached_input": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "cache_write": {
+   "value": 6.25e-06,
+   "repr": "6.25e-06",
+   "bits": "2d431cebe236da3e"
+  },
+  "output": {
+   "value": 2.5e-05,
+   "repr": "2.5e-05",
+   "bits": "2d431cebe236fa3e"
+  }
+ },
+ "claude-opus-4-6": {
+  "input": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "cached_input": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "cache_write": {
+   "value": 6.25e-06,
+   "repr": "6.25e-06",
+   "bits": "2d431cebe236da3e"
+  },
+  "output": {
+   "value": 2.5e-05,
+   "repr": "2.5e-05",
+   "bits": "2d431cebe236fa3e"
+  }
+ },
+ "claude-sonnet-4-6": {
+  "input": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "cached_input": {
+   "value": 3e-07,
+   "repr": "3e-07",
+   "bits": "76830df4f521943e"
+  },
+  "cache_write": {
+   "value": 3.75e-06,
+   "repr": "3.75e-06",
+   "bits": "691d554d1075cf3e"
+  },
+  "output": {
+   "value": 1.5e-05,
+   "repr": "1.5e-05",
+   "bits": "691d554d1075ef3e"
+  }
+ },
+ "claude-sonnet-5-5": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  }
+ },
+ "claude-sonnet-5": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  }
+ },
+ "claude-haiku-5-5": {
+  "input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cached_input": {
+   "value": 1e-08,
+   "repr": "1e-08",
+   "bits": "3a8c30e28e79453e"
+  },
+  "cache_write": {
+   "value": 1.25e-07,
+   "repr": "1.25e-07",
+   "bits": "8dedb5a0f7c6803e"
+  },
+  "output": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "long": {
+   "input": {
+    "value": 5e-07,
+    "repr": "5e-07",
+    "bits": "8dedb5a0f7c6a03e"
+   },
+   "cached_input": {
+    "value": 5.0000000000000004e-08,
+    "repr": "5.0000000000000004e-08",
+    "bits": "49afbc9af2d76a3e"
+   },
+   "cache_write": {
+    "value": 6.25e-07,
+    "repr": "6.25e-07",
+    "bits": "f168e388b5f8a43e"
+   },
+   "output": {
+    "value": 2.5e-06,
+    "repr": "2.5e-06",
+    "bits": "f168e388b5f8c43e"
+   }
+  },
+  "long_above": 100000
+ },
+ "claude-haiku-4-5": {
+  "input": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 1.25e-06,
+   "repr": "1.25e-06",
+   "bits": "f168e388b5f8b43e"
+  },
+  "output": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  }
+ },
+ "claude-sonnet-4-5": {
+  "input": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "cached_input": {
+   "value": 3e-07,
+   "repr": "3e-07",
+   "bits": "76830df4f521943e"
+  },
+  "cache_write": {
+   "value": 3.75e-06,
+   "repr": "3.75e-06",
+   "bits": "691d554d1075cf3e"
+  },
+  "output": {
+   "value": 1.5e-05,
+   "repr": "1.5e-05",
+   "bits": "691d554d1075ef3e"
+  }
+ },
+ "claude-opus-4-5": {
+  "input": {
+   "value": 5e-06,
+   "repr": "5e-06",
+   "bits": "f168e388b5f8d43e"
+  },
+  "cached_input": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "cache_write": {
+   "value": 6.25e-06,
+   "repr": "6.25e-06",
+   "bits": "2d431cebe236da3e"
+  },
+  "output": {
+   "value": 2.5e-05,
+   "repr": "2.5e-05",
+   "bits": "2d431cebe236fa3e"
+  }
+ },
+ "gemini-4-neon": {
+  "input": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "cached_input": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "cache_write": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "output": {
+   "value": 1.5e-05,
+   "repr": "1.5e-05",
+   "bits": "691d554d1075ef3e"
+  }
+ },
+ "gemini-4-hydrogen": {
+  "input": {
+   "value": 1.5e-06,
+   "repr": "1.5e-06",
+   "bits": "54e41071732ab93e"
+  },
+  "cached_input": {
+   "value": 7.5e-08,
+   "repr": "7.5e-08",
+   "bits": "76830df4f521743e"
+  },
+  "cache_write": {
+   "value": 1.5e-06,
+   "repr": "1.5e-06",
+   "bits": "54e41071732ab93e"
+  },
+  "output": {
+   "value": 7.5e-06,
+   "repr": "7.5e-06",
+   "bits": "691d554d1075df3e"
+  }
+ },
+ "gemini-4-carbon": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  }
+ },
+ "gemini-4-argon": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  }
+ },
+ "gemini-2.5-pro": {
+  "input": {
+   "value": 1.25e-06,
+   "repr": "1.25e-06",
+   "bits": "f168e388b5f8b43e"
+  },
+  "cached_input": {
+   "value": 1.25e-07,
+   "repr": "1.25e-07",
+   "bits": "8dedb5a0f7c6803e"
+  },
+  "cache_write": {
+   "value": 1.25e-06,
+   "repr": "1.25e-06",
+   "bits": "f168e388b5f8b43e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  },
+  "long": {
+   "input": {
+    "value": 2.5e-06,
+    "repr": "2.5e-06",
+    "bits": "f168e388b5f8c43e"
+   },
+   "cached_input": {
+    "value": 2.5e-07,
+    "repr": "2.5e-07",
+    "bits": "8dedb5a0f7c6903e"
+   },
+   "cache_write": {
+    "value": 2.5e-06,
+    "repr": "2.5e-06",
+    "bits": "f168e388b5f8c43e"
+   },
+   "output": {
+    "value": 1.5e-05,
+    "repr": "1.5e-05",
+    "bits": "691d554d1075ef3e"
+   }
+  },
+  "long_above": 200000
+ },
+ "gemini-2.5-flash": {
+  "input": {
+   "value": 3e-07,
+   "repr": "3e-07",
+   "bits": "76830df4f521943e"
+  },
+  "cached_input": {
+   "value": 3e-08,
+   "repr": "3e-08",
+   "bits": "2b69a4292b1b603e"
+  },
+  "cache_write": {
+   "value": 3e-07,
+   "repr": "3e-07",
+   "bits": "76830df4f521943e"
+  },
+  "output": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  }
+ },
+ "gemini-2.5-flash-lite": {
+  "input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cached_input": {
+   "value": 1e-08,
+   "repr": "1e-08",
+   "bits": "3a8c30e28e79453e"
+  },
+  "cache_write": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "output": {
+   "value": 4.0000000000000003e-07,
+   "repr": "4.0000000000000003e-07",
+   "bits": "49afbc9af2d79a3e"
+  }
+ },
+ "deepseek-v4-pro": {
+  "input": {
+   "value": 6.6e-07,
+   "repr": "6.6e-07",
+   "bits": "9c1042595b25a63e"
+  },
+  "cached_input": {
+   "value": 2.2e-08,
+   "repr": "2.2e-08",
+   "bits": "0c67355f509f573e"
+  },
+  "cache_write": {
+   "value": 6.6e-07,
+   "repr": "6.6e-07",
+   "bits": "9c1042595b25a63e"
+  },
+  "output": {
+   "value": 1.98e-06,
+   "repr": "1.98e-06",
+   "bits": "758cf182049cc03e"
+  }
+ },
+ "deepseek-v4.1-flash": {
+  "input": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "cached_input": {
+   "value": 3e-09,
+   "repr": "3e-09",
+   "bits": "df413adc11c5293e"
+  },
+  "cache_write": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "output": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  }
+ },
+ "deepseek-v4-flash": {
+  "input": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "cached_input": {
+   "value": 3e-09,
+   "repr": "3e-09",
+   "bits": "df413adc11c5293e"
+  },
+  "cache_write": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "output": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  }
+ },
+ "deepseek-chat": {
+  "input": {
+   "value": 2.8e-07,
+   "repr": "2.8e-07",
+   "bits": "b37aea055dca923e"
+  },
+  "cached_input": {
+   "value": 2.8e-08,
+   "repr": "2.8e-08",
+   "bits": "84f743d694105e3e"
+  },
+  "cache_write": {
+   "value": 2.8e-07,
+   "repr": "2.8e-07",
+   "bits": "b37aea055dca923e"
+  },
+  "output": {
+   "value": 4.2e-07,
+   "repr": "4.2e-07",
+   "bits": "0cb8df888b2f9c3e"
+  }
+ },
+ "deepseek-reasoner": {
+  "input": {
+   "value": 2.8e-07,
+   "repr": "2.8e-07",
+   "bits": "b37aea055dca923e"
+  },
+  "cached_input": {
+   "value": 2.8e-08,
+   "repr": "2.8e-08",
+   "bits": "84f743d694105e3e"
+  },
+  "cache_write": {
+   "value": 2.8e-07,
+   "repr": "2.8e-07",
+   "bits": "b37aea055dca923e"
+  },
+  "output": {
+   "value": 4.2e-07,
+   "repr": "4.2e-07",
+   "bits": "0cb8df888b2f9c3e"
+  }
+ },
+ "kimi-k3.1-pro": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  }
+ },
+ "kimi-k3": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "output": {
+   "value": 1e-05,
+   "repr": "1e-05",
+   "bits": "f168e388b5f8e43e"
+  }
+ },
+ "kimi-k2.7-code": {
+  "input": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  },
+  "output": {
+   "value": 3.5e-06,
+   "repr": "3.5e-06",
+   "bits": "b75f3e59315ccd3e"
+  }
+ },
+ "kimi-k2.6": {
+  "input": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  },
+  "cached_input": {
+   "value": 1.0000000000000001e-07,
+   "repr": "1.0000000000000001e-07",
+   "bits": "49afbc9af2d77a3e"
+  },
+  "cache_write": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  },
+  "output": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  }
+ },
+ "qwen3.8-max": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 2.5e-07,
+   "repr": "2.5e-07",
+   "bits": "8dedb5a0f7c6903e"
+  },
+  "cache_write": {
+   "value": 2.5e-06,
+   "repr": "2.5e-06",
+   "bits": "f168e388b5f8c43e"
+  },
+  "output": {
+   "value": 6e-06,
+   "repr": "6e-06",
+   "bits": "54e41071732ad93e"
+  }
+ },
+ "qwen3.8-flash": {
+  "input": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "cached_input": {
+   "value": 1.6e-08,
+   "repr": "1.6e-08",
+   "bits": "95d626e80b2e513e"
+  },
+  "cache_write": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "output": {
+   "value": 4.6999999999999995e-07,
+   "repr": "4.6999999999999995e-07",
+   "bits": "f44d37dc898a9f3e"
+  }
+ },
+ "glm-5.3": {
+  "input": {
+   "value": 1.4e-06,
+   "repr": "1.4e-06",
+   "bits": "5f196547f47cb73e"
+  },
+  "cached_input": {
+   "value": 2.6e-07,
+   "repr": "2.6e-07",
+   "bits": "ef71c717c472913e"
+  },
+  "cache_write": {
+   "value": 1.4e-06,
+   "repr": "1.4e-06",
+   "bits": "5f196547f47cb73e"
+  },
+  "output": {
+   "value": 4.4e-06,
+   "repr": "4.4e-06",
+   "bits": "82b861ca7674d23e"
+  }
+ },
+ "glm-5": {
+  "input": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "cached_input": {
+   "value": 2.0000000000000002e-07,
+   "repr": "2.0000000000000002e-07",
+   "bits": "49afbc9af2d78a3e"
+  },
+  "cache_write": {
+   "value": 1e-06,
+   "repr": "1e-06",
+   "bits": "8dedb5a0f7c6b03e"
+  },
+  "output": {
+   "value": 3.2000000000000003e-06,
+   "repr": "3.2000000000000003e-06",
+   "bits": "49afbc9af2d7ca3e"
+  }
+ },
+ "glm-4.7": {
+  "input": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  },
+  "cached_input": {
+   "value": 1.1e-07,
+   "repr": "1.1e-07",
+   "bits": "d0c0027724877d3e"
+  },
+  "cache_write": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  },
+  "output": {
+   "value": 2.2e-06,
+   "repr": "2.2e-06",
+   "bits": "82b861ca7674c23e"
+  }
+ },
+ "minimax-m3": {
+  "input": {
+   "value": 3e-07,
+   "repr": "3e-07",
+   "bits": "76830df4f521943e"
+  },
+  "cached_input": {
+   "value": 6e-08,
+   "repr": "6e-08",
+   "bits": "2b69a4292b1b703e"
+  },
+  "cache_write": {
+   "value": 3e-07,
+   "repr": "3e-07",
+   "bits": "76830df4f521943e"
+  },
+  "output": {
+   "value": 1.2e-06,
+   "repr": "1.2e-06",
+   "bits": "76830df4f521b43e"
+  },
+  "long": {
+   "input": {
+    "value": 6e-07,
+    "repr": "6e-07",
+    "bits": "76830df4f521a43e"
+   },
+   "cached_input": {
+    "value": 1.2e-07,
+    "repr": "1.2e-07",
+    "bits": "2b69a4292b1b803e"
+   },
+   "cache_write": {
+    "value": 6e-07,
+    "repr": "6e-07",
+    "bits": "76830df4f521a43e"
+   },
+   "output": {
+    "value": 2.4e-06,
+    "repr": "2.4e-06",
+    "bits": "76830df4f521c43e"
+   }
+  },
+  "long_above": 512000
+ },
+ "minimax-m3.1-flash": {
+  "input": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "cached_input": {
+   "value": 1.5e-08,
+   "repr": "1.5e-08",
+   "bits": "2b69a4292b1b503e"
+  },
+  "cache_write": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "output": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  }
+ },
+ "mistral-large-4": {
+  "input": {
+   "value": 7e-07,
+   "repr": "7e-07",
+   "bits": "5f196547f47ca73e"
+  },
+  "cached_input": {
+   "value": 7e-08,
+   "repr": "7e-08",
+   "bits": "b37aea055dca723e"
+  },
+  "cache_write": {
+   "value": 7e-07,
+   "repr": "7e-07",
+   "bits": "5f196547f47ca73e"
+  },
+  "output": {
+   "value": 2.1000000000000002e-06,
+   "repr": "2.1000000000000002e-06",
+   "bits": "08d38b35b79dc13e"
+  }
+ },
+ "gpt-oss-120b": {
+  "input": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "cached_input": {
+   "value": 7.5e-08,
+   "repr": "7.5e-08",
+   "bits": "76830df4f521743e"
+  },
+  "cache_write": {
+   "value": 1.5e-07,
+   "repr": "1.5e-07",
+   "bits": "76830df4f521843e"
+  },
+  "output": {
+   "value": 6e-07,
+   "repr": "6e-07",
+   "bits": "76830df4f521a43e"
+  }
+ },
+ "grok-4.7": {
+  "input": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "cached_input": {
+   "value": 5e-07,
+   "repr": "5e-07",
+   "bits": "8dedb5a0f7c6a03e"
+  },
+  "cache_write": {
+   "value": 2e-06,
+   "repr": "2e-06",
+   "bits": "8dedb5a0f7c6c03e"
+  },
+  "output": {
+   "value": 6e-06,
+   "repr": "6e-06",
+   "bits": "54e41071732ad93e"
+  },
+  "long": {
+   "input": {
+    "value": 4e-06,
+    "repr": "4e-06",
+    "bits": "8dedb5a0f7c6d03e"
+   },
+   "cached_input": {
+    "value": 1e-06,
+    "repr": "1e-06",
+    "bits": "8dedb5a0f7c6b03e"
+   },
+   "cache_write": {
+    "value": 4e-06,
+    "repr": "4e-06",
+    "bits": "8dedb5a0f7c6d03e"
+   },
+   "output": {
+    "value": 1.2e-05,
+    "repr": "1.2e-05",
+    "bits": "54e41071732ae93e"
+   }
+  },
+  "long_above": 200000
+ },
+ "grok-4": {
+  "input": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "cached_input": {
+   "value": 7.5e-07,
+   "repr": "7.5e-07",
+   "bits": "54e41071732aa93e"
+  },
+  "cache_write": {
+   "value": 3e-06,
+   "repr": "3e-06",
+   "bits": "54e41071732ac93e"
+  },
+  "output": {
+   "value": 1.5e-05,
+   "repr": "1.5e-05",
+   "bits": "691d554d1075ef3e"
+  }
+ }
+}

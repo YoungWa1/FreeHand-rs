@@ -1,0 +1,20 @@
+{
+ "provider": "openai-chat",
+ "model": "m3-parity-model",
+ "reasoning_effort": "high",
+ "workdir": "E:\\Agent\\freehand-rs\\target\\m3-parity\\work",
+ "auth": "auto",
+ "api_key_env": "M3_PARITY_API_KEY",
+ "retry_budget_s": null,
+ "gateway": null,
+ "connection_id": "current",
+ "model_defaults": {
+  "reasoning_effort": "high",
+  "context_window": null,
+  "max_output_tokens": null,
+  "request_extra": null
+ },
+ "context_window": null,
+ "api_base": "http://127.0.0.1:61206/v1",
+ "project_instructions": false
+}

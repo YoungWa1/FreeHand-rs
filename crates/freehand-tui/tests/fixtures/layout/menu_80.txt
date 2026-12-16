@@ -1,0 +1,9 @@
+ ❯ /diff       file changes since your last message (/diff all: since the firs…
+   /undo       put the files back as they were before your last message
+   /copy       copy the model's last reply (/copy 2: the one before it; /copy …
+   /fork       copy this conversation into a new session and go on there (also…
+   /context    open the model's editable transcript in $EDITOR
+   /thinking   show the model's reasoning summaries (full) or leave them out
+   /export     save this session as a web page (or Markdown: /export notes.md)
+   /new        start a new session in this directory
+   1 of 23 · ↑↓ for more

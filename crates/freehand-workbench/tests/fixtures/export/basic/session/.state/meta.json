@@ -1,0 +1,12 @@
+{
+ "turn": 2,
+ "model_calls": 4,
+ "tool_calls": 2,
+ "input_tokens": 12345,
+ "cached_tokens": 2345,
+ "output_tokens": 678,
+ "cost_usd": 0.0123,
+ "cost_known": true,
+ "transcript_edits": 1,
+ "auth": "chatgpt"
+}

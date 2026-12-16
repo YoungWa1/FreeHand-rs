@@ -1,0 +1,2237 @@
+{
+ "source": "E:\\Agent\\FreeHand\\src\\freehand\\runtime\\providers.py",
+ "image_removed": "[harness] an attached image was removed because the API rejected it as invalid image data]",
+ "cases": [
+  {
+   "name": "responses_digest_plain_text",
+   "api": "openai-responses",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": " world"
+       },
+       {
+        "type": "refusal",
+        "refusal": "no"
+       }
+      ]
+     }
+    ],
+    "status": "completed"
+   },
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "assistant",
+      "id": null,
+      "content": [
+       {
+        "type": "output_text",
+        "text": "Hello"
+       },
+       {
+        "type": "text",
+        "text": " world"
+       },
+       {
+        "type": "refusal",
+        "refusal": "no"
+       }
+      ]
+     }
+    ],
+    "calls": [],
+    "text": "Hello world"
+   }
+  },
+  {
+   "name": "responses_digest_empty_output",
+   "api": "openai-responses",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [],
+    "status": "completed"
+   },
+   "want": {
+    "items": [],
+    "calls": [],
+    "text": ""
+   }
+  },
+  {
+   "name": "responses_digest_reasoning_kept",
+   "api": "openai-responses",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [
+     {
+      "type": "reasoning",
+      "id": "rs_1",
+      "summary": [
+       {
+        "type": "summary_text",
+        "text": "reason"
+       }
+      ],
+      "encrypted_content": "gAAA",
+      "content": [
+       {
+        "type": "reasoning_text",
+        "text": "r"
+       }
+      ],
+      "extra": "dropped"
+     },
+     {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}",
+      "status": "completed",
+      "extra": 1
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "done"
+       }
+      ]
+     }
+    ]
+   },
+   "want": {
+    "items": [
+     {
+      "type": "reasoning",
+      "id": "rs_1",
+      "summary": [
+       {
+        "type": "summary_text",
+        "text": "reason"
+       }
+      ],
+      "encrypted_content": "gAAA",
+      "content": [
+       {
+        "type": "reasoning_text",
+        "text": "r"
+       }
+      ]
+     },
+     {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}"
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "id": null,
+      "content": [
+       {
+        "type": "output_text",
+        "text": "done"
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "call_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}"
+     }
+    ],
+    "text": "done"
+   }
+  },
+  {
+   "name": "responses_digest_reasoning_dropped",
+   "api": "openai-responses",
+   "op": "digest",
+   "keep_reasoning": false,
+   "resp": {
+    "output": [
+     {
+      "type": "reasoning",
+      "id": "rs_1",
+      "summary": [
+       {
+        "type": "summary_text",
+        "text": "reason"
+       }
+      ],
+      "encrypted_content": "gAAA",
+      "content": [
+       {
+        "type": "reasoning_text",
+        "text": "r"
+       }
+      ],
+      "extra": "dropped"
+     },
+     {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}",
+      "status": "completed",
+      "extra": 1
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "done"
+       }
+      ]
+     }
+    ]
+   },
+   "want": {
+    "items": [
+     {
+      "type": "function_call",
+      "id": "fc_1",
+      "call_id": "call_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}"
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "id": null,
+      "content": [
+       {
+        "type": "output_text",
+        "text": "done"
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "call_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\"}"
+     }
+    ],
+    "text": "done"
+   }
+  },
+  {
+   "name": "responses_digest_steering_and_unknown_items",
+   "api": "openai-responses",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "steer"
+       }
+      ],
+      "id": "msg_user",
+      "extra": true
+     },
+     {
+      "type": "web_search_call",
+      "id": "ws_1",
+      "status": "completed"
+     },
+     {
+      "type": "function_call",
+      "name": "bash",
+      "arguments": ""
+     }
+    ]
+   },
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "steer"
+       }
+      ],
+      "id": "msg_user",
+      "extra": true
+     },
+     {
+      "type": "web_search_call",
+      "id": "ws_1",
+      "status": "completed"
+     },
+     {
+      "type": "function_call",
+      "name": "bash",
+      "arguments": ""
+     }
+    ],
+    "calls": [
+     {
+      "call_id": null,
+      "name": "bash",
+      "arguments": "{}"
+     }
+    ],
+    "text": ""
+   }
+  },
+  {
+   "name": "chat_digest_plain_text",
+   "api": "openai-chat",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": {
+     "role": "assistant",
+     "content": "Hi there"
+    }
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": "Hi there"
+     }
+    ],
+    "calls": [],
+    "text": "Hi there"
+   }
+  },
+  {
+   "name": "chat_digest_reasoning_kept",
+   "api": "openai-chat",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": {
+     "role": "assistant",
+     "content": null,
+     "reasoning_content": "thinking",
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "detail",
+       "index": 0
+      }
+     ],
+     "tool_calls": [
+      {
+       "id": "call_a",
+       "type": "function",
+       "function": {
+        "name": "bash",
+        "arguments": "{\"x\": 1}"
+       }
+      },
+      {
+       "id": "call_b",
+       "type": "function",
+       "function": {
+        "name": "read"
+       }
+      }
+     ]
+    }
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": null,
+      "reasoning_content": "thinking",
+      "reasoning_details": [
+       {
+        "type": "reasoning.text",
+        "text": "detail",
+        "index": 0
+       }
+      ],
+      "tool_calls": [
+       {
+        "id": "call_a",
+        "type": "function",
+        "function": {
+         "name": "bash",
+         "arguments": "{\"x\": 1}"
+        }
+       },
+       {
+        "id": "call_b",
+        "type": "function",
+        "function": {
+         "name": "read"
+        }
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "call_a",
+      "name": "bash",
+      "arguments": "{\"x\": 1}"
+     },
+     {
+      "call_id": "call_b",
+      "name": "read",
+      "arguments": "{}"
+     }
+    ],
+    "text": ""
+   }
+  },
+  {
+   "name": "chat_digest_reasoning_dropped",
+   "api": "openai-chat",
+   "op": "digest",
+   "keep_reasoning": false,
+   "resp": {
+    "output": {
+     "role": "assistant",
+     "content": null,
+     "reasoning_content": "thinking",
+     "reasoning_details": [
+      {
+       "type": "reasoning.text",
+       "text": "detail",
+       "index": 0
+      }
+     ],
+     "tool_calls": [
+      {
+       "id": "call_a",
+       "type": "function",
+       "function": {
+        "name": "bash",
+        "arguments": "{\"x\": 1}"
+       }
+      },
+      {
+       "id": "call_b",
+       "type": "function",
+       "function": {
+        "name": "read"
+       }
+      }
+     ]
+    }
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "call_a",
+        "type": "function",
+        "function": {
+         "name": "bash",
+         "arguments": "{\"x\": 1}"
+        }
+       },
+       {
+        "id": "call_b",
+        "type": "function",
+        "function": {
+         "name": "read"
+        }
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "call_a",
+      "name": "bash",
+      "arguments": "{\"x\": 1}"
+     },
+     {
+      "call_id": "call_b",
+      "name": "read",
+      "arguments": "{}"
+     }
+    ],
+    "text": ""
+   }
+  },
+  {
+   "name": "chat_digest_missing_output",
+   "api": "openai-chat",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "status": "completed"
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": ""
+     }
+    ],
+    "calls": [],
+    "text": ""
+   }
+  },
+  {
+   "name": "anthropic_digest_thinking_kept",
+   "api": "anthropic",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [
+     {
+      "type": "thinking",
+      "thinking": "hmm",
+      "signature": "sig",
+      "budget_tokens": null
+     },
+     {
+      "type": "redacted_thinking",
+      "data": "opaque",
+      "extra": null
+     },
+     {
+      "type": "text",
+      "text": "Answer: "
+     },
+     {
+      "type": "text",
+      "text": "42"
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_1",
+      "name": "bash",
+      "input": {
+       "command": "ls",
+       "flags": [
+        "-l"
+       ]
+      }
+     },
+     {
+      "type": "server_tool_use",
+      "id": "srv_1"
+     }
+    ],
+    "stop_reason": "tool_use"
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "hmm",
+        "signature": "sig"
+       },
+       {
+        "type": "redacted_thinking",
+        "data": "opaque"
+       },
+       {
+        "type": "text",
+        "text": "Answer: "
+       },
+       {
+        "type": "text",
+        "text": "42"
+       },
+       {
+        "type": "tool_use",
+        "id": "toolu_1",
+        "name": "bash",
+        "input": {
+         "command": "ls",
+         "flags": [
+          "-l"
+         ]
+        }
+       },
+       {
+        "type": "server_tool_use",
+        "id": "srv_1"
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "toolu_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\", \"flags\": [\"-l\"]}",
+      "invalid": null
+     }
+    ],
+    "text": "Answer: 42"
+   }
+  },
+  {
+   "name": "anthropic_digest_thinking_dropped",
+   "api": "anthropic",
+   "op": "digest",
+   "keep_reasoning": false,
+   "resp": {
+    "output": [
+     {
+      "type": "thinking",
+      "thinking": "hmm",
+      "signature": "sig",
+      "budget_tokens": null
+     },
+     {
+      "type": "redacted_thinking",
+      "data": "opaque",
+      "extra": null
+     },
+     {
+      "type": "text",
+      "text": "Answer: "
+     },
+     {
+      "type": "text",
+      "text": "42"
+     },
+     {
+      "type": "tool_use",
+      "id": "toolu_1",
+      "name": "bash",
+      "input": {
+       "command": "ls",
+       "flags": [
+        "-l"
+       ]
+      }
+     },
+     {
+      "type": "server_tool_use",
+      "id": "srv_1"
+     }
+    ],
+    "stop_reason": "tool_use"
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "Answer: "
+       },
+       {
+        "type": "text",
+        "text": "42"
+       },
+       {
+        "type": "tool_use",
+        "id": "toolu_1",
+        "name": "bash",
+        "input": {
+         "command": "ls",
+         "flags": [
+          "-l"
+         ]
+        }
+       },
+       {
+        "type": "server_tool_use",
+        "id": "srv_1"
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "toolu_1",
+      "name": "bash",
+      "arguments": "{\"command\": \"ls\", \"flags\": [\"-l\"]}",
+      "invalid": null
+     }
+    ],
+    "text": "Answer: 42"
+   }
+  },
+  {
+   "name": "anthropic_digest_cut_off_call",
+   "api": "anthropic",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [
+     {
+      "type": "tool_use",
+      "id": "toolu_2",
+      "name": "x",
+      "input": {}
+     }
+    ],
+    "stop_reason": "max_tokens"
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "toolu_2",
+        "name": "x",
+        "input": {}
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "toolu_2",
+      "name": "x",
+      "arguments": "{}",
+      "invalid": "the response was cut off before this call was complete; it was not run"
+     }
+    ],
+    "text": ""
+   }
+  },
+  {
+   "name": "anthropic_digest_null_input",
+   "api": "anthropic",
+   "op": "digest",
+   "keep_reasoning": true,
+   "resp": {
+    "output": [
+     {
+      "type": "tool_use",
+      "id": "toolu_3",
+      "name": "x",
+      "input": null
+     }
+    ],
+    "stop_reason": "end_turn"
+   },
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "toolu_3",
+        "name": "x"
+       }
+      ]
+     }
+    ],
+    "calls": [
+     {
+      "call_id": "toolu_3",
+      "name": "x",
+      "arguments": "null",
+      "invalid": null
+     }
+    ],
+    "text": ""
+   }
+  },
+  {
+   "name": "responses_strip_images",
+   "api": "openai-responses",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "look"
+      },
+      {
+       "type": "input_image",
+       "image_url": "data:image/png;base64,AAA",
+       "detail": "high"
+      },
+      {
+       "type": "input_image",
+       "image_url": "data:image/png;base64,BBB"
+      }
+     ]
+    },
+    {
+     "type": "function_call_output",
+     "call_id": "c1",
+     "output": "a plain string stays"
+    },
+    {
+     "type": "message",
+     "role": "assistant",
+     "content": "not a list stays"
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "look"
+       },
+       {
+        "type": "input_text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       },
+       {
+        "type": "input_text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       }
+      ]
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "a plain string stays"
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": "not a list stays"
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "chat_strip_images",
+   "api": "openai-chat",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "look"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "data:image/png;base64,AAA"
+       }
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "data:image/png;base64,BBB"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "c1",
+     "content": "plain"
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "no image"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "look"
+       },
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       },
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "c1",
+      "content": "plain"
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "no image"
+       }
+      ]
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "anthropic_strip_images_nested",
+   "api": "anthropic",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "see"
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "AAA"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t1",
+       "content": [
+        {
+         "type": "text",
+         "text": "inner"
+        },
+        {
+         "type": "image",
+         "source": {
+          "type": "base64",
+          "media_type": "image/png",
+          "data": "BBB"
+         }
+        }
+       ]
+      },
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "plain string"
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "see"
+       },
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": [
+         {
+          "type": "text",
+          "text": "inner"
+         },
+         {
+          "type": "text",
+          "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+         }
+        ]
+       },
+       {
+        "type": "text",
+        "text": "after"
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": "plain string"
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "responses_strip_images_plain_text",
+   "api": "openai-responses",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "hi"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "hi"
+       }
+      ]
+     }
+    ],
+    "count": 0
+   }
+  },
+  {
+   "name": "chat_strip_images_plain_text",
+   "api": "openai-chat",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "hi"
+       }
+      ]
+     }
+    ],
+    "count": 0
+   }
+  },
+  {
+   "name": "chat_strip_images_all_wrappers",
+   "api": "openai-chat",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "look"
+      },
+      {
+       "type": "image_url",
+       "image_url": {
+        "url": "https://example.com/a.png"
+       }
+      },
+      {
+       "type": "input_image",
+       "image_url": "https://example.com/b.png"
+      },
+      {
+       "type": "image",
+       "source": {
+        "type": "base64",
+        "media_type": "image/png",
+        "data": "AAA"
+       }
+      },
+      {
+       "type": "text",
+       "text": "after"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "input_image",
+       "image_url": "x"
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "plain string stays"
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "look"
+       },
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       },
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       },
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       },
+       {
+        "type": "text",
+        "text": "after"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "[harness] an attached image was removed because the API rejected it as invalid image data]"
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": "plain string stays"
+     }
+    ],
+    "count": 4
+   }
+  },
+  {
+   "name": "anthropic_strip_images_plain_text",
+   "api": "anthropic",
+   "op": "strip_images",
+   "items_in": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "hi"
+       }
+      ]
+     }
+    ],
+    "count": 0
+   }
+  },
+  {
+   "name": "responses_strip_reasoning",
+   "api": "openai-responses",
+   "op": "strip_reasoning",
+   "items_in": [
+    {
+     "type": "reasoning",
+     "id": "r1",
+     "encrypted_content": "e"
+    },
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "hi"
+      }
+     ]
+    },
+    {
+     "type": "reasoning",
+     "id": "r2"
+    },
+    {
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "a"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "hi"
+       }
+      ]
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "a"
+       }
+      ]
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "chat_strip_reasoning",
+   "api": "openai-chat",
+   "op": "strip_reasoning",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": "a",
+     "reasoning_content": "r1",
+     "reasoning_details": [
+      {
+       "type": "x"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": "b",
+     "reasoning": "r2",
+     "extra": 1
+    },
+    {
+     "role": "user",
+     "content": "c"
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": "a"
+     },
+     {
+      "role": "assistant",
+      "content": "b",
+      "extra": 1
+     },
+     {
+      "role": "user",
+      "content": "c"
+     }
+    ],
+    "count": 3
+   }
+  },
+  {
+   "name": "anthropic_strip_reasoning",
+   "api": "anthropic",
+   "op": "strip_reasoning",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "t",
+       "signature": "s"
+      },
+      {
+       "type": "redacted_thinking",
+       "data": "d"
+      },
+      {
+       "type": "text",
+       "text": "a"
+      },
+      {
+       "type": "tool_use",
+       "id": "t1",
+       "name": "n",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "thinking",
+       "thinking": "not assistant"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "a"
+       },
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "n",
+        "input": {}
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "thinking",
+        "thinking": "not assistant"
+       }
+      ]
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "responses_pair_calls_complete",
+   "api": "openai-responses",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "hi"
+      }
+     ]
+    },
+    {
+     "type": "function_call",
+     "id": "fc1",
+     "call_id": "c1",
+     "name": "bash",
+     "arguments": "{}"
+    },
+    {
+     "type": "function_call_output",
+     "call_id": "c1",
+     "output": "ok"
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "hi"
+       }
+      ]
+     },
+     {
+      "type": "function_call",
+      "id": "fc1",
+      "call_id": "c1",
+      "name": "bash",
+      "arguments": "{}"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "ok"
+     }
+    ],
+    "count": 0
+   }
+  },
+  {
+   "name": "responses_pair_calls_missing",
+   "api": "openai-responses",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "hi"
+      }
+     ]
+    },
+    {
+     "type": "function_call",
+     "id": "fc1",
+     "call_id": "c1",
+     "name": "bash",
+     "arguments": "{}"
+    },
+    {
+     "type": "function_call",
+     "id": "fc2",
+     "call_id": "c2",
+     "name": "read",
+     "arguments": "{}"
+    },
+    {
+     "type": "message",
+     "role": "assistant",
+     "content": [
+      {
+       "type": "output_text",
+       "text": "done"
+      }
+     ]
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "hi"
+       }
+      ]
+     },
+     {
+      "type": "function_call",
+      "id": "fc1",
+      "call_id": "c1",
+      "name": "bash",
+      "arguments": "{}"
+     },
+     {
+      "type": "function_call",
+      "id": "fc2",
+      "call_id": "c2",
+      "name": "read",
+      "arguments": "{}"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "[harness] no result was recorded"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c2",
+      "output": "[harness] no result was recorded"
+     },
+     {
+      "type": "message",
+      "role": "assistant",
+      "content": [
+       {
+        "type": "output_text",
+        "text": "done"
+       }
+      ]
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "responses_pair_calls_extra_result",
+   "api": "openai-responses",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "type": "function_call",
+     "call_id": "c1",
+     "name": "bash",
+     "arguments": "{}"
+    },
+    {
+     "type": "function_call_output",
+     "call_id": "c1",
+     "output": "ok"
+    },
+    {
+     "type": "function_call",
+     "call_id": "c2",
+     "name": "read",
+     "arguments": "{}"
+    },
+    {
+     "type": "function_call_output",
+     "call_id": "c9",
+     "output": "stale extra result"
+    },
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "x"
+      }
+     ]
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "type": "function_call",
+      "call_id": "c1",
+      "name": "bash",
+      "arguments": "{}"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c1",
+      "output": "ok"
+     },
+     {
+      "type": "function_call",
+      "call_id": "c2",
+      "name": "read",
+      "arguments": "{}"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c9",
+      "output": "stale extra result"
+     },
+     {
+      "type": "function_call_output",
+      "call_id": "c2",
+      "output": "[harness] no result was recorded"
+     },
+     {
+      "type": "message",
+      "role": "user",
+      "content": [
+       {
+        "type": "input_text",
+        "text": "x"
+       }
+      ]
+     }
+    ],
+    "count": 1
+   }
+  },
+  {
+   "name": "chat_pair_calls_complete",
+   "api": "openai-chat",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "role": "user",
+     "content": "hi"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function",
+       "function": {
+        "name": "bash",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "a",
+     "content": "ok"
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": "hi"
+     },
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "a",
+        "type": "function",
+        "function": {
+         "name": "bash",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "a",
+      "content": "ok"
+     }
+    ],
+    "count": 0
+   }
+  },
+  {
+   "name": "chat_pair_calls_missing",
+   "api": "openai-chat",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "role": "user",
+     "content": "hi"
+    },
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function",
+       "function": {
+        "name": "bash",
+        "arguments": "{}"
+       }
+      },
+      {
+       "id": "b",
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": "next"
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": "hi"
+     },
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "a",
+        "type": "function",
+        "function": {
+         "name": "bash",
+         "arguments": "{}"
+        }
+       },
+       {
+        "id": "b",
+        "type": "function",
+        "function": {
+         "name": "read",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "a",
+      "content": "[harness] no result was recorded"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "b",
+      "content": "[harness] no result was recorded"
+     },
+     {
+      "role": "user",
+      "content": "next"
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "chat_pair_calls_partial",
+   "api": "openai-chat",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": null,
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function",
+       "function": {
+        "name": "bash",
+        "arguments": "{}"
+       }
+      },
+      {
+       "id": "b",
+       "type": "function",
+       "function": {
+        "name": "read",
+        "arguments": "{}"
+       }
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "a",
+     "content": "ok"
+    },
+    {
+     "role": "user",
+     "content": "next"
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": null,
+      "tool_calls": [
+       {
+        "id": "a",
+        "type": "function",
+        "function": {
+         "name": "bash",
+         "arguments": "{}"
+        }
+       },
+       {
+        "id": "b",
+        "type": "function",
+        "function": {
+         "name": "read",
+         "arguments": "{}"
+        }
+       }
+      ]
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "b",
+      "content": "[harness] no result was recorded"
+     },
+     {
+      "role": "tool",
+      "tool_call_id": "a",
+      "content": "ok"
+     },
+     {
+      "role": "user",
+      "content": "next"
+     }
+    ],
+    "count": 1
+   }
+  },
+  {
+   "name": "anthropic_pair_calls_complete",
+   "api": "anthropic",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "x"
+      },
+      {
+       "type": "tool_use",
+       "id": "t1",
+       "name": "bash",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t1",
+       "content": "ok"
+      }
+     ]
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "hi"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       },
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "bash",
+        "input": {}
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": "ok"
+       }
+      ]
+     }
+    ],
+    "count": 0
+   }
+  },
+  {
+   "name": "anthropic_pair_calls_missing_multi",
+   "api": "anthropic",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "hi"
+      }
+     ]
+    },
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "text",
+       "text": "x"
+      },
+      {
+       "type": "tool_use",
+       "id": "t1",
+       "name": "bash",
+       "input": {}
+      },
+      {
+       "type": "tool_use",
+       "id": "t2",
+       "name": "read",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "text",
+       "text": "next"
+      }
+     ]
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "hi"
+       }
+      ]
+     },
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "text",
+        "text": "x"
+       },
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "bash",
+        "input": {}
+       },
+       {
+        "type": "tool_use",
+        "id": "t2",
+        "name": "read",
+        "input": {}
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": "[harness] no result was recorded",
+        "is_error": true
+       },
+       {
+        "type": "tool_result",
+        "tool_use_id": "t2",
+        "content": "[harness] no result was recorded",
+        "is_error": true
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "text",
+        "text": "next"
+       }
+      ]
+     }
+    ],
+    "count": 2
+   }
+  },
+  {
+   "name": "anthropic_pair_calls_partial",
+   "api": "anthropic",
+   "op": "pair_calls",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "t1",
+       "name": "bash",
+       "input": {}
+      },
+      {
+       "type": "tool_use",
+       "id": "t2",
+       "name": "read",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t1",
+       "content": "ok"
+      }
+     ]
+    }
+   ],
+   "text": "[harness] no result was recorded",
+   "want": {
+    "items": [
+     {
+      "role": "assistant",
+      "content": [
+       {
+        "type": "tool_use",
+        "id": "t1",
+        "name": "bash",
+        "input": {}
+       },
+       {
+        "type": "tool_use",
+        "id": "t2",
+        "name": "read",
+        "input": {}
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t2",
+        "content": "[harness] no result was recorded",
+        "is_error": true
+       }
+      ]
+     },
+     {
+      "role": "user",
+      "content": [
+       {
+        "type": "tool_result",
+        "tool_use_id": "t1",
+        "content": "ok"
+       }
+      ]
+     }
+    ],
+    "count": 1
+   }
+  },
+  {
+   "name": "responses_open_calls",
+   "api": "openai-responses",
+   "op": "open_calls",
+   "items_in": [
+    {
+     "type": "function_call",
+     "call_id": "c1",
+     "name": "bash",
+     "arguments": "{}"
+    },
+    {
+     "type": "function_call_output",
+     "call_id": "c1",
+     "output": "ok"
+    },
+    {
+     "type": "function_call",
+     "call_id": "c2",
+     "name": "read",
+     "arguments": "{}"
+    },
+    {
+     "type": "message",
+     "role": "user",
+     "content": [
+      {
+       "type": "input_text",
+       "text": "x"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "ids": [
+     "c2"
+    ]
+   }
+  },
+  {
+   "name": "chat_open_calls",
+   "api": "openai-chat",
+   "op": "open_calls",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": "x",
+     "tool_calls": [
+      {
+       "id": "a",
+       "type": "function"
+      },
+      {
+       "id": "b",
+       "type": "function"
+      }
+     ]
+    },
+    {
+     "role": "tool",
+     "tool_call_id": "a",
+     "content": "ok"
+    },
+    {
+     "role": "user",
+     "content": "next"
+    }
+   ],
+   "want": {
+    "ids": [
+     "b"
+    ]
+   }
+  },
+  {
+   "name": "anthropic_open_calls",
+   "api": "anthropic",
+   "op": "open_calls",
+   "items_in": [
+    {
+     "role": "assistant",
+     "content": [
+      {
+       "type": "tool_use",
+       "id": "t1",
+       "name": "bash",
+       "input": {}
+      },
+      {
+       "type": "tool_use",
+       "id": "t2",
+       "name": "read",
+       "input": {}
+      }
+     ]
+    },
+    {
+     "role": "user",
+     "content": [
+      {
+       "type": "tool_result",
+       "tool_use_id": "t1",
+       "content": "ok"
+      }
+     ]
+    }
+   ],
+   "want": {
+    "ids": [
+     "t2"
+    ]
+   }
+  },
+  {
+   "name": "responses_open_calls_extra_result",
+   "api": "openai-responses",
+   "op": "open_calls",
+   "items_in": [
+    {
+     "type": "function_call_output",
+     "call_id": "zzz",
+     "output": "stale"
+    }
+   ],
+   "want": {
+    "ids": []
+   }
+  },
+  {
+   "name": "open_calls_empty",
+   "api": "openai-responses",
+   "op": "open_calls",
+   "items_in": [],
+   "want": {
+    "ids": []
+   }
+  }
+ ]
+}

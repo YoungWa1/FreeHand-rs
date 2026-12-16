@@ -1,0 +1,445 @@
+{
+  "generated_by": "crates/freehand-providers/tests/replay/build_fixtures.py",
+  "note": "SSE bodies split across socket writes; expectations mirror the per-test sources cited in `source`.",
+  "scenes": {
+    "responses_text": {
+      "source": "tests/responses_stream.rs::a_text_stream_becomes_one_message_item_and_its_usage (providers.py:100-127, the same events split across three socket writes)",
+      "chunks": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"content\":[]}}\n\n",
+        "event: response.output_text.delta\ndata: {\"type\":\"response.output_text.delta\",\"item_id\":\"msg_1\",\"output_index\":0,\"delta\":\"Hel",
+        "lo, world\"}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello, world\",\"annotations\":[]}]}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_1\",\"object\":\"response\",\"status\":\"completed\",\"model\":\"gpt-6-astra\",\"output\":[{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"status\":\"completed\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hello, world\",\"annotations\":[]}]}],\"usage\":{\"input_tokens\":31,\"input_tokens_details\":{\"cached_tokens\":8},\"output_tokens\":7,\"output_tokens_details\":{\"reasoning_tokens\":2},\"total_tokens\":38}}}\n\n"
+      ],
+      "expect": {
+        "items": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "id": "msg_1",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello, world",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 31,
+          "input_tokens_details": {
+            "cached_tokens": 8
+          },
+          "output_tokens": 7,
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "total_tokens": 38
+        },
+        "status": "completed"
+      },
+      "send_expect": {
+        "items": [
+          {
+            "type": "message",
+            "role": "assistant",
+            "id": "msg_1",
+            "status": "completed",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "Hello, world",
+                "annotations": []
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 31,
+          "input_tokens_details": {
+            "cached_tokens": 8
+          },
+          "output_tokens": 7,
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "total_tokens": 38
+        },
+        "status": "completed"
+      }
+    },
+    "responses_tool_call": {
+      "source": "tests/responses_stream.rs::function_call_arguments_are_a_complete_json_string (providers.py:115-116)",
+      "chunks": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_2\",\"status\":\"in_progress\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"bash\",\"arguments\":\"\"}}\n\n",
+        "event: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":0,\"delta\":\"{\\\"cmd\\\":\"}\n\nevent: response.function_call_arguments.delta\ndata: {\"type\":\"response.function_call_arguments.delta\",\"item_id\":\"fc_1\",\"output_index\":0,\"delta\":\"\\\"ls\\\"}\"}\n\n",
+        "event: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"bash\",\"arguments\":\"{\\\"cmd\\\":\\\"ls\\\"}\"}}\n\nevent: response.completed\ndata: {\"type\":\"response.completed\",\"response\":{\"id\":\"resp_2\",\"status\":\"completed\",\"output\":[{\"type\":\"function_call\",\"id\":\"fc_1\",\"call_id\":\"call_1\",\"name\":\"bash\",\"arguments\":\"{\\\"cmd\\\":\\\"ls\\\"}\"}],\"usage\":{\"input_tokens\":12,\"output_tokens\":5,\"total_tokens\":17}}}\n\n"
+      ],
+      "expect": {
+        "items": [
+          {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "bash",
+            "arguments": "{\"cmd\":\"ls\"}"
+          }
+        ],
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 5,
+          "total_tokens": 17
+        },
+        "status": "completed"
+      },
+      "send_expect": {
+        "items": [
+          {
+            "type": "function_call",
+            "id": "fc_1",
+            "call_id": "call_1",
+            "name": "bash",
+            "arguments": "{\"cmd\":\"ls\"}"
+          }
+        ],
+        "usage": {
+          "input_tokens": 12,
+          "output_tokens": 5,
+          "total_tokens": 17
+        },
+        "status": "completed"
+      }
+    },
+    "responses_truncated": {
+      "source": "providers.py:127: a stream that stops before response.completed is StreamInterrupted",
+      "chunks": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_1\",\"status\":\"in_progress\"}}\n\nevent: response.output_item.added\ndata: {\"type\":\"response.output_item.added\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"content\":[]}}\n\n"
+      ],
+      "expect_error": {
+        "kind": "interrupted",
+        "message": "the stream ended before response.completed"
+      }
+    },
+    "responses_missing_completed": {
+      "source": "providers.py:127 via A-M2-06: complete events without the final event",
+      "chunks": [
+        "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"resp_3\",\"status\":\"in_progress\"}}\n\nevent: response.output_item.done\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"id\":\"msg_1\",\"content\":[{\"type\":\"output_text\",\"text\":\"Hi\"}]}}\n\n"
+      ],
+      "expect_error": {
+        "kind": "interrupted",
+        "message": "the stream ended before response.completed"
+      }
+    },
+    "responses_error_event": {
+      "source": "providers.py:125-126: `StreamFailure(d.get('code') or d['error']['code'], data)`",
+      "chunks": [
+        "event: error\ndata: {\"type\":\"error\",\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"slow down\"}}\n\n"
+      ],
+      "expect_error": {
+        "kind": "failure",
+        "code": "rate_limit_exceeded",
+        "message": "rate_limit_exceeded: {\"type\":\"error\",\"error\":{\"code\":\"rate_limit_exceeded\",\"message\":\"slow down\"}}"
+      }
+    },
+    "responses_failed_event": {
+      "source": "providers.py:122-124: body is json.dumps({'error': err})",
+      "chunks": [
+        "event: response.failed\ndata: {\"type\":\"response.failed\",\"response\":{\"id\":\"resp_4\",\"status\":\"failed\",\"error\":{\"code\":\"server_error\",\"message\":\"boom\"}}}\n\n"
+      ],
+      "expect_error": {
+        "kind": "failure",
+        "code": "server_error",
+        "message": "server_error: {\"error\": {\"code\": \"server_error\", \"message\": \"boom\"}}"
+      }
+    },
+    "chat_completion": {
+      "source": "providers.py:941-1012 (Chat.read_stream); tests/chat_provider.rs::a_finish_reason_completes_a_stream_without_done",
+      "chunks": [
+        "data: {\"model\":\"meta/llama-4-70b\",\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"think \"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"reasoning_content\":\"hard\",\"reasoning\":\"ignored\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"Hel\"}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"lo\"},\"finish_reason\":null}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":11,\"completion_tokens\":8,\"total_tokens\":19,\"prompt_tokens_details\":{\"cached_tokens\":4},\"completion_tokens_details\":{\"reasoning_tokens\":2},\"cost\":0.5}}\n\n"
+      ],
+      "expect": {
+        "content": "Hello",
+        "reasoning": "think hard",
+        "finish_reason": "stop",
+        "done": false,
+        "ended": "ok"
+      },
+      "send_expect": {
+        "items": [
+          {
+            "role": "assistant",
+            "content": "Hello",
+            "reasoning_content": "think hard"
+          }
+        ],
+        "usage": {
+          "input_tokens": 11,
+          "input_tokens_details": {
+            "cached_tokens": 4,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 8,
+          "output_tokens_details": {
+            "reasoning_tokens": 2
+          },
+          "cost_usd": 0.5
+        },
+        "status": "completed",
+        "model": "meta/llama-4-70b"
+      }
+    },
+    "chat_tool_call": {
+      "source": "providers.py:997-1003: delta tool_calls accumulate per index; no [DONE] needed",
+      "chunks": [
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"id\":\"call_1\",\"type\":\"function\",\"function\":{\"name\":\"bash\",\"arguments\":\"\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"{\\\"cmd\\\":\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"tool_calls\":[{\"index\":0,\"function\":{\"arguments\":\"\\\"ls\\\"}\"}}]}}]}\n\n",
+        "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"tool_calls\"}]}\n\n"
+      ],
+      "send_expect": {
+        "items": [
+          {
+            "role": "assistant",
+            "content": "",
+            "tool_calls": [
+              {
+                "id": "call_1",
+                "type": "function",
+                "function": {
+                  "name": "bash",
+                  "arguments": "{\"cmd\":\"ls\"}"
+                }
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 0,
+          "input_tokens_details": {
+            "cached_tokens": 0,
+            "cache_write_tokens": 0
+          },
+          "output_tokens": 0,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "status": "completed"
+      }
+    },
+    "chat_missing_finish": {
+      "source": "providers.py:999-1001: neither [DONE] nor finish_reason is interrupted",
+      "chunks": [
+        "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"half\"}}]}\n\n"
+      ],
+      "expect_error": {
+        "kind": "interrupted",
+        "message": "the stream ended before its final chunk"
+      }
+    },
+    "anthropic_blocks": {
+      "source": "providers.py:1328-1349; tests/anthropic_provider.rs::a_text_stream_assembles_into_one_text_block and ::input_json_delta_fragments_are_joined_and_parsed",
+      "events": [
+        [
+          "message_start",
+          {
+            "type": "message_start",
+            "message": {
+              "id": "msg_1",
+              "type": "message",
+              "role": "assistant",
+              "model": "claude-opus-5-5",
+              "content": [],
+              "stop_reason": null,
+              "usage": {
+                "input_tokens": 10,
+                "cache_read_input_tokens": 5,
+                "cache_creation_input_tokens": 3,
+                "output_tokens": 1
+              }
+            }
+          }
+        ],
+        [
+          "content_block_start",
+          {
+            "type": "content_block_start",
+            "index": 0,
+            "content_block": {
+              "type": "text",
+              "text": ""
+            }
+          }
+        ],
+        [
+          "content_block_delta",
+          {
+            "type": "content_block_delta",
+            "index": 0,
+            "delta": {
+              "type": "text_delta",
+              "text": "Hi"
+            }
+          }
+        ],
+        [
+          "content_block_stop",
+          {
+            "type": "content_block_stop",
+            "index": 0
+          }
+        ],
+        [
+          "content_block_start",
+          {
+            "type": "content_block_start",
+            "index": 1,
+            "content_block": {
+              "type": "tool_use",
+              "id": "toolu_1",
+              "name": "bash",
+              "input": {}
+            }
+          }
+        ],
+        [
+          "content_block_delta",
+          {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {
+              "type": "input_json_delta",
+              "partial_json": "{\"cmd\":\"l"
+            }
+          }
+        ],
+        [
+          "content_block_delta",
+          {
+            "type": "content_block_delta",
+            "index": 1,
+            "delta": {
+              "type": "input_json_delta",
+              "partial_json": "s\"}"
+            }
+          }
+        ],
+        [
+          "content_block_stop",
+          {
+            "type": "content_block_stop",
+            "index": 1
+          }
+        ],
+        [
+          "message_delta",
+          {
+            "type": "message_delta",
+            "delta": {
+              "stop_reason": "tool_use"
+            },
+            "usage": {
+              "output_tokens": 7
+            }
+          }
+        ],
+        [
+          "message_stop",
+          {
+            "type": "message_stop"
+          }
+        ]
+      ],
+      "expect": {
+        "items": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hi"
+              },
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "bash",
+                "input": {
+                  "cmd": "ls"
+                }
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 18,
+          "input_tokens_details": {
+            "cached_tokens": 5,
+            "cache_write_tokens": 3
+          },
+          "output_tokens": 7,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "stop_reason": "tool_use"
+      },
+      "send_expect": {
+        "items": [
+          {
+            "role": "assistant",
+            "content": [
+              {
+                "type": "text",
+                "text": "Hi"
+              },
+              {
+                "type": "tool_use",
+                "id": "toolu_1",
+                "name": "bash",
+                "input": {
+                  "cmd": "ls"
+                }
+              }
+            ]
+          }
+        ],
+        "usage": {
+          "input_tokens": 18,
+          "input_tokens_details": {
+            "cached_tokens": 5,
+            "cache_write_tokens": 3
+          },
+          "output_tokens": 7,
+          "output_tokens_details": {
+            "reasoning_tokens": 0
+          }
+        },
+        "status": "completed"
+      }
+    },
+    "anthropic_error": {
+      "source": "providers.py:1305-1307; tests/anthropic_provider.rs::an_error_event_is_a_retryable_failure_with_both_type_and_message",
+      "events": [
+        [
+          "error",
+          {
+            "type": "error",
+            "error": {
+              "type": "overloaded_error",
+              "message": "Overloaded"
+            }
+          }
+        ]
+      ],
+      "expect_error": {
+        "kind": "failure",
+        "code": "overloaded_error",
+        "message": "overloaded_error: Overloaded"
+      }
+    }
+  }
+}

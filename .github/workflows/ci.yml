@@ -1,0 +1,106 @@
+name: ci
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+jobs:
+  check:
+    # The desktop shell is a Tauri app and needs WebKitGTK on Linux; it is built and tested by the `desktop` job
+    # below. Everything else is platform-neutral and runs here.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          # Pinned to the channel in rust-toolchain.toml, so CI sees the same lint verdicts as contributors.
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+      - name: format
+        run: cargo fmt --all --check
+      - name: clippy
+        run: cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+      - name: test
+        # `FREEHAND_REQUIRE_DEPS=1` turns the "no Python / no desktop" SKIP branches into failures: a green run
+        # here means every test really ran (python3 is preinstalled on the runner for the Copilot adapter tests).
+        env:
+          FREEHAND_REQUIRE_DEPS: "1"
+        run: cargo test --workspace --exclude freehand-desktop --no-fail-fast
+
+  gates:
+    # The project's own document/acceptance gates. They need Python; the upstream checkout is not in this repository,
+    # so `selfcheck` reports its line-reference note and `parity` is not run here (see docs/16 §6.3).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: selfcheck
+        run: python tools/selfcheck.py --strict
+      - name: acceptance
+        run: python tools/acceptance.py --strict
+      - name: parity guard
+        # Recorded corpus hashes, held-out isolation and the anti-cheat static checks (no upstream / Rust build).
+        run: python tools/parity_guard.py --strict
+
+  deny:
+    # `deny.toml` is the dependency policy (advisories, licences, duplicate crates); this job is what enforces it.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: EmbarkStudios/cargo-deny-action@v2
+
+  desktop:
+    # The shell is a Windows product; test and clippy it on the platform it ships to. It needs WebView2 and the
+    # Tauri build dependencies, which the windows-latest image already has.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: clippy
+      - name: desktop clippy
+        run: cargo clippy -p freehand-desktop --all-targets -- -D warnings
+      - name: desktop tests
+        run: cargo test -p freehand-desktop
+
+  parity:
+    # Conformance, not a per-push gate (`docs/17` §5.6, from the implementation review §10.5(e)): this bench replays
+    # 124 recorded cases against the real upstream, so it belongs to a release (tag) or a manual run. The per-push
+    # gates are `check` and `gates`; both byte-level checks live here because they share the upstream checkout and a
+    # POSIX host — running them on every commit made an upstream-only change turn every pull request red without
+    # telling anyone anything about this port.
+    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: upstream dependencies
+        run: python -m pip install --disable-pip-version-check prompt_toolkit rich anthropic
+      - name: build the Rust binary
+        run: cargo build --release -p freehand-cli
+      - name: parity
+        env:
+          FREEHAND_UPSTREAM: ${{ github.workspace }}/vendor/freehand-0.1.5
+          PARITY_UPSTREAM_PYTHON: python
+          PARITY_RUST_BIN: target/release/freehand
+        run: python tools/parity.py --all
+
+      - name: model-call parity
+        # The model-call layer on identical SSE bytes: upstream's pure `providers.iter_sse` / `read_stream` /
+        # `Chat.read_stream` against the port's assemblers. `parity.py` never drives a model call, so this is the
+        # only machine check of stream framing and assembly equivalence.
+        env:
+          FREEHAND_UPSTREAM: ${{ github.workspace }}/vendor/freehand-0.1.5
+        run: |
+          cargo build -p freehand-providers --example parity_stream
+          python tools/parity_modelcalls.py --report parity-report.json
+          python tools/parity_guard.py --strict --report parity-report.json

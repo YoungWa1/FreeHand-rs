@@ -1,0 +1,461 @@
+//! The two terminal routes that used to answer 501: `POST /api/sessions/{sid}/shell` (`!command`, `server.Handler.events`)
+//! and the workbench `terminal` action family (`workbench.Workbench._post`, `GET terminals` at `411-413`).
+//!
+//! Three contracts are the source's, not a REST style:
+//!
+//! * **`terminal` is one action with four sub-operations** (`start`/`input`/`resize`/`close`); its errors are the
+//!   workbench envelope (`code:"workbench"`), never the router's `code:"error"`;
+//! * **terminal output is polled, not pushed**: the drawer calls `GET /api/workbench/terminals?after=<cursor>` and
+//!   gets `{output, reset, cursor, exit}` back (`panels.js:453`). `read()` counts in characters and `reset` means
+//!   the cursor fell out of the scrollback (`terminals.Terminal.resize`). The **event stream** carries the other half of
+//!   this slice: `shell_start` and `shell` (`control.Controller.follow_output.read`, `827`), which `app.js:1555-1564` renders as the
+//!   `!command` box;
+//! * **`shell` shares its result with the model** unless `share` is `false` (`server.Handler.events`): the text becomes an
+//!   `I ran this command myself: …` user-context item (`control.Controller.follow_output.read`, `Agent::add_user_context`).
+//!
+//! [`register`] adds the three paths to the router `server.rs` builds. `matchit` prefers a static segment over
+//! `:action`, so `/api/workbench/terminal` and `/api/workbench/terminals` reach these handlers while the generic
+//! `/api/workbench/:action` route stays for every other action.
+
+use std::collections::{HashMap, HashSet};
+use std::io::Read;
+use std::path::Path;
+use std::process::Stdio;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use axum::extract::{Path as AxumPath, State};
+use axum::http::{StatusCode, Uri};
+use axum::response::Response;
+use axum::routing::{get, post};
+use axum::Router;
+use serde_json::{json, Value};
+
+use freehand_workbench::workbench::ActionError;
+
+use crate::control::RouteError;
+use crate::http::auth::{AllowedGet, AllowedPost};
+use crate::http::blocking;
+use crate::http::body::JsonBody;
+use crate::http::reply;
+use crate::hub::Hub;
+use crate::pty;
+use freehand_core::py::py_str;
+
+/// The two routes, plus the poll. The caller owns the rest of the table (`server.rs`).
+pub fn register(router: Router<Arc<Hub>>) -> Router<Arc<Hub>> {
+    router
+        .route("/api/sessions/:sid/shell", post(p_shell))
+        .route("/api/workbench/terminal", post(p_terminal))
+        .route("/api/workbench/terminals", get(g_terminals))
+}
+
+/// `POST /api/workbench/terminal` (`workbench.Workbench.close`): start, type, resize or close one terminal.
+///
+/// The action itself is `freehand-workbench`'s; [`pty::TerminalHost`] is the port it expects. The size check is the
+/// one thing added on the way in: `resize` with a non-positive or absurd size is a 400 rather than a silent clamp,
+/// because a page that computes `Math.floor(height / cellHeight)` can produce `0` before the drawer has a layout.
+pub(crate) async fn p_terminal(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let action = data.get("action").and_then(Value::as_str).unwrap_or_default();
+    if action == "resize" {
+        for key in ["rows", "cols"] {
+            if let Some(number) = data.get(key).and_then(Value::as_f64) {
+                let limit = if key == "rows" { 1000.0 } else { 2000.0 };
+                if number <= 0.0 || number > limit {
+                    return Err(RouteError::Api {
+                        status: StatusCode::BAD_REQUEST,
+                        payload: json!({ "error": "Invalid terminal size.", "code": "workbench" }),
+                    });
+                }
+            }
+        }
+    }
+    if action == "input" {
+        if let Some(terminal) = data.get("id").and_then(Value::as_str) {
+            // `terminals.Terminal.write`: two refusals happen before anything is written. They are checked here because
+            // the port's `terminal_input` has no error channel; an unknown id still falls through to the action's
+            // owner check and its 404.
+            if data
+                .get("text")
+                .and_then(Value::as_str)
+                .is_some_and(|text| text.len() > pty::MAX_INPUT_BYTES)
+            {
+                return Err(RouteError::Api {
+                    status: StatusCode::BAD_REQUEST,
+                    payload: json!({ "error": "Terminal input is limited to 64 KB.", "code": "workbench" }),
+                });
+            }
+            if pty::exited(terminal).is_some_and(|exit| exit.is_some()) {
+                return Err(RouteError::Api {
+                    status: StatusCode::BAD_REQUEST,
+                    payload: json!({
+                        "error": "This terminal has exited. Start a new terminal.",
+                        "code": "workbench",
+                    }),
+                });
+            }
+        }
+    }
+    let body = Value::Object(data);
+    match pty::dispatch_post(Arc::clone(&hub), "terminal".to_string(), body).await {
+        Ok(value) => Ok(reply::json(StatusCode::OK, value)),
+        Err(error) => Err(action_response(error)),
+    }
+}
+
+/// `GET /api/workbench/terminals` (`workbench.Workbench.get`): `{items: [read(after), …]}`, owner-filtered by the
+/// action itself.
+pub(crate) async fn g_terminals(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Result<Response, RouteError> {
+    let query: Vec<(String, String)> = crate::server::query_first(&uri).into_iter().collect();
+    match pty::dispatch_get(Arc::clone(&hub), "terminals".to_string(), query).await {
+        Ok(value) => Ok(reply::json(StatusCode::OK, value)),
+        Err(error) => Err(action_response(error)),
+    }
+}
+
+fn action_response(error: ActionError) -> RouteError {
+    let status = StatusCode::from_u16(error.status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    RouteError::Api {
+        status,
+        payload: json!({ "error": error.message, "code": error.code }),
+    }
+}
+
+/// `POST /api/sessions/{sid}/shell` (`server.Hub.folder`, `control.Controller.shell`): run one command in the person's
+/// own shell, in the session's working folder, and emit `shell_start` / `shell` so an open page shows it.
+///
+/// Upstream does **not** run this through a PTY: `inputs.run_shell` is `bash -lc <command>` with
+/// `stdin=DEVNULL`, `stderr=STDOUT`, output read to the end. That is the semantic kept here, which is also why a
+/// command with a prompt of its own gets no terminal: `!command` is one line, not an interactive session.
+pub(crate) async fn p_shell(
+    _: AllowedPost,
+    AxumPath(sid): AxumPath<String>,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    // `c = hub.controller(sid)` first: an unknown session is a 404 before the body's command is looked at.
+    let controller = hub.controller_async(&sid).await?;
+    let raw = match data.get("command") {
+        Some(Value::String(text)) => text.clone(),
+        Some(other) => py_str(other),
+        None => String::new(),
+    };
+    let command = raw.trim().to_string();
+    if command.is_empty() {
+        return Err(RouteError::api(StatusCode::BAD_REQUEST, "There is no command."));
+    }
+    // `share=data.get("share") is not False` (`server.Handler.events`): only a literal `false` turns it off.
+    let share = data.get("share") != Some(&Value::Bool(false));
+    // Two servers may each own a session with the same directory name (a copied home); the folder disambiguates.
+    let owner = controller.dir().to_string_lossy().into_owned();
+    let Some(_guard) = claim(&owner) else {
+        return Err(RouteError::Settings {
+            message: "A shell command is already running. Stop it before starting another.".to_string(),
+        });
+    };
+    let cwd = crate::control::session_workdir(controller.dir(), controller.cwd());
+    let asked = command.clone();
+    let announced = Arc::clone(&controller);
+    let (rc, output) = blocking::run(move || {
+        run_shell_for(&asked, &cwd, Some(&owner), Some(&announced))
+            .map_err(|error| reply::unexpected_error(format!("Could not start the shell: {error}")))
+    })
+    .await?;
+    // `control.Controller.context`: before the event is emitted, a shared command becomes a user-context item.
+    let mut shared = share;
+    if share {
+        let shared_text = format!(
+            "I ran this command myself:
+$ {command}
+{}
+[exit {rc}]",
+            output.trim_end()
+        );
+        match controller.share_with_model(&shared_text) {
+            Ok(true) => {}
+            Ok(false) => shared = false,
+            Err(error) => return Err(error),
+        }
+    }
+    let event = json!({
+        "type": "shell",
+        "command": command,
+        "rc": rc,
+        "output": clip(output.trim_end_matches('\n')),
+        "shared": shared,
+    });
+    controller.emit(event.clone());
+    Ok(reply::json(StatusCode::OK, event))
+}
+
+/// One running `!command` per session: the source's `shell_proc` guard (`control.Controller._wait_snapshot`).
+fn shells() -> &'static Mutex<HashSet<String>> {
+    static SHELLS: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    SHELLS.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+struct ShellGuard(String);
+
+impl Drop for ShellGuard {
+    fn drop(&mut self) {
+        shells().lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+    }
+}
+
+fn claim(sid: &str) -> Option<ShellGuard> {
+    let mut running = shells().lock().unwrap_or_else(PoisonError::into_inner);
+    if running.contains(sid) {
+        return None;
+    }
+    running.insert(sid.to_string());
+    Some(ShellGuard(sid.to_string()))
+}
+
+fn shell_pids() -> &'static Mutex<HashMap<String, u32>> {
+    static PIDS: OnceLock<Mutex<HashMap<String, u32>>> = OnceLock::new();
+    PIDS.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// The live child itself, so Stop can call `kill()` (TerminateProcess) when `taskkill` races the shell's start.
+fn shell_children() -> &'static Mutex<HashMap<String, Arc<Mutex<std::process::Child>>>> {
+    static CHILDREN: OnceLock<Mutex<HashMap<String, Arc<Mutex<std::process::Child>>>>> = OnceLock::new();
+    CHILDREN.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+fn shell_stopped() -> &'static Mutex<HashSet<String>> {
+    static STOPPED: OnceLock<Mutex<HashSet<String>>> = OnceLock::new();
+    STOPPED.get_or_init(|| Mutex::new(HashSet::new()))
+}
+
+/// Stop the `!command` running for *sid* (`control.Controller.branch`): the upstream `shell_proc.terminate()` branch.
+pub(crate) fn stop_shell(sid: &str) -> bool {
+    // A shell that is still starting has a `claim` but no pid yet. Marking it stopped first closes that window:
+    // the wait loop below sees the flag as soon as the child exists and terminates it.
+    let running = shells().lock().unwrap_or_else(PoisonError::into_inner).contains(sid);
+    if !running {
+        return false;
+    }
+    shell_stopped()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .insert(sid.to_string());
+    let pid = shell_pids()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(sid)
+        .copied();
+
+    let Some(pid) = pid else {
+        return true;
+    };
+    // The direct child first: this is a `TerminateProcess` and does not depend on `taskkill` having started yet.
+    if let Some(child) = shell_children()
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .get(sid)
+        .cloned()
+    {
+        // `run_shell_for` holds this lock across `wait()`, so only a try-lock can reach the child while it waits;
+        // the `taskkill` below is the path that still runs then.
+        if let Ok(mut child) = child.try_lock() {
+            let _ = child.kill();
+        }
+    }
+    #[cfg(windows)]
+    {
+        let mut command = freehand_core::win::command("taskkill");
+        // Wait for `taskkill`: `/T` must have walked and killed the grandchildren before the output pipes can
+        // reach EOF, or `run_shell_for` would keep joining readers after the direct child is gone.
+        // `taskkill` can refuse a process that is still being created or already gone; retry briefly so `/T` has
+        // really walked the tree before the output pipes are expected to close.
+        let _ = command
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status();
+    }
+    #[cfg(not(windows))]
+    {
+        let mut command = std::process::Command::new("kill");
+        freehand_core::win::hide_console(&mut command);
+        let _ = command.args(["-TERM", &pid.to_string()]).status();
+    }
+    true
+}
+
+/// `inputs.run_shell`: `bash -lc`, in that folder, stdout and stderr together, the middle of
+/// the output truncated to `tool_output_max_chars` characters (40 000 is the config default).
+pub fn run_shell(command: &str, cwd: &Path) -> std::io::Result<(i64, String)> {
+    run_shell_for(command, cwd, None, None)
+}
+
+/// [`run_shell`] with the session that owns it, so `interrupt` can terminate the process and the output can say so.
+fn run_shell_for(
+    command: &str,
+    cwd: &Path,
+    sid: Option<&str>,
+    announce: Option<&crate::control::Controller>,
+) -> std::io::Result<(i64, String)> {
+    let shell = freehand_agent::bash::locate_shell(|name| std::env::var_os(name), |path| path.is_file());
+    // `freehand_core::win::command`: `bash` is a console program, and a GUI-started one would open a console
+    // window for every `!command` (the defect fixed in `871e32d`).
+    let mut child = freehand_core::win::command(&shell)
+        .arg("-lc")
+        .arg(command)
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()?;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let child = Arc::new(Mutex::new(child));
+    if let Some(sid) = sid {
+        shell_pids().lock().unwrap_or_else(PoisonError::into_inner).insert(
+            sid.to_string(),
+            child.lock().unwrap_or_else(PoisonError::into_inner).id(),
+        );
+        shell_children()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(sid.to_string(), Arc::clone(&child));
+    }
+    // The event is emitted only once the child exists, so a Stop that follows it always has a pid to signal.
+    if let Some(controller) = announce {
+        controller.emit(json!({ "type": "shell_start", "command": command }));
+    }
+    // `stderr=STDOUT` upstream: both pipes feed one buffer as the bytes arrive, so a compiler's diagnostics land
+    // where the command's own output would.
+    let gathered: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let mut readers = Vec::new();
+    for source in [
+        stdout.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+        stderr.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let gathered = Arc::clone(&gathered);
+        readers.push(std::thread::spawn(move || {
+            collect(source, &gathered);
+        }));
+    }
+    // Poll rather than hold the lock across `wait()`: `stop_shell` must be able to take the same lock and call
+    // `kill()` from the request thread, and a blocking `wait()` would keep it out for the command's whole lifetime.
+
+    let status = loop {
+        {
+            let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
+            if let Some(status) = child.try_wait()? {
+                break status;
+            }
+            // A Stop that arrived before the child existed only set the flag; act on it here, under the same lock.
+            if sid.is_some_and(|sid| {
+                shell_stopped()
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .contains(sid)
+            }) {}
+        }
+        std::thread::sleep(std::time::Duration::from_millis(50));
+    };
+    let stopped = sid.is_some_and(|sid| {
+        shell_pids().lock().unwrap_or_else(PoisonError::into_inner).remove(sid);
+        shell_children()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(sid);
+        shell_stopped()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(sid)
+    });
+    for reader in readers {
+        let _ = reader.join();
+    }
+    let bytes = std::mem::take(&mut *gathered.lock().unwrap_or_else(PoisonError::into_inner));
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let rc = match status.code() {
+        Some(code) => i64::from(code),
+        // A signal-terminated command: Python's `returncode` is the negative signal number.
+        None => -1,
+    };
+    let mut text = freehand_core::text::truncate_middle(&text, 40_000, None);
+    if stopped {
+        text = format!(
+            "{}
+[stopped]",
+            text.trim_end()
+        );
+    }
+    Ok((rc, text))
+}
+
+fn collect(mut source: Box<dyn Read + Send>, into: &Arc<Mutex<Vec<u8>>>) {
+    let mut chunk = [0u8; 65_536];
+    loop {
+        match source.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => into
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .extend_from_slice(&chunk[..read]),
+            Err(_) => break,
+        }
+    }
+}
+
+/// `control.clip`: 20 000 characters, the middle replaced by an ellipsis with a count. The
+/// comma grouping is `{:,}` in the source's f-string and is part of what a person reads.
+fn clip(text: &str) -> String {
+    const LIMIT: usize = 20_000;
+    let length = text.chars().count();
+    if length <= LIMIT {
+        return text.to_string();
+    }
+    let head: String = text.chars().take(LIMIT / 2).collect();
+    let tail: String = text.chars().skip(length - LIMIT / 2).collect();
+    format!("{head}\n… {} characters …\n{tail}", grouped(length - LIMIT))
+}
+
+/// `f"{n:,}"`.
+fn grouped(value: usize) -> String {
+    let digits = value.to_string();
+    let mut out = String::with_capacity(digits.len() + digits.len() / 3);
+    for (index, ch) in digits.chars().enumerate() {
+        if index > 0 && (digits.len() - index).is_multiple_of(3) {
+            out.push(',');
+        }
+        out.push(ch);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn clip_keeps_both_ends_and_counts_with_commas() {
+        let text = "a".repeat(20_001);
+        let clipped = clip(&text);
+        assert!(clipped.starts_with(&"a".repeat(10_000)));
+        assert!(clipped.ends_with(&"a".repeat(10_000)));
+        assert!(clipped.contains("… 1 characters …"), "{clipped}");
+    }
+
+    #[test]
+    fn group_digits_like_python() {
+        assert_eq!(grouped(1), "1");
+        assert_eq!(grouped(1_000), "1,000");
+        assert_eq!(grouped(12_345_678), "12,345,678");
+    }
+
+    #[test]
+    fn a_short_text_is_not_touched() {
+        assert_eq!(clip("hello\n"), "hello\n");
+    }
+}

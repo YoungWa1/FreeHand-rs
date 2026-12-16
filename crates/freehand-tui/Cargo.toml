@@ -1,0 +1,17 @@
+[package]
+name = "freehand-tui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The interactive terminal interface"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+regex.workspace = true
+unicode-width = "0.2"
+freehand-core = { path = "../freehand-core" }
+freehand-agent = { path = "../freehand-agent" }
+freehand-session = { path = "../freehand-session" }
+crossterm = "0.29.0"
+arboard = "3.7.0"

@@ -1,0 +1,9 @@
+Sign in to a service
+
+Usage: freehand login [SERVICE]
+
+Arguments:
+  [SERVICE]  
+
+Options:
+  -h, --help  Print help

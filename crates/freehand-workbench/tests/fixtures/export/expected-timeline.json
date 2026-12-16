@@ -1,0 +1,86 @@
+[
+ {
+  "label": "basic pair",
+  "kinds": [
+   "user",
+   "bash"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"hi\", \"images\": 0}\n{\"kind\": \"tool_call\", \"tool\": \"bash\", \"args\": \"{\\\"command\\\": \\\"ls\\\"}\"}\n{\"kind\": \"tool_result\", \"tool\": \"bash\", \"exit_code\": 0}\n"
+ },
+ {
+  "label": "rewind none kept",
+  "kinds": [],
+  "journal": "{\"kind\": \"user\", \"text\": \"one\"}\n{\"kind\": \"assistant\", \"text\": \"reply\"}\n{\"kind\": \"user\", \"text\": \"two\"}\n{\"kind\": \"rewind\", \"users\": 0}\n"
+ },
+ {
+  "label": "rewind keeps the first",
+  "kinds": [
+   "user",
+   "assistant"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"one\"}\n{\"kind\": \"assistant\", \"text\": \"reply\"}\n{\"kind\": \"user\", \"text\": \"two\"}\n{\"kind\": \"rewind\", \"users\": 1}\n"
+ },
+ {
+  "label": "rewind past the end",
+  "kinds": [
+   "user"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"one\"}\n{\"kind\": \"rewind\", \"users\": 9}\n"
+ },
+ {
+  "label": "dangling call",
+  "kinds": [
+   "user",
+   "bash"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"go\"}\n{\"kind\": \"tool_call\", \"tool\": \"bash\", \"args\": \"{\\\"command\\\": \\\"sleep\\\"}\"}\n"
+ },
+ {
+  "label": "dangling call then interrupt",
+  "kinds": [
+   "user",
+   "bash",
+   "interrupt"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"go\"}\n{\"kind\": \"tool_call\", \"tool\": \"bash\", \"args\": \"{\\\"command\\\": \\\"sleep\\\"}\"}\n{\"kind\": \"interrupt\"}\n"
+ },
+ {
+  "label": "dangling call then user",
+  "kinds": [
+   "user",
+   "bash",
+   "user"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"go\"}\n{\"kind\": \"tool_call\", \"tool\": \"bash\", \"args\": \"{\\\"command\\\": \\\"sleep\\\"}\"}\n{\"kind\": \"user\", \"text\": \"again\"}\n"
+ },
+ {
+  "label": "mismatched result",
+  "kinds": [
+   "bash",
+   "assistant"
+  ],
+  "journal": "{\"kind\": \"tool_call\", \"tool\": \"bash\", \"args\": \"{\\\"command\\\": \\\"ls\\\"}\"}\n{\"kind\": \"tool_result\", \"tool\": \"apply_patch\", \"ok\": true}\n{\"kind\": \"assistant\", \"text\": \"done\"}\n"
+ },
+ {
+  "label": "finish",
+  "kinds": [
+   "finish"
+  ],
+  "journal": "{\"kind\": \"tool_call\", \"tool\": \"finish\", \"args\": \"{\\\"summary\\\": \\\"all good\\\"}\"}\n"
+ },
+ {
+  "label": "shared and edit",
+  "kinds": [
+   "shared",
+   "edit",
+   "edit",
+   "compaction",
+   "refusal",
+   "step",
+   "turn_end",
+   "changes",
+   "reasoning"
+  ],
+  "journal": "{\"kind\": \"user\", \"text\": \"ctx\", \"context_only\": true}\n{\"kind\": \"transcript_edit\", \"viewed\": [{\"w\": 1, \"h\": 2}]}\n{\"kind\": \"transcript_edit\", \"tokens_before\": 10, \"tokens_after_est\": 5}\n{\"kind\": \"compaction\", \"tokens_before\": 1, \"estimated_tokens_after\": 1}\n{\"kind\": \"refusal\", \"details\": {}}\n{\"kind\": \"model_call\", \"input_tokens\": 1}\n{\"kind\": \"turn_end\", \"status\": \"done\"}\n{\"kind\": \"changes\", \"files\": [\"a\"]}\n{\"kind\": \"reasoning\", \"text\": \"think\"}\n"
+ }
+]

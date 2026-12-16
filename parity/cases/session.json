@@ -1,0 +1,39 @@
+{
+ "source": {
+  "upstream": "UPSTREAM.lock 0.1.3 (src/freehand, 40 files)",
+  "spec": "docs/17-parity-strategy.md §2.1"
+ },
+ "cases": [
+  {
+   "name": "session-py2rs-basic",
+   "direction": "py2rs",
+   "seed": {"task": "parity seed one", "script": [{"content": "seed reply one"}]},
+   "resume": {"text": "continue the session", "script": [{"content": "continued reply one"}]}
+  },
+  {
+   "name": "session-rs2py-basic",
+   "direction": "rs2py",
+   "seed": {"task": "parity seed two", "script": [{"content": "seed reply two"}]},
+   "resume": {"text": "continue the Rust session", "script": [{"content": "continued reply two"}]}
+  },
+  {
+   "name": "session-py2rs-edit",
+   "direction": "py2rs",
+   "seed": {"task": "parity seed edit", "script": [{"content": "seed reply before edit"}]},
+   "edit": {"content": "hand-edited assistant content"},
+   "resume": {"text": "continue after edit", "script": [{"content": "reply after edit"}]}
+  },
+  {
+   "name": "session-py2rs-cjk",
+   "direction": "py2rs",
+   "seed": {"task": "中文种子任务", "script": [{"content": "中文种子回复"}]},
+   "resume": {"text": "继续中文会话", "script": [{"content": "中文后续回复"}]}
+  },
+  {
+   "name": "session-py2rs-crash",
+   "direction": "py2rs",
+   "seed": {"task": "parity crash seed", "script": [{"content": "", "tool_calls": [["bash", {"command": "sleep 20"}]]}], "crash": true},
+   "resume": {"text": "recover after interrupted bash", "script": [{"content": "recovered reply"}]}
+  }
+ ]
+}

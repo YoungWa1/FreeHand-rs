@@ -1,0 +1,12 @@
+[package]
+name = "freehand-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Types, config, pricing, tool specs and pure helpers shared by every FreeHand crate"
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true
+base64.workspace = true
+regex.workspace = true

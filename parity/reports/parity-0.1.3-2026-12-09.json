@@ -1,0 +1,1548 @@
+{
+ "notes": [
+  "Expectations are produced by the upstream runtime: parity/baselines/<case>/python/record.json, written by `--update-baselines`. Nothing is hand-written; when the lock upstream changes, the baselines are re-recorded.",
+  "Comparison follows docs/11 §2 N1-N7 after decoding text with universal newlines. The newline step covers a known Windows artefact only: upstream's text-mode writes use CRLF while the Rust port writes the LF bytes the specification states (same note as the M3 fixture's record/*.on-disk).",
+  "HTTP transport headers (Date, Content-Length, Connection, Server) are recorded per case but not compared: they belong to the HTTP stack, not the route contract. Content-Type/Cache-Control/CSP/Location/Set-Cookie are compared after N5/N6 normalisation.",
+  "Headless stderr is compared by its last status line only; the rich activity stream's layout is explicitly not a byte contract (docs/03 §3.6). The session files it leaves are compared separately.",
+  "Fuzz cases compare behaviour classes only (status/error shell/top-level keys for HTTP; exit code, streams written and a coarse outcome label for CLI), per docs/17 §2.5.",
+  "The `slow` HTTP group (SSE heartbeat) runs upstream only during --update-baselines, because it waits 15+ seconds for the comment frame; --all compares the port against that stored observation.",
+  "`cli-check` is retired: it calls the real api.openai.com, so its failure mode is the host network's, not the port's (the recorded expectation was a timeout that no longer reproduces). The same semantics — model listing, streaming, the tool round trip — are compared by `cli-check-fake` against the scripted provider.",
+  "`cli-headless-bash` is retired: it needs a working Git Bash, and the sandbox this harness was recorded in refuses MSYS named pipes, so *both* sides crash with a non-deterministic MSYS report. The headless path is compared without a shell by `cli-headless-basic`/`cli-headless-cjk`, and the shell contract by the agent's `bash_lc_semantics`/`bash_tool` tests; re-record this case only on a host where Git Bash runs.",
+  "Normalisation additionally ignores artefacts that cannot be equal by construction: the `doctor` runtime tag (`Python ...` vs `Rust ...`), the per-build `build` fingerprint, absolute Python interpreter paths, the `git repository:` line the task context gains when the scratch dir is inside a checkout, PID/disk-size/UI-byte host metrics, `<frozen ...>` traceback line numbers, and the byte count of a crashed tool result. See tools/parity/normalize.py.",
+  "`http-agent-message` waits for the turn to be observed and for the post-turn auto-title thread to settle before reading state and journal; an immediate sample was the source of its 4-vs-6 items race."
+ ],
+ "schema": 1,
+ "suites": [
+  {
+   "baseline_drift": 0,
+   "cases": [
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-version",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-status",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-list",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-doctor",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-gc-dry-run",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-skills-list",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-mcp-list",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-mcp-tools-fake",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-list-all",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-list-limit",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "stderr_identical": false,
+      "transcript_raw_equal": false
+     },
+     "input": null,
+     "name": "cli-headless-basic",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "stderr_identical": false,
+      "transcript_raw_equal": false
+     },
+     "input": null,
+     "name": "cli-headless-cjk",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-missing-command",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-rm-missing",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-login",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-logout",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-status",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-models",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-sessions",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-trace",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-skills",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-mcp",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-web",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-stats",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-doctor",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-gc",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-update",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-help-check",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-list-bare",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-export-html",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-gc-trashed-at",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-gc-fresh-snapshot",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-gc-days",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-check-fake",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-web-json",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-effort-invalid",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-provider-invalid",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "cli-sessions-rm-yes",
+     "status": "pass"
+    }
+   ],
+   "fail": 0,
+   "pass": 39,
+   "suite": "cli",
+   "total": 39
+  },
+  {
+   "baseline_drift": 0,
+   "cases": [
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-index",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-ping",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-ping-no-auth",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-state",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-settings",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-commands",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-archived",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-search",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-files",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-mcp-tools",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-workbench-state",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-workbench-health",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-workbench-bootstrap",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-workbench-limits",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-workbench-model-metadata",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-model-icon",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-context",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-changes",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-rewind-preview",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-image",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-models",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-file-info",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-file-info-html",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-session-file-preview-html",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-get-models",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-settings",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-model-icons",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-provider",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-logout",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-login",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-session-flag",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-session-title",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-session-config",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-session-interrupt",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-post-session-unknown",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-sse-hello",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-sse-last-event-id",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-agent-message",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": null,
+     "name": "http-sse-heartbeat",
+     "status": "pass"
+    }
+   ],
+   "fail": 0,
+   "fields": {
+    "body": "40/40",
+    "headers": "40/40",
+    "status": "40/40"
+   },
+   "pass": 40,
+   "suite": "http",
+   "total": 40
+  },
+  {
+   "baseline_drift": 0,
+   "cases": [
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "consumer_session_items": 6,
+      "continued": true,
+      "seed_items": 3,
+      "stderr_identical": false,
+      "transcript_raw_equal": false
+     },
+     "input": null,
+     "name": "session-py2rs-basic",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "consumer_session_items": 6,
+      "continued": true,
+      "seed_items": 3,
+      "stderr_identical": false,
+      "transcript_raw_equal": false
+     },
+     "input": null,
+     "name": "session-rs2py-basic",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "consumer_session_items": 6,
+      "continued": true,
+      "seed_items": 3,
+      "stderr_identical": false,
+      "transcript_raw_equal": false
+     },
+     "input": null,
+     "name": "session-py2rs-edit",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "consumer_session_items": 6,
+      "continued": true,
+      "seed_items": 3,
+      "stderr_identical": false,
+      "transcript_raw_equal": false
+     },
+     "input": null,
+     "name": "session-py2rs-cjk",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {
+      "consumer_session_items": 5,
+      "continued": true,
+      "seed_items": 1,
+      "stderr_identical": false,
+      "transcript_raw_equal": true
+     },
+     "input": null,
+     "name": "session-py2rs-crash",
+     "status": "pass"
+    }
+   ],
+   "fail": 0,
+   "pass": 5,
+   "suite": "session",
+   "total": 5
+  },
+  {
+   "baseline_drift": 0,
+   "cases": [
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "unknown-keys",
+      "method": "POST",
+      "path": "/api/login"
+     },
+     "name": "fuzz-http-00",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "empty",
+      "method": "GET",
+      "path": "/api/sessions/@SID@/context"
+     },
+     "name": "fuzz-http-01",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "binary",
+      "method": "GET",
+      "path": "/api/mcp/remote-cat/tools"
+     },
+     "name": "fuzz-http-02",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "empty",
+      "method": "GET",
+      "path": "/api/ping"
+     },
+     "name": "fuzz-http-03",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "unknown-keys",
+      "method": "POST",
+      "path": "/api/model-icons"
+     },
+     "name": "fuzz-http-04",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "null",
+      "method": "GET",
+      "path": "/api/workbench/workspaces"
+     },
+     "name": "fuzz-http-05",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "unknown-keys",
+      "method": "GET",
+      "path": "/api/workbench/csv"
+     },
+     "name": "fuzz-http-06",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "bad-confirm",
+      "method": "GET",
+      "path": "/api/commands"
+     },
+     "name": "fuzz-http-07",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "binary",
+      "method": "POST",
+      "path": "/api/projects"
+     },
+     "name": "fuzz-http-08",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "array",
+      "method": "GET",
+      "path": "/api/workbench/tasks"
+     },
+     "name": "fuzz-http-09",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "cjk",
+      "method": "GET",
+      "path": "/api/workbench/workspaces"
+     },
+     "name": "fuzz-http-10",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "wrong-types",
+      "method": "GET",
+      "path": "/api/ping"
+     },
+     "name": "fuzz-http-11",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "array",
+      "method": "POST",
+      "path": "/api/sessions/no-such-session/unqueue"
+     },
+     "name": "fuzz-http-12",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "wrong-types",
+      "method": "GET",
+      "path": "/api/workbench/skills"
+     },
+     "name": "fuzz-http-13",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "bad-confirm",
+      "method": "GET",
+      "path": "/api/models"
+     },
+     "name": "fuzz-http-14",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "cjk",
+      "method": "GET",
+      "path": "/api/mcp/fake/tools"
+     },
+     "name": "fuzz-http-15",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "null",
+      "method": "POST",
+      "path": "/api/sessions"
+     },
+     "name": "fuzz-http-16",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "cookie",
+      "body": "null",
+      "method": "GET",
+      "path": "/api/sessions/no-such-session/changes"
+     },
+     "name": "fuzz-http-17",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "bad-confirm",
+      "method": "GET",
+      "path": "/api/settings"
+     },
+     "name": "fuzz-http-18",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "auth": "none",
+      "body": "unknown-keys",
+      "method": "GET",
+      "path": "/api/workbench/csv"
+     },
+     "name": "fuzz-http-19",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "doctor",
+       "--provider nope"
+      ]
+     },
+     "name": "fuzz-cli-00",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "mcp bogus",
+       "list",
+       "mcp add",
+       "export"
+      ]
+     },
+     "name": "fuzz-cli-01",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "sessions",
+       "call",
+       "trace",
+       "logout"
+      ]
+     },
+     "name": "fuzz-cli-02",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--model",
+       "mcp call"
+      ]
+     },
+     "name": "fuzz-cli-03",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "mcp bogus",
+       "add"
+      ]
+     },
+     "name": "fuzz-cli-04",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--",
+       "--unknown-flag",
+       "--all",
+       "--request 9"
+      ]
+     },
+     "name": "fuzz-cli-05",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--default",
+       "--resume"
+      ]
+     },
+     "name": "fuzz-cli-06",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "export"
+      ]
+     },
+     "name": "fuzz-cli-07",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--no-open",
+       "sessions export missing",
+       "mcp remove"
+      ]
+     },
+     "name": "fuzz-cli-08",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "chatgpt"
+      ]
+     },
+     "name": "fuzz-cli-09",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--effort"
+      ]
+     },
+     "name": "fuzz-cli-10",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "web"
+      ]
+     },
+     "name": "fuzz-cli-11",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--days",
+       "mcp list",
+       "--version"
+      ]
+     },
+     "name": "fuzz-cli-12",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "login",
+       "--effort",
+       "doctor",
+       "sessions bogus"
+      ]
+     },
+     "name": "fuzz-cli-13",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--effort"
+      ]
+     },
+     "name": "fuzz-cli-14",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "logout"
+      ]
+     },
+     "name": "fuzz-cli-15",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--provider"
+      ]
+     },
+     "name": "fuzz-cli-16",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "sessions",
+       "--json",
+       "nonexistentcommand",
+       "sessions list"
+      ]
+     },
+     "name": "fuzz-cli-17",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "--help",
+       "--",
+       "sessions",
+       "--"
+      ]
+     },
+     "name": "fuzz-cli-18",
+     "status": "pass"
+    },
+    {
+     "actual": null,
+     "baseline_drift": [],
+     "differences": [],
+     "expected": null,
+     "info": {},
+     "input": {
+      "argv": [
+       "skills",
+       "--all",
+       "skills"
+      ]
+     },
+     "name": "fuzz-cli-19",
+     "status": "pass"
+    }
+   ],
+   "fail": 0,
+   "pass": 40,
+   "suite": "fuzz",
+   "total": 40
+  }
+ ],
+ "totals": {
+  "baseline_drift": 0,
+  "fail": 0,
+  "pass": 124,
+  "total": 124
+ }
+}

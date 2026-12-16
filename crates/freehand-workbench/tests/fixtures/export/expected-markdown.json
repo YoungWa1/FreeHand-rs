@@ -1,0 +1,170 @@
+[
+ {
+  "source": "",
+  "html": ""
+ },
+ {
+  "source": "hello *world* `x`",
+  "html": "<p>hello <em>world</em> <code>x</code></p>\n"
+ },
+ {
+  "source": "hello *world* `x`\n\nsecond <b>x</b> & \"q\"",
+  "html": "<p>hello <em>world</em> <code>x</code></p>\n<p>second &lt;b&gt;x&lt;/b&gt; &amp; &quot;q&quot;</p>\n"
+ },
+ {
+  "source": "```py\nprint(1)\n```\n\nafter",
+  "html": "<pre><code class=\"language-py\">print(1)\n</code></pre>\n<p>after</p>\n"
+ },
+ {
+  "source": "~~~\nraw <x>\n~~~",
+  "html": "<pre><code>raw &lt;x&gt;\n</code></pre>\n"
+ },
+ {
+  "source": "# H1\n## H2\n### H3",
+  "html": "<h1>H1</h1>\n<h2>H2</h2>\n<h3>H3</h3>\n"
+ },
+ {
+  "source": "- a\n- b\n\n1. one\n2. two",
+  "html": "<ul>\n<li>a</li>\n<li>b</li>\n</ul>\n<ol>\n<li>one</li>\n<li>two</li>\n</ol>\n"
+ },
+ {
+  "source": "- a\n  - b\n    - c",
+  "html": "<ul>\n<li>a\n<ul>\n<li>b\n<ul>\n<li>c</li>\n</ul>\n</li>\n</ul>\n</li>\n</ul>\n"
+ },
+ {
+  "source": "| a | b |\n|---|---|\n| 1 | 2 |",
+  "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n"
+ },
+ {
+  "source": "| a | b | c |\n|:--|:-:|--:|\n| 1 | 2 | 3 |",
+  "html": "<table>\n<thead>\n<tr>\n<th style=\"text-align:left\">a</th>\n<th style=\"text-align:center\">b</th>\n<th style=\"text-align:right\">c</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td style=\"text-align:left\">1</td>\n<td style=\"text-align:center\">2</td>\n<td style=\"text-align:right\">3</td>\n</tr>\n</tbody>\n</table>\n"
+ },
+ {
+  "source": "> quoted\n> two",
+  "html": "<blockquote>\n<p>quoted\ntwo</p>\n</blockquote>\n"
+ },
+ {
+  "source": "> a\n>\n> b",
+  "html": "<blockquote>\n<p>a</p>\n<p>b</p>\n</blockquote>\n"
+ },
+ {
+  "source": "---",
+  "html": "<hr />\n"
+ },
+ {
+  "source": "line1  \nline2\nline3",
+  "html": "<p>line1<br />\nline2\nline3</p>\n"
+ },
+ {
+  "source": "line1\\\nline2",
+  "html": "<p>line1<br />\nline2</p>\n"
+ },
+ {
+  "source": "~~gone~~ and **bold** and _em_",
+  "html": "<p><s>gone</s> and <strong>bold</strong> and <em>em</em></p>\n"
+ },
+ {
+  "source": "[t](https://x.test/a?b=1&c=2)",
+  "html": "<p><a href=\"https://x.test/a?b=1&amp;c=2\">t</a></p>\n"
+ },
+ {
+  "source": "[t](u \"title\")",
+  "html": "<p><a href=\"u\" title=\"title\">t</a></p>\n"
+ },
+ {
+  "source": "![alt](x.png)",
+  "html": "<p><img src=\"x.png\" alt=\"alt\" /></p>\n"
+ },
+ {
+  "source": "![a&b](u \"t\")",
+  "html": "<p><img src=\"u\" alt=\"a&amp;b\" title=\"t\" /></p>\n"
+ },
+ {
+  "source": "`<&>`",
+  "html": "<p><code>&lt;&amp;&gt;</code></p>\n"
+ },
+ {
+  "source": "``a`b``",
+  "html": "<p><code>a`b</code></p>\n"
+ },
+ {
+  "source": "<https://x.test>",
+  "html": "<p><a href=\"https://x.test\">https://x.test</a></p>\n"
+ },
+ {
+  "source": "<div>x</div>",
+  "html": "<p>&lt;div&gt;x&lt;/div&gt;</p>\n"
+ },
+ {
+  "source": "a_b_c",
+  "html": "<p>a_b_c</p>\n"
+ },
+ {
+  "source": "    code <x>\n    line2",
+  "html": "<pre><code>code &lt;x&gt;\nline2\n</code></pre>\n"
+ },
+ {
+  "source": "Title\n=====\n\nSub\n---",
+  "html": "<h1>Title</h1>\n<h2>Sub</h2>\n"
+ },
+ {
+  "source": "- a\n\n- b",
+  "html": "<ul>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n"
+ },
+ {
+  "source": "- a\n  continued\n- b",
+  "html": "<ul>\n<li>a\ncontinued</li>\n<li>b</li>\n</ul>\n"
+ },
+ {
+  "source": "1. a\n   - b\n2. c",
+  "html": "<ol>\n<li>a\n<ul>\n<li>b</li>\n</ul>\n</li>\n<li>c</li>\n</ol>\n"
+ },
+ {
+  "source": "1. a\n\n2. b",
+  "html": "<ol>\n<li>\n<p>a</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ol>\n"
+ },
+ {
+  "source": "- a\n\n  more text\n- b",
+  "html": "<ul>\n<li>\n<p>a</p>\n<p>more text</p>\n</li>\n<li>\n<p>b</p>\n</li>\n</ul>\n"
+ },
+ {
+  "source": "a | b\n--- | ---\n1 | 2",
+  "html": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td>1</td>\n<td>2</td>\n</tr>\n</tbody>\n</table>\n"
+ },
+ {
+  "source": "\\*not em\\* and \\`x\\`",
+  "html": "<p>*not em* and `x`</p>\n"
+ },
+ {
+  "source": "&amp; &copy; &#65;",
+  "html": "<p>&amp; © A</p>\n"
+ },
+ {
+  "source": "## x ##",
+  "html": "<h2>x</h2>\n"
+ },
+ {
+  "source": "***",
+  "html": "<hr />\n"
+ },
+ {
+  "source": "text with 中文 and emoji",
+  "html": "<p>text with 中文 and emoji</p>\n"
+ },
+ {
+  "source": "```rust,ignore\nx\n```",
+  "html": "<pre><code class=\"language-rust,ignore\">x\n</code></pre>\n"
+ },
+ {
+  "source": "`code with \"quotes\" and <tags>`",
+  "html": "<p><code>code with &quot;quotes&quot; and &lt;tags&gt;</code></p>\n"
+ },
+ {
+  "source": "a  \nb",
+  "html": "<p>a<br />\nb</p>\n"
+ },
+ {
+  "source": "- item\n\n  ```js\n  x\n  ```",
+  "html": "<ul>\n<li>\n<p>item</p>\n<pre><code class=\"language-js\">x\n</code></pre>\n</li>\n</ul>\n"
+ }
+]

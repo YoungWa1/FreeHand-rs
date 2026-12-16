@@ -1,0 +1,714 @@
+{
+  "generated_by": "E:/Agent/FreeHand/src/freehand/runtime/providers.py:284-322 (class Responses.body)",
+  "how": "crates/freehand-providers/tests/fixtures/gen_responses_request.py, with a duck-typed agent; see tests/responses_request.rs header",
+  "cases": [
+    {
+      "name": "default",
+      "plan": false,
+      "cfg": {
+        "model": "gpt-6-astra",
+        "prompt": "You are FreeHand.",
+        "session_id": "sess-0001",
+        "plan": false
+      },
+      "items": [
+        {
+          "type": "message",
+          "role": "user",
+          "id": "msg_1",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello"
+            }
+          ]
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_1",
+          "summary": [],
+          "encrypted_content": "gAAA"
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_2",
+          "summary": [],
+          "content": "cut off without encryption"
+        },
+        {
+          "type": "function_call",
+          "id": "fc_1",
+          "call_id": "call_a",
+          "name": "bash",
+          "arguments": "{\"command\":\"ls\"}"
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "call_a",
+          "output": "a.txt"
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "id": "msg_2",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "done"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "name": "bash",
+          "description": "run a shell",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          }
+        },
+        {
+          "type": "function",
+          "name": "read",
+          "description": "read a file",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "model": "gpt-6-astra",
+        "instructions": "You are FreeHand.",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "type": "reasoning",
+            "summary": [],
+            "encrypted_content": "gAAA"
+          },
+          {
+            "type": "function_call",
+            "call_id": "call_a",
+            "name": "bash",
+            "arguments": "{\"command\":\"ls\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_a",
+            "output": "a.txt"
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "done"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "bash",
+            "description": "run a shell",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command"
+              ]
+            }
+          },
+          {
+            "type": "function",
+            "name": "read",
+            "description": "read a file",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        ],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "prompt_cache_key": "sess-0001"
+      }
+    },
+    {
+      "name": "request_extra_and_max_output_tokens",
+      "plan": false,
+      "cfg": {
+        "model": "gw-gpt-6-astra",
+        "accounts": {
+          "gw-": "team-a"
+        },
+        "prompt": "You are FreeHand.",
+        "session_id": "sess-extra",
+        "max_output_tokens": 4096,
+        "reasoning_effort": "high",
+        "reasoning_summary": "auto",
+        "parallel_tool_calls": false,
+        "stream": false,
+        "request_extra": {
+          "temperature": 0.2,
+          "tool_choice": "required"
+        },
+        "plan": false
+      },
+      "items": [
+        {
+          "type": "message",
+          "role": "user",
+          "id": "msg_1",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "name": "bash",
+          "description": "run a shell",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          }
+        },
+        {
+          "type": "function",
+          "name": "read",
+          "description": "read a file",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "model": "gw/gpt-6-astra@team-a",
+        "instructions": "You are FreeHand.",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "bash",
+            "description": "run a shell",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command"
+              ]
+            }
+          },
+          {
+            "type": "function",
+            "name": "read",
+            "description": "read a file",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        ],
+        "parallel_tool_calls": false,
+        "reasoning": {
+          "effort": "high",
+          "summary": "auto"
+        },
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": false,
+        "prompt_cache_key": "sess-extra",
+        "max_output_tokens": 4096
+      }
+    },
+    {
+      "name": "chatgpt_plan",
+      "plan": true,
+      "cfg": {
+        "model": "gpt-6-astra",
+        "prompt": "You are FreeHand.",
+        "session_id": "sess-plan",
+        "stream": false,
+        "max_output_tokens": 4096,
+        "plan": true
+      },
+      "items": [
+        {
+          "type": "message",
+          "role": "user",
+          "id": "msg_1",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello"
+            }
+          ]
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_1",
+          "summary": [],
+          "encrypted_content": "gAAA"
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_2",
+          "summary": [],
+          "content": "cut off without encryption"
+        },
+        {
+          "type": "function_call",
+          "id": "fc_1",
+          "call_id": "call_a",
+          "name": "bash",
+          "arguments": "{\"command\":\"ls\"}"
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "call_a",
+          "output": "a.txt"
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "id": "msg_2",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "done"
+            }
+          ]
+        }
+      ],
+      "tools": [
+        {
+          "type": "function",
+          "name": "bash",
+          "description": "run a shell",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "command": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "command"
+            ]
+          }
+        },
+        {
+          "type": "function",
+          "name": "read",
+          "description": "read a file",
+          "parameters": {
+            "type": "object",
+            "properties": {
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "path"
+            ]
+          }
+        }
+      ],
+      "expected": {
+        "model": "gpt-6-astra",
+        "instructions": "You are FreeHand.",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "type": "reasoning",
+            "summary": [],
+            "encrypted_content": "gAAA"
+          },
+          {
+            "type": "function_call",
+            "call_id": "call_a",
+            "name": "bash",
+            "arguments": "{\"command\":\"ls\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_a",
+            "output": "a.txt"
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "done"
+              }
+            ]
+          }
+        ],
+        "tools": [
+          {
+            "type": "function",
+            "name": "bash",
+            "description": "run a shell",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "command": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "command"
+              ]
+            }
+          },
+          {
+            "type": "function",
+            "name": "read",
+            "description": "read a file",
+            "parameters": {
+              "type": "object",
+              "properties": {
+                "path": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "path"
+              ]
+            }
+          }
+        ],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "prompt_cache_key": "sess-plan"
+      }
+    },
+    {
+      "name": "prompt_cache_key_off",
+      "plan": false,
+      "cfg": {
+        "model": "gpt-6-astra",
+        "prompt": "You are FreeHand.",
+        "session_id": "sess-nocache",
+        "prompt_cache_key": false,
+        "plan": false
+      },
+      "items": [
+        {
+          "type": "message",
+          "role": "user",
+          "id": "msg_1",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello"
+            }
+          ]
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_1",
+          "summary": [],
+          "encrypted_content": "gAAA"
+        },
+        {
+          "type": "reasoning",
+          "id": "rs_2",
+          "summary": [],
+          "content": "cut off without encryption"
+        },
+        {
+          "type": "function_call",
+          "id": "fc_1",
+          "call_id": "call_a",
+          "name": "bash",
+          "arguments": "{\"command\":\"ls\"}"
+        },
+        {
+          "type": "function_call_output",
+          "call_id": "call_a",
+          "output": "a.txt"
+        },
+        {
+          "type": "message",
+          "role": "assistant",
+          "id": "msg_2",
+          "content": [
+            {
+              "type": "output_text",
+              "text": "done"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "gpt-6-astra",
+        "instructions": "You are FreeHand.",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          },
+          {
+            "type": "reasoning",
+            "summary": [],
+            "encrypted_content": "gAAA"
+          },
+          {
+            "type": "function_call",
+            "call_id": "call_a",
+            "name": "bash",
+            "arguments": "{\"command\":\"ls\"}"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "call_a",
+            "output": "a.txt"
+          },
+          {
+            "type": "message",
+            "role": "assistant",
+            "content": [
+              {
+                "type": "output_text",
+                "text": "done"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true
+      }
+    },
+    {
+      "name": "service_tier_priority",
+      "plan": false,
+      "cfg": {
+        "model": "gpt-6-astra",
+        "prompt": "You are FreeHand.",
+        "session_id": "sess-tier",
+        "service_tier": "priority",
+        "reasoning_summary": "auto",
+        "plan": false
+      },
+      "items": [
+        {
+          "type": "message",
+          "role": "user",
+          "id": "msg_1",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "gpt-6-astra",
+        "instructions": "You are FreeHand.",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium",
+          "summary": "auto"
+        },
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "service_tier": "priority",
+        "prompt_cache_key": "sess-tier"
+      }
+    },
+    {
+      "name": "service_tier_null",
+      "plan": false,
+      "cfg": {
+        "model": "gpt-6-astra",
+        "prompt": "You are FreeHand.",
+        "session_id": "sess-tier-null",
+        "service_tier": null,
+        "plan": false
+      },
+      "items": [
+        {
+          "type": "message",
+          "role": "user",
+          "id": "msg_1",
+          "content": [
+            {
+              "type": "input_text",
+              "text": "hello"
+            }
+          ]
+        }
+      ],
+      "tools": [],
+      "expected": {
+        "model": "gpt-6-astra",
+        "instructions": "You are FreeHand.",
+        "input": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "hello"
+              }
+            ]
+          }
+        ],
+        "tools": [],
+        "parallel_tool_calls": true,
+        "reasoning": {
+          "effort": "medium"
+        },
+        "store": false,
+        "include": [
+          "reasoning.encrypted_content"
+        ],
+        "stream": true,
+        "prompt_cache_key": "sess-tier-null"
+      }
+    }
+  ]
+}

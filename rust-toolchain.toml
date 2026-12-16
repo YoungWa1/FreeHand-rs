@@ -1,0 +1,6 @@
+[toolchain]
+# Pinned because a stable-channel update silently changed this project's clippy verdict once already
+# (`docs/07` 216): the code is lint-clean on 1.100.1, and every contributor and CI runner should see the same
+# lints. Bump deliberately, in its own commit, with a full `cargo clippy -D warnings` run.
+channel = "1.100.1"
+components = ["rustfmt", "clippy"]

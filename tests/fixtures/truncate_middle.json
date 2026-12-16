@@ -1,0 +1,44 @@
+[
+ {
+  "text": "abcdef",
+  "limit": 0,
+  "full_path": null,
+  "out": "abcdef"
+ },
+ {
+  "text": "abcdef",
+  "limit": 6,
+  "full_path": null,
+  "out": "abcdef"
+ },
+ {
+  "text": "abcdefg",
+  "limit": 6,
+  "full_path": null,
+  "out": "abc\n…[1 chars truncated]…\nefg"
+ },
+ {
+  "text": "abcdefghij",
+  "limit": 6,
+  "full_path": "/x/o.txt",
+  "out": "abc\n…[4 chars truncated; full output: /x/o.txt]…\nhij"
+ },
+ {
+  "text": "中文字符串测试内容",
+  "limit": 7,
+  "full_path": "/x/o.txt",
+  "out": "中文字\n…[2 chars truncated; full output: /x/o.txt]…\n测试内容"
+ },
+ {
+  "text": "abcdef",
+  "limit": 5,
+  "full_path": null,
+  "out": "ab\n…[1 chars truncated]…\ndef"
+ },
+ {
+  "text": "abcdefg",
+  "limit": -1,
+  "full_path": null,
+  "out": "abcdefg"
+ }
+]

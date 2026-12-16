@@ -1,0 +1,130 @@
+{
+ "note": "上游 web/ 原样拷贝（0.1.4）；A-M6-09 要求这些 SHA256 与上游全等，改动即违约。",
+ "files": [
+  {
+   "path": "app.css",
+   "sha256": "8689fa6459a9078f1845d3a38df9d9d6f578b8f5c6a8f390cd35d2f2953098d3",
+   "bytes": 135859
+  },
+  {
+   "path": "app.js",
+   "sha256": "9ff67b78a3c3038039866c2c9afea37dc1ca8d9a0fa5316b23d00d809ac3d4da",
+   "bytes": 303845
+  },
+  {
+   "path": "auth.js",
+   "sha256": "e29c1ced1939176020e0fa2f29869fdfa05d9c4669d85d4d9a50ab403538a669",
+   "bytes": 1967
+  },
+  {
+   "path": "favicon.svg",
+   "sha256": "d1dc05d0a29946bf085045cfd2bbff9a8d1a21503de9ae9b83263462e5611077",
+   "bytes": 4445
+  },
+  {
+   "path": "file-icons.css",
+   "sha256": "27d5a5672dc29cab7c03b0a373864f4fa5e8184be7168e89b6e08f26c9f994d0",
+   "bytes": 3719
+  },
+  {
+   "path": "file-icons.js",
+   "sha256": "27ac7fe1933372465c7ce931945ae1ea5729e2b868f61110d70871800407239f",
+   "bytes": 44484
+  },
+  {
+   "path": "file-icons.LICENSE",
+   "sha256": "da662ab5a765269819645ef95cc315cd63e7a06bb9f6552d6103b4b3ceb3ac92",
+   "bytes": 13448
+  },
+  {
+   "path": "i18n.js",
+   "sha256": "fadf53e0cecb792abe3f0a1e7353153c95da89587260cc0f626f3d747a49cb6f",
+   "bytes": 47968
+  },
+  {
+   "path": "index.html",
+   "sha256": "eb025fd828e80d22c0521a907ad3d5f513a1e22fa007b251c7b8f333829d50dc",
+   "bytes": 6652
+  },
+  {
+   "path": "logo-on-dark.svg",
+   "sha256": "f0ad601f4f37295883a081f7ed2a88653b45df66ad6f286509d4c8bbe73e860d",
+   "bytes": 26904
+  },
+  {
+   "path": "logo-on-light.svg",
+   "sha256": "5b2540326359db74bc065d423d0d2cd5c687dbc36a9eb9d5dc43fc6291de7032",
+   "bytes": 26904
+  },
+  {
+   "path": "md.js",
+   "sha256": "1736f0e4eb7558d787faf58b560ab61dec152c34d6e8a276f97f85216c23b4b5",
+   "bytes": 61776
+  },
+  {
+   "path": "panels.css",
+   "sha256": "a2ec525540ebaa226e7203fc1cacfd61262bca9f32cbc04b9dda5477501e81f6",
+   "bytes": 16827
+  },
+  {
+   "path": "panels.js",
+   "sha256": "540373ec88f1d46894b6082bbf07578160635f7899ff9575b635d4f47f8b82b2",
+   "bytes": 39467
+  },
+  {
+   "path": "pen.js",
+   "sha256": "b63669c0b8314cf6d60942812e4c1e0144ff236f653dc9a807bfa4620a5c5609",
+   "bytes": 6000
+  },
+  {
+   "path": "splash.js",
+   "sha256": "741da6e7ebc73f056cacacdbcdc2831c92f70727756f8f6e8b2e4e2651548e2a",
+   "bytes": 6908
+  },
+  {
+   "path": "splash.svg",
+   "sha256": "3b059b4758317fec18a7a2fe5b9e584254ea47e5984ec7abb305bbc890d5ccba",
+   "bytes": 35700
+  },
+  {
+   "path": "state.js",
+   "sha256": "8e67f8582f374a879a17a422845d43ab365caf7973b8e679070808f9826ee322",
+   "bytes": 5824
+  },
+  {
+   "path": "suggestions.js",
+   "sha256": "d19e9e6140ca436d844ae7fd0d7f04db321159afff3a0add47acc034e59b3f4c",
+   "bytes": 3901
+  },
+  {
+   "path": "terminal.js",
+   "sha256": "9181c2e608f53eae848fcd94e9125b8e7e9aa2748c863f17a8094856a7f64033",
+   "bytes": 17841
+  },
+  {
+   "path": "timeline.js",
+   "sha256": "093397f81aab3e393ac92d19a872ddbdb4813781f83ec3c4ad958150032b2c68",
+   "bytes": 10077
+  },
+  {
+   "path": "welcome-motion.js",
+   "sha256": "3886f1cc84ebff84870b476dba1ba10dd8ef62edce27aa88448da6dab56a1966",
+   "bytes": 8300
+  },
+  {
+   "path": "welcome-tagline.svg",
+   "sha256": "edc52af24126743dea7ab6686466ec1f815285046dd207f742832f422d069116",
+   "bytes": 20104
+  },
+  {
+   "path": "workbench.css",
+   "sha256": "e193ff0fe895bb2be9d6fa229f7b03ea786fe71a7b969fb02b6d8ae92413e43f",
+   "bytes": 14229
+  },
+  {
+   "path": "workbench.js",
+   "sha256": "ebe78660945332e6cb4314d1db25ecf15384ca5cd88f31b6fa8a8348151e3b30",
+   "bytes": 168171
+  }
+ ]
+}

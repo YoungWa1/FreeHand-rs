@@ -1,0 +1,62 @@
+[
+ {
+  "in": "gpt-6-astra",
+  "out": "gpt-6-astra"
+ },
+ {
+  "in": "gw-gpt-6-astra",
+  "out": "gpt-6-astra"
+ },
+ {
+  "in": "deepseek/deepseek-reasoner",
+  "out": "deepseek-reasoner"
+ },
+ {
+  "in": "my-gateway-claude-opus-5-5",
+  "out": "claude-opus-5-5"
+ },
+ {
+  "in": "anthropic/claude-opus-4.5",
+  "out": "claude-opus-4.5"
+ },
+ {
+  "in": "openai/gpt-5.2",
+  "out": "gpt-5.2"
+ },
+ {
+  "in": "gpt-6-astra@team-a",
+  "out": "gpt-6-astra"
+ },
+ {
+  "in": "us.anthropic.claude-sonnet-4-5-20250929-v1:0",
+  "out": "claude-sonnet-4-5-20250929-v1"
+ },
+ {
+  "in": "claude-opus-5-5:latest",
+  "out": "claude-opus-5-5"
+ },
+ {
+  "in": "acme-gpt-6.1-sol",
+  "out": "gpt-6.1-sol"
+ },
+ {
+  "in": "GW-CLAUDE-OPUS-5-5",
+  "out": "claude-opus-5-5"
+ },
+ {
+  "in": "qwen3.8-max",
+  "out": "qwen3.8-max"
+ },
+ {
+  "in": "x-ai/grok-4.7-latest",
+  "out": "grok-4.7-latest"
+ },
+ {
+  "in": "",
+  "out": ""
+ },
+ {
+  "in": "gpt-5",
+  "out": "gpt-5"
+ }
+]

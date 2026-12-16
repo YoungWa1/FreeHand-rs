@@ -1,0 +1,19 @@
+[
+  {
+    "content": "",
+    "tool_calls": [
+      [
+        "bash",
+        {
+          "command": "sleep 5",
+          "timeout_s": 1,
+          "probe": 1e-05,
+          "big": 1e16
+        }
+      ]
+    ]
+  },
+  {
+    "content": "M3 parity run complete: the scripted command was killed at its 1 s timeout, then the model replied."
+  }
+]

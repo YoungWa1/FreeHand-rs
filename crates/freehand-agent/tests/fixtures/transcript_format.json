@@ -1,0 +1,119 @@
+{
+  "generator": "json.dumps(value, indent=1, ensure_ascii=False) + '\\n'",
+  "cases": [
+    {
+      "name": "empty_object",
+      "value": {},
+      "expected": "{}\n"
+    },
+    {
+      "name": "empty_array",
+      "value": [],
+      "expected": "[]\n"
+    },
+    {
+      "name": "nested_empty",
+      "value": {
+        "a": {},
+        "b": []
+      },
+      "expected": "{\n \"a\": {},\n \"b\": []\n}\n"
+    },
+    {
+      "name": "scalars",
+      "value": {
+        "null": null,
+        "yes": true,
+        "no": false,
+        "zero": 0,
+        "neg": -1
+      },
+      "expected": "{\n \"null\": null,\n \"yes\": true,\n \"no\": false,\n \"zero\": 0,\n \"neg\": -1\n}\n"
+    },
+    {
+      "name": "strings",
+      "value": {
+        "中文": "跑一下 ls — 中文 😀 标签",
+        "escapes": "q\"b\\c\n\r\t\u0001\u001f",
+        "plain": "ascii only"
+      },
+      "expected": "{\n \"中文\": \"跑一下 ls — 中文 😀 标签\",\n \"escapes\": \"q\\\"b\\\\c\\n\\r\\t\\u0001\\u001f\",\n \"plain\": \"ascii only\"\n}\n"
+    },
+    {
+      "name": "floats",
+      "value": {
+        "big": 1e+16,
+        "small": 1e-05,
+        "boundary": 0.0001,
+        "negative": -1.5e-07,
+        "integral": 2.0,
+        "zero": 0.0,
+        "negative_zero": -0.0
+      },
+      "expected": "{\n \"big\": 1e+16,\n \"small\": 1e-05,\n \"boundary\": 0.0001,\n \"negative\": -1.5e-07,\n \"integral\": 2.0,\n \"zero\": 0.0,\n \"negative_zero\": -0.0\n}\n"
+    },
+    {
+      "name": "transcript",
+      "value": {
+        "items": [
+          {
+            "type": "message",
+            "role": "user",
+            "content": [
+              {
+                "type": "input_text",
+                "text": "跑一下 ls — 中文"
+              }
+            ]
+          },
+          {
+            "type": "function_call",
+            "name": "bash",
+            "arguments": "{\"cmd\": \"ls -la\"}",
+            "call_id": "c1"
+          },
+          {
+            "type": "function_call_output",
+            "call_id": "c1",
+            "output": "总用量 0\n中文"
+          }
+        ]
+      },
+      "expected": "{\n \"items\": [\n  {\n   \"type\": \"message\",\n   \"role\": \"user\",\n   \"content\": [\n    {\n     \"type\": \"input_text\",\n     \"text\": \"跑一下 ls — 中文\"\n    }\n   ]\n  },\n  {\n   \"type\": \"function_call\",\n   \"name\": \"bash\",\n   \"arguments\": \"{\\\"cmd\\\": \\\"ls -la\\\"}\",\n   \"call_id\": \"c1\"\n  },\n  {\n   \"type\": \"function_call_output\",\n   \"call_id\": \"c1\",\n   \"output\": \"总用量 0\\n中文\"\n  }\n ]\n}\n"
+    },
+    {
+      "name": "deep",
+      "value": {
+        "a": [
+          {
+            "b": [
+              {
+                "c": {}
+              }
+            ]
+          }
+        ]
+      },
+      "expected": "{\n \"a\": [\n  {\n   \"b\": [\n    {\n     \"c\": {}\n    }\n   ]\n  }\n ]\n}\n"
+    },
+    {
+      "name": "nested",
+      "value": {
+        "outer": {
+          "inner": [
+            1,
+            2,
+            {
+              "deep": [
+                true,
+                null,
+                "中"
+              ]
+            }
+          ]
+        }
+      },
+      "expected": "{\n \"outer\": {\n  \"inner\": [\n   1,\n   2,\n   {\n    \"deep\": [\n     true,\n     null,\n     \"中\"\n    ]\n   }\n  ]\n }\n}\n"
+    }
+  ]
+}

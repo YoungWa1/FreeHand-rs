@@ -1,0 +1,33 @@
+[package]
+name = "freehand-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The `freehand` command: headless runs, sessions, models, diagnostics"
+
+[[bin]]
+name = "freehand"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+clap = { version = "4", features = ["derive", "env"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
+base64.workspace = true
+futures-util = "0.3"
+freehand-core = { path = "../freehand-core" }
+freehand-providers = { path = "../freehand-providers" }
+freehand-agent = { path = "../freehand-agent" }
+freehand-session = { path = "../freehand-session" }
+# `models --sync` fetches the public catalogue into models.json; the same code path G7/G26 use.
+freehand-workbench = { path = "../freehand-workbench" }
+# `freehand web` starts the backend the desktop shell loads: the router and the bound-socket entry are here.
+freehand-server = { path = "../freehand-server" }
+# `tui.rs` drives the interactive interface this crate starts when no subcommand is given.
+freehand-tui = { path = "../freehand-tui" }
+# `auth.rs`'s ChatGPT sign-in (oauth.rs) sends the token-endpoint form POSTs and the revoke GET with this;
+# it is already in the graph through freehand-providers, so only the blocking feature is added here.
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }
+# PKCE's S256 challenge (`oauth.rs`); already a workspace dependency through freehand-providers.
+sha2.workspace = true

@@ -1,0 +1,83 @@
+# Tauri v2 refuses an application command that no permission grants ("not allowed. Plugin not found"), even when the
+# calling origin is allowed by the capability's `remote.urls`. Each of the bridge's commands is declared here.
+
+[[permission]]
+identifier = "allow-pick-folder"
+description = "Allows the folder picker."
+commands.allow = ["pick_folder"]
+
+[[permission]]
+identifier = "allow-save-as"
+description = "Allows the save-as dialog."
+commands.allow = ["save_as"]
+
+[[permission]]
+identifier = "allow-set-shortcuts"
+description = "Allows recording the page's keyboard shortcuts."
+commands.allow = ["set_shortcuts"]
+
+[[permission]]
+identifier = "allow-restart-service"
+description = "Allows restarting the local service."
+commands.allow = ["restart_service"]
+
+[[permission]]
+identifier = "allow-check-updates"
+description = "Allows checking for updates."
+commands.allow = ["check_updates"]
+
+[[permission]]
+identifier = "allow-save-ui-state"
+description = "Allows persisting interface state."
+commands.allow = ["save_ui_state"]
+
+[[permission]]
+identifier = "allow-ack-ui-state"
+description = "Allows acknowledging interface state."
+commands.allow = ["ack_ui_state"]
+
+[[permission]]
+identifier = "allow-last-folder"
+description = "Allows reading the last folder."
+commands.allow = ["last_folder"]
+
+[[permission]]
+identifier = "allow-remember-folder"
+description = "Allows recording the last folder."
+commands.allow = ["remember_folder"]
+
+[[permission]]
+identifier = "allow-attention"
+description = "Allows asking the taskbar or Dock for attention."
+commands.allow = ["attention"]
+
+[[permission]]
+identifier = "allow-focus"
+description = "Allows bringing the window to the front."
+commands.allow = ["focus"]
+
+[[permission]]
+identifier = "allow-notify"
+description = "Allows showing the notice window."
+commands.allow = ["notify"]
+
+[[permission]]
+identifier = "allow-file-thumbnail"
+description = "Allows generating a thumbnail for a dropped file."
+commands.allow = ["file_thumbnail"]
+
+[[permission]]
+identifier = "allow-report"
+description = "Allows the page to write a report file, used by the smoke tests."
+commands.allow = ["report"]
+
+[[permission]]
+identifier = "allow-ping"
+description = "Allows the shell's ping command, used by the smoke tests."
+commands.allow = ["ping"]
+
+[[permission]]
+identifier = "allow-set-language"
+description = "Allows the page to report its interface language so the native menu can follow."
+commands.allow = ["set_language"]
+

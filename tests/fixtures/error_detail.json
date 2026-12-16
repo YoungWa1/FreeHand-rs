@@ -1,0 +1,46 @@
+[
+ {
+  "body": "{\"error\": {\"message\": \"boom\", \"type\": \"x\"}}",
+  "out": "boom"
+ },
+ {
+  "body": "{\"error\": \"plain string error\"}",
+  "out": "plain string error"
+ },
+ {
+  "body": "[{\"error\": {\"message\": \"google style\"}}]",
+  "out": "google style"
+ },
+ {
+  "body": "{\"message\": \"top message\"}",
+  "out": "top message"
+ },
+ {
+  "body": "{\"detail\": \"detail msg\"}",
+  "out": "detail msg"
+ },
+ {
+  "body": "{\"error\": {\"detail\": \"inner detail\"}}",
+  "out": "inner detail"
+ },
+ {
+  "body": "<html><head><title>502 Bad Gateway</title></head><body>x</body></html>",
+  "out": "502 Bad Gateway"
+ },
+ {
+  "body": "<html><body><h1>oops</h1></body></html>",
+  "out": "oops"
+ },
+ {
+  "body": "{\"error\": \"litellm.APIError: failed {\\\"error\\\": {\\\"message\\\": \\\"quota exceeded\\\"}} model group failed\"}",
+  "out": "quota exceeded"
+ },
+ {
+  "body": "",
+  "out": "no details"
+ },
+ {
+  "body": "not json at all",
+  "out": "not json at all"
+ }
+]
