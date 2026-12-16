@@ -52,12 +52,51 @@ fn service_home() -> PathBuf {
     }
     if installed_layout().is_some() {
         if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-            let home = PathBuf::from(local).join("FreeHand").join(".freehand-home");
+            let base = PathBuf::from(local);
+            let home = base.join("FreeHand-rs").join(".freehand-home");
+            // 旧品牌的数据目录（`%LOCALAPPDATA%\FreeHand\.freehand-home`）自动迁移到 FreeHand-rs，旧目录保留不删。
+            adopt_legacy_home(&home, &base.join("FreeHand").join(".freehand-home"));
             adopt_checkout_home(&home);
             return home;
         }
     }
     project_root().join(".freehand-home")
+}
+
+/// Adopt the previous brand's user data (`%LOCALAPPDATA%\FreeHand\.freehand-home`) into FreeHand-rs once. WebView2
+/// caches and logs are not copied; the old directory is left in place (nothing is deleted).
+fn adopt_legacy_home(target: &Path, legacy: &Path) {
+    if target.exists() || !legacy.is_dir() {
+        return;
+    }
+    if copy_home_tree(legacy, target).is_ok() {
+        shell_log("migrated the previous FreeHand data directory into FreeHand-rs");
+    }
+}
+
+/// Copy user data except regenerable caches/logs (`.webview-data`, `shell.log*`, `web.log*`, `shell-report.txt`).
+fn copy_home_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(to)?;
+    for entry in std::fs::read_dir(from)? {
+        let entry = entry?;
+        let name = entry.file_name();
+        let name = name.to_string_lossy();
+        let ephemeral = matches!(
+            name.as_ref(),
+            ".webview-data" | "shell.log" | "shell.log.1" | "shell-report.txt" | "web.log" | "web.log.1"
+        ) || name.starts_with("web-fallback");
+        if ephemeral {
+            continue;
+        }
+        let path = entry.path();
+        let destination = to.join(entry.file_name());
+        if path.is_dir() {
+            copy_home_tree(&path, &destination)?;
+        } else {
+            std::fs::copy(&path, &destination)?;
+        }
+    }
+    Ok(())
 }
 
 /// Copy a checkout's `.freehand-home` into an installed copy's home, once. Copy rather than move: if anything is
@@ -164,7 +203,7 @@ fn start_service() -> Result<String, String> {
     }
     let out = command.output().map_err(|error| {
         format!(
-            "FreeHand could not run `{} web --background`: {error}",
+            "FreeHand-rs could not run `{} web --background`: {error}",
             freehand_bin().display()
         )
     })?;
@@ -172,7 +211,7 @@ fn start_service() -> Result<String, String> {
         let stderr = String::from_utf8_lossy(&out.stderr);
         let detail = stderr.lines().rev().find(|line| !line.trim().is_empty()).unwrap_or("");
         return Err(format!(
-            "FreeHand's local service exited with {}. {}",
+            "FreeHand-rs's local service exited with {}. {}",
             out.status,
             if detail.is_empty() {
                 "There was no error text."
@@ -247,7 +286,7 @@ fn spawn_watchdog(app: AppHandle) {
             eprintln!("[watchdog] restart failed: {reply}");
             shell_log(&format!("watchdog: restart failed: {reply}"));
             let detail = format!(
-                "FreeHand's background service stopped and could not be restarted.\n\nShell log: {}",
+                "FreeHand-rs's background service stopped and could not be restarted.\n\nShell log: {}",
                 service_home().join("shell.log").display()
             );
             ask_to_recover(app.clone(), &detail);
@@ -263,7 +302,7 @@ fn ask_to_recover(app: AppHandle, detail: &str) {
     let app_for_answer = app.clone();
     app.dialog()
         .message(detail)
-        .title("FreeHand could not start")
+        .title("FreeHand-rs could not start")
         .buttons(MessageDialogButtons::OkCancelCustom("Retry".into(), "Quit".into()))
         .show(move |retry| {
             if !retry {
@@ -535,7 +574,7 @@ fn check_updates_impl() -> Value {
         .unwrap_or_default()
         .to_string();
     let message = if available {
-        format!("FreeHand {latest} is available.")
+        format!("FreeHand-rs {latest} is available.")
     } else {
         "You are on the latest version.".to_string()
     };
@@ -607,7 +646,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
         if !installer_path_allowed_in(&path, &service_home(), &std::env::temp_dir()) {
             return json!({
                 "ok": false,
-                "error": "A local installer must be a .exe/.msi/.dmg/.pkg/.deb/.AppImage file inside the FreeHand home or the temporary directory."
+                "error": "A local installer must be a .exe/.msi/.dmg/.pkg/.deb/.AppImage file inside the FreeHand-rs home or the temporary directory."
             });
         }
         path
@@ -745,7 +784,7 @@ fn trusted_caller(window: &tauri::WebviewWindow) -> bool {
 }
 
 fn refused_json() -> Value {
-    json!({"ok": false, "error": "This request did not come from the FreeHand page."})
+    json!({"ok": false, "error": "This request did not come from the FreeHand-rs page."})
 }
 
 /// Wrap an inner command with the caller check, so the page-facing name is always guarded.
@@ -976,7 +1015,7 @@ fn main() {
                     shell_log(&format!("service failed: {message}"));
                     app.dialog()
                         .message(message.as_str())
-                        .title("FreeHand could not start")
+                        .title("FreeHand-rs could not start")
                         .kind(MessageDialogKind::Error)
                         .blocking_show();
                     app.handle().exit(1);
@@ -988,7 +1027,7 @@ fn main() {
             let service_port = split_service_url(&url).map(|(port, _)| port).unwrap_or(0);
             SERVICE_PORT.store(service_port, std::sync::atomic::Ordering::Relaxed);
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(url.parse()?))
-                .title("FreeHand")
+                .title("FreeHand-rs")
                 .inner_size(1280.0, 860.0)
                 .data_directory(service_home().join(".webview-data"))
                 .initialization_script(&shim)

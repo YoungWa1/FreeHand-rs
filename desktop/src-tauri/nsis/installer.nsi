@@ -6,7 +6,7 @@
 ;
 ; **安装范围（需求方 2026-12-15）：必须管理员运行，全机器安装**：
 ;   * manifest 请求 requireAdministrator（UAC 提示），没有管理员权限无法安装；
-;   * 程序装到 %ProgramFiles%\FreeHand（不是 %LOCALAPPDATA%）；
+;   * 程序装到 %ProgramFiles%\FreeHand-rs（不是 %LOCALAPPDATA%）；
 ;   * 卸载信息写 HKLM（64 位视图），开始菜单/桌面快捷方式写到所有用户（SetShellVarContext all）；
 ;   * 用户数据仍按用户隔离：桌面端 `service_home()` 把 `.freehand-home` 放在
 ;     `%LOCALAPPDATA%\FreeHand\.freehand-home`（见 desktop/src-tauri/src/main.rs），
@@ -41,8 +41,11 @@ Unicode true
   !define icon ""
 !endif
 
-!define APPNAME "FreeHand"
-!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FreeHand"
+!define APPNAME "FreeHand-rs"
+!define UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FreeHand-rs"
+; 旧品牌（0.1.5.28 及之前）的名字：升级时先清掉旧安装，避免机器上同时存在两份。
+!define OLD_APPNAME "FreeHand"
+!define OLD_UNKEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\FreeHand"
 
 Name "${APPNAME} ${version}"
 OutFile "${outfile}"
@@ -72,7 +75,7 @@ VIAddVersionKey "ProductName" "${APPNAME}"
 VIAddVersionKey "ProductVersion" "${version}"
 VIAddVersionKey "FileDescription" "${APPNAME} installer"
 VIAddVersionKey "FileVersion" "${version}"
-VIAddVersionKey "LegalCopyright" "Copyright (c) FreeHand contributors"
+VIAddVersionKey "LegalCopyright" "Copyright (c) FreeHand-rs contributors"
 
 !if "${icon}" != ""
   Icon "${icon}"
@@ -80,9 +83,12 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) FreeHand contributors"
 !endif
 
 !define MUI_ABORTWARNING
-; 不在完成页自动勾选“启动 FreeHand”：安装器是提权的（requireAdministrator），从这里拉起的壳会以管理员身份运行，
-; WebView2 的数据目录/浏览器进程对提权宿主不友好（2026-12-15 实测报“无法创建数据目录”）。让用户从开始菜单/桌面快捷方式
-; 以普通身份启动。后端 `auth::restrict` 也已给 home 目录加可继承 ACL，即使被“以管理员身份运行”也能工作（docs/18 L-65）。
+; 完成页“运行 FreeHand-rs”复选框（默认勾选）。安装器是提权的，直接 Exec 会让壳以管理员身份运行，而 WebView2
+; 的数据目录/浏览器进程对提权宿主不友好（2026-12-15 实测报“无法创建数据目录”）；所以通过已登录用户的 explorer.exe
+; 转交启动，拿到普通（medium）令牌（`LaunchFreeHandRs`）。
+!define MUI_FINISHPAGE_RUN
+!define MUI_FINISHPAGE_RUN_FUNCTION "LaunchFreeHandRs"
+!define MUI_FINISHPAGE_RUN_TEXT "运行 FreeHand-rs (Run FreeHand-rs)"
 !insertmacro MUI_PAGE_DIRECTORY
 !insertmacro MUI_PAGE_INSTFILES
 !insertmacro MUI_PAGE_FINISH
@@ -90,6 +96,14 @@ VIAddVersionKey "LegalCopyright" "Copyright (c) FreeHand contributors"
 !insertmacro MUI_UNPAGE_INSTFILES
 !insertmacro MUI_LANGUAGE "SimpChinese"
 !insertmacro MUI_LANGUAGE "English"
+
+; 完成页“运行 FreeHand-rs”：经 explorer 以普通用户身份启动；explorer 失败时退回直接启动。
+Function LaunchFreeHandRs
+  Exec '"$WINDIR\explorer.exe" "$INSTDIR\freehand-desktop.exe"'
+  IfErrors 0 done
+  Exec '"$INSTDIR\freehand-desktop.exe"'
+  done:
+FunctionEnd
 
 ; Upgrade handling. Plain `IfFileExists`/`IfSilent`/`Goto`, deliberately **not** LogicLib: `${If} ${Silent}` expands
 ; to LogicLib's own labels and block bookkeeping, so a `Goto` out of the block leaves that bookkeeping inconsistent
@@ -100,7 +114,7 @@ Function .onInit
   ; Section/Function 内调用）。
   SetRegView 64
   ; 先按"当前用户"解析旧安装的位置（SetShellVarContext all 会改写 $APPDATA/$SMPROGRAMS 等 shell 变量）。
-  StrCpy $R7 "$LOCALAPPDATA\${APPNAME}"
+  StrCpy $R7 "$LOCALAPPDATA\${OLD_APPNAME}"
   ; 1) 旧版每用户安装（2026-12-15 之前）：装到 %LOCALAPPDATA%\FreeHand、注册表在 HKCU。
   ;    全机器安装无法原地升级它，先静默卸载，避免机器上留下两份 FreeHand.exe。
   IfFileExists "$R7\uninstall.exe" 0 legacy_cleanup
@@ -119,8 +133,29 @@ Function .onInit
   legacy_keys:
     ; 旧卸载器是以发起安装的用户身份写的 HKCU 项；提权后 HKCU 通常是同一个用户，仍删一次兜底。
     DeleteRegKey HKCU "${UNKEY}"
-    DeleteRegKey HKCU "Software\${APPNAME}"
+    DeleteRegKey HKCU "Software\${OLD_APPNAME}"
   SetShellVarContext all
+
+  ; 1b) 旧品牌的机器安装（%ProgramFiles%\FreeHand + HKLM Uninstall\FreeHand）：先静默卸掉，再装 FreeHand-rs。
+  ReadRegStr $R6 HKLM "${OLD_UNKEY}" "InstallLocation"
+  StrCmp $R6 "" old_done 0
+  StrCmp $R6 "$INSTDIR" old_done 0
+  IfFileExists "$R6\uninstall.exe" 0 old_key_only
+    IfSilent old_quiet_uninstall
+    MessageBox MB_YESNO|MB_ICONQUESTION \
+      "检测到旧版 ${OLD_APPNAME}（$R6）。$\r$\n$\r$\n先卸载旧版本再安装 ${APPNAME} ${version}？" \
+      IDYES old_quiet_uninstall IDNO old_done
+  old_quiet_uninstall:
+    nsExec::ExecToLog 'taskkill /F /IM freehand-desktop.exe'
+    Pop $0
+    nsExec::ExecToLog 'taskkill /F /IM freehand.exe'
+    Pop $0
+    nsExec::ExecToLog '"$R6\uninstall.exe" /S _?=$R6'
+    Pop $0
+  old_key_only:
+    DeleteRegKey HKLM "${OLD_UNKEY}"
+    DeleteRegKey HKLM "Software\${OLD_APPNAME}"
+  old_done:
 
   ; 2) 已有的全机器安装（Program Files + HKLM）：保留原来的升级语义，问"卸载旧版/覆盖"；
   ;    静默安装直接结束进程后覆盖。
@@ -175,7 +210,7 @@ Section "Install"
   WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "${version}"
   WriteRegStr HKLM "${UNKEY}" "DisplayIcon" "$INSTDIR\freehand-desktop.exe"
   WriteRegStr HKLM "${UNKEY}" "InstallLocation" "$INSTDIR"
-  WriteRegStr HKLM "${UNKEY}" "Publisher" "FreeHand"
+  WriteRegStr HKLM "${UNKEY}" "Publisher" "FreeHand-rs"
   WriteRegStr HKLM "${UNKEY}" "UninstallString" '"$INSTDIR\uninstall.exe"'
   WriteRegStr HKLM "${UNKEY}" "QuietUninstallString" '"$INSTDIR\uninstall.exe" /S'
   WriteRegDWORD HKLM "${UNKEY}" "NoModify" 1
@@ -220,6 +255,11 @@ Section "Uninstall"
   ; the conversations it produced. Resolve these in the *current user* context (SetShellVarContext all would point
   ; $APPDATA at ProgramData and miss it).
   SetShellVarContext current
+  RMDir /r "$LOCALAPPDATA\FreeHand-rs\.webview-data"
+  Delete "$LOCALAPPDATA\FreeHand-rs\shell.log"
+  Delete "$LOCALAPPDATA\FreeHand-rs\shell.log.1"
+  Delete "$LOCALAPPDATA\FreeHand-rs\shell-report.txt"
+  ; 旧品牌残留（只清缓存与日志；`.freehand-home` 用户数据在两种目录里都保留）。
   RMDir /r "$LOCALAPPDATA\FreeHand\.webview-data"
   Delete "$LOCALAPPDATA\FreeHand\shell.log"
   Delete "$LOCALAPPDATA\FreeHand\shell-report.txt"

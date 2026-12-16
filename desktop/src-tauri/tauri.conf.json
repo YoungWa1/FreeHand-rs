@@ -1,6 +1,6 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
-  "productName": "FreeHand",
+  "productName": "FreeHand-rs",
   "version": "0.1.5",
   "identifier": "com.freehand.desktop",
   "build": {
@@ -22,11 +22,11 @@
       "icons/icon.ico",
       "icons/icon.png"
     ],
-    "publisher": "FreeHand",
-    "copyright": "Copyright (c) FreeHand contributors",
+    "publisher": "FreeHand-rs",
+    "copyright": "Copyright (c) FreeHand-rs contributors",
     "category": "DeveloperTool",
-    "shortDescription": "FreeHand desktop shell",
-    "longDescription": "Tauri v2 desktop shell around the local FreeHand service.",
+    "shortDescription": "FreeHand-rs desktop shell",
+    "longDescription": "Tauri v2 desktop shell around the local FreeHand-rs service.",
     "windows": {
       "webviewInstallMode": {
         "type": "downloadBootstrapper",

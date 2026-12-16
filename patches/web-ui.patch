@@ -1,7 +1,16 @@
 diff --git a/app.js b/app.js
-index 925061b..c18ecd9 100644
+index 925061b..68499e8 100644
 --- a/app.js
 +++ b/app.js
+@@ -126,7 +126,7 @@ async function api(path, body) {
+   }
+   return readResponse(response);
+ }
+-const GONE = "Freehand's server cannot be reached. Is `freehand web` still running? What you typed is kept.";
++const GONE = "FreeHand-rs's server cannot be reached. Is `freehand web` still running? What you typed is kept.";
+ const STALE = "This page is from a server that has since restarted. Open the address `freehand web` printed "
+   + "(running it again prints it); what you typed is kept.";
+ const at = (path) => `/api/sessions/${view.session}/${path}`;
 @@ -864,12 +864,11 @@ function toolDescription(args) {
    return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
  }
@@ -75,12 +84,179 @@ index 925061b..c18ecd9 100644
      title.textContent = liveLabel();
    }
    const boxes = log.querySelectorAll(".turn.live > summary > .took");
+@@ -1594,7 +1608,7 @@ function contextLine(what, note, cls = "") {
+   return line;
+ }
+ 
+-// Whether the model works on this session: here, or in another Freehand process (the terminal, another window).
++// Whether the model works on this session: here, or in another FreeHand-rs process (the terminal, another window).
+ const atWork = (state) => Boolean(state && (state.busy || state.elsewhere));
+ 
+ const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
+@@ -1635,7 +1649,7 @@ function showEvent(ev) {
+   switch (ev.type) {
+     case "deleted":                                   // in another tab or window
+       if (view.deleting === view.session) break;
+-      toast("this session was deleted (moved to Freehand's trash folder)");
++      toast("this session was deleted (moved to FreeHand-rs's trash folder)");
+       clearSession();
+       loadOverview().catch(() => {});
+       break;
+@@ -1843,14 +1857,14 @@ function showEvent(ev) {
+       add(el("div", "note")).append(filesChip(ev));
+       if (!view.replaying) refreshChanged();
+       break;
+-    case "external": {                                // another Freehand process works on this session
++    case "external": {                                // another FreeHand-rs process works on this session
+       if (view.replaying) break;
+       const top = log.scrollTop, stick = nearBottom();
+       drawHistory(ev.history, atWork(ev.state));
+       setState(ev.state);
+       if (!stick) { view.stuck = false; log.scrollTop = top; syncLatest(); }   // where the person was reading
+       // "send it once that turn is done": it is done, and the note would stay to say otherwise
+-      if (!ev.state.elsewhere && $("notice").textContent.includes("another Freehand window or terminal")) notice("");
++      if (!ev.state.elsewhere && $("notice").textContent.includes("another FreeHand-rs window or terminal")) notice("");
+       refreshChanged();
+       loadOverview().catch(() => {});
+       if (ev.done) {
+@@ -1951,13 +1965,13 @@ function ended(id, title, body) {
+     return;
+   }
+   if (desktop && desktop.notify) {                    // the app's own card (desktop/notice.js), in the page's look
+-    desktop.notify(title || "Freehand", body, id, { ok: body === "The model is done.",
++    desktop.notify(title || "FreeHand-rs", body, id, { ok: body === "The model is done.",
+       dark: getComputedStyle(document.documentElement).colorScheme === "dark", lang: document.documentElement.lang });
+     return;
+   }
+   if (!window.Notification || Notification.permission !== "granted") return;
+   try {
+-    const note = new Notification(title || "Freehand", { body, tag: `freehand-${id}` });
++    const note = new Notification(title || "FreeHand-rs", { body, tag: `freehand-${id}` });
+     note.onclick = () => {
+       window.focus();
+       if (desktop && desktop.focus) desktop.focus();
+@@ -2615,7 +2629,7 @@ function drawTitle() {
+   // the open session by its live state: its row is only as fresh as the last overview
+   const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
+   const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
+-  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
++  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · FreeHand-rs` : "FreeHand-rs");
+ }
+ 
+ // The model and the effort of this session. Before there is one: those a session started here would get, or those
+@@ -2778,7 +2792,7 @@ function hint() {
+   const left = stopping ? "Stopping…"
+     : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
+       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
+-    : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
++    : view.state && view.state.elsewhere ? "Working in another FreeHand-rs window or terminal: followed here as it goes"
+       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
+   $("hint").replaceChildren(el("span", "", left));
+ }
+@@ -3242,7 +3256,7 @@ const renameSession = guard(async (id, title) => {
+ 
+ const deleteSession = guard(async (id, title) => {
+   const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
+-    + "Freehand's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
++    + "FreeHand-rs's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
+   if (!sure) return;
+   view.deleting = id;                                 // its "deleted" event is this tab's own doing
+   await api(`/api/sessions/${id}/delete`, {});
+@@ -3267,14 +3281,14 @@ function welcome(still = false) {
+   for (const theme of ["light", "dark"]) {
+     const logo = el("img", `on-${theme}`);
+     logo.src = `logo-on-${theme}.svg`;
+-    logo.alt = "Freehand";
++    logo.alt = "FreeHand-rs";
+     brand.append(logo);
+   }
+   box.append(brand);
+   const ready = !view.overview || view.overview.ready;
+   if (ready && $("notice").querySelector("[data-needs-model]")) notice("");   // connected: said and done
+   if (!ready) {
+-    box.append(el("h2", "welcome-title", "Welcome to Freehand"));
++    box.append(el("h2", "welcome-title", "Welcome to FreeHand-rs"));
+     // the services as Models offers them, each with its brand; one opens Models on adding it
+     const setup = el("div", "setup");
+     setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
+@@ -3298,7 +3312,7 @@ function welcome(still = false) {
+       tile.addEventListener("click", () => connect(tab));
+       tiles.append(tile);
+     }
+-    setup.append(tiles, el("p", "setup-note", "Freehand talks to the service directly, with your own account or key."));
++    setup.append(tiles, el("p", "setup-note", "FreeHand-rs talks to the service directly, with your own account or key."));
+     box.append(setup);
+     return box;
+   }
+@@ -3658,7 +3672,7 @@ async function createSession() {
+     const folder = el("div", "trust-folder");
+     folder.title = err.project;
+     folder.append(icon("folder"), el("span", "", short(err.project)));
+-    about.append(folder, el("p", "", "Either way, commands run with your permissions: Freehand has no sandbox. "
++    about.append(folder, el("p", "", "Either way, commands run with your permissions: FreeHand-rs has no sandbox. "
+       + "Use a container for code you do not trust."));
+     const trusted = await choose("Do you trust the files in this folder?", about, [
+       { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
+@@ -5368,18 +5382,18 @@ const showContext = guard(async () => {
+ const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
+               ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
+               ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
+-const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "Freehand" };
++const SETTINGS_GROUPS = { mcp: "Tools", usage: "Data", about: "FreeHand-rs" };
+ // what each page is for, under its title: one line, in the person's terms
+ const SETTINGS_HEADS = {
+-  defaults: ["General", "How conversations behave, and when Freehand asks for your attention."],
++  defaults: ["General", "How conversations behave, and when FreeHand-rs asks for your attention."],
+   appearance: ["Appearance", "Theme, type and spacing. The theme follows you to every window."],
+   shortcuts: ["Shortcuts", "Keys for what you do most. Choose one and press the new keys."],
+-  account: ["Models", "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs."],
++  account: ["Models", "The model new conversations use, and how FreeHand-rs reaches it. Open conversations keep theirs."],
+   context: ["Context", "What happens when a long conversation outgrows the model's context window."],
+   mcp: ["MCP servers", "Tools from MCP servers. The model reaches them from bash with freehand mcp."],
+   skills: ["Skills", "Instructions you keep for particular kinds of task, read by the model when one matches."],
+   usage: ["Usage", "What your conversations cost, estimated from the tokens they used."],
+-  workspaces: ["Workspaces", "Folders Freehand made so a conversation could work apart from your checkout."],
++  workspaces: ["Workspaces", "Folders FreeHand-rs made so a conversation could work apart from your checkout."],
+   trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
+   about: ["About", ""],
+ };
+@@ -5759,7 +5773,7 @@ async function openSettings(tab = null, adding = null) {
+         mark.src = "favicon.svg";
+         mark.alt = "";
+         const words = el("div");
+-        words.append(el("b", "", `Freehand ${data.version}`),
++        words.append(el("b", "", `FreeHand-rs ${data.version}`),
+                      el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
+         hero.append(mark, words);
+         pane.append(hero, el("h3", "", "Where things are"));
+@@ -6169,7 +6183,7 @@ const removeProject = guard(async (p) => {
+   const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
+   if (p.path !== view.cwd) await loadOverview();
+   else if (next) await openFolder(next.path);
+-  else { toast("this is the folder Freehand was opened in: it stays"); return; }
++  else { toast("this is the folder FreeHand-rs was opened in: it stays"); return; }
+   toast("removed from the sidebar; its sessions are kept");
+ });
+ $("add-project").addEventListener("click", () => addProject());
 diff --git a/i18n.js b/i18n.js
-index 5a17a3b..d046373 100644
+index 5a17a3b..894dcf5 100644
 --- a/i18n.js
 +++ b/i18n.js
-@@ -190,6 +190,8 @@
-     "Working in another Freehand window or terminal: followed here as it goes": "正在另一个 Freehand 窗口或终端中工作：这里同步显示",
+@@ -34,7 +34,7 @@
+     "Search": "搜索", "Filter sessions": "筛选会话", "Navigation": "导航",
+     "More actions…": "更多操作…", "Export…": "导出…", "Loading changes…": "正在加载改动…",
+     "Archived conversations": "已归档会话", "Search in the sidebar": "在侧栏中搜索",
+-    "Welcome to Freehand": "欢迎使用 Freehand", "Give the model a freehand.": "让模型放手去做。",
++    "Welcome to FreeHand-rs": "欢迎使用 FreeHand-rs", "Give the model a freehand.": "让模型放手去做。",
+     "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
+     "Local file": "本地文件", "Attached files": "附件",
+     "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
+@@ -187,9 +187,11 @@
+     "queue until the current turn finishes": "排队，当前任务完成后发送",
+     "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作时引导它",
+     "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 为下一步排队一条消息",
+-    "Working in another Freehand window or terminal: followed here as it goes": "正在另一个 Freehand 窗口或终端中工作：这里同步显示",
++    "Working in another FreeHand-rs window or terminal: followed here as it goes": "正在另一个 FreeHand-rs 窗口或终端中工作：这里同步显示",
      "Stopping…": "正在停止…",
      "Working": "工作中",
 +    "Install update": "安装更新", "The installer is starting…": "正在启动安装程序…",
@@ -110,6 +286,116 @@ index 5a17a3b..d046373 100644
    ];
    const translate = (source) => {
      const key = source.trim();
+@@ -276,8 +289,8 @@
+     "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
+     "This service does not list its models. Type a model's name to use it.":
+       "该服务没有提供模型列表。输入模型名称即可使用。",
+-    "Kept in auth.json in Freehand's home, readable by your account only. A key is never shown again once saved.":
+-      "保存在 Freehand 主目录的 auth.json 中，仅你的系统账户可读。密钥保存后不会再次显示。",
++    "Kept in auth.json in FreeHand-rs's home, readable by your account only. A key is never shown again once saved.":
++      "保存在 FreeHand-rs 主目录的 auth.json 中，仅你的系统账户可读。密钥保存后不会再次显示。",
+     "Your ChatGPT plan": "你的 ChatGPT 订阅", "Continue with ChatGPT": "使用 ChatGPT 登录",
+     "Add a key": "添加密钥", "Hide other providers": "收起其他服务商", "saved": "已保存",
+     "The model's thinking": "模型的思考过程",
+@@ -290,7 +303,7 @@
+     "This browser cannot show notifications.": "这个浏览器无法显示通知。",
+     "Nothing spent in this period.": "这段时间没有花费。",
+     "Open in editor": "在编辑器中打开",
+-    "Automatic compaction": "自动压缩", "Choose how Freehand looks and works.": "选择 Freehand 的外观与操作方式。",
++    "Automatic compaction": "自动压缩", "Choose how FreeHand-rs looks and works.": "选择 FreeHand-rs 的外观与操作方式。",
+     "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
+     "Terminal drawer": "终端抽屉", "Side panel": "侧边面板",
+     ["Defaults for new conversations. Existing conversations keep their configuration. Keys stay in Account "
+@@ -334,31 +347,31 @@
+   });
+   // the first things a new person meets: connecting a model, and whether a folder is trusted
+   Object.assign(zh, {
+-    "Freehand talks to the model service you choose, with your own account or key.":
+-      "Freehand 直接连接你选择的模型服务，使用你自己的账户或密钥。",
++    "FreeHand-rs talks to the model service you choose, with your own account or key.":
++      "FreeHand-rs 直接连接你选择的模型服务，使用你自己的账户或密钥。",
+     "Connect a model to send this. Your message stays here until you do.": "连接一个模型后才能发送，消息会一直留在这里。",
+     "Use your ChatGPT plan": "使用你的 ChatGPT 订阅", "Paste an OpenAI API key": "粘贴 OpenAI API 密钥",
+     "Billed to your API account": "按你的 API 账户计费", "Paste an Anthropic API key": "粘贴 Anthropic API 密钥",
+     "Claude models": "Claude 系列模型", "Other providers": "其他服务商", "More services": "更多服务", "API key": "API 密钥",
+     "Pick the service you have an account with to start.": "选择一个你有账户的服务开始。",
+-    "Freehand talks to the service directly, with your own account or key.":
+-      "Freehand 直接连接服务，使用你自己的账户或密钥。",
++    "FreeHand-rs talks to the service directly, with your own account or key.":
++      "FreeHand-rs 直接连接服务，使用你自己的账户或密钥。",
+     "DeepSeek, OpenRouter, Gemini, Kimi, Qwen…": "DeepSeek、OpenRouter、Gemini、Kimi、通义千问…",
+     "Do you trust the files in this folder?": "你信任这个文件夹里的文件吗？",
+     "Yes, I trust this folder": "是，我信任这个文件夹", "No": "否",
+     "Its AGENTS.md and project skills are loaded": "会加载其中的 AGENTS.md 和项目技能",
+     "Its AGENTS.md and project skills are left out": "不会加载其中的 AGENTS.md 和项目技能",
+-    ["Either way, commands run with your permissions: Freehand has no sandbox. Use a container for code you do not "
+-      + "trust."]: "无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。",
++    ["Either way, commands run with your permissions: FreeHand-rs has no sandbox. Use a container for code you do not "
++      + "trust."]: "无论如何选择，命令都以你的权限运行：FreeHand-rs 没有沙箱。不信任的代码请放在容器中运行。",
+     "Delete this session?": "删除这个会话？", "A title for this session.": "为这个会话起个标题。",
+   });
+   patterns.push(
+-    [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. "
++    [new RegExp("^(.+)\\nEither way, commands run with your permissions: FreeHand-rs has no sandbox\\. "
+       + "Use a container for code you do not trust\\.$"),
+-     "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
+-    [new RegExp("^“(.+)”\\nIt is moved to the trash folder in Freehand's home, not erased\\. "
++     "$1\n无论如何选择，命令都以你的权限运行：FreeHand-rs 没有沙箱。不信任的代码请放在容器中运行。"],
++    [new RegExp("^“(.+)”\\nIt is moved to the trash folder in FreeHand-rs's home, not erased\\. "
+       + "The files it changed stay as they are\\.$"),
+-     "“$1”\n它会被移到 Freehand 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
++     "“$1”\n它会被移到 FreeHand-rs 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
+   );
+   // what the foot of the page says after an action (said with a capital)
+   Object.assign(zh, {
+@@ -373,8 +386,8 @@
+       "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
+     "Requires a local file path": "需要本地文件路径",
+     "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
+-    "This is the folder Freehand was opened in: it stays": "这是 Freehand 启动时所在的文件夹，会一直保留",
+-    "This session was deleted (moved to Freehand's trash folder)": "该会话已删除（已移入 Freehand 的废纸篓）",
++    "This is the folder FreeHand-rs was opened in: it stays": "这是 FreeHand-rs 启动时所在的文件夹，会一直保留",
++    "This session was deleted (moved to FreeHand-rs's trash folder)": "该会话已删除（已移入 FreeHand-rs 的废纸篓）",
+     "The sign-in could not start": "无法开始登录",
+     "Choose a unique modified shortcut. Editing and system shortcuts are reserved.":
+       "请选择一个未被占用、带修饰键的快捷键。编辑类和系统快捷键已被保留。",
+@@ -432,7 +445,7 @@
+       "重启本地服务后即可使用下一问建议。请停止并重新启动 freehand web，然后打开新的地址；仅刷新页面不会更新后端。",
+     "Applies after the current turn": "将在当前轮次结束后生效",
+     "This conversation and new ones": "当前会话及新会话",
+-    "How conversations behave, and when Freehand asks for your attention.": "会话如何运作，以及 Freehand 何时提醒你。",
++    "How conversations behave, and when FreeHand-rs asks for your attention.": "会话如何运作，以及 FreeHand-rs 何时提醒你。",
+     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
+     "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
+     "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
+@@ -443,12 +456,12 @@
+     "Instructions you keep for particular kinds of task, read by the model when one matches.":
+       "为特定任务准备的说明，任务匹配时模型会读取。",
+     "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
+-    "Folders Freehand made so a conversation could work apart from your checkout.":
+-      "Freehand 为会话单独创建的工作目录，与你的检出互不干扰。",
++    "Folders FreeHand-rs made so a conversation could work apart from your checkout.":
++      "FreeHand-rs 为会话单独创建的工作目录，与你的检出互不干扰。",
+     "Deleted conversations, with their history, until you delete them for good.": "已删除的会话及其记录，直到你永久删除。",
+     "Defaults for new conversations: protocol, endpoint and limits.": "新会话的默认设置：协议、地址与限制。",
+-    "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs.":
+-      "新会话使用的模型，以及 Freehand 如何连接它。已打开的会话保持不变。",
++    "The model new conversations use, and how FreeHand-rs reaches it. Open conversations keep theirs.":
++      "新会话使用的模型，以及 FreeHand-rs 如何连接它。已打开的会话保持不变。",
+     "Sign in or save a key once; every connection to that service uses it. Keys stay on this computer.":
+       "登录或保存一次密钥，连接该服务的所有连接都会使用它。密钥保存在本机。",
+     "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
+@@ -462,8 +475,8 @@
+     "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
+     "Pick another service below with Make default. Conversations already open keep the one they started with.":
+       "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
+-    "Keys are kept in auth.json in Freehand's home, readable by your account only, and never shown again once saved.":
+-      "密钥保存在 Freehand 目录的 auth.json 中，仅你的账户可读，保存后不会再显示。",
++    "Keys are kept in auth.json in FreeHand-rs's home, readable by your account only, and never shown again once saved.":
++      "密钥保存在 FreeHand-rs 目录的 auth.json 中，仅你的账户可读，保存后不会再显示。",
+     "As text, as a title you can open, or not at all":
+       "显示为文字、可展开的标题，或不显示",
+     "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
 @@ -519,11 +532,13 @@
    let language = "en", scheduled = false;
    // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
@@ -126,10 +412,101 @@ index 5a17a3b..d046373 100644
    function update() {
      scheduled = false;
      for (const root of document.querySelectorAll(roots)) {
+diff --git a/index.html b/index.html
+index 3860cc3..001de0c 100644
+--- a/index.html
++++ b/index.html
+@@ -4,7 +4,7 @@
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="color-scheme" content="light dark">
+-<title>Freehand</title>
++<title>FreeHand-rs</title>
+ <script src="/auth.js"></script>
+ <link rel="icon" type="image/svg+xml" href="favicon.svg">
+ <link rel="stylesheet" href="/app.css">
+@@ -21,8 +21,8 @@
+     <div class="drag"></div>
+     <div class="brand">
+       <span class="logo">
+-        <img class="on-light" src="logo-on-light.svg" alt="Freehand">
+-        <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
++        <img class="on-light" src="logo-on-light.svg" alt="FreeHand-rs">
++        <img class="on-dark" src="logo-on-dark.svg" alt="FreeHand-rs">
+       </span>
+       <span class="brand-tools">
+         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
 diff --git a/workbench.js b/workbench.js
-index 60c4f9d..5bf6502 100644
+index 60c4f9d..5902a05 100644
 --- a/workbench.js
 +++ b/workbench.js
+@@ -338,13 +338,13 @@
+           steps.append(button(tr("Install Codex CLI…", "安装 Codex CLI…"), async () => {
+             // the button only asks; what will run is spelled out, and nothing runs until the person agrees
+             const yes = await confirmDialog(tr("Install the Codex CLI?", "安装 Codex CLI？"),
+-              tr(`Freehand will run “${item.install}” on this computer. That downloads OpenAI's Codex command-line `
++              tr(`FreeHand-rs will run “${item.install}” on this computer. That downloads OpenAI's Codex command-line `
+                 + "program from the npm registry and installs it for your user account, next to your other global "
+-                + "npm programs. Nothing else is changed, and Freehand does not read Codex's sign-in. Afterwards, "
++                + "npm programs. Nothing else is changed, and FreeHand-rs does not read Codex's sign-in. Afterwards, "
+                 + `run “${item.login}” in a terminal to sign in. You can remove it later with `
+                 + "“npm uninstall -g @openai/codex”.",
+-              `Freehand 将在这台电脑上运行“${item.install}”：从 npm 仓库下载 OpenAI 的 Codex 命令行程序，并安装到`
+-                + "你的用户账号下（与其他全局 npm 程序放在一起）。不会改动其他内容，Freehand 也不会读取 Codex 的登录"
++              `FreeHand-rs 将在这台电脑上运行“${item.install}”：从 npm 仓库下载 OpenAI 的 Codex 命令行程序，并安装到`
++                + "你的用户账号下（与其他全局 npm 程序放在一起）。不会改动其他内容，FreeHand-rs 也不会读取 Codex 的登录"
+                 + `信息。安装后请在终端运行“${item.login}”登录。之后可用“npm uninstall -g @openai/codex”卸载。`),
+               tr("Install", "安装"));
+             if (!yes) return;
+@@ -785,7 +785,7 @@
+             }, "danger")));
+           content.append(button("New isolated worktree…", async () => {
+             const branch = await askText("New worktree",
+-              "New branch name. The folder is managed under Freehand/worktrees.");
++              "New branch name. The folder is managed under FreeHand-rs/worktrees.");
+             if (branch) await op("worktree-add", { branch });
+           }));
+         },
+@@ -820,7 +820,7 @@
+         const u = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `http://${typed}`);
+         if (!["http:", "https:"].includes(u.protocol) || !["127.0.0.1", "localhost"].includes(u.hostname)
+           || !u.port || u.username || u.password || u.port === location.port) throw new Error("Use a different local "
+-            + "development port, not Freehand's own service. Example: http://localhost:3000");
++            + "development port, not FreeHand-rs's own service. Example: http://localhost:3000");
+         address.value = typed;
+         // Cookies are host-scoped, not port-scoped. Never disclose this app's cookie to a development server.
+         u.hostname = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
+@@ -1856,10 +1856,10 @@
+         if (signin?.consent) {
+           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
+           // code is issued, instead of authorizing on GitHub and being refused afterwards.
+-          const ask = el("div", "card signin-consent", tr("Freehand runs the official Copilot runtime with its "
++          const ask = el("div", "card signin-consent", tr("FreeHand-rs runs the official Copilot runtime with its "
+             + "system keychain turned off, so your GitHub sign-in is kept in a file under "
+             + `${signin.consent} instead of the keychain.`,
+-            "Freehand 运行官方 Copilot 运行时时关闭了系统钥匙串，因此你的 GitHub 登录信息会保存在 "
++            "FreeHand-rs 运行官方 Copilot 运行时时关闭了系统钥匙串，因此你的 GitHub 登录信息会保存在 "
+             + `${signin.consent} 下的文件中，而不是钥匙串里。`));
+           ask.setAttribute("role", "group");
+           ask.append(actions("", button(tr("Cancel", "取消"), () => ask.remove()),
+@@ -2156,7 +2156,7 @@
+       provider.addEventListener("change", showTiers);
+       showTiers();
+       const connection = [
+-        card(tr("Protocol", "协议"), tr("How Freehand talks to the service", "Freehand 与服务通信的方式"), provider),
++        card(tr("Protocol", "协议"), tr("How FreeHand-rs talks to the service", "FreeHand-rs 与服务通信的方式"), provider),
+         entry("api_base", tr("Endpoint", "接口地址"), tr("Empty: the service's own. OpenAI APIs usually include /v1.",
+           "留空使用服务默认地址。OpenAI 兼容接口通常需要包含 /v1。"), "https://…"),
+         card(tr("Authentication", "认证方式"), tr("Automatic prefers ChatGPT on OpenAI's own endpoint. "
+@@ -2566,7 +2566,7 @@
+         card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
+         card(tr("Font size", "字号"), "", fontSize),
+         el("h3", "", tr("Language", "语言")),
+-        card(tr("Language", "语言"), tr("Of Freehand's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
++        card(tr("Language", "语言"), tr("Of FreeHand-rs's own words; the model answers in yours", "界面语言；模型会用你的语言回答"),
+           language));
+     },
+     async shortcuts(body) {
 @@ -2634,8 +2634,29 @@
            keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
          }

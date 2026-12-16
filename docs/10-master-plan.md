@@ -306,7 +306,7 @@ Phase 1（Rust 重构）
 | R-M6-18 | `themed()` 逐字节；`bootstrap.js` 用 `ensure_ascii=True` 并 `<`→`\u003c` 自写转义 |
 | R-M6-19 | `allowed()` 六步：Host 缺失即 403、Origin 缺失放过、Content-Type 分号前精确等值、Bearer 与 ticket 二选一；不存在 cookie |
 | R-M6-20 | 验证台架：`oneshot` 表驱动 57 条 + SSE 12 条（含 `atomicity_under_churn` 并发压测） |
-| R-M6-21 | 前端零改动三层验收：24 项 SHA256（2026-12-16 起除 `patches/web-ui.json` 登记的 `app.js`/`i18n.js`/`workbench.js`/`workbench.js` 改验“上游原文+`patches/web-ui.patch` == 本目录”，见 `docs/18` L-68）+ 契约回放 + Playwright 断言关键接口被调用 |
+| R-M6-21 | 前端零改动三层验收：24 项 SHA256（2026-12-16 起除 `patches/web-ui.json` 登记的 `app.js`/`i18n.js`/`workbench.js`/`index.html`/`workbench.js` 改验“上游原文+`patches/web-ui.patch` == 本目录”，见 `docs/18` L-68）+ 契约回放 + Playwright 断言关键接口被调用 |
 | R-M6-22 | 403/409 回归表 |
 
 ### M7 Desktop（Rust，R-M7）

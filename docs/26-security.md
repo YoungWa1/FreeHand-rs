@@ -90,9 +90,9 @@
 - **未签名安装的边界**：远程 URL 只有在设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE` 时才会下载；例外是本项目自己的
   Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，且路径不含 `..`/空段），但下载后必须与
   Release API 给出的 `sha256` 摘要一致才会执行，不一致立即删除并报错；没有摘要时仍需显式开关。下载文件名限制为安全字符集。
-  本地路径分支也不接受任意可执行文件——必须是位于临时目录或 FreeHand home 内、扩展名为
+  本地路径分支也不接受任意可执行文件——必须是位于临时目录或 FreeHand-rs home 内、扩展名为
   `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的现有文件（`installer_path_allowed`），否则拒绝。
-- **`report` 命令**（冒烟测试钩子）只能写 FreeHand home 下的固定文件名 `shell-report.txt`；release 构建还要求
+- **`report` 命令**（冒烟测试钩子）只能写 FreeHand-rs home 下的固定文件名 `shell-report.txt`；release 构建还要求
   设置 `FREEHAND_ALLOW_REPORT`，否则不写任何文件。
 
 ## 6. `freehand update` 与原生二进制自更新

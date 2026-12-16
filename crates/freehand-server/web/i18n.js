@@ -34,7 +34,7 @@
     "Search": "搜索", "Filter sessions": "筛选会话", "Navigation": "导航",
     "More actions…": "更多操作…", "Export…": "导出…", "Loading changes…": "正在加载改动…",
     "Archived conversations": "已归档会话", "Search in the sidebar": "在侧栏中搜索",
-    "Welcome to Freehand": "欢迎使用 Freehand", "Give the model a freehand.": "让模型放手去做。",
+    "Welcome to FreeHand-rs": "欢迎使用 FreeHand-rs", "Give the model a freehand.": "让模型放手去做。",
     "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
     "Local file": "本地文件", "Attached files": "附件",
     "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
@@ -187,7 +187,7 @@
     "queue until the current turn finishes": "排队，当前任务完成后发送",
     "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作时引导它",
     "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 为下一步排队一条消息",
-    "Working in another Freehand window or terminal: followed here as it goes": "正在另一个 Freehand 窗口或终端中工作：这里同步显示",
+    "Working in another FreeHand-rs window or terminal: followed here as it goes": "正在另一个 FreeHand-rs 窗口或终端中工作：这里同步显示",
     "Stopping…": "正在停止…",
     "Working": "工作中",
     "Install update": "安装更新", "The installer is starting…": "正在启动安装程序…",
@@ -289,8 +289,8 @@
     "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
     "This service does not list its models. Type a model's name to use it.":
       "该服务没有提供模型列表。输入模型名称即可使用。",
-    "Kept in auth.json in Freehand's home, readable by your account only. A key is never shown again once saved.":
-      "保存在 Freehand 主目录的 auth.json 中，仅你的系统账户可读。密钥保存后不会再次显示。",
+    "Kept in auth.json in FreeHand-rs's home, readable by your account only. A key is never shown again once saved.":
+      "保存在 FreeHand-rs 主目录的 auth.json 中，仅你的系统账户可读。密钥保存后不会再次显示。",
     "Your ChatGPT plan": "你的 ChatGPT 订阅", "Continue with ChatGPT": "使用 ChatGPT 登录",
     "Add a key": "添加密钥", "Hide other providers": "收起其他服务商", "saved": "已保存",
     "The model's thinking": "模型的思考过程",
@@ -303,7 +303,7 @@
     "This browser cannot show notifications.": "这个浏览器无法显示通知。",
     "Nothing spent in this period.": "这段时间没有花费。",
     "Open in editor": "在编辑器中打开",
-    "Automatic compaction": "自动压缩", "Choose how Freehand looks and works.": "选择 Freehand 的外观与操作方式。",
+    "Automatic compaction": "自动压缩", "Choose how FreeHand-rs looks and works.": "选择 FreeHand-rs 的外观与操作方式。",
     "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
     "Terminal drawer": "终端抽屉", "Side panel": "侧边面板",
     ["Defaults for new conversations. Existing conversations keep their configuration. Keys stay in Account "
@@ -347,31 +347,31 @@
   });
   // the first things a new person meets: connecting a model, and whether a folder is trusted
   Object.assign(zh, {
-    "Freehand talks to the model service you choose, with your own account or key.":
-      "Freehand 直接连接你选择的模型服务，使用你自己的账户或密钥。",
+    "FreeHand-rs talks to the model service you choose, with your own account or key.":
+      "FreeHand-rs 直接连接你选择的模型服务，使用你自己的账户或密钥。",
     "Connect a model to send this. Your message stays here until you do.": "连接一个模型后才能发送，消息会一直留在这里。",
     "Use your ChatGPT plan": "使用你的 ChatGPT 订阅", "Paste an OpenAI API key": "粘贴 OpenAI API 密钥",
     "Billed to your API account": "按你的 API 账户计费", "Paste an Anthropic API key": "粘贴 Anthropic API 密钥",
     "Claude models": "Claude 系列模型", "Other providers": "其他服务商", "More services": "更多服务", "API key": "API 密钥",
     "Pick the service you have an account with to start.": "选择一个你有账户的服务开始。",
-    "Freehand talks to the service directly, with your own account or key.":
-      "Freehand 直接连接服务，使用你自己的账户或密钥。",
+    "FreeHand-rs talks to the service directly, with your own account or key.":
+      "FreeHand-rs 直接连接服务，使用你自己的账户或密钥。",
     "DeepSeek, OpenRouter, Gemini, Kimi, Qwen…": "DeepSeek、OpenRouter、Gemini、Kimi、通义千问…",
     "Do you trust the files in this folder?": "你信任这个文件夹里的文件吗？",
     "Yes, I trust this folder": "是，我信任这个文件夹", "No": "否",
     "Its AGENTS.md and project skills are loaded": "会加载其中的 AGENTS.md 和项目技能",
     "Its AGENTS.md and project skills are left out": "不会加载其中的 AGENTS.md 和项目技能",
-    ["Either way, commands run with your permissions: Freehand has no sandbox. Use a container for code you do not "
-      + "trust."]: "无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。",
+    ["Either way, commands run with your permissions: FreeHand-rs has no sandbox. Use a container for code you do not "
+      + "trust."]: "无论如何选择，命令都以你的权限运行：FreeHand-rs 没有沙箱。不信任的代码请放在容器中运行。",
     "Delete this session?": "删除这个会话？", "A title for this session.": "为这个会话起个标题。",
   });
   patterns.push(
-    [new RegExp("^(.+)\\nEither way, commands run with your permissions: Freehand has no sandbox\\. "
+    [new RegExp("^(.+)\\nEither way, commands run with your permissions: FreeHand-rs has no sandbox\\. "
       + "Use a container for code you do not trust\\.$"),
-     "$1\n无论如何选择，命令都以你的权限运行：Freehand 没有沙箱。不信任的代码请放在容器中运行。"],
-    [new RegExp("^“(.+)”\\nIt is moved to the trash folder in Freehand's home, not erased\\. "
+     "$1\n无论如何选择，命令都以你的权限运行：FreeHand-rs 没有沙箱。不信任的代码请放在容器中运行。"],
+    [new RegExp("^“(.+)”\\nIt is moved to the trash folder in FreeHand-rs's home, not erased\\. "
       + "The files it changed stay as they are\\.$"),
-     "“$1”\n它会被移到 Freehand 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
+     "“$1”\n它会被移到 FreeHand-rs 主目录的废纸篓，而不是被抹除。它改动过的文件保持原样。"],
   );
   // what the foot of the page says after an action (said with a capital)
   Object.assign(zh, {
@@ -386,8 +386,8 @@
       "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
     "Requires a local file path": "需要本地文件路径",
     "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
-    "This is the folder Freehand was opened in: it stays": "这是 Freehand 启动时所在的文件夹，会一直保留",
-    "This session was deleted (moved to Freehand's trash folder)": "该会话已删除（已移入 Freehand 的废纸篓）",
+    "This is the folder FreeHand-rs was opened in: it stays": "这是 FreeHand-rs 启动时所在的文件夹，会一直保留",
+    "This session was deleted (moved to FreeHand-rs's trash folder)": "该会话已删除（已移入 FreeHand-rs 的废纸篓）",
     "The sign-in could not start": "无法开始登录",
     "Choose a unique modified shortcut. Editing and system shortcuts are reserved.":
       "请选择一个未被占用、带修饰键的快捷键。编辑类和系统快捷键已被保留。",
@@ -445,7 +445,7 @@
       "重启本地服务后即可使用下一问建议。请停止并重新启动 freehand web，然后打开新的地址；仅刷新页面不会更新后端。",
     "Applies after the current turn": "将在当前轮次结束后生效",
     "This conversation and new ones": "当前会话及新会话",
-    "How conversations behave, and when Freehand asks for your attention.": "会话如何运作，以及 Freehand 何时提醒你。",
+    "How conversations behave, and when FreeHand-rs asks for your attention.": "会话如何运作，以及 FreeHand-rs 何时提醒你。",
     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
     "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
     "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
@@ -456,12 +456,12 @@
     "Instructions you keep for particular kinds of task, read by the model when one matches.":
       "为特定任务准备的说明，任务匹配时模型会读取。",
     "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
-    "Folders Freehand made so a conversation could work apart from your checkout.":
-      "Freehand 为会话单独创建的工作目录，与你的检出互不干扰。",
+    "Folders FreeHand-rs made so a conversation could work apart from your checkout.":
+      "FreeHand-rs 为会话单独创建的工作目录，与你的检出互不干扰。",
     "Deleted conversations, with their history, until you delete them for good.": "已删除的会话及其记录，直到你永久删除。",
     "Defaults for new conversations: protocol, endpoint and limits.": "新会话的默认设置：协议、地址与限制。",
-    "The model new conversations use, and how Freehand reaches it. Open conversations keep theirs.":
-      "新会话使用的模型，以及 Freehand 如何连接它。已打开的会话保持不变。",
+    "The model new conversations use, and how FreeHand-rs reaches it. Open conversations keep theirs.":
+      "新会话使用的模型，以及 FreeHand-rs 如何连接它。已打开的会话保持不变。",
     "Sign in or save a key once; every connection to that service uses it. Keys stay on this computer.":
       "登录或保存一次密钥，连接该服务的所有连接都会使用它。密钥保存在本机。",
     "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
@@ -475,8 +475,8 @@
     "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
     "Pick another service below with Make default. Conversations already open keep the one they started with.":
       "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
-    "Keys are kept in auth.json in Freehand's home, readable by your account only, and never shown again once saved.":
-      "密钥保存在 Freehand 目录的 auth.json 中，仅你的账户可读，保存后不会再显示。",
+    "Keys are kept in auth.json in FreeHand-rs's home, readable by your account only, and never shown again once saved.":
+      "密钥保存在 FreeHand-rs 目录的 auth.json 中，仅你的账户可读，保存后不会再显示。",
     "As text, as a title you can open, or not at all":
       "显示为文字、可展开的标题，或不显示",
     "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",

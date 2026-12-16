@@ -1,4 +1,4 @@
-# FreeHand (Rust port)
+# FreeHand-rs（FreeHand 的 Rust 重写）
 
 A source-level Rust rewrite of [microsoft/FreeHand](https://github.com/microsoft/FreeHand) 0.1.5: an agent harness
 that leaves the decisions to the model — one `bash` tool, a transcript the model edits itself, and four front ends

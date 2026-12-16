@@ -598,7 +598,7 @@ L-46..L-52 逐条记了差异与"为什么等价"。唯一新增的是 release �
    c. `python tools/gen_fixtures.py --check`（夹具是否仍由生成器产出）；
    d. `python tools/parity_modelcalls.py`（模型调用差分：44/45 + 1 登记 + 0 未解释）；
    e. 按 `docs/23` 状态机表逐条对照分支（增/删/改都要在表里体现），再改代码。
-   f. 前端：`patches/web-ui.json` 登记的文件（现为 `app.js`、`i18n.js`、`workbench.js`）在覆盖新上游 `web/` 后重放 `patches/web-ui.patch`，重算 `MANIFEST.json`；`A-M6-09` 与 `selfcheck` 会校验（见 §7.33、`docs/18` L-68）。
+   f. 前端：`patches/web-ui.json` 登记的文件（现为 `app.js`、`i18n.js`、`workbench.js`、`index.html`）在覆盖新上游 `web/` 后重放 `patches/web-ui.patch`，重算 `MANIFEST.json`；`A-M6-09` 与 `selfcheck` 会校验（见 §7.33、`docs/18` L-68）。
 4. **174 条 ambiguous 的清理不是一次性任务**：每碰一个文档就顺带把其中的锚点换成符号名，不专门开"清理轮"，
    因为它们的价值低于代码/测试等价性。
 
@@ -767,7 +767,7 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 1. 用新上游 `src/freehand/web/` 覆盖 `crates/freehand-server/web/`（保留 `auth.js`；`MANIFEST.json` 稍后重算）。
 2. 在 `crates/freehand-server/web/` 下执行 `git -c core.autocrlf=false -c core.eol=lf apply --unsafe-paths ../../../patches/web-ui.patch`；
    若冲突，按 `docs/18` L-68 的复核点只重放 `foldRun`/`liveLabel`/`tick`（`app.js`）与 patterns/excluded/roots（`i18n.js`）。
-3. 重算 `MANIFEST.json` 中 `app.js`、`i18n.js`、`workbench.js` 的哈希；跑 `python tools/selfcheck.py --strict` 与 `python tools/acceptance.py --strict`——
+3. 重算 `MANIFEST.json` 中 `app.js`、`i18n.js`、`workbench.js`、`index.html` 的哈希；跑 `python tools/selfcheck.py --strict` 与 `python tools/acceptance.py --strict`——
    `A-M6-09`（`check_web_parity`）会把上游原文拷到临时目录、应用 `patches/web-ui.patch` 后与本目录逐字节比较；打不上或结果不等即 auto-fail，提示先重放补丁；
    `selfcheck` 则报 MANIFEST 不符或“与上游不同却未登记”的文件。
 4. 跑 Web 冒烟（运行中/完成后 DOM 顺序与中英文切换）及全量测试。

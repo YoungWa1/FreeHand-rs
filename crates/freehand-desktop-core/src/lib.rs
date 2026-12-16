@@ -22,17 +22,19 @@ pub const INSTALLER_EXTENSIONS: [&str; 6] = ["exe", "msi", "dmg", "pkg", "deb", 
 /// what lets `main` show it in a dialog: a GUI process that unwinds here dies without telling the person anything.
 pub fn service_url_from_line(line: &str) -> Result<String, String> {
     if line.is_empty() {
-        return Err("FreeHand's local service printed no address. Reinstall FreeHand.".to_string());
+        return Err("FreeHand-rs's local service printed no address. Reinstall FreeHand-rs.".to_string());
     }
     let value: Value = serde_json::from_str(line)
-        .map_err(|error| format!("FreeHand's local service printed an unreadable address ({error}): {line}"))?;
+        .map_err(|error| format!("FreeHand-rs's local service printed an unreadable address ({error}): {line}"))?;
     let url = value["url"].as_str().unwrap_or_default();
     if !url.starts_with("http://127.0.0.1:") {
-        return Err(format!("FreeHand's local service did not stay on this machine: {url}"));
+        return Err(format!(
+            "FreeHand-rs's local service did not stay on this machine: {url}"
+        ));
     }
     if !url.contains("token=") {
         return Err(format!(
-            "FreeHand's local service printed an address without a sign-in token: {url}"
+            "FreeHand-rs's local service printed an address without a sign-in token: {url}"
         ));
     }
     Ok(url.to_string())
@@ -143,7 +145,7 @@ pub fn is_release_asset_url(url: &str) -> bool {
     !rest.is_empty() && !rest.split('/').any(|segment| segment.is_empty() || segment == "..")
 }
 
-/// Whether a local path is an installer the shell may run: an existing installer file inside FreeHand's own home or
+/// Whether a local path is an installer the shell may run: an existing installer file inside FreeHand-rs's own home or
 /// the temporary directory. The page supplies the path, so without this check any executable on the machine could be
 /// started through `install_update`.
 pub fn installer_path_allowed(path: &Path, home: &Path, temp: &Path) -> bool {
