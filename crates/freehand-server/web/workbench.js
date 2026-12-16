@@ -2644,9 +2644,14 @@
           if (installButton) { installButton.remove(); installButton = null; }
           if (!pending) return;
           installButton = button(tr("Install update", "安装更新"), async () => {
-            const answer = await desktop.installUpdate(pending.url);
-            if (answer?.ok) toast(tr("The installer is starting…", "正在启动安装程序…"));
-            else toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
+            try {
+              const answer = await desktop.installUpdate(pending.url);
+              if (answer?.ok) toast(tr("The installer is starting…", "正在启动安装程序…"));
+              else toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
+            } catch (error) {
+              // A refused IPC call (missing permission, invalid caller) rejects; show it instead of failing silently.
+              toast(String(error?.message || error));
+            }
           });
           updates.append(installButton);
         }));

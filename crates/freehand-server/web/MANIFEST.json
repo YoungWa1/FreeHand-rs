@@ -125,8 +125,8 @@
   },
   {
    "path": "workbench.js",
-   "sha256": "8071b1a76d073671483d007c042dc39bde6cf7be9daf5dc1f44a979e569d60c7",
-   "bytes": 168927,
+   "sha256": "253995cc74b5954cbb98e0dc3b6fbaf41fd171c922f93aa00489c23d29ca5de5",
+   "bytes": 169168,
    "local_patch": "patches/web-ui.patch"
   }
  ]

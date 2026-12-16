@@ -207,6 +207,12 @@
           "markdownDescription": "Allows bringing the window to the front."
         },
         {
+          "description": "Allows downloading and running an update installer from this project's GitHub release (digest verified by the command).",
+          "type": "string",
+          "const": "allow-install-update",
+          "markdownDescription": "Allows downloading and running an update installer from this project's GitHub release (digest verified by the command)."
+        },
+        {
           "description": "Allows reading the last folder.",
           "type": "string",
           "const": "allow-last-folder",

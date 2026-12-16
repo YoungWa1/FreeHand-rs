@@ -1064,4 +1064,38 @@ mod tests {
             );
         }
     }
+
+    #[test]
+    fn every_registered_command_has_a_permission_listed_in_the_default_capability() {
+        // Regression: `install_update` was registered in `generate_handler!` but had no `[[permission]]` entry nor a
+        // capability listing, so Tauri refused the page's invoke and the Install update button looked dead.
+        let source = include_str!("main.rs");
+        let start = source.find("generate_handler![").expect("handler list") + "generate_handler![".len();
+        let end = source[start..].find(']').expect("handler list end") + start;
+        let handlers: Vec<String> = source[start..end]
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        let shell = include_str!("../permissions/shell.toml");
+        let capability = include_str!("../capabilities/default.json");
+        assert!(!handlers.is_empty(), "generate_handler! must list the commands");
+        for name in &handlers {
+            let needle = format!("\"{name}\"");
+            let block = shell
+                .split("[[permission]]")
+                .find(|block| block.contains("commands.allow") && block.contains(&needle))
+                .unwrap_or_else(|| panic!("shell.toml has no [[permission]] allowing command `{name}`"));
+            let identifier = block
+                .lines()
+                .find_map(|line| line.trim().strip_prefix("identifier = "))
+                .map(|value| value.trim().trim_matches('"').to_string())
+                .unwrap_or_else(|| panic!("permission for `{name}` has no identifier"));
+            assert!(
+                capability.contains(&format!("\"{identifier}\"")),
+                "capability default.json does not list `{identifier}` (permission for `{name}`)"
+            );
+        }
+    }
 }

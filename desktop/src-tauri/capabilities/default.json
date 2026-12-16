@@ -29,6 +29,7 @@
     "allow-file-thumbnail",
     "allow-report",
     "allow-ping",
-    "allow-set-language"
+    "allow-set-language",
+    "allow-install-update"
   ]
 }

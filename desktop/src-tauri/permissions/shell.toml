@@ -81,3 +81,8 @@ identifier = "allow-set-language"
 description = "Allows the page to report its interface language so the native menu can follow."
 commands.allow = ["set_language"]
 
+
+[[permission]]
+identifier = "allow-install-update"
+description = "Allows downloading and running an update installer from this project's GitHub release (digest verified by the command)."
+commands.allow = ["install_update"]
