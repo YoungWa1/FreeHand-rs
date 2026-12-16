@@ -1,0 +1,171 @@
+# V · FreeHand Rust 移植竞品对比（2026-12-16 复评）
+
+> 是对 12-15 的 [U · 外部两个 Rust 移植项目比较](U-external-ports-comparison-2026-12-15.md) 的更新：本项目当时“无远端/无 CI/无 Release”，
+> 一夜之间补齐了公开仓库、CI、Release 链；同时 GitHub 上 12 月又冒出 4 家直接竞品。本表只读源码/元数据（GitHub API 2026-12-16 +
+> 本地浅克隆 `--depth 1` 统计），**不编译不运行竞品**；数字以本次实测为准，README 自述另列。
+
+## 0. 结论
+
+| 项目 | 定位 | 实测规模 | 综合（主观 10 分） | 一句话 |
+|---|---|---|---:|---|
+| **C 本仓库** `YoungWa1/FreeHand-rs` | 上游 **0.1.5** 字节等价移植 + Windows 优先桌面 | Rust **152,171 行**（源码 94,304）+ 上游 JS 1.04 MB；**1,800 测试 / 1,825 实跑通过** | **8.7** | 等价与测试最强、Windows 交付最完整（NSIS/自更新/桌面）；文档与 parity 包袱偏重 |
+| **D** `hubbyhh6523/freehand-rs` | **0.1.5** 全量 Rust 重写、单 crate、单二进制 | Rust 86,496 行；478 测试属性（自述 454）；web 40 文件 1.07 MB | **7.4** | 最接近 C 的等价型竞品；快而小，但无 CI、无 parity 台架、桌面继续用 Electron |
+| **E** `zcg/handfree` | **0.1.5** 的独立品牌 Rust 实现（自有版本 0.3.24） | Rust 59,716 行；328 测试属性；静态二进制 3 MB(Linux)/6 MB(Win) | **8.0** | 产品化最好（CI+发布流+静态 musl+PowerShell 原生），但有意识放弃桌面/Copilot/图标并改写前端策略 |
+| **F** `spgsroot/FreeHand-rs` | **0.1.2** 全量原生重写（WASM 前端、签名更新） | Rust 178k 行（12-15 报告）；547 测试 | **7.0** | 体量与文档最重、性能报告最扎实；停在 0.1.2、无 Windows、12-05 后停更 |
+| **G** `Ydjin1984/freehand-rs` | **0.1.3** 俄语 Windows 原生移植（自有版本 1.5.0） | Rust 21,926 行；199 测试；11 unsafe | **6.0** | 纯 Windows、无 Git Bash（PowerShell），TUI 成熟；web/desktop/ACP 未开工，12-10 后停更 |
+| **H** `mattritchey/freehand-rust` | 上游 fork + 两个 rust 实验 crate（机器转写） | Rust ~5.9k 行；27 测试；主体仍是 Python 0.1.3 | **3.5** | 研究方法论（录例+held-out+防作弊）有价值；不是产品 |
+| **I** `iamsamyiok/freehand-rs` | “FreeHand 理念”的**再创作**极简 harness（自有 0.5.0） | Rust **3,034 行**；**0 测试**；6 MB 单 exe | **4.5** | 不是等价移植：路由池/熔断/预算/并行子任务/审批门等产品特性，缺回归网；适合当产品点子库 |
+| 参考 | `zylbeyondlimits/freehand-rs` | macOS-first CLI 改写（12-03，420 KB）；本仓库既定“只读参考” | — | 已停更，不作基准 |
+
+上游 `microsoft/FreeHand` 仍是最活跃的：12,402 stars / 1,004 forks，**今天（12-16）仍在推送**（#715 Anthropic cache 预热、#716 semver 安全修复）
+——所有 Rust 竞品都在追上游，谁不跟版本谁掉队（F 0.1.2、G 0.1.3、H 0.1.3；C/D/E 跟到 0.1.5）。
+
+---
+
+## 1. 规模、结构、依赖对照
+
+| 维度 | **C 本仓库** | D hubbyhh | E handfree | F spgsroot | G Ydjin | H mattritchey | I iamsamyiok |
+|---|---|---|---|---|---|---|---|
+| 基线 | **0.1.5**（vendored 46 文件 + `UPSTREAM.lock` 指纹 + parity 语料 1.6 MB） | 0.1.5（`a5e3ebe`；只有 BASELINE.md，无 vendored/parity 语料） | 0.1.5（`5f69ac9`；PORTING.tsv，无 parity 台架） | 0.1.2 | 0.1.3 | 0.1.3（Python 产品未动） | 理念移植，非等价 |
+| 结构 | 9 crate + desktop + xtask（max 单文件 3.1k） | **单 crate** `freehand`（86k 行挤一层） | 单 crate `handfree`（60k 行） | 单 crate + wasm + desktop + harbor | workspace（fh-*） | 上游 + 2 个独立 crate | 单 crate |
+| Edition / 工具链 | 2021 / 钉 1.100.1 | 2021 | **2024 / MSRV 1.88** | 2024 / 1.98 | 2021 / 1.88 | 2024 / 1.97 | 2021 |
+| 行数（Rust） | **152,171**（源码 94,304 + 测试 57.9k） | 86,496 | 59,716 | ~178k（U 报告） | 21,926 | ~5.9k | 3,034 |
+| 测试属性 / 实跑 | **1,800 静态 / 1,825 通过**（121 个测试二进制，0 ignored） | 478（自述 454） | 328（自述未列总数） | 547 | 199 | 27 | **0** |
+| unsafe / unwrap+expect | 57 / 4,006（大量在测试；`-D undocumented_unsafe_blocks`） | 73 / 1,942 | 106 / 524 | 未复测 | 11 / 335 | — | 0 / 8 |
+| HTTP/传输 | reqwest 0.12 rustls + tokio-tungstenite rustls | reqwest 0.12 rustls + tokio-tungstenite 0.30 rustls | 手写 HTTP/SSE（“no SDKs”），三协议 | reqwest 0.13 native-tls + tungstenite | 自建 | ureq + pyo3 | reqwest rustls |
+| 桌面 | **Tauri 2 + 自写 NSIS**（FreeHand-rs 品牌、完成页运行复选框、数据目录迁移） | **沿用上游 Electron**（脚本把 Rust CLI 塞进壳） | **无**（明说 out of scope） | Tauri + 签名 updater | **无**（未开工） | 无 | 无（仅 `--serve` 页面） |
+| 前端 | 上游 0.1.5 JS 25 文件 1.04 MB，**4 文件登记补丁**（分段/中文/更新按钮/品牌） | 上游 JS 40 文件 1.07 MB（沿用，未见补丁登记机制） | 21 文件 0.94 MB（“browser page ported”，自定） | **Rust→WASM 重写 71k 行** | 无 web | 上游 | 无（serve 内置） |
+| 平台 | **Windows 优先**（Git Bash 工具、ConPTY+Job Object、NSIS、PowerShell 兼容）+ Unix 分支；Linux CI | linux-musl / windows-gnu / aarch64-musl 交叉构建；桌面仍 Electron | Windows + Linux static；Windows 用 PowerShell（**不用 Git Bash**）+ Job Object；无桌面 | **仅 macOS/Linux**（“Native Windows: coming soon”） | **仅 Windows**（PowerShell，不用 Git Bash） | 上游（mac/Linux） | Windows exe + 源码跨平台 |
+| CI / 发布 | **5 个 job**（check/gates/deny/desktop/parity）\+ 6 个 GitHub Release（v0.1.5.21–26） | 仓库**无** `.github`；1 个 release（v0.1.5） | **CI + release 两工作流**；持续 tag（v0.3.23/24…） | 4 条 workflow；有 signed updater | ci.yml + release.yml；v1.5.0 | 无 | build.yml；v0.5.0 |
+| 自更新 | “检查更新”默认读本项目 GitHub 最新 Release，下载后 **SHA-256 摘要校验**再装；关于页/菜单有安装按钮；无签名 | 未提及（依赖 Electron 自带机制？） | 一键安装脚本 `releases/latest/download` | **签名 updater**（Tauri plugin） | 安装脚本+Releases SHA256 | 无 | Releases |
+| 文档 | docs 33,361 行 / 3.1 MB（规格+手册+台账+审计+`docs/28` 优化清单）；208 处上游符号映射 | 1,068 行（BASELINE/REWRITE/PHASE1-2/RESULTS） | 1,103 行 md + 中文 + 安装/迁移文档 | 4.8k 行（含性能/内存/live 验收） | 3,289 行（俄语；PLAN/PARITY/MAP） | ~60 行 | 435 行 + 教程 |
+| 许可/归属 | MIT；vendor 上游 + `THIRD_PARTY_NOTICES` | MIT | MIT + `LICENSE-FreeHand` + NOTICE | MIT | MIT + NOTICE | MIT | MIT |
+| 活跃度（12-16） | **今日仍在提交**；6 release；1 star / 0 fork | 今日 push（12-15 建仓，单 commit 历史） | 今日 push，版本 0.3.24 | 12-05 后停更 | 12-10 后停更 | 12-10 后停更 | 12-15 最后 push |
+
+---
+
+## 2. 分项评述
+
+### D · hubbyhh6523/freehand-rs —— “另一个 C，但更轻”
+- **定位**：README 直言 “Full Rust rewrite of microsoft/FreeHand v0.1.5 — single binary, behavior-compatible”，与 C 的目标最重合：
+  CLI/TUI/Web/MCP/ACP、会话/认证/快照文件格式可与 Python 原版互操作（同 `FREEHAND_HOME`），web 资产内嵌、单二进制约 16 MB。
+- **优点**：86.5k 行集中在单 crate，交付形态极简（没有 C 的 9 crate + desktop + xtask 层次）；跨构建验证了
+  linux-musl / windows-gnu / aarch64-musl；454–478 测试；**今日仍在修 bug**（最新提交 “fix(web): heal a busy state whose idle event was lost”）；
+  `RESULTS.md` 展开了大 session（10 万消息）恢复的 2.7× 性能/内存量化（自评指标未达 5×，诚实记录）。
+- **短板**：**仓库无 CI workflow**；没有 vendored 上游/parity 语料（不能重跑等价台架，只能自测）；桌面仍是上游 **Electron** 壳而非 Tauri；
+  **单 crate 86k 行**的可审阅性差；1,942 处 unwrap/expect；无安装器/品牌化/自更新说明；1 个 release。
+- **对 C 的威胁**：若用户只要“无 Python 的 freehand CLI+Web+Electron 壳”，D 更小更快；但 Windows 桌面安装体验与等价可验证性 C 明显更强。
+
+### E · zcg/handfree —— “把 FreeHand 做成真正的小产品”
+- **定位**：独立品牌/版本（0.3.24，edition 2024、MSRV 1.88），跟 0.1.5；核心、providers、会话、浏览器页面、ACP 移植完成；
+  **明确不做** Electron 桌面、Copilot provider、模型品牌图标；Windows 默认用 **PowerShell** 而非 Git Bash，并原生用 Job Object 杀进程树。
+- **优点**：单文件静态二进制（Linux ~3 MB / Windows ~6 MB）远小于 C（22 MB CLI + 12 MB 壳 + 12 MB 安装包）；
+  有 CI + release 双工作流、连续版本发布、中文 README、安装脚本、`LICENSE-FreeHand`+NOTICE 归属规范；
+  “no Python runtime, no virtualenv, no service”的产品叙事清晰；Cargo 依赖干净（edition 2024）。
+- **短板**：无桌面 → Windows 用户只有终端/浏览器；不做 Copilot → 与上游能力面有缺口；**106 unsafe / 524 unwrap**；
+  前端“自定”弱化了与上游 UI 的逐字节一致性；自行改 shell 默认（PowerShell）属于行为偏离；仍偏“新项目”而非 0.1.5 可对账移植。
+
+### F · spgsroot/FreeHand-rs —— “最重的原生重写 + 最完整的验证报告”
+- 维持 U 报告结论：178k 行、547 测试、Rust→WASM 重写 71k 行前端、Tauri + 签名 updater；
+  性能/内存与 live 验收报告是同类中最扎实的；但停在 **0.1.2**、**无原生 Windows**、12-05 后停更，先发优势已耗尽。
+- 对 C 的借鉴仍是：签名的更新链、成对性能/内存报告格式、面向用户的安全文档。
+
+### G · Ydjin1984/freehand-rs —— “俄语 Windows 原生、TUI 优先”
+- 21.9k 行、199 测试、workspace（fh-core/providers/shell/store…），**只做 Windows**，无 Python/WSL/Git Bash（用 pwsh）；
+  自述 parity：10 组部分、3 组未开始（**ACP、web/desktop/workbench**），export/stats/gc/trace 部分；
+  自有版本 1.5.0、releases + `dist/free-windows-x86_64.zip` + SHA256、CI/release 工作流。
+- 优点：轻、Windows 体验/TUI 细节（Vim、鼠标、Markdown 表格、拖放）与人机本地化（俄语文档/界面）是 C 没有的；
+  局限：基线 0.1.3、缺前台半壁（web/desktop）、12-10 后停更、11 unsafe 虽少但平台窄。
+### H · mattritchey/freehand-rust —— “研究方法”
+- 维持 U 报告：上游 Python 0.1.3 fork + 两个 Rust 实验 crate（机器转写 provider 经 pyo3 回接；OpenAI-only 最小 TUI 原型），
+  27 测试、464 录制 + 301 held-out 的差分门禁与“防抄录”静态检查值得借鉴；不是可交付移植。
+
+### I · iamsamyiok/freehand-rs —— “FreeHand 理念的产品化再创作”
+- 3,034 行、**0 测试**、6 MB 单 exe；多 provider 路由池（优先级/熔断/日预算/成功率自学习重排）、85%/70% 双层压缩、
+  并行子任务、危险命令审批门、MCP client、`--setup` 向导、`--doctor/--report/--serve` 仪表盘。
+- 不是同类（不追上游等价、不保留文件/协议兼容），产品功能点丰富但有回归风险（无测试），只能作为**功能点子库**参考。
+
+### C · 本仓库（相对 U 报告的增量）
+- **仓库/发布**：从“本地无远端”变为公开 `YoungWa1/FreeHand-rs`（语言统计 Rust 占 ~90%，`vendor/` 标 linguist-vendored），
+  5 job CI（fmt/clippy/test/xtask/gates/deny/desktop/parity）、**6 个 Release**（v0.1.5.21–26，均带安装包+源码 zip+SHA256）、
+  `tools/release.ps1` 一条命令发布、`tools/upstream_symbols.py` 符号映射、`xtask check` Python-free 门禁。
+- **桌面与更新**：Tauri 2 壳（导航守卫 + IPC 调用方守卫 + 严格 CSP + 权限清单回归测试）、品牌 `FreeHand-rs`、
+  完成页“运行 FreeHand-rs”复选框（explorer 降权重启）、NSIS 安装器（升级兼容旧品牌）、
+  关于页/菜单“检查更新→安装更新”（GitHub 最新 Release + 资产 SHA-256 校验，无签名）。
+- **Web UI**：在“上游零改动”与用户需求之间取“登记补丁”方案（app.js/i18n.js/workbench.js/index.html 四文件，
+  A-M6-09 与 xtask 重放校验），实现运行中分段自动展开/结束折叠、中文化运行态、安装更新按钮、品牌改名。
+- **性能**：`docs/benchmarks.md`（version 12.7 ms、headless_reply 136 ms、web_ping 11 ms、常驻 10.2 MiB）
+  \+ `docs/28` 优化清单（常驻 runtime、desktop-core 抽离、shell.log 轮转已落地；transcript 增量、会话索引、前端构建待做）。
+- **仍然的短板**：`docs/` 33k 行/`vendor` 7.9 MB/`parity` 1.6 MB 体量大，新人门槛高；等价测试/parity 维护成本高；
+  桌面更新链无密码学签名（只 GCM/HTTPS+SHA256）；网络/下载在同步 Tauri 命令里阻塞主线程且 curl 无超时（`docs/28` 审查已登记）；
+  二进制 22 MB（+12 MB 壳）比 E/D 大一个量级；只有 Windows 桌面交付验证（Linux 桌面 CI 不编）；单 maintainer 风险。
+
+---
+
+## 3. 功能覆盖矩阵（据各仓 README/源码关键字，仅作粗粒度）
+
+| 能力 | C 本仓库 | D hubbyhh | E handfree | F spgsroot | G Ydjin | I iamsamyiok |
+|---|---|---|---|---|---|---|
+| 上游等价基线 | 0.1.5 + vendored + 指纹/parity | 0.1.5（自述） | 0.1.5 | 0.1.2 | 0.1.3 | 无（理念） |
+| CLI / headless | ✅ | ✅ | ✅ | ✅ | ✅ | ✅ |
+| TUI | ✅（自带上色/中文） | ✅ | ✅ | ✅ | ✅（最丰富交互之一） | ❌（无全屏 TUI 说明） |
+| Web UI + 服务 | ✅（上游 JS + 4 补丁） | ✅（内嵌上游） | ✅（自定页面） | ✅（WASM 重写） | ❌ | 简版 `--serve` |
+| 桌面壳 | ✅ Tauri 2 + NSIS 安装包 | ⚠ Electron 壳 | ❌ | ✅ Tauri + 签名更新 | ❌ | ❌ |
+| Windows 原生体验 | ✅ Git Bash 工具、ConPTY/Job、NSIS、PowerShell 回退 | ⚠ 交叉编译可跑，桌面 Electron | ✅ PowerShell+Job，**无 Git Bash** | ❌ “coming soon” | ✅ pwsh（无 Git Bash） | ✅ exe |
+| 三协议 providers | Responses / Anthropic / Chat | 自述同 | 同（无 Copilot） | 自述同 | Chat/Anthropic/Responses | 多协议路由池 |
+| Copilot provider | ✅ | 提及 | ❌ out of scope | ✅ | 提及 | ❌ |
+| MCP / ACP / Workbench / 快照导出 | ✅ 全量 | 自述 MCP/ACP 同 | MCP/ACP，无桌面/workbench 说明 | 部分（U 报告） | MCP 有，ACP/web 无 | MCP client，无 ACP |
+| 更新链 | 检查+下载+SHA256 校验（无签名） | 未说明 | 安装脚本拉 latest | **签名 updater** | Releases+zip | Releases |
+| 测试/回归网 | **1,825 实跑通过** | 478 属性 | 328 属性 | 547 | 199 | **0** |
+
+---
+
+## 4. 横向评分（10 分制，主观；依据见 §1–§3）
+
+| 维度 | C 本仓库 | D hubbyhh | E handfree | F spgsroot | G Ydjin | H mattri | I iamsam |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| 上游等价/完整性 | **9.5** | 8.5 | 7.5 | 6.5 | 5.5 | 3.0 | 2.0 |
+| 测试与验证 | **9.5** | 7.5 | 7.0 | 8.0 | 6.0 | 5.0 | 1.0 |
+| 工程化（CI/发布/打包） | 8.5 | 6.0 | **8.0** | 7.0 | 6.5 | 3.0 | 4.0 |
+| 平台与交付 | **9.0** | 8.0 | 8.5 | 4.0 | 6.5 | 2.0 | 6.0 |
+| 文档与可维护性 | 7.5 | 6.0 | 8.0 | **8.5** | 7.0 | 4.0 | 5.0 |
+| 活跃度/维护 | 8.5 | 8.0 | **8.5** | 3.0 | 4.0 | 3.0 | 6.0 |
+| 体积/启动/轻量 | 5.0 | 7.5 | **9.0** | 5.0 | 7.5 | 6.0 | 8.0 |
+| **综合** | **8.7** | 7.4 | 8.0 | 7.0 | 6.0 | 3.5 | 4.5 |
+
+排序：**C 本仓库 (8.7) > E handfree (8.0) > D hubbyhh (7.4) > F spgsroot (7.0) > G Ydjin (6.0) > I iamsamyiok (4.5) > H mattritchey (3.5)**。
+C 的领先来自“等价/测试/平台交付”三项；E 赢在轻量与产品化，D 是最便宜的同目标替代，F 的价值已锁在 0.1.2 与文档里。
+
+---
+
+## 5. 从竞品借什么 / 我们该补什么（与 `docs/28` 对齐）
+
+**值得借（不改等价基线的前提下）**
+1. **E 的发布体验**：static musl Linux 构建、`releases/latest/download` 安装脚本、短标签发布流、PowerShell 原生模式（可选而非默认）。
+2. **F 的签名更新 + 成对性能/内存报告**：用 ed25519/minisign 替代“仅 SHA256”的更新信任；把 `bench.py` 扩成成对基线（C vs Python/上一版）。
+3. **D 的“单二进制、内嵌 web”交付形态**：`freehand.exe` 22 MB 可接受，但可评估资源内嵌 + `opt-level`/`panic=abort` 压缩。
+4. **H 的录例 + held-out + 防作弊门禁**：C 已有 parity 语料；把“实现里不得出现录制值”等静态检查并入 `xtask check`（脱离 Python 工具链）。
+5. **I 的产品化点子**：`--setup` 向导、免费额度路由池、审批门——可作为 C 的“可选增强”而非等价层改动。
+
+**C 当前优先级（从本次对比看）**
+- P1：`check_updates`/`install_update` 改异步 + 超时 + 下载中提示（用户体感“卡/没反应”）。
+- P1：更新链加数字签名（F 已做，C 只到哈希校验）。
+- P1：Linux 桌面 CI（至少 `freehand-desktop-core` 已可测；把 Tauri 构建纳入或分平台）。
+- P2：减小发布体积（前端 minify / 资源内嵌 / release profile 试验）。
+- P2：清理等价包袱（`vendor/`/`parity/`/`jsonpy`/Python 工具链），见 `docs/28` 迭代 B。
+
+---
+
+## 6. 事实核对（2026-12-16，GitHub API + 本地浅克隆）
+
+- 抓取时间：2026-12-16；API：`/repos/{owner}/{repo}`、`/releases`、`/search/repositories?q=freehand+rust`。
+- C：`YoungWa1/FreeHand-rs`，fork=true（已覆盖为 Rust），size 13,563 KB，language=Rust，1 star，pushed 2026-12-16T08:20Z；
+  releases 6（v0.1.5.21–26）；本地 `git status` 干净（提交 `04c5fd0`）；Rust 152,171 行（源码 94,304）、1,800 静态测试/1,825 实跑、121 测试二进制、unsafe 57。
+- D：`hubbyhh6523/freehand-rs`，非 fork，created 12-15，pushed 12-16T03:52Z，size 2,919 KB，language=Rust，1 release v0.1.5；浅克隆 86,496 行、478 test 属性、无 `.github`。
+- E：`zcg/handfree`，非 fork，created 12-08，pushed 12-16T04:43Z（最后提交 “0.3.24”），size 4,934 KB，Rust；59,716 行、328 test 属性、unsafe 106、CI 2 工作流、3 个近期 release（v0.3.23/24 等）。
+- F：`spgsroot/FreeHand-rs`，fork，created 12-05，pushed 12-05T14:15Z，size 15,776 KB，Rust；指标沿用 U 报告（178k 行 / 547 测试 / 0.1.2）。
+- G：`Ydjin1984/freehand-rs`，非 fork，created 12-08，pushed 12-10T20:47Z，size 1,714 KB，Rust；21,926 行、199 test 属性、unsafe 11、CI 2 工作流、v1.5.0。
+- H：`mattritchey/freehand-rust`，fork，created 12-08，pushed 12-10T17:17Z，language=Python；沿用 U 报告。
+- I：`iamsamyiok/freehand-rs`，非 fork，created 12-09，pushed 12-15T04:40Z，size 172 KB，Rust；3,034 行、0 test 属性、CI build.yml、v0.5.0。
+- 参考：`zylbeyondlimits/freehand-rs`（12-03 后停更，420 KB）；`DarkWanderer/freehand-rs`（12-09 建，46 KB，空壳，未列入评分）。
+- 上游：`microsoft/FreeHand`，12,402 stars / 1,004 forks，pushed 2026-12-16T07:15Z（活跃），HEAD 提交 “Keep the Anthropic prompt cache warm…”、“Use patched semver 7…”。

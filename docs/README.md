@@ -41,6 +41,7 @@
 | [audit/S-scorecard-followup-2026-12-13.md](audit/S-scorecard-followup-2026-12-13.md) | 外部评分卡（R）的修复对照：控制流偏差、触发型缺陷、P2、仍未闭合项 | 接手修复时 |
 | [audit/T-independent-review-2026-12-15.md](audit/T-independent-review-2026-12-15.md) | 独立源码审查（2026-12-15）：环境修复、实跑结果、发现项与修复（build.ps1、测试隔离、预览源并发、桌面导航边界） | 接手第一周 |
 | [audit/U-external-ports-comparison-2026-12-15.md](audit/U-external-ports-comparison-2026-12-15.md) | 外部两个 Rust 移植（mattritchey/freehand-rust、spgsroot/FreeHand-rs）与本仓库的三方比较：规模、等价性方法、平台、测试、评分与可借鉴项 | 判断竞品/选型时 |
+| [audit/V-ports-comparison-2026-12-16.md](audit/V-ports-comparison-2026-12-16.md) | **竞品复评（2026-12-16）**：本仓库 + 6 家同类 Rust 移植（hubbyhh6523、zcg/handfree、spgsroot、Ydjin1984、mattritchey、iamsamyiok）的规模/测试/平台/CI/更新链/文档实测对照、评分与可借鉴项 | 判断定位/竞争与选型时 |
 | [23-equivalence-state-machines.md](23-equivalence-state-machines.md) | **控制流级对照**：67 个上游分支 → Rust 落点、判定、证据 | **判断分支是否等价时** |
 | [24-refactoring-rationale.md](24-refactoring-rationale.md) | **两天重构思路总整理（2026-12-14 ~ 12-15）**：批次轨迹、按主题的纵向线索、协作方式、经验教训、复现配方、未决项 | **接手/复盘/追上游升级前** |
 
