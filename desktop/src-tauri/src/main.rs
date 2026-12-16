@@ -327,7 +327,7 @@ fn merge(target: &mut Value, patch: &Value) {
 
 // ---- the 13 bridge members ------------------------------------------------------------------------------------ //
 
-async fn pick_folder(app: AppHandle) -> Option<String> {
+async fn pick_folder_impl(app: AppHandle) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog().file().pick_folder(move |p| {
@@ -338,10 +338,10 @@ async fn pick_folder(app: AppHandle) -> Option<String> {
 
 /// The menu's "Open Folder…": calls the same picker without a `#[tauri::command]` name clash.
 pub(crate) async fn pick_folder_for_menu(app: AppHandle) -> Option<String> {
-    pick_folder(app).await
+    pick_folder_impl(app).await
 }
 
-async fn save_as(app: AppHandle, name: String) -> Option<String> {
+async fn save_as_impl(app: AppHandle, name: String) -> Option<String> {
     use tauri_plugin_dialog::DialogExt;
     let (tx, rx) = std::sync::mpsc::channel();
     app.dialog().file().set_file_name(&name).save_file(move |p| {
@@ -350,7 +350,7 @@ async fn save_as(app: AppHandle, name: String) -> Option<String> {
     rx.recv().ok().flatten().map(|p| p.to_string())
 }
 
-fn set_shortcuts(keys: Value) -> Value {
+fn set_shortcuts_impl(keys: Value) -> Value {
     // The menu is rebuilt from these keys; until the menu module lands, record them so the page can read them back.
     let mut state = read_state();
     state["shortcuts"] = keys;
@@ -362,7 +362,7 @@ fn set_shortcuts(keys: Value) -> Value {
 ///
 /// Upstream only translates DOM text (`web/i18n.js`); a native menu is outside the DOM, so without this the shell
 /// stays English whatever the page shows.
-fn set_language(app: AppHandle, lang: String) -> Value {
+fn set_language_impl(app: AppHandle, lang: String) -> Value {
     let lang = if lang.to_ascii_lowercase().starts_with("zh") {
         "zh"
     } else {
@@ -427,7 +427,7 @@ fn split_service_url(url: &str) -> Option<(u16, String)> {
     Some((port.parse().ok()?, token))
 }
 
-async fn restart_service() -> Value {
+async fn restart_service_impl() -> Value {
     // The stop waits for the old service to disappear; run it off the IPC thread so the page never freezes.
     tauri::async_runtime::spawn_blocking(restart_blocking)
         .await
@@ -529,7 +529,7 @@ fn version_newer(candidate: &str, current: &str) -> bool {
 
 /// `check_updates` against [`update_feed`]. Unsigned on purpose: the installer is fetched and run as-is, so this is
 /// for builds distributed inside the team, not a public channel.
-fn check_updates() -> Value {
+fn check_updates_impl() -> Value {
     let current = freehand_core::PRODUCT_VERSION;
     let feed = update_feed();
     let latest = feed
@@ -565,7 +565,7 @@ fn check_updates() -> Value {
 
 /// The menu's "Check for Updates": the same answer the page gets, without a `#[tauri::command]` name clash.
 pub(crate) fn check_updates_for_menu() -> Value {
-    check_updates()
+    check_updates_impl()
 }
 
 /// Extensions the shell will hand to the OS as an installer.
@@ -602,7 +602,7 @@ fn installer_path_allowed(path: &Path) -> bool {
 /// Because there is no signature, running a download automatically would be remote code execution from whatever
 /// answers the feed. It stays available for a person who asked for it (`FREEHAND_ALLOW_UNSIGNED_UPDATE=1`) and for
 /// a local installer inside FreeHand's own home or the temporary directory, checked by [`installer_path_allowed`].
-fn install_update(url: String) -> Value {
+fn install_update_impl(url: String) -> Value {
     let explicit = std::env::var_os("FREEHAND_ALLOW_UNSIGNED_UPDATE").is_some();
     if !explicit && (url.starts_with("http://") || url.starts_with("https://")) {
         return json!({
@@ -660,7 +660,7 @@ fn install_update(url: String) -> Value {
     }
 }
 
-fn save_ui_state(changes: Value) -> Value {
+fn save_ui_state_impl(changes: Value) -> Value {
     // Re-read before merging: `set_shortcuts` and `remember_folder` write the same file, and a snapshot taken at
     // startup would silently undo them.
     let mut ui = read_state();
@@ -669,28 +669,28 @@ fn save_ui_state(changes: Value) -> Value {
     json!({"ok": true})
 }
 
-fn ack_ui_state(_changes: Value) -> Value {
+fn ack_ui_state_impl(_changes: Value) -> Value {
     // Acknowledged changes are already persisted; acknowledging must not write again.
     json!({"ok": true})
 }
 
-fn last_folder() -> Option<String> {
+fn last_folder_impl() -> Option<String> {
     read_state()["folder"].as_str().map(str::to_string)
 }
 
-fn remember_folder(folder: Option<String>) {
+fn remember_folder_impl(folder: Option<String>) {
     let mut state = read_state();
     state["folder"] = folder.map(Value::String).unwrap_or(Value::Null);
     write_state(&state);
 }
 
-fn attention(app: AppHandle) {
+fn attention_impl(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.request_user_attention(Some(tauri::UserAttentionType::Informational));
     }
 }
 
-fn focus(app: AppHandle) {
+fn focus_impl(app: AppHandle) {
     if let Some(w) = app.get_webview_window("main") {
         let _ = w.unminimize();
         let _ = w.show();
@@ -698,11 +698,11 @@ fn focus(app: AppHandle) {
     }
 }
 
-async fn notify(app: AppHandle, title: String, body: String, id: String, look: Value) -> Value {
+async fn notify_impl(app: AppHandle, title: String, body: String, id: String, look: Value) -> Value {
     notify::show(&app, &title, &body, &id, &look)
 }
 
-fn file_thumbnail(path: String) -> String {
+fn file_thumbnail_impl(path: String) -> String {
     // The page falls back to its own placeholder when this is empty; a real thumbnail comes with P0-e.
     if Path::new(&path).exists() {
         path
@@ -711,7 +711,7 @@ fn file_thumbnail(path: String) -> String {
     }
 }
 
-fn report(text: String) {
+fn report_impl(text: String) {
     // A smoke-test hook, not a general file write: debug builds write into FreeHand's own home, and a release
     // build only does so when `FREEHAND_ALLOW_REPORT` is set.
     if !cfg!(debug_assertions) && std::env::var_os("FREEHAND_ALLOW_REPORT").is_none() {
@@ -722,7 +722,7 @@ fn report(text: String) {
     let _ = std::fs::write(home.join("shell-report.txt"), text);
 }
 
-fn ping() -> String {
+fn ping_impl() -> String {
     "pong".to_string()
 }
 
@@ -789,35 +789,43 @@ macro_rules! guarded_command {
     };
 }
 
-guarded_command!(async cmd_pick_folder(app: AppHandle) -> Option<String>, None, pick_folder);
-guarded_command!(async cmd_save_as(app: AppHandle, name: String) -> Option<String>, None, save_as);
-guarded_command!(cmd_set_shortcuts(keys: Value) -> Value, refused_json(), set_shortcuts);
+guarded_command!(async pick_folder(app: AppHandle) -> Option<String>, None, pick_folder_impl);
+guarded_command!(async save_as(app: AppHandle, name: String) -> Option<String>, None, save_as_impl);
+guarded_command!(set_shortcuts(keys: Value) -> Value, refused_json(), set_shortcuts_impl);
 guarded_command!(
-    cmd_set_language(app: AppHandle, lang: String) -> Value,
+    set_language(app: AppHandle, lang: String) -> Value,
     refused_json(),
-    set_language
+    set_language_impl
 );
-guarded_command!(async cmd_restart_service() -> Value, refused_json(), restart_service);
-guarded_command!(cmd_check_updates() -> Value, refused_json(), check_updates);
-guarded_command!(cmd_install_update(url: String) -> Value, refused_json(), install_update);
+guarded_command!(async restart_service() -> Value, refused_json(), restart_service_impl);
+guarded_command!(check_updates() -> Value, refused_json(), check_updates_impl);
 guarded_command!(
-    cmd_save_ui_state(changes: Value) -> Value,
+    install_update(url: String) -> Value,
     refused_json(),
-    save_ui_state
+    install_update_impl
 );
-guarded_command!(cmd_ack_ui_state(_changes: Value) -> Value, refused_json(), ack_ui_state);
-guarded_command!(cmd_last_folder() -> Option<String>, None, last_folder);
-guarded_command!(unit cmd_remember_folder(folder: Option<String>), remember_folder);
-guarded_command!(unit cmd_attention(app: AppHandle), attention);
-guarded_command!(unit cmd_focus(app: AppHandle), focus);
-guarded_command!(async cmd_notify(app: AppHandle, title: String, body: String, id: String, look: Value) -> Value, refused_json(), notify);
 guarded_command!(
-    cmd_file_thumbnail(path: String) -> String,
+    save_ui_state(changes: Value) -> Value,
+    refused_json(),
+    save_ui_state_impl
+);
+guarded_command!(
+    ack_ui_state(_changes: Value) -> Value,
+    refused_json(),
+    ack_ui_state_impl
+);
+guarded_command!(last_folder() -> Option<String>, None, last_folder_impl);
+guarded_command!(unit remember_folder(folder: Option<String>), remember_folder_impl);
+guarded_command!(unit attention(app: AppHandle), attention_impl);
+guarded_command!(unit focus(app: AppHandle), focus_impl);
+guarded_command!(async notify(app: AppHandle, title: String, body: String, id: String, look: Value) -> Value, refused_json(), notify_impl);
+guarded_command!(
+    file_thumbnail(path: String) -> String,
     String::new(),
-    file_thumbnail
+    file_thumbnail_impl
 );
-guarded_command!(unit cmd_report(text: String), report);
-guarded_command!(cmd_ping() -> String, String::new(), ping);
+guarded_command!(unit report(text: String), report_impl);
+guarded_command!(ping() -> String, String::new(), ping_impl);
 
 /// The bridge, injected into the page before any of its own scripts run.
 fn shim_script(platform: &str) -> String {
@@ -947,23 +955,23 @@ fn main() {
         }))
         .plugin(tauri_plugin_dialog::init())
         .invoke_handler(tauri::generate_handler![
-            cmd_pick_folder,
-            cmd_save_as,
-            cmd_set_shortcuts,
-            cmd_set_language,
-            cmd_restart_service,
-            cmd_check_updates,
-            cmd_install_update,
-            cmd_save_ui_state,
-            cmd_ack_ui_state,
-            cmd_last_folder,
-            cmd_remember_folder,
-            cmd_attention,
-            cmd_focus,
-            cmd_notify,
-            cmd_file_thumbnail,
-            cmd_report,
-            cmd_ping,
+            pick_folder,
+            save_as,
+            set_shortcuts,
+            set_language,
+            restart_service,
+            check_updates,
+            install_update,
+            save_ui_state,
+            ack_ui_state,
+            last_folder,
+            remember_folder,
+            attention,
+            focus,
+            notify,
+            file_thumbnail,
+            report,
+            ping,
         ])
         .setup(move |app| {
             // A service that could not start is a sentence to read, not a panic in a windowless process: the page
@@ -1102,5 +1110,37 @@ mod tests {
             "a file outside the allowed folders is refused"
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn every_command_the_shim_invokes_is_registered_under_the_same_name() {
+        // Regression: guarding the bridge renamed the registered handlers to `cmd_*`, while the injected shim kept
+        // invoking `check_updates` and friends ("Command check_updates not found" in the shell). The registered
+        // names and the names the shim invokes are one contract; this test pins it.
+        let source = include_str!("main.rs");
+        let list_start = source.find("generate_handler![").expect("handler list") + "generate_handler![".len();
+        let list_end = source[list_start..].find(']').expect("handler list end") + list_start;
+        let registered: Vec<String> = source[list_start..list_end]
+            .split(',')
+            .map(str::trim)
+            .filter(|name| !name.is_empty())
+            .map(str::to_string)
+            .collect();
+        let shim = shim_script("win32");
+        let mut invoked = Vec::new();
+        let mut rest = shim.as_str();
+        while let Some(at) = rest.find("invoke(\"") {
+            let after = &rest[at + "invoke(\"".len()..];
+            let end = after.find('"').expect("closing quote");
+            invoked.push(after[..end].to_string());
+            rest = &after[end + 1..];
+        }
+        assert!(!invoked.is_empty(), "the shim must invoke the bridge");
+        for name in &invoked {
+            assert!(
+                registered.iter().any(|command| command == name),
+                "the shim invokes `{name}` but the shell registers {registered:?}"
+            );
+        }
     }
 }

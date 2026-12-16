@@ -47,10 +47,13 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- 1,805 tests / 0 failed / 0 ignored (2026-12-15, Windows, `--workspace --exclude freehand-desktop`,
-  with `env.ps1`'s toolchain and a TMP outside any git work tree — `env.ps1` now chooses one);
-  `fmt`/`clippy -D warnings`/`selfcheck --strict`/`acceptance --strict` green.
-- Upstream 0.1.5 is vendored and verified by fingerprint; the equivalence audit, the control-flow matrix
+- Tests: 树内 `#[test]` 函数 1,790 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
+  `pwsh -File build.ps1 test`（含 desktop）实跑 1,819 个用例，0 failed / 0 ignored；`fmt` 通过。
+  （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
+- Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols
+  (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in
+  [`docs/27-upstream-symbol-map.md`](docs/27-upstream-symbol-map.md) and the checker in
+  `tools/upstream_symbols.py --check`. The equivalence audit, the control-flow matrix
   ([`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)) and the known gaps are in
   [`docs/audit/Q-upstream-equivalence-2026-12-13.md`](docs/audit/Q-upstream-equivalence-2026-12-13.md) and the
   independent review in [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md).
