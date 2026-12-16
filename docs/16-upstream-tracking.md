@@ -598,6 +598,7 @@ L-46..L-52 逐条记了差异与"为什么等价"。唯一新增的是 release �
    c. `python tools/gen_fixtures.py --check`（夹具是否仍由生成器产出）；
    d. `python tools/parity_modelcalls.py`（模型调用差分：44/45 + 1 登记 + 0 未解释）；
    e. 按 `docs/23` 状态机表逐条对照分支（增/删/改都要在表里体现），再改代码。
+   f. 前端：`patches/web-ui.json` 登记的文件（现为 `app.js`、`i18n.js`）在覆盖新上游 `web/` 后重放 `patches/web-ui.patch`，重算 `MANIFEST.json`；`A-M6-09` 与 `selfcheck` 会校验（见 §7.33、`docs/18` L-68）。
 4. **174 条 ambiguous 的清理不是一次性任务**：每碰一个文档就顺带把其中的锚点换成符号名，不专门开"清理轮"，
    因为它们的价值低于代码/测试等价性。
 
@@ -753,3 +754,24 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 `docs/26-security.md`（用户向安全模型）、`tools/parity_guard.py` + `parity/guard/`（录例哈希、13 条留出用例、反作弊静态检查；
 `parity_modelcalls.py` 58/58）、TUI 块着色（`classify_line`，docs/18 L-23/L-66/L-67）。与上游 `--help` 选项集、CLI 行为均无
 变化（自更新仅环境变量启用）。验证：全量测试、fmt/clippy、selfcheck/acceptance、parity guard、modelcalls parity 全绿。台账第 239 条。
+
+### 7.33 2026-12-16：Web UI 运行态分段与中文贯彻（首个登记的前端本地补丁）
+
+需求方反馈截图：运行中工具步骤“不分段”，且设置里选了简体中文，运行态的块头和状态仍是英文。根因在上游 0.1.5 的
+`web/app.js`（`foldRun` 的 live 分支只收 `WORK`；`liveLabel()` 用模型 `args.description`；`tick()` 硬编码 `running · …`，`.step` 被 `i18n.js` 排除），
+不是 Rust 回归。按需求方“按建议修”落地：运行中采用与完成后相同的顺序（过程文字随其后的步骤进 `turn.live > .body`，最后一段流式/答案留体外上方）；
+运行中块头用固定本地化文案 `Working`/`Stopping…`；`i18n.js` 本地化时长、运行状态与步骤状态（模型写的标题/描述仍原文）。
+这是**有意偏离上游**：台账第 241 条、`docs/18` L-68（含上游升级复核点）。
+
+**升级时怎么继续**（§7.25 的上游更新步骤新增 f，与 a–e 同批执行）：
+1. 用新上游 `src/freehand/web/` 覆盖 `crates/freehand-server/web/`（保留 `auth.js`；`MANIFEST.json` 稍后重算）。
+2. 在 `crates/freehand-server/web/` 下执行 `git -c core.autocrlf=false -c core.eol=lf apply --unsafe-paths ../../../patches/web-ui.patch`；
+   若冲突，按 `docs/18` L-68 的复核点只重放 `foldRun`/`liveLabel`/`tick`（`app.js`）与 patterns/excluded/roots（`i18n.js`）。
+3. 重算 `MANIFEST.json` 中 `app.js`、`i18n.js` 的哈希；跑 `python tools/selfcheck.py --strict` 与 `python tools/acceptance.py --strict`——
+   `A-M6-09`（`check_web_parity`）会把上游原文拷到临时目录、应用 `patches/web-ui.patch` 后与本目录逐字节比较；打不上或结果不等即 auto-fail，提示先重放补丁；
+   `selfcheck` 则报 MANIFEST 不符或“与上游不同却未登记”的文件。
+4. 跑 Web 冒烟（运行中/完成后 DOM 顺序与中英文切换）及全量测试。
+未动协议、SSE 事件、journal、状态机，`vendor/` 与 parity 台架不受影响。验证：真实 Edge CDP（`tools/web/lib/cdp.mjs` + 脚本化 provider）运行中
+`工作中 · N 秒`/体顺序 `say→work→say→work`/运行行 `运行中 · N 秒`；完成后 `已工作 N 秒`、答案在体外；历史回放 `已工作 32 分 57 秒`、步骤状态 `102.4 秒`；
+中英文往返正常。`selfcheck --strict` 通过；`A-M6-06`/`A-M6-09` auto-pass；`cargo test -p freehand-server --test upstream_server --test request_pipeline` 通过。
+（原 `A-M2-06` 缺少 `providers.py:127` 片段的问题已随注释符号化修正为 `providers.read_stream`，manifest 已同步，不再失败。）

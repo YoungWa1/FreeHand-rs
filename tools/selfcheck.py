@@ -310,8 +310,34 @@ def check_web_manifest() -> None:
             continue
         actual = hashlib.sha256(path.read_bytes()).hexdigest()
         if actual != row["sha256"]:
-            fail("web", f"{row['path']} differs from the manifest; the frontend must stay upstream-identical")
-    note("web", f"{len(data.get('files', []))} vendored frontend files match the manifest")
+            fail(
+                "web",
+                f"{row['path']} differs from the manifest; after a registered local patch (patches/web-ui.json, "
+                "docs/18 L-68) rebuild MANIFEST.json, otherwise the frontend must stay upstream-identical",
+            )
+    # Local edits to the vendored frontend are allowed only for the files registered in patches/web-ui.json; an
+    # unregistered drift (or a registered file that no longer differs) is reported here before acceptance checks it.
+    registry_path = ROOT / "patches" / "web-ui.json"
+    patched: set[str] = set()
+    if registry_path.is_file():
+        try:
+            patched = {str(name) for name in json.loads(registry_path.read_text(encoding="utf-8")).get("files", [])}
+        except (OSError, ValueError) as exc:
+            fail("web", f"patches/web-ui.json is unreadable: {exc}")
+    vendor = ROOT / "vendor" / "freehand-0.1.5" / "src" / "freehand" / "web"
+    if vendor.is_dir():
+        for row in data.get("files", []):
+            ours = web / row["path"]
+            theirs = vendor / row["path"]
+            if not ours.is_file() or not theirs.is_file():
+                continue
+            if hashlib.sha256(ours.read_bytes()).hexdigest() != hashlib.sha256(theirs.read_bytes()).hexdigest():
+                if row["path"] not in patched:
+                    fail("web", f"{row['path']} differs from upstream but is not registered in patches/web-ui.json")
+            elif row["path"] in patched:
+                fail("web", f"{row['path']} is registered in patches/web-ui.json but no longer differs from upstream; drop the registration and patch")
+    suffix = f"; registered local patches: {', '.join(sorted(patched))}" if patched else ""
+    note("web", f"{len(data.get('files', []))} vendored frontend files match the manifest{suffix}")
 
 
 # ----------------------------------------------------------------------------------------------------------------------
@@ -569,7 +595,6 @@ def main() -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
-
 
 
 

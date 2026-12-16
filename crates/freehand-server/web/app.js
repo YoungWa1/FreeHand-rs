@@ -864,12 +864,11 @@ function toolDescription(args) {
   return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
 }
 
-function liveDescription() {
-  return toolDescription(view.tool?.args) || view.workDescription;
-}
-
 function liveLabel() {
-  return view.state?.stopping ? "Stopping…" : liveDescription() || "Working";
+  // A fixed, localized label (`i18n.js`: Working / Stopping…). What the model is doing right now stays on the
+  // running step's own row (red dot + description + `running · …`), so the turn header does not repeat it and is
+  // not stuck in whatever language the model wrote its tool descriptions in. `docs/18` L-68.
+  return view.state?.stopping ? "Stopping…" : "Working";
 }
 
 function addTool(name, args) {
@@ -941,9 +940,12 @@ function foldRun(nodes, took, live = false) {
   const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
   const work = lastOf(WORK);
   const answer = lastOf(".say:not(.think)");
-  const inside = live ? all.filter((n) => n.matches(WORK))
-    : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
-      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
+  // While the turn runs, keep the same order the finished turn shows: progress text that a later step follows belongs
+  // with the steps, in sequence. Only the newest text after the last step stays outside above the live line — it may
+  // still be the answer, which the finished turn keeps below its header too. `docs/18` L-68.
+  const inside = work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
+    .filter((n) => live ? n.matches(WORK) || n.matches(".say:not(.think)")
+      : !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
   if (!box) {
     box = el("details", "turn");
@@ -955,7 +957,12 @@ function foldRun(nodes, took, live = false) {
   const first = nodes.find((n) => n !== box);
   if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
   else if (first && first !== box) first.before(box);
-  if (inside.some((node, i) => box.lastChild.children[i] !== node)) box.lastChild.append(...inside);
+  if (inside.some((node, i) => box.lastChild.children[i] !== node)) {
+    const body = box.lastChild;
+    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
+    body.append(...inside);
+    if (live && follow) body.scrollTop = body.scrollHeight;
+  }
   // The turn is the only group disclosure; its steps remain individually inspectable.
   for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
   box.classList.toggle("live", live);
@@ -964,7 +971,6 @@ function foldRun(nodes, took, live = false) {
     : took >= 1 ? `Worked for ${duration(took)}` : "Worked");
   if (live) {
     label.dataset.label = liveLabel();
-    label.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
   }
   head.replaceChildren(label);
   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
@@ -1130,7 +1136,6 @@ function tick() {
   const title = titles[titles.length - 1];
   if (title && title.dataset.label !== liveLabel()) {
     title.dataset.label = liveLabel();
-    title.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
     title.textContent = liveLabel();
   }
   const boxes = log.querySelectorAll(".turn.live > summary > .took");

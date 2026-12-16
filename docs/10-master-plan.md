@@ -306,7 +306,7 @@ Phase 1（Rust 重构）
 | R-M6-18 | `themed()` 逐字节；`bootstrap.js` 用 `ensure_ascii=True` 并 `<`→`\u003c` 自写转义 |
 | R-M6-19 | `allowed()` 六步：Host 缺失即 403、Origin 缺失放过、Content-Type 分号前精确等值、Bearer 与 ticket 二选一；不存在 cookie |
 | R-M6-20 | 验证台架：`oneshot` 表驱动 57 条 + SSE 12 条（含 `atomicity_under_churn` 并发压测） |
-| R-M6-21 | 前端零改动三层验收：24 项 SHA256 + 契约回放 + Playwright 断言关键接口被调用 |
+| R-M6-21 | 前端零改动三层验收：24 项 SHA256（2026-12-16 起除 `patches/web-ui.json` 登记的 `app.js`/`i18n.js` 改验“上游原文+`patches/web-ui.patch` == 本目录”，见 `docs/18` L-68）+ 契约回放 + Playwright 断言关键接口被调用 |
 | R-M6-22 | 403/409 回归表 |
 
 ### M7 Desktop（Rust，R-M7）
@@ -752,3 +752,4 @@ reehand.exe`）→ `/api/ping` 200；`A-M7-04` 崩溃恢复：默认 60s 间隔 
 - **2026-12-15（第十六批：修复“装后启动失败 os error 5”）**：定位到 `%LOCALAPPDATA%\FreeHand\.freehand-home` 被异账户/沙箱身份写坏 ACL，旧安装的 0.1.5.15 打开 `web.log` 被拒 → 隔离坏 home（改名保留为 `.freehand-home.broken-acl-20261215`）；`cli/src/web.rs` 新增日志回退 `web.log`→`web-fallback.log`→`Stdio::null`（`docs/18` L-64，新增 1 测，测试总数 1,795→1,796）；安装器补清旧每用户安装残留；重出 `dist/installer/FreeHand_0.1.5.16_x64-setup.exe`（12,071,576 B，SHA256 `7c5c888b…06a291b`，仍为 requireAdministrator）。
 - **2026-12-15（第十七批：修复 WebView2 “无法创建数据目录”）**：根因 `auth::restrict(home, true)` 的目录 ACL 没有 `(OI)(CI)`，提权启动的壳创建的子项（`.webview-data`、`shell.log`）拿到只有 Administrators/SYSTEM 的默认 DACL，WebView2 无法写 `EBWebView`。修复：目录 ACL 授予 `user/SYSTEM/Administrators:(OI)(CI)F`（`docs/18` L-65，新增 1 测，总测试 **1,797**）；安装器不再在完成页自动拉起应用（避免管理员身份跑 WebView2）；现场重建本机 `.freehand-home` 并实测 0.1.5.15 桌面端创建 `EBWebView` 成功；重出 `dist/installer/FreeHand_0.1.5.17_x64-setup.exe`（12,071,949 B，SHA256 `e9c2be8b…4e8fd57`，仍为 requireAdministrator）。
 
+- **2026-12-16（第十八批：Web UI 运行态分段 + 中文贯彻，登记为对上游的有意偏离）**：用户截图反馈 FreeHand-rs 自带 Web UI“完成后分段、运行中不分段；设置简体中文没贯彻到运行态”。查清二者均来自上游 0.1.5 的 `web/app.js`、`i18n.js`（与 `vendor/freehand-0.1.5` 逐字节相同）：运行中 `foldRun(live=true)` 只把工具组放入 `.turn.live`，模型的过程文字留在块外上方；`liveLabel()` 用模型写的 `args.description` 作块头；`running · Ns` 硬编码且 `.step` 被 i18n 排除。按需求方“按建议修”：运行中改走与完成后相同的 `inside` 顺序（过程文字与步骤按序进体，结尾流式/答案留在体外上方；live 体贴底滚动）；运行中块头固定为本地化的 `Working`/`Stopping…`（“工作中/正在停止…”）；`i18n.js` 补时长组合、`running`、`stopped`、`killed after …`、`exit N · …`、`you ran this…` pattern，并只把 `.status` 纳入扫描（模型标题/描述仍原文）。因与上游行为不同：补丁 `patches/web-ui.patch`、登记 `patches/web-ui.json`；A-M6-09 改为“上游原文 + 补丁 == 本目录”，selfcheck 报未登记漂移，MANIFEST 重算；`docs/18` L-68（含上游升级复核点）、`docs/16` §7.33、`docs/11`/`docs/17` 同步；台账第 241 条。真实 Edge CDP 冒烟（脚本化 provider）验证运行中/完成后 DOM 顺序、中英文与历史回放状态；`selfcheck --strict` 通过、A-M6-06/A-M6-09 auto-pass、目标 `cargo test` 通过。

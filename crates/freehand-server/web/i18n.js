@@ -247,10 +247,21 @@
     [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
     [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
     [/^ since “(.+)”$/, " 自“$1”以来"],
+    [/^Worked for (\d+)h (\d+)m$/, "已工作 $1 小时 $2 分"],
+    [/^Worked for (\d+)m (\d+)s$/, "已工作 $1 分 $2 秒"],
+    [/^Worked for (\d+(?:\.\d+)?)s$/, "已工作 $1 秒"],
     [/^Worked for (.+)$/, "已工作 $1"], [/^(\d+) commands?$/, "$1 条命令"], [/^(\d+) failed$/, "$1 条失败"],
     [/^(\d+) stopped$/, "$1 条已停止"], [/^Ran (\d+) commands?$/, "运行了 $1 条命令"], [/^· (\d+) failed$/, "· $1 条失败"],
     [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
     [/^Show (\d+) more$/, "再显示 $1 个"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
+    [/^(\d+)h (\d+)m$/, "$1 小时 $2 分"], [/^(\d+)m (\d+)s$/, "$1 分 $2 秒"], [/^(\d+(?:\.\d+)?)s$/, "$1 秒"],
+    // Work-thread chrome: the running step's clock and the fixed step statuses (`app.js` tick/endTool/session history).
+    [/^running · (\d+)h (\d+)m$/, "运行中 · $1 小时 $2 分"],
+    [/^running · (\d+)m (\d+)s$/, "运行中 · $1 分 $2 秒"],
+    [/^running · (\d+(?:\.\d+)?)s$/, "运行中 · $1 秒"],
+    [/^stopped$/, "已停止"], [/^killed after ([\d.]+)s$/, "已终止 · $1 秒"],
+    [/^exit (-?\d+) · ([\d.]+)s$/, "退出码 $1 · $2 秒"],
+    [/^you ran this$/, "你运行的"], [/^you ran this · exit (-?\d+)$/, "你运行的 · 退出码 $1"],
   ];
   const translate = (source) => {
     const key = source.trim();
@@ -519,11 +530,13 @@
   let language = "en", scheduled = false;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
-  const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
+  // Steps carry model-written titles and command text (`.cmd`), which are never translated; their `.status` is UI
+  // chrome (`running · 59s`, `0.3s`, `stopped`, `exit 1 · 0.2s`) and is translated through the root below.
+  const excluded = "#log .say,#log .you,#log .step .cmd,code,pre,.math,textarea,.file-name,.commit-row,"
     + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
+    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .step > summary > .status,#latest";
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {

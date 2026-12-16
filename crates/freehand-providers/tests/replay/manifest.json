@@ -51,7 +51,7 @@
       "tests": ["a_m2_06_responses_needs_its_completed_event"],
       "fixtures": ["streams.json"],
       "min_asserts": 4,
-      "must_contain": ["responses_missing_completed", "assemble(", "expect_err", "providers.py:127"]
+      "must_contain": ["responses_missing_completed", "assemble(", "expect_err", "providers.read_stream"]
     },
     "A-M2-07": {
       "tests": ["a_m2_07_chat_accepts_a_finish_reason_without_done"],

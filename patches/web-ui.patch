@@ -1,0 +1,109 @@
+diff --git a/app.js b/app.js
+index 925061b..fb3ef48 100644
+--- a/app.js
++++ b/app.js
+@@ -864,12 +864,11 @@ function toolDescription(args) {
+   return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
+ }
+ 
+-function liveDescription() {
+-  return toolDescription(view.tool?.args) || view.workDescription;
+-}
+-
+ function liveLabel() {
+-  return view.state?.stopping ? "Stopping…" : liveDescription() || "Working";
++  // A fixed, localized label (`i18n.js`: Working / Stopping…). What the model is doing right now stays on the
++  // running step's own row (red dot + description + `running · …`), so the turn header does not repeat it and is
++  // not stuck in whatever language the model wrote its tool descriptions in. `docs/18` L-68.
++  return view.state?.stopping ? "Stopping…" : "Working";
+ }
+ 
+ function addTool(name, args) {
+@@ -941,9 +940,12 @@ function foldRun(nodes, took, live = false) {
+   const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
+   const work = lastOf(WORK);
+   const answer = lastOf(".say:not(.think)");
+-  const inside = live ? all.filter((n) => n.matches(WORK))
+-    : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
+-      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
++  // While the turn runs, keep the same order the finished turn shows: progress text that a later step follows belongs
++  // with the steps, in sequence. Only the newest text after the last step stays outside above the live line — it may
++  // still be the answer, which the finished turn keeps below its header too. `docs/18` L-68.
++  const inside = work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
++    .filter((n) => live ? n.matches(WORK) || n.matches(".say:not(.think)")
++      : !n.matches(".note:not(.viewed):not(.logline)"));
+   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
+   if (!box) {
+     box = el("details", "turn");
+@@ -955,7 +957,12 @@ function foldRun(nodes, took, live = false) {
+   const first = nodes.find((n) => n !== box);
+   if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
+   else if (first && first !== box) first.before(box);
+-  if (inside.some((node, i) => box.lastChild.children[i] !== node)) box.lastChild.append(...inside);
++  if (inside.some((node, i) => box.lastChild.children[i] !== node)) {
++    const body = box.lastChild;
++    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
++    body.append(...inside);
++    if (live && follow) body.scrollTop = body.scrollHeight;
++  }
+   // The turn is the only group disclosure; its steps remain individually inspectable.
+   for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
+   box.classList.toggle("live", live);
+@@ -964,7 +971,6 @@ function foldRun(nodes, took, live = false) {
+     : took >= 1 ? `Worked for ${duration(took)}` : "Worked");
+   if (live) {
+     label.dataset.label = liveLabel();
+-    label.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
+   }
+   head.replaceChildren(label);
+   const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
+@@ -1130,7 +1136,6 @@ function tick() {
+   const title = titles[titles.length - 1];
+   if (title && title.dataset.label !== liveLabel()) {
+     title.dataset.label = liveLabel();
+-    title.classList.toggle("model-status", Boolean(liveDescription() && !view.state?.stopping));
+     title.textContent = liveLabel();
+   }
+   const boxes = log.querySelectorAll(".turn.live > summary > .took");
+diff --git a/i18n.js b/i18n.js
+index 5a17a3b..71c8c31 100644
+--- a/i18n.js
++++ b/i18n.js
+@@ -247,10 +247,21 @@
+     [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
+     [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
+     [/^ since “(.+)”$/, " 自“$1”以来"],
++    [/^Worked for (\d+)h (\d+)m$/, "已工作 $1 小时 $2 分"],
++    [/^Worked for (\d+)m (\d+)s$/, "已工作 $1 分 $2 秒"],
++    [/^Worked for (\d+(?:\.\d+)?)s$/, "已工作 $1 秒"],
+     [/^Worked for (.+)$/, "已工作 $1"], [/^(\d+) commands?$/, "$1 条命令"], [/^(\d+) failed$/, "$1 条失败"],
+     [/^(\d+) stopped$/, "$1 条已停止"], [/^Ran (\d+) commands?$/, "运行了 $1 条命令"], [/^· (\d+) failed$/, "· $1 条失败"],
+     [/^(\d+) files? changed$/, "$1 个文件有改动"], [/^(\d+) files?$/, "$1 个文件"],
+     [/^Show (\d+) more$/, "再显示 $1 个"], [/^(\d+)m$/, "$1 分钟"], [/^(\d+)h$/, "$1 小时"],
++    [/^(\d+)h (\d+)m$/, "$1 小时 $2 分"], [/^(\d+)m (\d+)s$/, "$1 分 $2 秒"], [/^(\d+(?:\.\d+)?)s$/, "$1 秒"],
++    // Work-thread chrome: the running step's clock and the fixed step statuses (`app.js` tick/endTool/session history).
++    [/^running · (\d+)h (\d+)m$/, "运行中 · $1 小时 $2 分"],
++    [/^running · (\d+)m (\d+)s$/, "运行中 · $1 分 $2 秒"],
++    [/^running · (\d+(?:\.\d+)?)s$/, "运行中 · $1 秒"],
++    [/^stopped$/, "已停止"], [/^killed after ([\d.]+)s$/, "已终止 · $1 秒"],
++    [/^exit (-?\d+) · ([\d.]+)s$/, "退出码 $1 · $2 秒"],
++    [/^you ran this$/, "你运行的"], [/^you ran this · exit (-?\d+)$/, "你运行的 · 退出码 $1"],
+   ];
+   const translate = (source) => {
+     const key = source.trim();
+@@ -519,11 +530,13 @@
+   let language = "en", scheduled = false;
+   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
+   // summaries, the footers of replies)
+-  const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
++  // Steps carry model-written titles and command text (`.cmd`), which are never translated; their `.status` is UI
++  // chrome (`running · 59s`, `0.3s`, `stopped`, `exit 1 · 0.2s`) and is translated through the root below.
++  const excluded = "#log .say,#log .you,#log .step .cmd,code,pre,.math,textarea,.file-name,.commit-row,"
+     + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
+   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
+     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
+-    + "#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
++    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .step > summary > .status,#latest";
+   function update() {
+     scheduled = false;
+     for (const root of document.querySelectorAll(roots)) {

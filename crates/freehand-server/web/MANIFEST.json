@@ -1,5 +1,5 @@
 {
- "note": "上游 web/ 原样拷贝（0.1.4）；A-M6-09 要求这些 SHA256 与上游全等，改动即违约。",
+ "note": "上游 web/ 原样拷贝（0.1.5）；除 patches/web-ui.json 登记的 app.js、i18n.js 外，其余文件与上游 SHA256 全等。这两个文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表（tools/acceptance.py 的 check_static_assets / check_web_parity 会核对）。",
  "files": [
   {
    "path": "app.css",
@@ -8,8 +8,9 @@
   },
   {
    "path": "app.js",
-   "sha256": "9ff67b78a3c3038039866c2c9afea37dc1ca8d9a0fa5316b23d00d809ac3d4da",
-   "bytes": 303845
+   "sha256": "a91045f12c4cc7e9d3b09b7591d48e40809620e92fc6b482acb7012c274d47ce",
+   "bytes": 304375,
+   "local_patch": "patches/web-ui.patch"
   },
   {
    "path": "auth.js",
@@ -38,8 +39,9 @@
   },
   {
    "path": "i18n.js",
-   "sha256": "fadf53e0cecb792abe3f0a1e7353153c95da89587260cc0f626f3d747a49cb6f",
-   "bytes": 47968
+   "sha256": "f47285827fd0b56046d3d24ad94cbdd4b15e253c1901356f721b650b6bc0be5f",
+   "bytes": 49108,
+   "local_patch": "patches/web-ui.patch"
   },
   {
    "path": "index.html",

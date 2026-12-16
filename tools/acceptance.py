@@ -20,8 +20,10 @@ import hashlib
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -834,7 +836,7 @@ def check_error_codes(repo: Repo) -> Outcome:
 
 
 def check_web_parity(repo: Repo) -> Outcome:
-    """A-M6-09: the vendored frontend is byte-identical to upstream's web/."""
+    """A-M6-09: the vendored frontend is upstream's web/ plus only the patches registered in patches/web-ui.json."""
     web = CRATES / "freehand-server" / "web"
     upstream = upstream_root()
     if upstream is None:
@@ -849,8 +851,55 @@ def check_web_parity(repo: Repo) -> Outcome:
     differing = sorted(
         name for name in set(ours) & set(theirs) if sha256_bytes(ours[name].read_bytes()) != sha256_bytes(theirs[name].read_bytes())
     )
-    if missing or extra or differing:
-        return bad(f"与上游 web/ 不相等：缺 {missing} 多 {extra} 不同 {differing}")
+    registry_path = ROOT / "patches" / "web-ui.json"
+    patched: list[str] = []
+    patch_file: Path | None = None
+    if registry_path.is_file():
+        try:
+            registry = json.loads(registry_path.read_text(encoding="utf-8"))
+            patched = [str(name) for name in registry.get("files", [])]
+            patch_file = ROOT / str(registry.get("patch", ""))
+        except (OSError, ValueError) as exc:
+            return bad(f"patches/web-ui.json 无法解析：{exc}")
+        if patched and not patch_file.is_file():
+            return bad(f"patches/web-ui.json 登记的补丁不存在：{patch_file.relative_to(ROOT)}")
+    plain_differing = sorted(name for name in differing if name not in patched)
+    if missing or extra or plain_differing:
+        return bad(
+            f"与上游 web/ 不相等（且未登记在 patches/web-ui.json）：缺 {missing} 多 {extra} 不同 {plain_differing}"
+        )
+    if patched and patch_file is not None:
+        # The registered files must be exactly "upstream + the registered patch": this fails as soon as an upstream
+        # update changes the context around the local change, telling the updater to replay the patch (docs/16 §7.25).
+        with tempfile.TemporaryDirectory() as tmp:
+            tmpdir = Path(tmp)
+            for name in patched:
+                if name not in theirs:
+                    return bad(f"patches/web-ui.json 登记了上游没有的文件：{name}")
+                shutil.copyfile(theirs[name], tmpdir / name)
+            env = dict(os.environ)
+            env["GIT_CEILING_DIRECTORIES"] = str(tmpdir.parent)
+            applied = subprocess.run(
+                ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf", "apply", "--unsafe-paths", str(patch_file)],
+                cwd=tmpdir, env=env, capture_output=True, text=True,
+            )
+            if applied.returncode != 0:
+                detail = (applied.stderr or applied.stdout).strip().splitlines()
+                return bad(
+                    "登记补丁 patches/web-ui.patch 无法干净应用到上游 web/ 原文："
+                    + (detail[0] if detail else f"git apply exit {applied.returncode}")
+                    + "（上游升级后按 docs/18 L-68 复核并重放补丁、更新 MANIFEST.json）"
+                )
+            for name in patched:
+                if sha256_bytes((tmpdir / name).read_bytes()) != sha256_bytes(ours[name].read_bytes()):
+                    return bad(f"{name} 与“上游原文 + patches/web-ui.patch”的结果不一致（请重放补丁）")
+    if patched:
+        return ok(
+            f"vendored web/ 的 {len(ours)} 个文件：{len(ours) - len(patched)} 个与上游逐一 SHA256 相等；"
+            f"{len(patched)} 个为登记本地补丁 {', '.join(patched)}（上游原文 + patches/web-ui.patch == 本目录，"
+            "登记 docs/18 L-68；不含 MANIFEST.json）",
+            "static",
+        )
     return ok(f"vendored web/ 的 {len(ours)} 个文件与上游 web/ 逐一 SHA256 相等（不含 MANIFEST.json）", "static")
 
 

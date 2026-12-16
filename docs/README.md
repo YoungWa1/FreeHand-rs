@@ -45,6 +45,8 @@
 
 ## 当前执行路线
 
+**2026-12-16 Web UI 运行态分段 + 中文贯彻（对上游 0.1.5 的登记偏离）**：用户截图反馈 FreeHand 自带 Web UI“完成后分段、运行中不分段，且设置简体中文未贯彻运行态”。根因均在上游 `web/app.js`/`i18n.js`（与 `vendor/freehand-0.1.5` 逐字节相同）：运行中 `foldRun(live)` 只收工具组、过程文字留块外上方；`liveLabel()` 用模型 description；`running · …` 硬编码且 `.step` 被 i18n 排除。按需求方“按建议修”：运行中改走与完成后相同顺序（过程文字+步骤按序进体、结尾流式答案留外上方、live 体贴底滚动）；块头固定本地化 `Working`/`Stopping…`（工作中/正在停止…）；`i18n.js` 补时长/运行/步骤状态 pattern 并只放开 `.step .status`（模型标题仍原文）。补丁与复核：`patches/web-ui.patch` + `patches/web-ui.json`；`A-M6-09` 改为“上游原文+补丁==本目录”，`selfcheck` 报未登记漂移；`MANIFEST.json` 重算；`docs/18` L-68、`docs/16` §7.33、`docs/11`/`docs/17` 同步；台账第 241 条。真实 Edge CDP 冒烟（运行中/完成后 DOM、中英文往返、历史回放）通过；`selfcheck --strict` 通过、A-M6-06/A-M6-09 auto-pass。
+
 **2026-12-16 全量修复批**：按源码审查清单修复——删掉 `acp.rs` 里两处内嵌 NUL 字节并加门禁；桌面壳加严格 CSP、每个 IPC 命令做调用方 origin 守卫（`trusted_caller` + `guarded_command!`）、`install_update` 本地路径限制为 home/temp 下的安装器文件、`report` 固定写 home；`send_client` 的 WS 状态锁换 `tokio::sync::Mutex`（去掉 4 处 `await_holding_lock`）；`retry::delay_base` 委托 `freehand_core::text::retry_delay_base`；parity fixture 缺失改为失败、依赖缺失的 SKIP 在 `FREEHAND_REQUIRE_DEPS=1` 下改为失败；CI 固定 1.100.1、加 desktop 测试与 `cargo-deny`；README 测试数改由 `selfcheck` 校验；清理 `%SystemDrive%`/verify-out/日志等残留；**Rust 注释中的 3,345 处上游 `file.py:行号` 全部收敛为符号名**（映射表见 `docs/27`，工具 `tools/upstream_symbols.py`）。桌面 IPC 命令对外名恢复为页面调用的原名（`check_updates` 等），内部实现改为 `*_impl`，并加回归测试锁住 shim 的 invoke 名与注册表一致。
 
 **2026-12-15 第十七批：修复 WebView2 “无法创建数据目录”**：`auth::restrict(home, true)` 的目录 ACL 漏了 `(OI)(CI)`，安装器完成页提权拉起的壳创建 `.webview-data`/`shell.log` 时拿到只有 Administrators/SYSTEM 的默认 DACL，WebView2 无法创建 `EBWebView`。已改为目录授予 `用户/SYSTEM/Administrators:(OI)(CI)F`（`docs/18` L-65，新增 1 测，总测试 **1,797**），安装器不再自动拉起应用；本机现场重建 `.freehand-home` 并实测桌面端创建 `EBWebView` 成功（坏目录留在 `.freehand-home.broken-acl-20261215` / `.freehand-home.r15-bad-webview-acl`）。重出 **`FreeHand_0.1.5.17_x64-setup.exe`**（12,071,949 B，SHA256 `e9c2be8b…4e8fd57`）；0.1.5.16 已被取代。见台账 237。
@@ -138,7 +140,7 @@ FreeHand 是一个**极简 agent harness**：约 200 词系统提示、**唯一�
 
 **关于"前端零改动"的准确边界**（此前文档表述过于笼统，已修正）：
 
-- **浏览器场景**：前端可零改动——前提是后端 57 条路由、SSE、静态快照、Bearer/ticket 鉴权全部对齐。
+- **浏览器场景**：前端可零改动——前提是后端 57 条路由、SSE、静态快照、Bearer/ticket 鉴权全部对齐。**2026-12-16 起的唯一例外**：`app.js`、`i18n.js` 有登记本地补丁（运行态分段+中文文案；`patches/web-ui.patch`、`docs/18` L-68、台账第 241 条），这两份不再与上游 SHA256 全等，改由 A-M6-09 验“上游原文 + 补丁 == 本目录”；其余 23 个文件仍与上游逐一相等。
 - **桌面场景**：**不可能零改动**。`web/app.js` 依赖 Electron 专属能力（`desktop.platform` 分支、preload 桥的 9 invoke / 7 send / 3 receive、`-webkit-app-region`、`webUtils.getPathForFile` 等），Tauri 无一一对应物。目标是把这些收敛到**一个新增的适配层**（`tauri-shim.js` + Tauri commands/events），而不是散落修改 `app.js`；具体清单见 [03-interfaces-frontend.md](03-interfaces-frontend.md)。
 
 前端不重写是本项目最重要的成本决策：`web/` 是约 1MB 的纯 JS/CSS（`app.js` 297KB、`workbench.js` 164KB、`app.css` 133KB 等），零依赖、零构建步骤，只要 Rust 侧把 HTTP/SSE 契约实现对了，前端一行都不用改。
