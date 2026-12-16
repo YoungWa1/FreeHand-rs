@@ -169,3 +169,26 @@ C 的领先来自“等价/测试/平台交付”三项；E 赢在轻量与产�
 - I：`iamsamyiok/freehand-rs`，非 fork，created 12-09，pushed 12-15T04:40Z，size 172 KB，Rust；3,034 行、0 test 属性、CI build.yml、v0.5.0。
 - 参考：`zylbeyondlimits/freehand-rs`（12-03 后停更，420 KB）；`DarkWanderer/freehand-rs`（12-09 建，46 KB，空壳，未列入评分）。
 - 上游：`microsoft/FreeHand`，12,402 stars / 1,004 forks，pushed 2026-12-16T07:15Z（活跃），HEAD 提交 “Keep the Anthropic prompt cache warm…”、“Use patched semver 7…”。
+
+---
+
+## 7. 增量复评：可选产品化层落地后（2026-12-16 晚，提交 `851a550`）
+
+仅借 iamsamyiok 的点子，新增独立可选层 `freehand-rs`（`crates/freehand-extras`，0.58 MB/611,840 B，随安装器分发），核心 `freehand` 未动。与各竞品的“产品化/易用性”逐项对照：
+
+| 产品化能力 | C 本仓库（+可选层） | E handfree | D hubbyhh | I iamsamyiok | G Ydjin | F spgsroot |
+|---|---|---|---|---|---|---|
+| 零配置安装 | ✅ NSIS（0.1.5.30，12.42 MB，含壳/CLI/可选层）+ 完成页“运行”复选框 | ✅ 一行安装脚本 + Releases | ⚠ 单文件/交叉构建，无安装器 | ✅ 6 MB exe + 向导 | ✅ zip + 安装脚本 | ⚠ Tauri 包 |
+| 密钥/模型向导 | ✅ `freehand-rs --setup`：4 预设；密钥经既有 `freehand login --key-env` 写 `auth.json`；写 `extras.json` | ⚠ 文档步骤（环境变量/key 文件） | ❌ | ✅ `--setup`（写 `~/.freehand/keys.env`，含免费额度推荐） | ❌ | ❌ |
+| 危险命令审批门 | ✅ 默认关，开启后经 `FREEHAND_BASH` 钩子拒绝 24 条内置规则 + 自定义子串（exit 126）；`--yolo`/env 放行；**不提问**（bash 工具 stdin 为空） | ❌ | ❌ | ✅ 15 条规则；**交互模式逐条确认**；headless 拒绝；`--yolo` | ❌ | ❌ |
+| 路由池 | ✅ 优先级 → 成功率降级（≥5 次 <40%）→ 默认 → 平滑成功率；冷却 + 日预算；状态 `extras-state.json`；**失败只冷却不自动换路重试** | ⚠ 只支持三协议直连（无池） | ❌ | ✅ 路由池 + 错误分类重试 + 熔断 + 日预算 + 免费额度；自动重排 | ❌ | ❌ |
+| 自检/统计 | ✅ `--doctor`（离线：核心/auth.json/路由密钥/审批门）、`--report`、`--routes`、`--route` | ❌ | ❌ | ✅ `--doctor`（含网络/免费额度新鲜度）、`--report`（遥测聚合）、`--serve` 仪表盘 | ❌ | ✅ 成对性能/内存报告（开发向） |
+| 额外工具/能力 | 保持核心“唯一 bash 工具”哲学；无额外文件工具/子任务/MCP server | 核心同上游 | 核心同上游 | 文件三件套、`subtask` 并行、MCP client+server、skills 注入、hooks、`--serve` | TUI 交互更丰富（鼠标/表格/拖放） | WASM 前端、签名更新 |
+| 回归网（含可选层） | **1,850 实跑通过**；可选层自带 25 测（含 gate 钩子集成） | 328 属性 | 478 属性 | **0** | 199 | 547 |
+| 体积 | 核心 22 MB + 壳 12.2 MB + 可选层 0.58 MB + 安装包 12.42 MB | **3–6 MB 单文件** | ~16 MB 单文件 | **6 MB 单 exe** | 小 | 大 |
+| 定位纯度 | 上游 0.1.5 字节等价 + 可选层（关闭即原样） | 0.1.5 重写、去桌面/Copilot | 0.1.5 重写 | 理念再创作，不等价 | 0.1.3 Windows 重写、缺 web/desktop | 0.1.2 重写 |
+
+**结论（更新）**
+- 产品化短板基本补齐：C 现在与 E/I 同列“有向导/审批/路由/自检”的第一梯队，同时保留 E/D/F/G 都不具备的优势——**1,850 用例回归网 + 上游等价可验证 + Windows 完整桌面交付**；综合自评由 8.7 微调为 **8.8/10**（新增维度“产品化/易用性”：C 8.0、E 8.5、I 7.0、D 5.5、F 7.0、G 6.0；总体排序不变：C > E > D > F > G > I > H）。
+- I 仍领先的产品点（可选、未做）：**交互式确认**（受 bash 工具 null stdin 限制）、**失败自动换路/错误分类重试**（为免任务副作用重复，C 选择只冷却）、`--serve` 仪表盘、内置 MCP server、并行 subtask、免费额度路由；我们的实现更保守但可测、且默认不改变任何上游行为。
+- E 仍领先：静态 3/6 MB 单文件、安装脚本；D 仍领先：最轻的等价替代；F 仍领先：签名更新与性能验收报告。这些按需求方“只借 iamsamyiok”的要求均未引入。
