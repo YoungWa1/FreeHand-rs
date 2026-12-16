@@ -162,7 +162,8 @@ pub fn report(home: &Path, out: &mut dyn Write) {
     let now = now_secs();
     let _ = writeln!(out, "FreeHand-rs 运行统计（本地 extras-state.json，不上报）");
     if state.routes.is_empty() && extras.routes.is_empty() {
-        let _ = writeln!(out, "  还没有记录。");
+        let _ = writeln!(out, "  还没有路由调用记录。");
+        sessions_summary(home, out);
         return;
     }
     let names: std::collections::BTreeSet<&String> = state
@@ -199,6 +200,76 @@ pub fn report(home: &Path, out: &mut dyn Write) {
             entry.fail
         );
     }
+    sessions_summary(home, out);
+}
+
+/// Aggregate session statistics from `$FREEHAND_HOME/sessions/*/.state/meta.json` (read-only, no telemetry).
+///
+/// Shows how many sessions exist, how many carry a meta file, total model/tool calls, tokens and cache hits, cost and
+/// the status distribution. Unreadable sessions are counted but skipped; a missing `sessions/` directory is reported.
+pub fn sessions_summary(home: &Path, out: &mut dyn Write) {
+    let root = home.join("sessions");
+    let Ok(entries) = std::fs::read_dir(&root) else {
+        let _ = writeln!(out, "会话统计：还没有 sessions 目录（{}）", root.display());
+        return;
+    };
+    let mut sessions = 0u64;
+    let mut with_meta = 0u64;
+    let mut model_calls = 0u64;
+    let mut tool_calls = 0u64;
+    let mut input_tokens = 0u64;
+    let mut cached_tokens = 0u64;
+    let mut cache_write_tokens = 0u64;
+    let mut output_tokens = 0u64;
+    let mut cost_usd = 0.0f64;
+    let mut statuses: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
+    for entry in entries.flatten() {
+        if !entry.path().is_dir() {
+            continue;
+        }
+        sessions += 1;
+        let meta_path = entry.path().join(".state").join("meta.json");
+        let Ok(text) = std::fs::read_to_string(&meta_path) else {
+            continue;
+        };
+        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+            continue;
+        };
+        with_meta += 1;
+        let number = |key: &str| value.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
+        model_calls += number("model_calls");
+        tool_calls += number("tool_calls");
+        input_tokens += number("input_tokens");
+        cached_tokens += number("cached_tokens");
+        cache_write_tokens += number("cache_write_tokens");
+        output_tokens += number("output_tokens");
+        cost_usd += value.get("cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+        let status = value
+            .get("status")
+            .and_then(serde_json::Value::as_str)
+            .unwrap_or("unknown")
+            .to_string();
+        *statuses.entry(status).or_insert(0) += 1;
+    }
+    if sessions == 0 {
+        let _ = writeln!(out, "会话统计：还没有会话。");
+        return;
+    }
+    let cache_hit = if input_tokens > 0 {
+        cached_tokens as f64 / input_tokens as f64 * 100.0
+    } else {
+        0.0
+    };
+    let status_text = statuses
+        .iter()
+        .map(|(status, count)| format!("{status}={count}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let _ = writeln!(
+        out,
+        "会话统计（{sessions} 个会话，{with_meta} 个有 meta）：模型调用 {model_calls} · 工具调用 {tool_calls} · 输入 {input_tokens} tokens（缓存命中 {cache_hit:.0}%，写入 {cache_write_tokens}）· 输出 {output_tokens} tokens · 成本 ${cost_usd:.4}"
+    );
+    let _ = writeln!(out, "  状态：{status_text}");
 }
 
 fn now_secs() -> u64 {
@@ -317,5 +388,46 @@ mod tests {
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("* gw"), "{text}");
         assert_eq!(config::load(&home).unwrap().routes.len(), 1);
+    }
+
+    #[test]
+    fn sessions_summary_aggregates_meta_and_reports_missing_meta() {
+        let home = home("sessions");
+        let a = home.join("sessions").join("a").join(".state");
+        std::fs::create_dir_all(&a).unwrap();
+        std::fs::write(
+            a.join("meta.json"),
+            r#"{"status":"done","model_calls":3,"tool_calls":2,"input_tokens":1000,"cached_tokens":400,"cache_write_tokens":50,"output_tokens":200,"cost_usd":0.125}"#,
+        )
+        .unwrap();
+        let b = home.join("sessions").join("b").join(".state");
+        std::fs::create_dir_all(&b).unwrap();
+        std::fs::write(
+            b.join("meta.json"),
+            r#"{"status":"error","model_calls":1,"input_tokens":500,"cached_tokens":100,"cost_usd":0.025}"#,
+        )
+        .unwrap();
+        std::fs::create_dir_all(home.join("sessions").join("c")).unwrap();
+        let mut out = Vec::new();
+        sessions_summary(&home, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("3 个会话，2 个有 meta"), "{text}");
+        assert!(text.contains("模型调用 4"), "{text}");
+        assert!(text.contains("工具调用 2"), "{text}");
+        assert!(text.contains("输入 1500 tokens（缓存命中 33%，写入 50）"), "{text}");
+        assert!(text.contains("输出 200 tokens · 成本 $0.1500"), "{text}");
+        assert!(text.contains("done=1 error=1"), "{text}");
+    }
+
+    #[test]
+    fn sessions_summary_handles_an_empty_or_missing_home() {
+        let home = home("nosessions");
+        let mut out = Vec::new();
+        sessions_summary(&home, &mut out);
+        assert!(String::from_utf8(out).unwrap().contains("还没有 sessions 目录"));
+        std::fs::create_dir_all(home.join("sessions")).unwrap();
+        let mut out = Vec::new();
+        sessions_summary(&home, &mut out);
+        assert!(String::from_utf8(out).unwrap().contains("还没有会话"));
     }
 }

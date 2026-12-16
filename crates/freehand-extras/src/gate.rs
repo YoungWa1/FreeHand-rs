@@ -2,12 +2,16 @@
 //! `FREEHAND_BASH` (the runtime's documented shell-location hook) with `-lc <command>`, refuses a dangerous command,
 //! and otherwise execs the real shell kept in `FREEHAND_REAL_BASH`.
 //!
-//! Policy comes from `extras.json` (`approval.enabled`, `approval.mode`: `"deny"` refuses, `"yolo"` allows, `"off"` is
-//! the same as disabled). `--yolo` on the launcher sets `FREEHAND_EXTRAS_YOLO=1` for this run only. The gate does not
-//! ask questions: the bash tool runs with stdin closed, so an unattended refusal is the only honest answer.
+//! Policy comes from `extras.json` (`approval.enabled`, `approval.mode`: `"deny"` refuses, `"ask"` prompts on the
+//! controlling terminal and allows only an explicit y within 60 s (no terminal = refuse), `"yolo"` allows, `"off"` is the same as disabled). `--yolo` on the launcher sets `FREEHAND_EXTRAS_YOLO=1` for this run only.
+//! The bash tool runs with stdin closed, which is why `ask` opens /dev/tty or CONIN.
 
+use std::fs::{File, OpenOptions};
+use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::Command;
+use std::sync::mpsc;
+use std::time::Duration;
 
 use freehand_routing::config::Approval;
 
@@ -57,11 +61,74 @@ pub fn danger(command: &str, extra: &[String]) -> Option<String> {
 }
 
 /// `Some(reason)` when this command must be refused under `approval`; `yolo` is the `--yolo` override for one run.
-pub fn refusal(command: &str, approval: &Approval, extra: &[String], yolo: bool) -> Option<String> {
+///
+/// `mode: "ask"` asks `confirm` ("approve this dangerous command?") and allows only a true answer; the production
+/// `confirm` prompts on the controlling terminal, and an absent terminal or a timeout is a refusal.
+#[cfg(test)]
+pub fn refusal(approval: &Approval, command: &str, extra: &[String], yolo: bool) -> Option<String> {
+    refusal_with(approval, command, extra, yolo, &mut |_, _| false)
+}
+
+/// [`refusal`] with an injected confirmation for `mode: "ask"`.
+pub fn refusal_with(
+    approval: &Approval,
+    command: &str,
+    extra: &[String],
+    yolo: bool,
+    confirm: &mut dyn FnMut(&str, &str) -> bool,
+) -> Option<String> {
     if yolo || !approval.enabled || approval.mode == "yolo" || approval.mode == "off" {
         return None;
     }
-    danger(command, extra)
+    let reason = danger(command, extra)?;
+    if approval.mode == "ask" && confirm(command, &reason) {
+        return None;
+    }
+    Some(reason)
+}
+
+/// The controlling terminal for a `mode: "ask"` prompt. The bash tool's own stdin is closed (null), so the prompt
+/// must open the console directly; when the process has none (headless, service, tests, piped shell) this is `None`.
+#[cfg(unix)]
+fn open_tty() -> Option<(File, File)> {
+    let file = OpenOptions::new().read(true).write(true).open("/dev/tty").ok()?;
+    let input = file.try_clone().ok()?;
+    Some((input, file))
+}
+
+#[cfg(windows)]
+fn open_tty() -> Option<(File, File)> {
+    let input = OpenOptions::new().read(true).write(true).open("CONIN$").ok()?;
+    let output = OpenOptions::new().write(true).open("CONOUT$").ok()?;
+    Some((input, output))
+}
+
+#[cfg(not(any(unix, windows)))]
+fn open_tty() -> Option<(File, File)> {
+    None
+}
+
+/// Ask the person at the controlling terminal. Anything other than an explicit `y` within 60 s is a refusal.
+fn ask_on_terminal(command: &str, reason: &str) -> bool {
+    let Some((input, mut output)) = open_tty() else {
+        return false;
+    };
+    let _ = write!(
+        output,
+        "
+[freehand-rs gate] dangerous command ({reason}): {}
+Allow this command? [y/N] (60 s without an answer = no): ",
+        first_line(command)
+    );
+    let _ = output.flush();
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut reader = BufReader::new(input);
+        let mut line = String::new();
+        let read = reader.read_line(&mut line).is_ok();
+        let _ = tx.send(read && line.trim().eq_ignore_ascii_case("y"));
+    });
+    matches!(rx.recv_timeout(Duration::from_secs(60)), Ok(true))
 }
 
 /// Locate the real shell while ignoring our own executable (the gate must never exec itself).
@@ -117,10 +184,25 @@ pub fn run(args: &[String]) -> i32 {
     let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
         .map(|value| value == "1")
         .unwrap_or(false);
-    if let Some(reason) = refusal(&command, &extras.approval, &extras.approval.extra_patterns, yolo) {
+    let mut asked = false;
+    let blocked = refusal_with(
+        &extras.approval,
+        &command,
+        &extras.approval.extra_patterns,
+        yolo,
+        &mut |command, reason| {
+            asked = true;
+            ask_on_terminal(command, reason)
+        },
+    );
+    if let Some(reason) = blocked {
+        let hint = if asked {
+            "The terminal prompt got no `y` answer (declined, timed out, or no terminal). Rerun with `freehand-rs --yolo ...` to allow it for this run."
+        } else {
+            "If it is truly intended, rerun with `freehand-rs --yolo ...`"
+        };
         eprintln!(
-            "[freehand-rs gate] refused dangerous command ({reason}): {}\n\
-             <command not executed. If it is truly intended, rerun with `freehand-rs --yolo ...`>",
+            "[freehand-rs gate] refused dangerous command ({reason}): {}\n<command not executed. {hint}>",
             first_line(&command)
         );
         return 126;
@@ -177,21 +259,57 @@ mod tests {
     #[test]
     fn the_gate_is_off_unless_enabled_and_yolo_or_mode_override_it() {
         let extra: Vec<String> = Vec::new();
-        assert!(refusal("rm -rf /", &Approval::default(), &extra, false).is_none());
-        assert!(refusal("rm -rf /", &on(), &extra, false).is_some());
-        assert!(refusal("rm -rf /", &on(), &extra, true).is_none());
+        assert!(refusal(&Approval::default(), "rm -rf /", &extra, false).is_none());
+        assert!(refusal(&on(), "rm -rf /", &extra, false).is_some());
+        assert!(refusal(&on(), "rm -rf /", &extra, true).is_none());
         let allow = Approval {
             enabled: true,
             mode: "yolo".into(),
             extra_patterns: Vec::new(),
         };
-        assert!(refusal("rm -rf /", &allow, &extra, false).is_none());
+        assert!(refusal(&allow, "rm -rf /", &extra, false).is_none());
         let off = Approval {
             enabled: true,
             mode: "off".into(),
             extra_patterns: Vec::new(),
         };
-        assert!(refusal("rm -rf /", &off, &extra, false).is_none());
-        assert!(refusal("cargo test", &on(), &extra, false).is_none());
+        assert!(refusal(&off, "rm -rf /", &extra, false).is_none());
+        assert!(refusal(&on(), "cargo test", &extra, false).is_none());
+    }
+
+    #[test]
+    fn ask_mode_only_allows_an_explicit_yes_and_other_modes_never_prompt() {
+        let extra: Vec<String> = Vec::new();
+        let ask = Approval {
+            enabled: true,
+            mode: "ask".into(),
+            extra_patterns: Vec::new(),
+        };
+        let mut prompts = 0;
+        let blocked = refusal_with(&ask, "rm -rf /tmp/x", &extra, false, &mut |command, reason| {
+            prompts += 1;
+            assert!(command.contains("rm -rf"));
+            assert!(reason.contains("recursive"));
+            true
+        });
+        assert!(blocked.is_none(), "an explicit yes allows the command");
+        assert_eq!(prompts, 1);
+        let denied = refusal_with(&ask, "rm -rf /tmp/x", &extra, false, &mut |_, _| false);
+        assert!(denied.is_some(), "a no or timeout refuses it");
+        let mut deny_prompts = 0;
+        let blocked = refusal_with(&on(), "rm -rf /tmp/x", &extra, false, &mut |_, _| {
+            deny_prompts += 1;
+            true
+        });
+        assert!(blocked.is_some(), "deny mode ignores any confirmation");
+        assert_eq!(deny_prompts, 0);
+        assert!(
+            refusal_with(&ask, "cargo test", &extra, false, &mut |_, _| false).is_none(),
+            "safe commands never ask"
+        );
+        assert!(
+            refusal_with(&ask, "rm -rf /tmp/x", &extra, true, &mut |_, _| false).is_none(),
+            "--yolo skips the prompt"
+        );
     }
 }

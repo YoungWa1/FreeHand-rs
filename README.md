@@ -14,12 +14,12 @@ without changing its command surface, wire protocol or file formats (no `/extras
 passed through unchanged):
 
 ```powershell
-freehand-rs --setup                 # provider/model/key wizard; saves the key via `freehand login --key-env`
+freehand-rs --setup                 # presets incl. OpenRouter-free (budget 50/day) and ModelScope (budget 2000/day)
 freehand-rs --doctor                # local self-check (core binary, auth.json, routes/keys, approval gate)
 freehand-rs --routes                # routing pool + cooldown/budget status
-freehand-rs --report                # local per-route counters (no telemetry)
+freehand-rs --report                # local per-route counters + session stats (no telemetry)
 freehand-rs -p "task"               # routes via the configured pool; other args pass through to freehand
-freehand-rs --yolo -p "task"        # one-run override of the dangerous-command gate
+freehand-rs --yolo -p "task"        # one-run override of the gate (mode "deny"; "ask" prompts on a terminal)
 ```
 
 `$FREEHAND_HOME/extras.json` holds routes (priority, daily_budget, cooldown_s), the default route and the approval
@@ -73,8 +73,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1842 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
-  `pwsh -File build.ps1 test`（含 desktop）实跑 1,867 个用例，0 failed / 0 ignored；`fmt` 通过。
+- Tests: 树内 `#[test]` 函数 1848 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
+  `pwsh -File build.ps1 test`（含 desktop）实跑 1,873 个用例，0 failed / 0 ignored；`fmt` 通过。
   （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
 - Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in

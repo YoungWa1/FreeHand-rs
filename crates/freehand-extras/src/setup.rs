@@ -15,6 +15,10 @@ pub struct Preset {
     pub model: &'static str,
     /// Service name passed to `freehand login` (only used to label the prompt; `--key-env` decides the key slot).
     pub login_service: &'static str,
+    /// Default daily call budget offered by the wizard (free-tier channels); `None` = unlimited.
+    pub budget: Option<u64>,
+    /// A channel that has no generic default model requires the person to type a model slug.
+    pub require_model: bool,
 }
 
 pub const PRESETS: &[Preset] = &[
@@ -26,6 +30,8 @@ pub const PRESETS: &[Preset] = &[
         api_key_env: "OPENAI_API_KEY",
         model: "gpt-6.1-sol",
         login_service: "openai",
+        budget: None,
+        require_model: false,
     },
     Preset {
         key: "anthropic",
@@ -35,6 +41,8 @@ pub const PRESETS: &[Preset] = &[
         api_key_env: "ANTHROPIC_API_KEY",
         model: "",
         login_service: "anthropic",
+        budget: None,
+        require_model: false,
     },
     Preset {
         key: "openrouter",
@@ -44,6 +52,8 @@ pub const PRESETS: &[Preset] = &[
         api_key_env: "OPENROUTER_API_KEY",
         model: "",
         login_service: "openai",
+        budget: None,
+        require_model: false,
     },
     Preset {
         key: "custom",
@@ -53,6 +63,30 @@ pub const PRESETS: &[Preset] = &[
         api_key_env: "GATEWAY_API_KEY",
         model: "",
         login_service: "openai",
+        budget: None,
+        require_model: false,
+    },
+    Preset {
+        key: "openrouter-free",
+        label: "OpenRouter 免费模型（openrouter.ai/keys 免费 key；模型名带 :free，默认日预算 50）",
+        provider: "openai-chat",
+        api_base: "https://openrouter.ai/api/v1",
+        api_key_env: "OPENROUTER_API_KEY",
+        model: "",
+        login_service: "openai",
+        budget: Some(50),
+        require_model: true,
+    },
+    Preset {
+        key: "modelscope",
+        label: "魔搭 ModelScope 免费额度（modelscope.cn 免费 key，默认日预算 2000）",
+        provider: "openai-chat",
+        api_base: "https://api-inference.modelscope.cn/v1",
+        api_key_env: "MODELSCOPE_API_TOKEN",
+        model: "deepseek-ai/DeepSeek-V4.1-Flash",
+        login_service: "openai",
+        budget: Some(2000),
+        require_model: true,
     },
 ];
 
@@ -104,7 +138,19 @@ pub fn run(
     let preset = &PRESETS[index];
 
     let api_base = ask(input, out, "API base（留空用默认）", preset.api_base);
-    let model = ask(input, out, "模型（留空用默认）", preset.model);
+    let mut model = ask(input, out, "模型（留空用默认）", preset.model);
+    if preset.require_model && model.is_empty() {
+        for _ in 0..3 {
+            let _ = writeln!(out, "该渠道没有通用默认模型：请填写免费模型名（见服务商模型列表）。");
+            model = ask(input, out, "模型", "");
+            if !model.is_empty() {
+                break;
+            }
+        }
+        if model.is_empty() {
+            return Err(format!("渠道 {} 需要模型名，未填写", preset.key));
+        }
+    }
     let api_key_env = ask(input, out, "密钥环境变量名", preset.api_key_env);
     let key = ask(input, out, "API key（留空则跳过保存；已存在环境变量也可留空）", "");
 
@@ -114,6 +160,19 @@ pub fn run(
         saved_key = true;
     }
 
+    let default_budget = preset.budget.map(|budget| budget.to_string()).unwrap_or_default();
+    let budget_text = ask(input, out, "每日调用预算（次数，留空不限）", &default_budget);
+    let daily_budget = if budget_text.is_empty() {
+        None
+    } else {
+        Some(
+            budget_text
+                .parse::<u64>()
+                .ok()
+                .filter(|budget| *budget > 0)
+                .ok_or_else(|| format!("日预算必须是正整数或留空：{budget_text}"))?,
+        )
+    };
     let gate_answer = ask(
         input,
         out,
@@ -130,7 +189,7 @@ pub fn run(
         api_key_env: api_key_env.clone(),
         model,
         priority: 1,
-        daily_budget: None,
+        daily_budget,
         cooldown_s: 60,
     };
     extras.setup_version = 1;
@@ -187,7 +246,7 @@ mod tests {
     #[test]
     fn a_scripted_custom_gateway_writes_the_route_and_saves_the_key() {
         let home = temp_home("custom");
-        let mut input = Cursor::new(b"4\nhttp://127.0.0.1:9000/v1\nmy-model\nMY_GW_KEY\nsecret-key\nn\n".to_vec());
+        let mut input = Cursor::new(b"4\nhttp://127.0.0.1:9000/v1\nmy-model\nMY_GW_KEY\nsecret-key\n\nn\n".to_vec());
         let mut out = Vec::new();
         let mut calls = Vec::new();
         run(&home, &mut input, &mut out, &mut |service, env, key| {
@@ -214,7 +273,7 @@ mod tests {
     #[test]
     fn defaults_work_with_empty_answers_and_no_key_skips_the_save() {
         let home = temp_home("defaults");
-        let mut input = Cursor::new(b"\n\n\n\n\n\n".to_vec());
+        let mut input = Cursor::new(b"\n\n\n\n\n\n\n".to_vec());
         let mut out = Vec::new();
         let mut called = false;
         run(&home, &mut input, &mut out, &mut |_, _, _| {
@@ -234,7 +293,7 @@ mod tests {
     #[test]
     fn a_failed_key_save_is_reported_and_keeps_the_rest_clean() {
         let home = temp_home("failkey");
-        let mut input = Cursor::new(b"1\n\n\n\nsecret\ny\n".to_vec());
+        let mut input = Cursor::new(b"1\n\n\n\nsecret\n\ny\n".to_vec());
         let mut out = Vec::new();
         let error = run(&home, &mut input, &mut out, &mut |_, _, _| {
             Err("no freehand binary".into())
@@ -245,5 +304,39 @@ mod tests {
             !config::config_path(&home).exists(),
             "nothing is written when saving the key fails"
         );
+    }
+
+    #[test]
+    fn the_openrouter_free_preset_requires_a_model_and_defaults_to_a_daily_budget() {
+        let home = temp_home("free");
+        let mut input = Cursor::new(b"5\n\n\nsome/model:free\n\n\n\nn\n".to_vec());
+        let mut out = Vec::new();
+        let mut called = false;
+        run(&home, &mut input, &mut out, &mut |_, _, _| {
+            called = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(!called);
+        let extras = config::load(&home).unwrap();
+        let route = &extras.routes[0];
+        assert_eq!(route.name, "openrouter-free");
+        assert_eq!(route.provider, "openai-chat");
+        assert_eq!(route.api_base, "https://openrouter.ai/api/v1");
+        assert_eq!(route.model, "some/model:free");
+        assert_eq!(route.api_key_env, "OPENROUTER_API_KEY");
+        assert_eq!(route.daily_budget, Some(50));
+        let text = String::from_utf8(out).unwrap();
+        assert!(text.contains("该渠道没有通用默认模型"), "{text}");
+    }
+
+    #[test]
+    fn a_bad_daily_budget_is_refused_before_anything_is_written() {
+        let home = temp_home("badbudget");
+        let mut input = Cursor::new(b"4\n\nm\nK\n\ngarbage\n\n".to_vec());
+        let mut out = Vec::new();
+        let error = run(&home, &mut input, &mut out, &mut |_, _, _| Ok(())).unwrap_err();
+        assert!(error.contains("日预算必须是正整数或留空"), "{error}");
+        assert!(!config::config_path(&home).exists());
     }
 }

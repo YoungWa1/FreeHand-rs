@@ -424,3 +424,10 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 - `docs/24-refactoring-rationale.md`：历史批次与复现门禁配方；
 - `docs/26-security.md`：面向用户的安全模型（能力边界、凭据、Web/桌面/更新、外部请求）；
 - `docs/benchmarks.md`：性能/内存基准的方法与结果（`tools/bench.py` 生成）。
+
+### 6.x 其它分发形态（2026-12-16）
+
+- **Windows 便携 zip**：`pwsh -File tools\package-portable.ps1 -Version 0.1.5.32` → `dist\freehand-rs-portable-<ver>-win-x64.zip`（`freehand.exe`、`freehand-rs.exe`、`web/`、README、LICENSE 与 `.sha256`；不写注册表/开始菜单，数据仍在 `%LOCALAPPDATA%\FreeHand-rs`）。
+- **Linux musl 发布**：`.github/workflows/linux-release.yml`（tag `v*` 或手动）构建 `x86_64-unknown-linux-musl` 的 `freehand` + `freehand-rs` 并打包 `freehand-rs-linux-x86_64.tar.gz`（含 `web/`、`scripts/install.sh`）与 `.sha256`，上传 artifact 并在 tag 时附到 Release。本机 Windows 无 musl target，需由 CI 验证。
+- **一行安装（Linux）**：`curl -fsSL https://raw.githubusercontent.com/YoungWa1/FreeHand-rs/main/scripts/install.sh | sh`；环境变量 `FREEHAND_RS_VERSION`（默认 latest）、`FREEHAND_RS_HOME`（默认 `~/.local/share/freehand-rs`）、`FREEHAND_RS_BIN`（默认 `~/.local/bin`）；脚本做 SHA256 校验并链接 `freehand`/`freehand-rs`。
+- **长会话/成对基准**：`node tools\bench-long-session.mjs --bin <freehand> --messages 2000 --samples 3 --json ...`；`node tools\bench-compare.mjs A.json B.json` 输出成对表（见 `docs/benchmarks.md` 末节）。

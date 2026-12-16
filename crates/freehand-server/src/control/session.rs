@@ -705,8 +705,47 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
     })
 }
 
-/// `control.history`: the events an interface replays, rebuilt from `log/journal.jsonl`.
+/// `control.history` (cached; see [`history`]).
+/// `history` with a small mtime+length cache: a page load or reconnect re-asks for the same session's history, and
+/// rebuilding every entry (and parsing the whole journal) each time is the dominant cost on a long session
+/// (`docs/28` §1.2). The cache key includes the journal's length and mtime and the `images/` directory's mtime, so an
+/// appended event or new picture invalidates it; callers get a clone, never shared mutable state, and the output is
+/// exactly what [`build_history`] produces.
 pub fn history(dir: &Path) -> Value {
+    type Entry = (u64, u64, u64, Value);
+    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Entry>>> =
+        std::sync::OnceLock::new();
+    let journal = freehand_session::paths::journal_jsonl(dir);
+    let stamp = |path: &Path| {
+        std::fs::metadata(path)
+            .ok()
+            .and_then(|meta| meta.modified().ok())
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos() as u64)
+            .unwrap_or(0)
+    };
+    let length = std::fs::metadata(&journal).map(|meta| meta.len()).unwrap_or(0);
+    let journal_mtime = stamp(&journal);
+    let images_mtime = stamp(&dir.join("images"));
+    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    {
+        let guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some((cached_length, cached_journal, cached_images, value)) = guard.get(dir) {
+            if *cached_length == length && *cached_journal == journal_mtime && *cached_images == images_mtime {
+                return value.clone();
+            }
+        }
+    }
+    let value = build_history(dir);
+    cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .insert(dir.to_path_buf(), (length, journal_mtime, images_mtime, value.clone()));
+    value
+}
+
+/// `control.history`: the events an interface replays, rebuilt from `log/journal.jsonl`.
+fn build_history(dir: &Path) -> Value {
     let text = fs::read_to_string(freehand_session::paths::journal_jsonl(dir)).unwrap_or_default();
     let mut out: Vec<Value> = Vec::new();
     let mut pending: Option<Value> = None;
@@ -1265,4 +1304,30 @@ pub fn projects(
             })
         })
         .collect()
+}
+
+#[cfg(test)]
+mod history_cache_tests {
+    use super::*;
+    use std::io::Write;
+
+    #[test]
+    fn history_cache_invalidates_when_the_journal_grows_and_matches_a_fresh_build() {
+        let dir = std::env::temp_dir().join(format!("fh-history-cache-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("log")).unwrap();
+        let journal = dir.join("log").join("journal.jsonl");
+        std::fs::write(&journal, "{\"kind\":\"user\",\"text\":\"one\",\"at\":1}\n").unwrap();
+        let first = history(&dir);
+        assert_eq!(first.as_array().unwrap().len(), 1, "{first}");
+        let again = history(&dir);
+        assert_eq!(again, first, "unchanged journal returns the same value");
+        let mut file = std::fs::OpenOptions::new().append(true).open(&journal).unwrap();
+        writeln!(file, "{{\"kind\":\"assistant\",\"text\":\"two\",\"at\":2}}").unwrap();
+        file.flush().unwrap();
+        let grown = history(&dir);
+        assert_eq!(grown.as_array().unwrap().len(), 2, "{grown}");
+        assert_eq!(grown, build_history(&dir), "cached path equals a fresh rebuild");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

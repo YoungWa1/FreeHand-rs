@@ -61,3 +61,23 @@ $py = $env:FREEHAND_TEST_PYTHON
   自动化或真实额度，不在本工具范围。基准结果只作为"改动了没有变慢"的回归证据，不是发布门禁。
 - 与上游 Python 实现或其它移植的对照不在本工具内；把 `--bin` 指向任何能接受同样 CLI 参数的可执行文件即可用
   同一套工作负载测它（上游 Python 在原生 Windows 上拒绝启动，因此 Windows 上无法直接对照）。
+
+## 长会话恢复基准（`tools/bench-long-session.mjs`，Node，无需 Python）
+
+借 hubbyhh6523/freehand-rs 的 `RESULTS.md` 场景（大 session 冷启动 `GET /api/sessions/<sid>`）：生成 N 条消息的合成 session
+（`transcript.json` + `log/journal.jsonl` + `.state/meta.json`），启动真实 `freehand web --background`，计时首次（cold）与随后重复
+（warm）读取，并输出响应字节数。
+
+```powershell
+node tools\bench-long-session.mjs --bin "$env:CARGO_TARGET_DIR\release\freehand.exe" `
+    --messages 2000 --samples 3 --json benchmarks\long-session-2026-12-16.json --label "windows release 0.1.5.32"
+```
+
+- cold 反映完整解析 journal/构建 history 的成本；warm 反映 `control::history` 的 mtime+len 缓存（输出字节与重算一致）与 OS 缓存。
+- 结果 JSON 字段：`cold_ms`、`warm_median_ms`、`samples_ms`、`response_bytes`、`transcript_bytes`、`journal_bytes`。
+- 成对比较任意两份 `tools/bench.py` 或本工具 JSON：
+
+```powershell
+node tools\bench-compare.mjs benchmarks\results-old.json benchmarks\results-new.json --label-a old --label-b new
+```
+表格输出每个 case 的 A/B 中位数与 B 相对 A 的百分比（负值=更快/更小）；缺项显示 only A / only B。

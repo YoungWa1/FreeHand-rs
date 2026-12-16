@@ -1,0 +1,52 @@
+name: linux-release
+
+# Static Linux (musl) build of the two command-line binaries + install.sh, attached to a GitHub release for tags. The
+# Windows installer/portable zip stay in tools/package-exe.ps1 / tools/package-portable.ps1 (docs/25).
+on:
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+jobs:
+  musl:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          targets: x86_64-unknown-linux-musl
+      - name: musl tools
+        run: sudo apt-get update && sudo apt-get install -y musl-tools
+      - name: build
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p freehand-cli -p freehand-extras
+      - name: stage
+        run: |
+          set -euo pipefail
+          name=freehand-rs-linux-x86_64
+          stage=dist/$name
+          rm -rf "$stage" && mkdir -p "$stage/web"
+          cp target/x86_64-unknown-linux-musl/release/freehand "$stage/freehand"
+          cp target/x86_64-unknown-linux-musl/release/freehand-rs "$stage/freehand-rs"
+          cp -r crates/freehand-server/web/. "$stage/web/"
+          cp scripts/install.sh LICENSE README.md "$stage/"
+          chmod +x "$stage/freehand" "$stage/freehand-rs" "$stage/install.sh"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+          (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
+          ls -l dist
+      - name: upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: freehand-rs-linux-x86_64
+          path: |
+            dist/freehand-rs-linux-x86_64.tar.gz
+            dist/freehand-rs-linux-x86_64.tar.gz.sha256
+      - name: publish to release (tags only)
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          set -euo pipefail
+          gh release view "$TAG" >/dev/null 2>&1 || gh release create "$TAG" --title "FreeHand $TAG" --generate-notes
+          gh release upload "$TAG" dist/freehand-rs-linux-x86_64.tar.gz dist/freehand-rs-linux-x86_64.tar.gz.sha256 --clobber
