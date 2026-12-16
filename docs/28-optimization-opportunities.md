@@ -199,3 +199,5 @@
 > 2026-12-16 续（第 2 项全量）：路由池升级为**请求级**故障转移——共享 `freehand-routing`（状态分类：Switch\/Retry\/Fatal、按状态码冷却、连续重试阈值、按请求计日预算）+ `freehand-agent::failover`（同 transcript API 过滤、粘性主路由、Switch 同调用内切换、Retry 交回 turn 预算、Fatal 不干预核心恢复、Per-route config 覆盖合并）；`freehand-rs` 自动启用（显式路由参数或 copilot 除外）。真实两假 provider 冒烟与全量测试通过；见 `docs/18` L-71、`docs/26` §10。
 
 > 2026-12-16 A+B 批次：① 可选层——免费渠道预设（OpenRouter 免费 / 魔搭，含模型必填 + 日预算）、审批门 `ask` 终端确认（60s 超时拒绝/无 tty 拒绝）、`--report` 会话统计；② 分发——Linux musl workflow + `scripts/install.sh` 一行安装、Windows 便携 zip；③ 性能——`tools/bench-long-session.mjs` 长会话恢复基准、`tools/bench-compare.mjs` 成对对比、`control::history` mtime+len 缓存。详见 `docs/18` L-72、`docs/07` 245、`docs/audit/W`。
+
+> 2026-12-16 续（文档 §9 两项可选能力）：`freehand-rs --serve [PORT]` 回环只读状态页（HTML + `/api/status` JSON，Host 校验，无密钥）；核心环境变量开关 `FREEHAND_SUBTASKS=1` 提供 `subtask` 工具——同一 turn 多个子任务并发执行、深度限制/信号量/超时杀进程树、子代理为独立 `freehand -p --json` 会话，默认关闭不影响上游工具表与等价行为。见 `docs/18` L-73、`docs/07` 246。

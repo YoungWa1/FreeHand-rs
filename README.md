@@ -18,6 +18,7 @@ freehand-rs --setup                 # presets incl. OpenRouter-free (budget 50/d
 freehand-rs --doctor                # local self-check (core binary, auth.json, routes/keys, approval gate)
 freehand-rs --routes                # routing pool + cooldown/budget status
 freehand-rs --report                # local per-route counters + session stats (no telemetry)
+freehand-rs --serve [PORT]          # read-only loopback status page (default http://127.0.0.1:8787/)
 freehand-rs -p "task"               # routes via the configured pool; other args pass through to freehand
 freehand-rs --yolo -p "task"        # one-run override of the gate (mode "deny"; "ask" prompts on a terminal)
 ```
@@ -30,6 +31,18 @@ using the turn loop's retry budget and cool the route after two consecutive fail
 context/content errors go back to the core's own recovery branches untouched; every attempt counts against the
 route's daily budget (non-primary routes need a `model`; only routes with the same transcript API are mixed; Copilot
 does not fail over). See `docs/18` L-71.
+
+`--serve [PORT]` (default 8787, `--serve=PORT` or `FREEHAND_RS_SERVE_PORT`) binds only `127.0.0.1` and serves a
+read-only HTML status page (`/`) and JSON (`/api/status`, `/healthz`): route counters/budgets/cooldowns, approval
+mode, session totals. It answers GET/HEAD only, rejects a Host header that is not the bound loopback address, and
+never exposes key values, prompts or transcripts (`docs/18` L-73, `docs/26` §10).
+
+Optional parallel subtasks: set `FREEHAND_SUBTASKS=1` to add a `subtask` tool to the model (the default tool list
+is still only `bash`). Several `subtask` calls in one turn start together in fresh `freehand -p <task> --json`
+children (same workdir/home, inherited approval gate and failover settings), bounded by
+`FREEHAND_SUBTASK_CONCURRENCY` (default 4), `FREEHAND_SUBTASK_MAX_DEPTH` (default 2) and
+`FREEHAND_SUBTASK_TIMEOUT_S` (default 600, per-call `timeout_s` 1–3600); timeouts and cancellation kill the child
+process tree, and results are recorded in the model's original call order.
 
 ## Build and test
 
@@ -73,7 +86,7 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1848 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
+- Tests: 树内 `#[test]` 函数 1858 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
   `pwsh -File build.ps1 test`（含 desktop）实跑 1,873 个用例，0 failed / 0 ignored；`fmt` 通过。
   （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
 - Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols

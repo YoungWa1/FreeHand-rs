@@ -203,73 +203,170 @@ pub fn report(home: &Path, out: &mut dyn Write) {
     sessions_summary(home, out);
 }
 
-/// Aggregate session statistics from `$FREEHAND_HOME/sessions/*/.state/meta.json` (read-only, no telemetry).
-///
-/// Shows how many sessions exist, how many carry a meta file, total model/tool calls, tokens and cache hits, cost and
-/// the status distribution. Unreadable sessions are counted but skipped; a missing `sessions/` directory is reported.
-pub fn sessions_summary(home: &Path, out: &mut dyn Write) {
-    let root = home.join("sessions");
-    let Ok(entries) = std::fs::read_dir(&root) else {
-        let _ = writeln!(out, "会话统计：还没有 sessions 目录（{}）", root.display());
-        return;
+/// Aggregated session counters from `$FREEHAND_HOME/sessions/*/.state/meta.json` (read-only).
+#[derive(Debug, Clone, Default)]
+pub struct SessionStats {
+    pub sessions: u64,
+    pub with_meta: u64,
+    pub model_calls: u64,
+    pub tool_calls: u64,
+    pub input_tokens: u64,
+    pub cached_tokens: u64,
+    pub cache_write_tokens: u64,
+    pub output_tokens: u64,
+    pub cost_usd: f64,
+    pub statuses: std::collections::BTreeMap<String, u64>,
+}
+
+impl SessionStats {
+    pub fn cache_hit_pct(&self) -> f64 {
+        if self.input_tokens > 0 {
+            self.cached_tokens as f64 / self.input_tokens as f64 * 100.0
+        } else {
+            0.0
+        }
+    }
+
+    pub fn to_json(&self) -> Value {
+        serde_json::json!({
+            "sessions": self.sessions,
+            "with_meta": self.with_meta,
+            "model_calls": self.model_calls,
+            "tool_calls": self.tool_calls,
+            "input_tokens": self.input_tokens,
+            "cached_tokens": self.cached_tokens,
+            "cache_write_tokens": self.cache_write_tokens,
+            "output_tokens": self.output_tokens,
+            "cost_usd": self.cost_usd,
+            "cache_hit_pct": self.cache_hit_pct(),
+            "statuses": self.statuses,
+        })
+    }
+}
+
+/// Unreadable sessions are counted but skipped; a missing `sessions/` directory reads as all zeros.
+pub fn sessions_stats(home: &Path) -> SessionStats {
+    let mut stats = SessionStats::default();
+    let Ok(entries) = std::fs::read_dir(home.join("sessions")) else {
+        return stats;
     };
-    let mut sessions = 0u64;
-    let mut with_meta = 0u64;
-    let mut model_calls = 0u64;
-    let mut tool_calls = 0u64;
-    let mut input_tokens = 0u64;
-    let mut cached_tokens = 0u64;
-    let mut cache_write_tokens = 0u64;
-    let mut output_tokens = 0u64;
-    let mut cost_usd = 0.0f64;
-    let mut statuses: std::collections::BTreeMap<String, u64> = std::collections::BTreeMap::new();
     for entry in entries.flatten() {
         if !entry.path().is_dir() {
             continue;
         }
-        sessions += 1;
+        stats.sessions += 1;
         let meta_path = entry.path().join(".state").join("meta.json");
         let Ok(text) = std::fs::read_to_string(&meta_path) else {
             continue;
         };
-        let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        let Ok(value) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        with_meta += 1;
-        let number = |key: &str| value.get(key).and_then(serde_json::Value::as_u64).unwrap_or(0);
-        model_calls += number("model_calls");
-        tool_calls += number("tool_calls");
-        input_tokens += number("input_tokens");
-        cached_tokens += number("cached_tokens");
-        cache_write_tokens += number("cache_write_tokens");
-        output_tokens += number("output_tokens");
-        cost_usd += value.get("cost_usd").and_then(serde_json::Value::as_f64).unwrap_or(0.0);
+        stats.with_meta += 1;
+        let number = |key: &str| value.get(key).and_then(Value::as_u64).unwrap_or(0);
+        stats.model_calls += number("model_calls");
+        stats.tool_calls += number("tool_calls");
+        stats.input_tokens += number("input_tokens");
+        stats.cached_tokens += number("cached_tokens");
+        stats.cache_write_tokens += number("cache_write_tokens");
+        stats.output_tokens += number("output_tokens");
+        stats.cost_usd += value.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
         let status = value
             .get("status")
-            .and_then(serde_json::Value::as_str)
+            .and_then(Value::as_str)
             .unwrap_or("unknown")
             .to_string();
-        *statuses.entry(status).or_insert(0) += 1;
+        *stats.statuses.entry(status).or_insert(0) += 1;
     }
-    if sessions == 0 {
+    stats
+}
+
+/// Print the session summary (shared with `--serve`).
+pub fn sessions_summary(home: &Path, out: &mut dyn Write) {
+    let stats = sessions_stats(home);
+    if !home.join("sessions").is_dir() {
+        let _ = writeln!(
+            out,
+            "会话统计：还没有 sessions 目录（{}）",
+            home.join("sessions").display()
+        );
+        return;
+    }
+    if stats.sessions == 0 {
         let _ = writeln!(out, "会话统计：还没有会话。");
         return;
     }
-    let cache_hit = if input_tokens > 0 {
-        cached_tokens as f64 / input_tokens as f64 * 100.0
-    } else {
-        0.0
-    };
-    let status_text = statuses
+    let status_text = stats
+        .statuses
         .iter()
         .map(|(status, count)| format!("{status}={count}"))
         .collect::<Vec<_>>()
         .join(" ");
     let _ = writeln!(
         out,
-        "会话统计（{sessions} 个会话，{with_meta} 个有 meta）：模型调用 {model_calls} · 工具调用 {tool_calls} · 输入 {input_tokens} tokens（缓存命中 {cache_hit:.0}%，写入 {cache_write_tokens}）· 输出 {output_tokens} tokens · 成本 ${cost_usd:.4}"
+        "会话统计（{} 个会话，{} 个有 meta）：模型调用 {} · 工具调用 {} · 输入 {} tokens（缓存命中 {:.0}%，写入 {}）· 输出 {} tokens · 成本 ${:.4}",
+        stats.sessions,
+        stats.with_meta,
+        stats.model_calls,
+        stats.tool_calls,
+        stats.input_tokens,
+        stats.cache_hit_pct(),
+        stats.cache_write_tokens,
+        stats.output_tokens,
+        stats.cost_usd
     );
     let _ = writeln!(out, "  状态：{status_text}");
+}
+
+/// `--serve` payload: routes, counters and session totals as JSON. Never reads auth.json or key values.
+pub fn status_json(home: &Path) -> Value {
+    let extras = config::load(home).unwrap_or_default();
+    let state = config::load_state(home);
+    let now = now_secs();
+    let names: std::collections::BTreeSet<&String> = state
+        .routes
+        .keys()
+        .chain(extras.routes.iter().map(|route| &route.name))
+        .collect();
+    let routes: Vec<Value> = names
+        .iter()
+        .map(|name| {
+            let configured = extras.routes.iter().find(|route| &&route.name == name);
+            let entry = state.routes.get(*name).cloned().unwrap_or_default();
+            serde_json::json!({
+                "name": name,
+                "configured": configured.is_some(),
+                "provider": configured.map(|route| route.provider.as_str()).unwrap_or(""),
+                "model": configured.map(|route| route.model.as_str()).unwrap_or(""),
+                "api_base": configured.map(|route| route.api_base.as_str()).unwrap_or(""),
+                "api_key_env": configured.map(|route| route.api_key_env.as_str()).unwrap_or(""),
+                "daily_budget": configured.and_then(|route| route.daily_budget),
+                "calls_today": state.calls_today(name, now),
+                "ok": entry.ok,
+                "fail": entry.fail,
+                "consecutive_failures": entry.consecutive_failures,
+                "cooldown_s": entry.cooldown_until.saturating_sub(now),
+                "last_error": entry.last_error,
+            })
+        })
+        .collect();
+    serde_json::json!({
+        "version": env!("CARGO_PKG_VERSION"),
+        "home": home.display().to_string(),
+        "time_unix": now,
+        "default_route": extras.default_route,
+        "approval": {
+            "enabled": extras.approval.enabled,
+            "mode": extras.approval.mode,
+            "extra_patterns": extras.approval.extra_patterns,
+        },
+        "subtasks": {
+            "enabled": std::env::var("FREEHAND_SUBTASKS").map(|value| value == "1" || value == "true").unwrap_or(false),
+            "max_depth": std::env::var("FREEHAND_SUBTASK_MAX_DEPTH").ok().and_then(|value| value.parse::<u32>().ok()).unwrap_or(2),
+        },
+        "routes": routes,
+        "sessions": sessions_stats(home).to_json(),
+    })
 }
 
 fn now_secs() -> u64 {

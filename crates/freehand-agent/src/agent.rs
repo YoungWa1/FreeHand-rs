@@ -1435,10 +1435,11 @@ pub fn load_prompt(dir: &std::path::Path, cfg: &mut Value) {
         // **Memory only.** `tools` must never be written to `session/config.json` or any request body: it exists in
         // this in-memory map for the estimator and the fingerprint. Config writes go through the session layer and
         // the provider request builders strip it; a future "serialise cfg" path must strip it too.
-        map.insert(
-            "tools".to_string(),
-            Value::Array(freehand_core::tools::tool_specs(&freehand_core::tools::current_user())),
-        );
+        let mut tools = freehand_core::tools::tool_specs(&freehand_core::tools::current_user());
+        if crate::subtask::enabled() {
+            tools.push(crate::subtask::tool_spec());
+        }
+        map.insert("tools".to_string(), Value::Array(tools));
     }
 }
 

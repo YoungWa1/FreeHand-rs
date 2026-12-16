@@ -6,11 +6,13 @@
 //!   * approval    dangerous `bash` commands refused when enabled (via the `FREEHAND_BASH` hook); `--yolo` overrides
 //!   * routing     a priority pool with cooldown, daily budget and success-rate demotion, passed as plain flags
 //!   * `--doctor` / `--routes` / `--report`   local, no-network diagnostics
+//!   * `--serve [PORT]`   local read-only status page on 127.0.0.1 (default 8787)
 //!
 //! The core binary's command surface, protocol and file formats are untouched (`docs/18` L-70).
 
 mod gate;
 mod report;
+mod serve;
 mod setup;
 
 use freehand_routing::{config, router};
@@ -26,6 +28,7 @@ enum Mode {
     Doctor,
     Report,
     Routes,
+    Serve,
     Help,
     Version,
 }
@@ -35,12 +38,13 @@ struct Invocation {
     mode: Option<Mode>,
     passthrough: Vec<String>,
     route: Option<String>,
+    serve_port: Option<u16>,
     yolo: bool,
 }
 
 fn set_mode(inv: &mut Invocation, mode: Mode) -> Result<(), String> {
     if inv.mode.is_some_and(|existing| existing != mode) {
-        return Err("choose one of --setup, --doctor, --report, --routes, --help, --version".to_string());
+        return Err("choose one of --setup, --doctor, --report, --routes, --serve, --help, --version".to_string());
     }
     inv.mode = Some(mode);
     Ok(())
@@ -58,6 +62,29 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
             "--doctor" => set_mode(&mut inv, Mode::Doctor)?,
             "--report" => set_mode(&mut inv, Mode::Report)?,
             "--routes" => set_mode(&mut inv, Mode::Routes)?,
+            "--serve" => {
+                set_mode(&mut inv, Mode::Serve)?;
+                if let Some(value) = args
+                    .get(index)
+                    .filter(|value| value.chars().all(|ch| ch.is_ascii_digit()))
+                {
+                    inv.serve_port = Some(
+                        value
+                            .parse::<u16>()
+                            .map_err(|_| format!("--serve port must be 0-65535, got {value}"))?,
+                    );
+                    index += 1;
+                }
+            }
+            other if other.starts_with("--serve=") => {
+                set_mode(&mut inv, Mode::Serve)?;
+                let value = &other["--serve=".len()..];
+                inv.serve_port = Some(
+                    value
+                        .parse::<u16>()
+                        .map_err(|_| format!("--serve port must be 0-65535, got {value}"))?,
+                );
+            }
             "--help" | "-h" => set_mode(&mut inv, Mode::Help)?,
             "--version" | "-V" => set_mode(&mut inv, Mode::Version)?,
             "--yolo" => inv.yolo = true,
@@ -160,7 +187,8 @@ fn help(out: &mut dyn Write) {
          \x20 --doctor         本地自检：核心程序、auth.json、路由与密钥、审批门（不联网）\n\
          \x20 --routes         列出路由池及当前可用状态\n\
          \x20 --report         本地统计：各路由调用/成功/失败/今日预算\n\
-         \x20 --route NAME     本次强制使用指定路由\n\
+           --serve [PORT]   本地只读状态页（默认 http://127.0.0.1:8787/，不联网、不暴露密钥）
+\n         \x20 --route NAME     本次强制使用指定路由\n\
          \x20 --yolo           本次跳过危险命令审批门\n\
          \x20 --help / --version\n\
          \n\
@@ -232,6 +260,22 @@ fn main() -> std::process::ExitCode {
         Mode::Routes => {
             report::list_routes(&home, &mut out);
             return std::process::ExitCode::SUCCESS;
+        }
+        Mode::Serve => {
+            let port = inv.serve_port.unwrap_or_else(|| {
+                std::env::var("FREEHAND_RS_SERVE_PORT")
+                    .ok()
+                    .and_then(|value| value.parse::<u16>().ok())
+                    .unwrap_or(serve::DEFAULT_PORT)
+            });
+            drop(out);
+            return match serve::run(&home, port) {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("freehand-rs: {error}");
+                    std::process::ExitCode::from(1)
+                }
+            };
         }
         Mode::Run => {}
     }
@@ -355,6 +399,24 @@ mod tests {
     }
 
     #[test]
+    fn serve_takes_an_optional_port_and_leaves_other_arguments_alone() {
+        let inv = parse_args(&args(&["--serve"])).unwrap();
+        assert_eq!(inv.mode, Some(Mode::Serve));
+        assert_eq!(inv.serve_port, None);
+        assert!(inv.passthrough.is_empty());
+        let inv = parse_args(&args(&["--serve=9000"])).unwrap();
+        assert_eq!(inv.serve_port, Some(9000));
+        let inv = parse_args(&args(&["--serve", "9001", "-p", "hi"])).unwrap();
+        assert_eq!(inv.serve_port, Some(9001));
+        assert_eq!(inv.passthrough, args(&["-p", "hi"]));
+        let inv = parse_args(&args(&["--serve", "-p", "hi"])).unwrap();
+        assert_eq!(inv.serve_port, None, "-p is not a port");
+        assert_eq!(inv.passthrough, args(&["-p", "hi"]));
+        assert!(parse_args(&args(&["--serve=abc"])).is_err());
+        assert!(parse_args(&args(&["--serve", "--report"])).is_err());
+    }
+
+    #[test]
     fn conflicting_modes_and_double_dash_are_handled() {
         assert!(parse_args(&args(&["--setup", "--doctor"])).is_err());
         let inv = parse_args(&args(&["-p", "--", "--yolo", "--route", "x"])).unwrap();
@@ -372,6 +434,7 @@ mod tests {
             "--doctor",
             "--routes",
             "--report",
+            "--serve [PORT]",
             "--route NAME",
             "--yolo",
             "保持不变",

@@ -992,12 +992,69 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
 
         // `agent.Agent.run_turn` — tool calls run one at a time, in the order the model asked for them.
+        // Optional subtasks (`FREEHAND_SUBTASKS=1`): every `subtask` call of this reply starts together before
+        // the loop records results in the model's order, so sibling subtasks really overlap.
         let tool_calls = calls.len();
+        let mut subtask_handles: std::collections::HashMap<usize, tokio::task::JoinHandle<Result<String, String>>> =
+            std::collections::HashMap::new();
+        if crate::subtask::enabled() {
+            if let Some(binary) = crate::subtask::resolve_binary() {
+                let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(crate::subtask::concurrency()));
+                let depth = crate::subtask::depth();
+                let cwd = workdir(ctx);
+                let cancel = ctx.io.cancel.clone().unwrap_or_default();
+                let default_timeout = crate::subtask::default_timeout_s();
+                for (index, call) in calls.iter().enumerate() {
+                    if call.get("name").and_then(Value::as_str) != Some("subtask") {
+                        continue;
+                    }
+                    let Ok(args) = parse_arguments(call.get("arguments")) else {
+                        continue;
+                    };
+                    let Some(task) = args
+                        .get("task")
+                        .and_then(Value::as_str)
+                        .filter(|task| !task.trim().is_empty())
+                    else {
+                        continue;
+                    };
+                    let timeout_s = args
+                        .get("timeout_s")
+                        .and_then(int_float)
+                        .filter(|seconds| (1..=3600).contains(seconds))
+                        .map(|seconds| seconds as u64)
+                        .unwrap_or(default_timeout);
+                    let cfg = ctx.env.cfg.clone();
+                    let task = task.to_string();
+                    let cwd = cwd.clone();
+                    let cancel = cancel.clone();
+                    let binary = binary.clone();
+                    let semaphore = std::sync::Arc::clone(&semaphore);
+                    subtask_handles.insert(
+                        index,
+                        tokio::spawn(async move {
+                            crate::subtask::run(
+                                &cfg,
+                                &task,
+                                &cwd,
+                                Duration::from_secs(timeout_s),
+                                &cancel,
+                                semaphore,
+                                &binary,
+                                depth,
+                                index + 1,
+                            )
+                            .await
+                        }),
+                    );
+                }
+            }
+        }
         for (index, call) in calls.iter().enumerate() {
             if is_cancelled(ctx) {
                 return Ok(TurnEnd::Cancelled);
             }
-            match run_one_call(ctx, call, index + 1).await {
+            match run_one_call(ctx, call, index + 1, subtask_handles.remove(&index)).await {
                 Ok(()) => {}
                 Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
                 Err(RunErr::Failed(failure)) => return Err(failure),
@@ -1835,7 +1892,12 @@ fn random_hex8() -> String {
 /// `tool_calls` moves before the journal so a crash mid-command still shows the call was made. `bash_calls` is not
 /// touched here: it belongs to `tool_bash` and only counts a command that actually produced output
 /// (`agent.Agent.run_turn`), which is why a cancelled command is not counted (`docs/06-impl-agentloop.md` §1.5).
-async fn run_one_call(ctx: &mut TurnCtx<'_>, call: &Value, k: usize) -> Result<(), RunErr> {
+async fn run_one_call(
+    ctx: &mut TurnCtx<'_>,
+    call: &Value,
+    k: usize,
+    subtask: Option<tokio::task::JoinHandle<Result<String, String>>>,
+) -> Result<(), RunErr> {
     let name = call.get("name").and_then(Value::as_str).unwrap_or("").to_string();
     let (args, invalid) = match parse_arguments(call.get("arguments")) {
         Ok(args) => {
@@ -1843,7 +1905,18 @@ async fn run_one_call(ctx: &mut TurnCtx<'_>, call: &Value, k: usize) -> Result<(
                 .get("invalid")
                 .and_then(Value::as_str)
                 .map(str::to_string)
-                .or_else(|| invalid_arguments(&name, &args));
+                .or_else(|| invalid_arguments(&name, &args))
+                .or_else(|| {
+                    if name == "subtask" && crate::subtask::enabled() {
+                        let ok = args
+                            .get("task")
+                            .and_then(Value::as_str)
+                            .is_some_and(|task| !task.trim().is_empty());
+                        (!ok).then(|| "subtask: missing or invalid argument task; nothing was run".to_string())
+                    } else {
+                        None
+                    }
+                });
             (args, invalid)
         }
         Err(error) => (
@@ -1885,6 +1958,33 @@ async fn run_one_call(ctx: &mut TurnCtx<'_>, call: &Value, k: usize) -> Result<(
                 );
                 message
             }
+        },
+        None if name == "subtask" => match (crate::subtask::enabled(), subtask) {
+            (false, _) => "unknown tool subtask".to_string(),
+            (true, Some(handle)) => match handle.await {
+                Ok(Ok(text)) => text,
+                Ok(Err(message)) => {
+                    if ctx.io.cancel.as_ref().is_some_and(|token| token.is_cancelled()) {
+                        return Err(RunErr::Cancelled);
+                    }
+                    journal_event(
+                        ctx,
+                        "tool_error",
+                        json!({"tool": name, "error": truncate_chars(&message, 3000)}),
+                    );
+                    message
+                }
+                Err(error) => {
+                    let message = format!("subtask task failed: {error}");
+                    journal_event(
+                        ctx,
+                        "tool_error",
+                        json!({"tool": name, "error": truncate_chars(&message, 3000)}),
+                    );
+                    message
+                }
+            },
+            (true, None) => "subtask: the sub-agent could not be started".to_string(),
         },
         None => format!("unknown tool {name}"),
     };

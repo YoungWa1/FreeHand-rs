@@ -18,6 +18,7 @@ pub mod meta;
 pub mod progress;
 pub mod send_client;
 pub mod statusline;
+pub mod subtask;
 pub mod transcript;
 pub mod turn;
 

@@ -585,7 +585,10 @@ fn build_single_client_with_overrides(
     let api = provider.transcript_api();
     // With no server configured the description is used as it is, which is the same bytes the Python
     // `tool_specs` produces.
-    let tools = tool_specs(&freehand_core::tools::current_user());
+    let mut tools = tool_specs(&freehand_core::tools::current_user());
+    if crate::subtask::enabled() {
+        tools.push(crate::subtask::tool_spec());
+    }
     let copilot_home = copilot_home.unwrap_or_else(|| resolve_copilot_home(auth_json));
     let plan = plan_signs(cfg, auth_json);
     // The trace lives beside the session (`calltrace.trace_dir`, `$FREEHAND_HOME/trace/<session folder>`); a caller

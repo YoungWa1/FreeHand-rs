@@ -1,0 +1,300 @@
+//! Optional `subtask` tool (`FREEHAND_SUBTASKS=1`): delegate an independent piece of work to a fresh FreeHand session
+//! running as a child `freehand -p <task> --json` process, and hand its final answer back as the tool result.
+//!
+//! Off by default: with the environment variable unset the tool is not in the model's tool list (exact upstream
+//! behavior) and a call named `subtask` is still reported as `unknown tool subtask`. When enabled:
+//!
+//! * every subtask call in one turn is started **concurrently** (bounded by `FREEHAND_SUBTASK_CONCURRENCY`, default 4),
+//!   and the results are recorded in the order the model asked for them;
+//! * children run with `FREEHAND_SUBTASK_DEPTH = depth + 1`; at `FREEHAND_SUBTASK_MAX_DEPTH` (default 2) the tool is
+//!   no longer offered, so recursion ends;
+//! * the child inherits the session's provider/api_base/model/key variable as ordinary CLI flags (and inherits
+//!   `FREEHAND_HOME`, the approval-gate environment and the failover plan), works in the same workdir with a fresh
+//!   session, and is killed as a process tree on timeout (`FREEHAND_SUBTASK_TIMEOUT_S`, default 600) or cancellation.
+
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
+
+use serde_json::{json, Value};
+use tokio::sync::Semaphore;
+use tokio_util::sync::CancellationToken;
+
+pub const ENV_ENABLE: &str = "FREEHAND_SUBTASKS";
+pub const ENV_DEPTH: &str = "FREEHAND_SUBTASK_DEPTH";
+pub const ENV_MAX_DEPTH: &str = "FREEHAND_SUBTASK_MAX_DEPTH";
+pub const ENV_CONCURRENCY: &str = "FREEHAND_SUBTASK_CONCURRENCY";
+pub const ENV_TIMEOUT: &str = "FREEHAND_SUBTASK_TIMEOUT_S";
+pub const DEFAULT_MAX_DEPTH: u32 = 2;
+pub const DEFAULT_CONCURRENCY: usize = 4;
+pub const DEFAULT_TIMEOUT_S: u64 = 600;
+
+/// Whether the tool is offered at this recursion depth.
+pub fn enabled_for(flag: Option<&str>, depth: u32, max_depth: u32) -> bool {
+    matches!(flag, Some("1") | Some("true")) && depth < max_depth
+}
+
+pub fn enabled() -> bool {
+    enabled_for(std::env::var(ENV_ENABLE).ok().as_deref(), depth(), max_depth())
+}
+
+pub fn depth() -> u32 {
+    std::env::var(ENV_DEPTH)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(0)
+}
+
+pub fn max_depth() -> u32 {
+    std::env::var(ENV_MAX_DEPTH)
+        .ok()
+        .and_then(|value| value.parse().ok())
+        .unwrap_or(DEFAULT_MAX_DEPTH)
+}
+
+pub fn concurrency() -> usize {
+    std::env::var(ENV_CONCURRENCY)
+        .ok()
+        .and_then(|value| value.parse::<usize>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.min(16))
+        .unwrap_or(DEFAULT_CONCURRENCY)
+}
+
+pub fn default_timeout_s() -> u64 {
+    std::env::var(ENV_TIMEOUT)
+        .ok()
+        .and_then(|value| value.parse::<u64>().ok())
+        .filter(|value| *value > 0)
+        .map(|value| value.min(3600))
+        .unwrap_or(DEFAULT_TIMEOUT_S)
+}
+
+/// The `subtask` tool schema, in the same shape as `freehand_core::tools::tool_specs()` entries.
+pub fn tool_spec() -> Value {
+    json!({
+        "type": "function",
+        "name": "subtask",
+        "description": "Delegate an independent piece of work to a fresh FreeHand session and get its final answer \
+    back as the result. The child works in the same working directory with its own transcript and can run commands; \
+    it does not see this conversation, so give it a complete, self-contained task. Several subtask calls in one turn run \
+    concurrently; this tool is unavailable to sub-agents at the depth limit.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task": {"type": "string", "description": "The complete task for the sub-agent."},
+                "timeout_s": {"type": "integer", "description": "Seconds before the sub-agent is stopped."}
+            },
+            "required": ["task"],
+            "additionalProperties": false
+        }
+    })
+}
+
+/// The core executable used for children: `FREEHAND_SUBTASK_BIN` / `FREEHAND_BIN`, this executable when it is the
+/// `freehand` binary itself, else a sibling `freehand(.exe)` (e.g. beside `freehand-desktop.exe`).
+pub fn resolve_binary() -> Option<PathBuf> {
+    for key in ["FREEHAND_SUBTASK_BIN", "FREEHAND_BIN"] {
+        if let Some(value) = std::env::var_os(key) {
+            let path = PathBuf::from(value);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
+    if stem == "freehand" {
+        return Some(exe);
+    }
+    let dir = exe.parent()?;
+    for name in if cfg!(windows) {
+        ["freehand.exe", "freehand"]
+    } else {
+        ["freehand", "freehand.exe"]
+    } {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    None
+}
+
+/// The child's argv: a headless JSON run of the task with the session's connection settings as normal flags.
+pub fn child_args(cfg: &Value, task: &str) -> Vec<String> {
+    let mut args = vec!["-p".to_string(), task.to_string(), "--json".to_string()];
+    for (key, flag) in [
+        ("provider", "--provider"),
+        ("api_base", "--api-base"),
+        ("api_key_env", "--api-key-env"),
+        ("model", "--model"),
+        ("reasoning_effort", "--effort"),
+    ] {
+        if let Some(value) = cfg.get(key).and_then(Value::as_str).filter(|value| !value.is_empty()) {
+            args.push(flag.to_string());
+            args.push(value.to_string());
+        }
+    }
+    args
+}
+
+/// Read the child's `--json` stdout: the last `result` event is the answer.
+pub fn parse_outcome(stdout: &str, stderr: &str) -> Result<String, String> {
+    let mut result: Option<Value> = None;
+    for line in stdout.lines() {
+        let line = line.trim();
+        if !line.starts_with('{') {
+            continue;
+        }
+        if let Ok(value) = serde_json::from_str::<Value>(line) {
+            if value.get("type").and_then(Value::as_str) == Some("result") {
+                result = Some(value);
+            }
+        }
+    }
+    let Some(result) = result else {
+        let tail: String = if stderr.trim().is_empty() { stdout } else { stderr }
+            .chars()
+            .rev()
+            .take(500)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
+        return Err(format!("subtask produced no result event: {}", tail.trim()));
+    };
+    let status = result.get("status").and_then(Value::as_str).unwrap_or("unknown");
+    let summary = result.get("summary").and_then(Value::as_str).unwrap_or("");
+    if matches!(status, "done" | "replied") {
+        Ok(if summary.is_empty() {
+            format!("(subtask finished with status {status} and no summary)")
+        } else {
+            summary.to_string()
+        })
+    } else {
+        Err(format!(
+            "subtask {status}: {}",
+            if summary.is_empty() { "(no summary)" } else { summary }
+        ))
+    }
+}
+
+/// What the loop calls for a subtask tool call. `cancel` is the turn's stop token; `semaphore` bounds concurrency.
+#[allow(clippy::too_many_arguments)]
+pub async fn run(
+    cfg: &Value,
+    task: &str,
+    cwd: &Path,
+    timeout: Duration,
+    cancel: &CancellationToken,
+    semaphore: Arc<Semaphore>,
+    binary: &Path,
+    parent_depth: u32,
+    slot: usize,
+) -> Result<String, String> {
+    let _permit = semaphore
+        .acquire()
+        .await
+        .map_err(|_| "subtask concurrency gate closed".to_string())?;
+    let args = child_args(cfg, task);
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args(&args)
+        .current_dir(cwd)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::piped())
+        .env(ENV_DEPTH, (parent_depth + 1).to_string())
+        .kill_on_drop(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        command.as_std_mut().process_group(0);
+    }
+    let child = command
+        .spawn()
+        .map_err(|error| format!("subtask could not start {}: {error}", binary.display()))?;
+    let pid = child.id().unwrap_or(0);
+    let mut waited = Box::pin(child.wait_with_output());
+    let outcome = tokio::select! {
+        result = &mut waited => Some(result),
+        _ = tokio::time::sleep(timeout) => None,
+        _ = cancel.cancelled() => None,
+    };
+    match outcome {
+        Some(Ok(output)) => {
+            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+            parse_outcome(&stdout, &stderr)
+        }
+        Some(Err(error)) => Err(format!("subtask failed to wait for its process: {error}")),
+        None => {
+            if pid > 0 {
+                crate::bash::kill_tree(pid);
+            }
+            let _ = tokio::time::timeout(Duration::from_secs(2), &mut waited).await;
+            if cancel.is_cancelled() {
+                Err("subtask cancelled".to_string())
+            } else {
+                Err(format!("subtask timed out after {}s (slot {slot})", timeout.as_secs()))
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_tool_is_only_offered_when_enabled_and_below_the_depth_limit() {
+        assert!(!enabled_for(None, 0, 2));
+        assert!(!enabled_for(Some("0"), 0, 2));
+        assert!(enabled_for(Some("1"), 0, 2));
+        assert!(enabled_for(Some("true"), 1, 2));
+        assert!(!enabled_for(Some("1"), 2, 2), "the depth limit stops recursion");
+    }
+
+    #[test]
+    fn the_schema_and_arguments_match_the_bash_tool_shape() {
+        let spec = tool_spec();
+        assert_eq!(spec["type"], "function");
+        assert_eq!(spec["name"], "subtask");
+        assert_eq!(spec["parameters"]["required"][0], "task");
+        assert!(spec["description"].as_str().unwrap().contains("concurrently"));
+        let cfg = json!({"provider": "openai-chat", "api_base": "http://x/v1", "model": "m", "reasoning_effort": "low", "other": 1});
+        let args = child_args(&cfg, "do it");
+        assert_eq!(
+            args,
+            vec![
+                "-p",
+                "do it",
+                "--json",
+                "--provider",
+                "openai-chat",
+                "--api-base",
+                "http://x/v1",
+                "--model",
+                "m",
+                "--effort",
+                "low"
+            ]
+        );
+        let empty = child_args(&json!({}), "t");
+        assert_eq!(empty, vec!["-p", "t", "--json"]);
+    }
+
+    #[test]
+    fn the_last_result_event_is_the_answer_and_failures_become_errors() {
+        let stdout = "{\"type\":\"text\",\"delta\":\"hi\"}\n{\"type\":\"result\",\"status\":\"done\",\"summary\":\"final answer\"}\n";
+        assert_eq!(parse_outcome(stdout, "").unwrap(), "final answer");
+        let replied = "{\"type\":\"result\",\"status\":\"replied\",\"summary\":\"\"}";
+        assert!(parse_outcome(replied, "").unwrap().contains("no summary"));
+        let failed = "{\"type\":\"result\",\"status\":\"error\",\"summary\":\"HTTP 401: bad key\"}";
+        let error = parse_outcome(failed, "").unwrap_err();
+        assert!(error.contains("subtask error") && error.contains("HTTP 401"), "{error}");
+        let nothing = parse_outcome("not json", "boom");
+        assert!(nothing.unwrap_err().contains("no result event"));
+    }
+}
