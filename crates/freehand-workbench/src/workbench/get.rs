@@ -540,7 +540,7 @@ fn health<H: GetHost + ?Sized>(host: &H) -> Result<Value, ActionError> {
         Err(message) => (false, Value::String(message)),
     };
     Ok(json!({
-        "version": freehand_core::PRODUCT_VERSION,
+        "version": freehand_core::APP_VERSION,
         "pid": std::process::id(),
         "started": host.started(),
         "busy": host.busy(),

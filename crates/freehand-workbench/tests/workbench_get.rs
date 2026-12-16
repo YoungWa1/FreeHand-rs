@@ -334,7 +334,7 @@ fn health_reports_the_runtime_and_a_usable_config() {
         owner: "s".into(),
     }];
     let value = call(&host, "health", &[]).expect("health");
-    assert_eq!(value["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(value["version"], freehand_core::APP_VERSION);
     assert_eq!(value["pid"], std::process::id());
     assert_eq!(value["started"], 1_700_000_000.5);
     assert_eq!(value["busy"], true);

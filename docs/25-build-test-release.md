@@ -267,7 +267,9 @@ $py = $env:FREEHAND_TEST_PYTHON
   `[package] version`（三段 semver）。打包脚本只改这两行。
 - semver **默认保持上游基准 `0.1.5`**（不要为了出包递增它）；需要连续出包时用四段产品版本：
   `-ProductVersion 0.1.5.18`（或 `-Bump` 才动三段 semver，口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）。
-- `-ProductVersion` 只覆盖产物名、NSIS `DisplayVersion`/文件版本与 `version.json`；Cargo/Tauri 的 semver 不变。
+- `-ProductVersion` 覆盖产物名、NSIS `DisplayVersion`/文件版本、`version.json`，并同步改写
+  `crates/freehand-core/src/lib.rs` 的 `APP_VERSION`（“设置 → 关于”显示的 `Freehand 0.1.5.xx` 与桌面“检查更新”的当前版本）；
+  Cargo/Tauri 的三段 semver 与 `PRODUCT_VERSION`（与上游一致的线协议/落盘版本 `0.1.5`）不变。
 
 ### 6.2 `desktop/scripts/package-exe.ps1`
 

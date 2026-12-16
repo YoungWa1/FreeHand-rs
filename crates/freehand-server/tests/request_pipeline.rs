@@ -139,7 +139,7 @@ async fn ping_shape_and_the_unauthenticated_text_refusal() {
     let keys: Vec<&str> = body.as_object().expect("object").keys().map(String::as_str).collect();
     assert_eq!(keys, ["build", "version", "busy", "pid"]);
     assert_eq!(body["build"], "test-build");
-    assert_eq!(body["version"], "0.1.5");
+    assert_eq!(body["version"], freehand_core::APP_VERSION);
     assert_eq!(body["busy"], false);
     assert!(body["pid"].as_u64().expect("pid") > 0);
 }

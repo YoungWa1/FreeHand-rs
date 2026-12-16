@@ -155,7 +155,7 @@ impl Hub {
             config,
             // The product version is upstream's `__version__`, which lives in `freehand-core`; the workspace
             // package carries the same 0.1.3 since the v0.1.3 baseline upgrade.
-            version: freehand_core::PRODUCT_VERSION.to_string(),
+            version: freehand_core::APP_VERSION.to_string(),
             started: now_secs(),
             static_files,
             settings_path: Some(freehand_session::paths::settings_path()),

@@ -617,7 +617,7 @@ fn version_newer(candidate: &str, current: &str) -> bool {
 /// `FREEHAND_UPDATE_FEED` or `$FREEHAND_HOME/update-feed.json` overrides it. No feed reachable means "you are on
 /// the latest version", never an error sentence.
 fn check_updates_impl() -> Value {
-    let current = freehand_core::PRODUCT_VERSION;
+    let current = freehand_core::APP_VERSION;
     let feed = update_feed();
     let latest = feed
         .as_ref()

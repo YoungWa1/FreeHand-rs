@@ -237,7 +237,7 @@ async fn state_overview_has_the_documented_fields_and_nested_shapes() {
         ]),
         "overview has exactly the source's keys: {body}"
     );
-    assert_eq!(body["version"], "0.1.5");
+    assert_eq!(body["version"], freehand_core::APP_VERSION);
     assert_eq!(body["message_modes"], json!(["steer", "queue"]));
     assert_eq!(body["cwd"], fixture.resolved_workspace());
     assert_eq!(body["efforts"], json!(["low", "medium", "high", "xhigh", "max"]));

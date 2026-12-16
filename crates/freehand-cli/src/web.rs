@@ -26,7 +26,7 @@ use std::sync::atomic::Ordering;
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use freehand_core::PRODUCT_VERSION;
+use freehand_core::APP_VERSION;
 use freehand_server::{build_id, BoundServer, Hub, ServerConfig};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -640,7 +640,7 @@ fn loopback(port: u16) -> SocketAddr {
 
 fn version() -> &'static str {
     // `daemon.py` reports `freehand.__version__`; the workspace package number is older than the runtime.
-    PRODUCT_VERSION
+    APP_VERSION
 }
 
 fn idle_seconds() -> f64 {

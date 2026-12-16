@@ -256,7 +256,7 @@ fn json_prints_one_line_with_url_and_version() {
     let value: Value = serde_json::from_str(&first).expect("the only line is JSON");
     let url = value["url"].as_str().expect("url");
     assert!(url.starts_with("http://127.0.0.1:"), "{url}");
-    assert_eq!(value["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(value["version"], freehand_core::APP_VERSION);
     // The server is really serving: the URL answers a ping while the one-line process is alive.
     let answer = wait_for_ping(url);
     assert_eq!(answer["build"].as_str().unwrap().len(), 16);
@@ -301,7 +301,7 @@ fn background_prints_one_json_line_and_serves() {
     assert!(url.contains("token="), "{url}");
     assert_eq!(value["reused"], false);
     assert_eq!(value["stale"], false);
-    assert_eq!(value["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(value["version"], freehand_core::APP_VERSION);
     let state = sandbox.state();
     let _server = Server::of(&state);
     assert_eq!(state["url"].as_str().unwrap(), url);
@@ -384,7 +384,7 @@ fn web_json_carries_url_pid_and_build() {
     let state = sandbox.state();
     let _server = Server::of(&state);
     assert_eq!(state["url"], printed["url"]);
-    assert_eq!(state["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(state["version"], freehand_core::APP_VERSION);
     let pid = state["pid"].as_u64().expect("pid") as u32;
     assert!(freehand_process(pid), "web.json names a live process");
     let build = state["build"].as_str().expect("build");

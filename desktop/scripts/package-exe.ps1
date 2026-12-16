@@ -204,6 +204,20 @@ if ($next -ne $current) {
     if ($cargoBack -ne $next) { Stop-Package "Cargo.toml 回读版本是 $cargoBack，不是 $next" 4 }
     Write-Host "  tauri.conf.json / Cargo.toml -> $next" -ForegroundColor Green
 }
+# 3b. APP_VERSION in freehand-core is the release version the About panel shows ("Freehand 0.1.5.23") and what the
+# desktop "Check for Updates" compares against. Keep it on the product version for every package.
+$coreLib = Join-Path (Split-Path -Parent $Desktop) 'crates\freehand-core\src\lib.rs'
+if (Test-Path -LiteralPath $coreLib) {
+    $coreText = [System.IO.File]::ReadAllText($coreLib)
+    $appPattern = '(?m)^pub const APP_VERSION: &str = "[^"]*";$'
+    if (-not [regex]::IsMatch($coreText, $appPattern)) { Stop-Package "freehand-core/src/lib.rs 里找不到 APP_VERSION" 4 }
+    $newCore = [regex]::Replace($coreText, $appPattern, 'pub const APP_VERSION: &str = "' + $product + '";', 1)
+    if ($newCore -ne $coreText) {
+        [System.IO.File]::WriteAllText($coreLib, $newCore, (New-Object System.Text.UTF8Encoding $false))
+        Write-Host "  freehand-core APP_VERSION -> $product" -ForegroundColor Green
+    }
+}
+
 
 # --------------------------------------------------------------------------------------------------- #
 # 4. 打包。两条路：

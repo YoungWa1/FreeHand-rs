@@ -213,7 +213,7 @@ async fn settings_document_has_every_documented_field() {
         ])
     );
     assert_eq!(keys(&body["paths"]), set(&["config", "sessions"]));
-    assert_eq!(body["version"], "0.1.5");
+    assert_eq!(body["version"], freehand_core::APP_VERSION);
     assert_eq!(body["home"], fixture.home().to_string_lossy().as_ref());
     assert_eq!(body["paths"]["config"], fixture.settings.to_string_lossy().as_ref());
     assert_eq!(

@@ -367,7 +367,7 @@ fn m7_startup_contract_background_line_loopback_and_token() {
     assert!(url.contains("token="), "the URL carries the token: {url}");
     assert_eq!(line["reused"], false);
     assert_eq!(line["stale"], false);
-    assert_eq!(line["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(line["version"], freehand_core::APP_VERSION);
 
     // `web.json` is the rendezvous the shell and `--stop` read.
     let state = sandbox.state();
@@ -385,7 +385,7 @@ fn m7_startup_contract_background_line_loopback_and_token() {
     let answer = ping(url);
     assert_eq!(answer["pid"].as_u64().unwrap(), state["pid"].as_u64().unwrap());
     assert_eq!(answer["build"], *build);
-    assert_eq!(answer["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(answer["version"], freehand_core::APP_VERSION);
 
     // No credential, and a wrong credential, are both refused: the port alone is not a way in.
     for (label, bearer) in [("anonymous", None), ("wrong token", Some("not-the-token"))] {
