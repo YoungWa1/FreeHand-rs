@@ -1,0 +1,3 @@
+[alias]
+# `cargo xtask check` — the Python-free static gates (selfcheck.py's Rust-side checks; docs/28 §2).
+xtask = "run --quiet --package xtask --"

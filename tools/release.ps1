@@ -1,0 +1,149 @@
+#requires -Version 7.1
+<#
+.SYNOPSIS
+    一条命令出发布：安装包 + 源码 zip + 提交/推送 + GitHub Release + 上传资产。
+
+.DESCRIPTION
+    对应 docs/28 §4 / §6 的“发布流程脚本化”。步骤：
+      1. desktop\scripts\package-exe.ps1 -ProductVersion <Version>（构建 NSIS 安装包，同步 APP_VERSION）
+      2. tools\package-source.ps1（源码 zip）
+      3. git add/commit（有变更时）、push main（重试）
+      4. GitHub REST API 建 release（tag v<Version>，target main；已存在则复用）
+      5. 上传 .exe 与 .zip 资产，打印 URL 与 SHA256
+
+    凭据：优先 $env:GITHUB_TOKEN；否则从 Git Credential Manager（`git credential fill`）读取。
+
+.EXAMPLE
+    pwsh -File tools\release.ps1 -Version 0.1.5.26 -NotesFile notes.md
+#>
+param(
+    [Parameter(Mandatory)][string]$Version,
+    [string]$NotesFile = '',
+    [string]$CommitMessage = '',
+    [switch]$SkipTests,
+    [switch]$NoPush,
+    [string]$Repo = ''
+)
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$root = Split-Path $PSScriptRoot -Parent
+Set-Location $root
+if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "版本号必须是三段或四段数字：$Version" }
+. (Join-Path $root 'env.ps1') -Quiet
+
+function Invoke-Checked([string]$what, [scriptblock]$block) {
+    Write-Host "==> $what" -ForegroundColor Cyan
+    & $block
+    if ($LASTEXITCODE -ne 0) { throw "$what 失败（exit $LASTEXITCODE）" }
+}
+
+# 1. 静态门禁 + 测试（可跳过）
+Invoke-Checked 'cargo xtask check' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask check }
+if (-not $SkipTests) {
+    Invoke-Checked 'cargo test（desktop-core + desktop）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-desktop-core -p freehand-desktop }
+}
+
+# 2. 安装包与源码包
+Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }
+$installer = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
+if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成：$installer" }
+$sourceZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
+Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
+
+$shaOf = { param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+$exeSha = & $shaOf $installer
+$zipSha = & $shaOf $sourceZip
+$exeName = Split-Path $installer -Leaf
+$zipName = Split-Path $sourceZip -Leaf
+Write-Host "  $exeName  $((Get-Item $installer).Length) B  $exeSha"
+Write-Host "  $zipName  $((Get-Item $sourceZip).Length) B  $zipSha"
+
+# 3. 提交与推送
+if (-not $NoPush) {
+    Invoke-Checked 'git add' { git add -A }
+    $dirty = (git status --porcelain | Measure-Object -Line).Lines -gt 0
+    if ($dirty) {
+        $msg = if ($CommitMessage) { $CommitMessage } else { "release: v$Version" }
+        Invoke-Checked "git commit" { git commit -q -m $msg }
+    }
+    $pushed = $false
+    for ($i = 0; $i -lt 6 -and -not $pushed; $i++) {
+        git push 2>$null
+        if ($LASTEXITCODE -eq 0) { $pushed = $true } else { Start-Sleep -Seconds 5 }
+    }
+    if (-not $pushed) { throw 'git push 失败（GitHub 连接不稳定或凭据无效）' }
+}
+
+# 4. GitHub 凭据（env 优先，否则 GCM）
+$token = $env:GITHUB_TOKEN
+if (-not $token) {
+    $lines = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
+    $hit = $lines | Where-Object { $_ -like 'password=*' } | Select-Object -First 1
+    if ($hit) { $token = $hit.Substring(9) }
+}
+if (-not $token) { throw '没有 GitHub 凭据：设置 $env:GITHUB_TOKEN 或先通过 git 登录一次 GitHub' }
+if (-not $Repo) {
+    $origin = git remote get-url origin
+    $Repo = if ($origin -match 'github\.com[:/]([^/]+/[^/.]+)(\.git)?$') { $Matches[1] } else { 'YoungWa1/FreeHand-rs' }
+}
+$tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-release-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp | Out-Null
+$utf8 = New-Object System.Text.UTF8Encoding $false
+
+function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '') {
+    $args = @('-s', '-X', $method, '-H', "Authorization: Bearer $token", '-H', 'Accept: application/vnd.github+json')
+    if ($uploadFile) {
+        $args += @('-H', 'Content-Type: application/octet-stream', '--data-binary', "@$uploadFile")
+    } elseif ($bodyFile) {
+        $args += @('-H', 'Content-Type: application/json', '--data-binary', "@$bodyFile")
+    }
+    $out = & curl.exe @args $url
+    return $out
+}
+
+try {
+    $commit = (git rev-parse --short HEAD).Trim()
+    $notes = if ($NotesFile -and (Test-Path -LiteralPath $NotesFile)) { Get-Content -LiteralPath $NotesFile -Raw } else { "变更见提交 $commit。" }
+    $body = @"
+## FreeHand $Version
+
+$notes
+
+### 附件
+- ``$exeName`` — SHA256 ``$exeSha``
+- ``$zipName`` — SHA256 ``$zipSha``
+"@
+    $payload = [ordered]@{
+        tag_name         = "v$Version"
+        target_commitish = 'main'
+        name             = "FreeHand $Version"
+        body             = $body
+        draft            = $false
+        prerelease       = $false
+    }
+    $jsonFile = Join-Path $tmp 'release.json'
+    [System.IO.File]::WriteAllText($jsonFile, ($payload | ConvertTo-Json -Depth 5), $utf8)
+
+    $existing = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/tags/v$Version"
+    $release = $null
+    try { $release = $existing | ConvertFrom-Json } catch { }
+    if ($release -and $release.id) {
+        Write-Host "==> 复用已存在的 release v$Version（id $($release.id)）" -ForegroundColor Yellow
+    } else {
+        $created = Invoke-Api 'POST' "https://api.github.com/repos/$Repo/releases" $jsonFile
+        $release = $created | ConvertFrom-Json
+        if (-not $release.id) { throw "创建 release 失败：$created" }
+    }
+    Write-Host "==> Release: $($release.html_url)" -ForegroundColor Green
+
+    foreach ($pair in @(@($exeName, $installer), @($zipName, $sourceZip))) {
+        $name, $file = $pair
+        $uploaded = Invoke-Api 'POST' "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$name" '' $file
+        $asset = $uploaded | ConvertFrom-Json
+        if (-not $asset.id) { throw "上传失败 $name：$uploaded" }
+        Write-Host "  uploaded $name ($($asset.size) B)"
+    }
+    Write-Host "done: $($release.html_url)" -ForegroundColor Green
+} finally {
+    Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}

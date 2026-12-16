@@ -9,6 +9,7 @@
 | [25-build-test-release.md](25-build-test-release.md) | **环境、构建、测试、打包、依赖手册**：本机工具链与 Low IL、`env.ps1`/`build.ps1` 用法、测试环境与排障、NSIS 打包与版本号、依赖约束、CI 对照 | 要编译/测试/出安装包时 |
 | [26-security.md](26-security.md) | **用户向安全模型**：能力边界（无沙箱）、信任文件夹、凭据与权限、web 鉴权/预览源、桌面导航守卫、更新与外部请求清单 | 部署/使用/评审安全时 |
 | [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.5 的 `file.py:行号`；由 `tools/upstream_symbols.py --write-map` 生成，`--check` 防止注释退回漂移行号 | 追上游升级、定位移植落点时 |
+| [28-optimization-opportunities.md](28-optimization-opportunities.md) | **脱离上游约束后的优化机会清单（建议稿）**：性能热点、parity 包袱清理、产品缺口、工程/CI、安全加固、落地迭代顺序与风险 | 规划下一步优化时 |
 | [benchmarks.md](benchmarks.md) | **性能/内存基准**：`tools/bench.py` 方法、2026-12-15 结果表与局限 | 判断性能回归时 |
 | [00-overview.md](00-overview.md) | 原项目架构解剖、crate 划分、文件映射、技术选型、不变量 | 开工前必读 |
 | [01-alignment.md](01-alignment.md) | 对齐与验收：差分测试体系、四级对齐、fixture 机制、验收命令 | 写第一行代码前 |

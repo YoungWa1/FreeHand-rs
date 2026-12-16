@@ -1,0 +1,10 @@
+[package]
+name = "xtask"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Repository checks that do not need Python (docs/28 §2)"
+
+[dependencies]
+serde_json.workspace = true
+sha2.workspace = true

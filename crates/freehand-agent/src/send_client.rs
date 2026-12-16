@@ -235,6 +235,23 @@ impl ModelClient for SendClient {
     }
 }
 
+/// The runtime that drives `send::send` on the blocking thread.
+///
+/// One shared multi-thread runtime replaces the `current_thread` runtime that used to be built and torn down on
+/// every model call (`docs/28` §1.1). Its worker threads drive the HTTP client while the blocking thread runs the
+/// future, so `block_on` can be called from several requests at once.
+fn request_runtime() -> &'static tokio::runtime::Runtime {
+    static RUNTIME: std::sync::OnceLock<tokio::runtime::Runtime> = std::sync::OnceLock::new();
+    RUNTIME.get_or_init(|| {
+        tokio::runtime::Builder::new_multi_thread()
+            .worker_threads(2)
+            .thread_name("freehand-model-io")
+            .enable_all()
+            .build()
+            .expect("model request runtime")
+    })
+}
+
 impl SendClient {
     /// The one request path behind [`ModelClient::call`] and [`ModelClient::call_streaming`].
     ///
@@ -282,14 +299,7 @@ impl SendClient {
                 send_cfg.turn = turn;
                 send_cfg.trace = Some(trace);
                 let http = ReqwestHttp::new(http_config);
-                let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                    Ok(runtime) => runtime,
-                    Err(error) => {
-                        return Err(ModelFailure::new(format!(
-                            "could not start the request runtime: {error}"
-                        )))
-                    }
-                };
+                let runtime = request_runtime();
                 // `agent._on_stream` (`agent.Agent._on_stream`) wraps the provider's event in the one observer kind the
                 // interface knows: `("stream", {"event": kind, "data": data})`.
                 let stream_trace = Arc::clone(&stream_trace);

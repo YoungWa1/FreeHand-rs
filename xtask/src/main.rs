@@ -1,0 +1,223 @@
+//! Python-free repository checks: `cargo xtask check` (`docs/28` §2/§4).
+//!
+//! These are the static gates that used to live only in `tools/selfcheck.py`, which needs a Python interpreter the
+//! build hosts do not have. They read the same files and enforce the same contracts; `selfcheck.py` stays for the
+//! document/upstream checks until those are ported too.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use sha2::{Digest, Sha256};
+
+fn root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("workspace root")
+        .to_path_buf()
+}
+
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            if path.file_name().and_then(|n| n.to_str()) == Some("target") {
+                continue;
+            }
+            rs_files(&path, out);
+        } else if path.extension().and_then(|e| e.to_str()) == Some("rs") {
+            out.push(path);
+        }
+    }
+}
+
+fn source_files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for rel in ["crates", "desktop/src-tauri/src", "xtask/src"] {
+        rs_files(&root.join(rel), &mut out);
+    }
+    out.sort();
+    out
+}
+
+/// No raw NUL byte may sit in a Rust source (it makes grep/git treat the file as binary; write `'\0'` instead).
+fn check_no_nul(root: &Path) -> Vec<String> {
+    let mut bad = Vec::new();
+    for path in source_files(root) {
+        let bytes = std::fs::read(&path).unwrap_or_default();
+        if bytes.contains(&0) {
+            bad.push(format!(
+                "raw NUL byte in {}",
+                path.strip_prefix(root).unwrap_or(&path).display()
+            ));
+        }
+    }
+    bad
+}
+
+/// Count the `#[test]` / `#[tokio::test]` attributes the README promises, and compare it with the number there.
+fn check_readme_test_count(root: &Path) -> Vec<String> {
+    let mut count = 0usize;
+    for path in source_files(root) {
+        let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
+        let mut rest = text.as_str();
+        while let Some(at) = rest.find("#[") {
+            rest = &rest[at + 2..];
+            let Some(end) = rest.find(']') else { break };
+            let attr = &rest[..end];
+            rest = &rest[end + 1..];
+            let attr = attr.trim();
+            let matches = attr == "test"
+                || attr.starts_with("tokio::test")
+                    && (attr.len() == "tokio::test".len() || attr["tokio::test".len()..].starts_with('('));
+            if matches {
+                count += 1;
+            }
+        }
+    }
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap_or_default();
+    let marker = "`#[test]` 函数 ";
+    let Some(at) = readme.find(marker) else {
+        return vec!["README.md does not state the test-function count (`#[test]` 函数 N 个)".to_string()];
+    };
+    let after = &readme[at + marker.len()..];
+    let digits: String = after.chars().take_while(|c| c.is_ascii_digit() || *c == ',').collect();
+    let claimed: usize = digits.replace(',', "").parse().unwrap_or(0);
+    if claimed != count {
+        return vec![format!("README claims {claimed} test functions, tree has {count}")];
+    }
+    Vec::new()
+}
+
+fn sha256_hex(bytes: &[u8]) -> String {
+    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// The vendored frontend must match `MANIFEST.json`, and every registered local patch file must be exactly
+/// "upstream original + `patches/web-ui.patch`" (`docs/18` L-68).
+fn check_web(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let web = root.join("crates/freehand-server/web");
+    let Ok(manifest_text) = std::fs::read_to_string(web.join("MANIFEST.json")) else {
+        return vec!["crates/freehand-server/web/MANIFEST.json is missing".to_string()];
+    };
+    let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&manifest_text) else {
+        return vec!["MANIFEST.json is not valid JSON".to_string()];
+    };
+    for row in manifest
+        .get("files")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default()
+    {
+        let name = row.get("path").and_then(|v| v.as_str()).unwrap_or_default();
+        let Ok(bytes) = std::fs::read(web.join(name)) else {
+            problems.push(format!("web/{name} is missing"));
+            continue;
+        };
+        let expected = row.get("sha256").and_then(|v| v.as_str()).unwrap_or_default();
+        if sha256_hex(&bytes) != expected {
+            problems.push(format!(
+                "web/{name} differs from MANIFEST.json (recompute the manifest)"
+            ));
+        }
+        if row.get("bytes").and_then(|v| v.as_u64()) != Some(bytes.len() as u64) {
+            problems.push(format!("web/{name} length differs from MANIFEST.json"));
+        }
+    }
+    let registry_path = root.join("patches/web-ui.json");
+    let vendor = root.join("vendor/freehand-0.1.5/src/freehand/web");
+    if !registry_path.is_file() || !vendor.is_dir() {
+        return problems;
+    }
+    let Ok(registry) =
+        serde_json::from_str::<serde_json::Value>(&std::fs::read_to_string(&registry_path).unwrap_or_default())
+    else {
+        problems.push("patches/web-ui.json is not valid JSON".to_string());
+        return problems;
+    };
+    let patched: Vec<String> = registry
+        .get("files")
+        .and_then(|v| v.as_array())
+        .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    for name in &patched {
+        let (a, b) = (web.join(name), vendor.join(name));
+        match (std::fs::read(&a), std::fs::read(&b)) {
+            (Ok(ours), Ok(theirs)) if ours == theirs => {
+                problems.push(format!(
+                    "{name} is registered in patches/web-ui.json but no longer differs from upstream"
+                ));
+            }
+            (_, Err(_)) => problems.push(format!("{name} is registered but missing from vendor upstream")),
+            _ => {}
+        }
+    }
+    let patch_rel = registry
+        .get("patch")
+        .and_then(|v| v.as_str())
+        .unwrap_or("patches/web-ui.patch");
+    let tmp = std::env::temp_dir().join(format!("freehand-xtask-web-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    if std::fs::create_dir_all(&tmp).is_err() {
+        problems.push("could not create a temporary directory for the web patch check".to_string());
+        return problems;
+    }
+    for name in &patched {
+        if let Err(error) = std::fs::copy(vendor.join(name), tmp.join(name)) {
+            problems.push(format!("could not stage {name} from vendor: {error}"));
+        }
+    }
+    let status = Command::new("git")
+        .args([
+            "-c",
+            "core.autocrlf=false",
+            "-c",
+            "core.eol=lf",
+            "apply",
+            "--unsafe-paths",
+        ])
+        .arg(root.join(patch_rel))
+        .current_dir(&tmp)
+        .env("GIT_CEILING_DIRECTORIES", tmp.parent().unwrap_or(&tmp))
+        .status();
+    match status {
+        Ok(status) if status.success() => {
+            for name in &patched {
+                let (Ok(a), Ok(b)) = (std::fs::read(web.join(name)), std::fs::read(tmp.join(name))) else {
+                    continue;
+                };
+                if a != b {
+                    problems.push(format!(
+                        "{name} differs from `upstream + {patch_rel}` (replay the patch)"
+                    ));
+                }
+            }
+        }
+        Ok(_) | Err(_) => problems.push(format!("{patch_rel} does not apply to the vendor upstream web/ files")),
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+    problems
+}
+
+fn main() {
+    let action = std::env::args().nth(1).unwrap_or_else(|| "check".to_string());
+    if action != "check" {
+        eprintln!("usage: cargo xtask check");
+        std::process::exit(2);
+    }
+    let root = root();
+    let mut problems = Vec::new();
+    problems.extend(check_no_nul(&root));
+    problems.extend(check_readme_test_count(&root));
+    problems.extend(check_web(&root));
+    if problems.is_empty() {
+        println!("xtask check: ok (NUL bytes, README test count, web manifest + patch replay)");
+    } else {
+        for problem in &problems {
+            println!("problem: {problem}");
+        }
+        eprintln!("\n{} problem(s)", problems.len());
+        std::process::exit(1);
+    }
+}

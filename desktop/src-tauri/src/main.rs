@@ -10,6 +10,10 @@
 
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+use freehand_desktop_core::{
+    feed_from_github_release, installer_path_allowed as installer_path_allowed_in, is_release_asset_url,
+    navigation_allowed, service_url_from_line, split_service_url, version_newer, GITHUB_REPO,
+};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -117,12 +121,17 @@ fn freehand_bin() -> PathBuf {
         .join("freehand.exe")
 }
 
+/// `shell.log` is rotated to `shell.log.1` once it grows past 1 MiB.
+const SHELL_LOG_MAX_BYTES: u64 = 1024 * 1024;
+
 /// Append one line about what the shell did. A window that flashes looks the same whether the shell is navigating
 /// it repeatedly or the page is repainting itself, and neither is visible from a terminal — so the shell records
 /// what it does and the question becomes a file to read instead of a description to interpret.
 fn shell_log(message: &str) {
     let home = service_home();
     let _ = std::fs::create_dir_all(&home);
+    // Keep the log bounded: rotate to `shell.log.1` once it passes 1 MiB (docs/28 §1.5).
+    freehand_desktop_core::rotate_log_if_big(&home.join("shell.log"), SHELL_LOG_MAX_BYTES);
     let stamp = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs_f64())
@@ -177,29 +186,6 @@ fn start_service() -> Result<String, String> {
     let url = service_url_from_line(first)?;
     shell_log(&format!("service started: {url}"));
     Ok(url)
-}
-
-/// The one line `freehand web --background` prints: `{"url": "http://127.0.0.1:<port>/?token=…"}`.
-///
-/// The three checks are the upstream Electron shell's: the service must be on loopback, must carry a token, and a
-/// line that is not JSON is an installation problem rather than a URL. Returning a sentence instead of panicking is
-/// what lets `main` show it in a dialog: a GUI process that unwinds here dies without telling the person anything.
-fn service_url_from_line(line: &str) -> Result<String, String> {
-    if line.is_empty() {
-        return Err("FreeHand's local service printed no address. Reinstall FreeHand.".to_string());
-    }
-    let value: Value = serde_json::from_str(line)
-        .map_err(|error| format!("FreeHand's local service printed an unreadable address ({error}): {line}"))?;
-    let url = value["url"].as_str().unwrap_or_default();
-    if !url.starts_with("http://127.0.0.1:") {
-        return Err(format!("FreeHand's local service did not stay on this machine: {url}"));
-    }
-    if !url.contains("token=") {
-        return Err(format!(
-            "FreeHand's local service printed an address without a sign-in token: {url}"
-        ));
-    }
-    Ok(url.to_string())
 }
 
 /// Pid of the service when it answers a cookie-authenticated ping, or `None` when it does not.
@@ -402,31 +388,6 @@ fn http_local(port: u16, method: &str, path: &str, token: Option<&str>) -> Optio
     Some((status, text))
 }
 
-/// Whether the main window may navigate to `target`.
-///
-/// The capability file grants the IPC bridge to `http://127.0.0.1:*`, i.e. to any loopback port. That is wider than
-/// this app needs: the page the shell loads is the local service's, nothing else on loopback should inherit the
-/// bridge. The guard holds the window to the service's own origin (and the blank document the webview starts from);
-/// any other main-frame navigation (a redirect, a stray link) is cancelled before the page can load, so no other
-/// local page ever runs inside the webview that has the capability. Sub-frames (the HTML preview iframe on its own
-/// random port) are not main-frame navigations and are not seen here.
-fn navigation_allowed(target: &tauri::Url, service_port: u16) -> bool {
-    if target.as_str() == "about:blank" {
-        return true;
-    }
-    target.scheme() == "http"
-        && matches!(target.host_str(), Some("127.0.0.1") | Some("localhost"))
-        && target.port() == Some(service_port)
-}
-
-/// `127.0.0.1:<port>/?token=…` → (port, token).
-fn split_service_url(url: &str) -> Option<(u16, String)> {
-    let rest = url.strip_prefix("http://127.0.0.1:")?;
-    let (port, tail) = rest.split_once('/')?;
-    let token = tail.split("token=").nth(1)?.split('&').next()?.to_string();
-    Some((port.parse().ok()?, token))
-}
-
 async fn restart_service_impl() -> Value {
     // The stop waits for the old service to disappear; run it off the IPC thread so the page never freezes.
     tauri::async_runtime::spawn_blocking(restart_blocking)
@@ -472,9 +433,6 @@ fn quiet_command(program: impl AsRef<std::ffi::OsStr>) -> std::process::Command 
     command
 }
 
-/// The GitHub project whose latest release "Check for Updates" reads by default.
-const GITHUB_REPO: &str = "YoungWa1/FreeHand-rs";
-
 /// The feed the last "Check for Updates" read, so the install step verifies against the same release without a
 /// second GitHub API request (the unauthenticated API is rate limited).
 static LAST_FEED: std::sync::Mutex<Option<Value>> = std::sync::Mutex::new(None);
@@ -518,64 +476,6 @@ fn update_feed() -> Option<Value> {
     serde_json::from_str(&raw).ok()
 }
 
-/// Translate a GitHub release object into this shell's feed shape.
-///
-/// `version` comes from `tag_name` with the leading `v` removed; `url` and `sha256` from the asset for this platform
-/// (Windows: the `*setup.exe`, else any `.exe`; elsewhere `.dmg`/`.pkg`/`.deb`/`.AppImage`), using the asset's own
-/// `digest` (`sha256:<hex>`) when GitHub reports one; `notes` is the release body.
-fn feed_from_github_release(release: &Value) -> Option<Value> {
-    let tag = release.get("tag_name").and_then(Value::as_str)?;
-    let version = tag.trim_start_matches('v');
-    if version.is_empty() {
-        return None;
-    }
-    let assets = release
-        .get("assets")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let name = |asset: &&Value| {
-        asset
-            .get("name")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_ascii_lowercase()
-    };
-    let wanted: &[&str] = if cfg!(windows) {
-        &[".exe"]
-    } else if cfg!(target_os = "macos") {
-        &[".dmg", ".pkg"]
-    } else {
-        &[".appimage", ".deb"]
-    };
-    let matches_platform = |asset: &&Value| {
-        let lower = name(asset);
-        wanted.iter().any(|suffix| lower.ends_with(suffix))
-    };
-    let asset = assets
-        .iter()
-        .find(|asset| matches_platform(asset) && name(asset).contains("setup"))
-        .or_else(|| assets.iter().find(matches_platform))
-        .or_else(|| assets.first());
-    let url = asset
-        .and_then(|asset| asset.get("browser_download_url"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
-    let sha256 = asset
-        .and_then(|asset| asset.get("digest"))
-        .and_then(Value::as_str)
-        .and_then(|digest| digest.strip_prefix("sha256:"))
-        .unwrap_or_default();
-    let notes = release.get("body").and_then(Value::as_str).unwrap_or_default();
-    Some(json!({
-        "version": version,
-        "url": url,
-        "notes": notes,
-        "sha256": sha256,
-        "source": "github",
-    }))
-}
-
 /// `curl` is bundled with Windows 10+; the PowerShell fallback covers a host that removed it.
 fn fetch_text(url: &str) -> Option<String> {
     let output = quiet_command("curl")
@@ -607,21 +507,6 @@ fn fetch_text(url: &str) -> Option<String> {
         .status
         .success()
         .then(|| String::from_utf8_lossy(&output.stdout).into_owned())
-}
-
-/// Compare dotted versions numerically; a missing segment is `0`, so `0.1.4` == `0.1.4.0`.
-fn version_newer(candidate: &str, current: &str) -> bool {
-    let parse = |text: &str| -> Vec<u64> {
-        text.split('.')
-            .map(|part| part.trim().parse::<u64>().unwrap_or(0))
-            .collect()
-    };
-    let mut left = parse(candidate);
-    let mut right = parse(current);
-    let width = left.len().max(right.len());
-    left.resize(width, 0);
-    right.resize(width, 0);
-    left > right
 }
 
 /// `check_updates` against [`update_feed`]: by default the latest release of [`GITHUB_REPO`] on GitHub, unless
@@ -675,43 +560,6 @@ pub(crate) fn check_updates_for_menu() -> Value {
     check_updates_impl()
 }
 
-/// Extensions the shell will hand to the OS as an installer.
-const INSTALLER_EXTENSIONS: [&str; 6] = ["exe", "msi", "dmg", "pkg", "deb", "appimage"];
-
-/// Whether a local path is an installer the shell may run: an existing installer file inside FreeHand's own home or
-/// the temporary directory. The page supplies the path, so without this check any executable on the machine could be
-/// started through `install_update`.
-fn installer_path_allowed(path: &Path) -> bool {
-    let Ok(resolved) = path.canonicalize() else {
-        return false;
-    };
-    if !resolved.is_file() {
-        return false;
-    }
-    let extension = resolved
-        .extension()
-        .and_then(|extension| extension.to_str())
-        .map(str::to_ascii_lowercase)
-        .unwrap_or_default();
-    if !INSTALLER_EXTENSIONS.contains(&extension.as_str()) {
-        return false;
-    }
-    let inside = |root: PathBuf| {
-        root.canonicalize()
-            .map(|root| resolved.starts_with(root))
-            .unwrap_or(false)
-    };
-    inside(std::env::temp_dir()) || inside(service_home())
-}
-
-/// Whether `url` is a download asset of this project's own GitHub releases.
-fn is_release_asset_url(url: &str) -> bool {
-    let Some(rest) = url.strip_prefix(&format!("https://github.com/{GITHUB_REPO}/releases/download/")) else {
-        return false;
-    };
-    !rest.is_empty() && !rest.split('/').any(|segment| segment.is_empty() || segment == "..")
-}
-
 /// Download (or open) the new installer and hand over to it.
 ///
 /// A download is allowed without `FREEHAND_ALLOW_UNSIGNED_UPDATE` only when it is one of this project's own GitHub
@@ -756,7 +604,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
         }
     } else {
         let path = std::path::PathBuf::from(&url);
-        if !installer_path_allowed(&path) {
+        if !installer_path_allowed_in(&path, &service_home(), &std::env::temp_dir()) {
             return json!({
                 "ok": false,
                 "error": "A local installer must be a .exe/.msi/.dmg/.pkg/.deb/.AppImage file inside the FreeHand home or the temporary directory."
@@ -1186,78 +1034,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn navigation_is_limited_to_the_service_origin() {
-        let uri = |text: &str| tauri::Url::parse(text).expect("url");
-        assert!(navigation_allowed(&uri("http://127.0.0.1:4321/?token=x"), 4321));
-        assert!(navigation_allowed(&uri("http://127.0.0.1:4321/api/state"), 4321));
-        assert!(navigation_allowed(&uri("http://localhost:4321/"), 4321));
-        assert!(navigation_allowed(&uri("about:blank"), 4321));
-        assert!(!navigation_allowed(&uri("http://127.0.0.1:9999/"), 4321));
-        assert!(!navigation_allowed(&uri("http://localhost:9999/"), 4321));
-        assert!(!navigation_allowed(&uri("https://example.com/"), 4321));
-        assert!(!navigation_allowed(&uri("https://127.0.0.1:4321/"), 4321));
-    }
-
-    #[test]
-    fn a_loopback_address_with_a_token_is_accepted() {
-        let url = service_url_from_line(r#"{"url":"http://127.0.0.1:5678/?token=abc"}"#).unwrap();
-        assert_eq!(url, "http://127.0.0.1:5678/?token=abc");
-    }
-
-    #[test]
-    fn a_foreign_host_is_refused() {
-        let error = service_url_from_line(r#"{"url":"http://example.com:5678/?token=abc"}"#).unwrap_err();
-        assert!(error.contains("did not stay on this machine"), "{error}");
-    }
-
-    #[test]
-    fn an_address_without_a_token_is_refused() {
-        let error = service_url_from_line(r#"{"url":"http://127.0.0.1:5678/"}"#).unwrap_err();
-        assert!(error.contains("without a sign-in token"), "{error}");
-    }
-
-    #[test]
-    fn an_empty_or_unreadable_line_is_a_sentence_not_a_url() {
-        assert!(service_url_from_line("").unwrap_err().contains("printed no address"));
-        let error = service_url_from_line("not json").unwrap_err();
-        assert!(error.contains("unreadable address"), "{error}");
-    }
-
-    #[test]
-    fn split_service_url_reads_the_port_and_token() {
-        assert_eq!(
-            split_service_url("http://127.0.0.1:4321/?token=deadbeef"),
-            Some((4321, "deadbeef".to_string()))
-        );
-        assert_eq!(split_service_url("http://127.0.0.1:4321/"), None);
-        assert_eq!(split_service_url("https://127.0.0.1:4321/?token=x"), None);
-    }
-
-    #[test]
-    fn a_local_installer_must_live_in_an_allowed_folder_and_have_an_installer_extension() {
-        let dir = std::env::temp_dir().join(format!("freehand-installer-policy-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let installer = dir.join("FreeHand-setup.exe");
-        let script = dir.join("payload.txt");
-        std::fs::write(&installer, b"stub").unwrap();
-        std::fs::write(&script, b"stub").unwrap();
-        assert!(
-            installer_path_allowed(&installer),
-            "an .exe inside the temp folder is allowed"
-        );
-        assert!(!installer_path_allowed(&script), "a non-installer extension is refused");
-        assert!(
-            !installer_path_allowed(&dir.join("missing.exe")),
-            "a path that does not exist is refused"
-        );
-        assert!(
-            !installer_path_allowed(Path::new("/etc/passwd")),
-            "a file outside the allowed folders is refused"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    #[test]
     fn every_command_the_shim_invokes_is_registered_under_the_same_name() {
         // Regression: guarding the bridge renamed the registered handlers to `cmd_*`, while the injected shim kept
         // invoking `check_updates` and friends ("Command check_updates not found" in the shell). The registered
@@ -1287,45 +1063,5 @@ mod tests {
                 "the shim invokes `{name}` but the shell registers {registered:?}"
             );
         }
-    }
-
-    #[test]
-    fn a_github_release_becomes_the_feed_shape_with_its_asset_digest() {
-        let release = json!({
-            "tag_name": "v0.9.1",
-            "body": "Notes here.",
-            "assets": [
-                {"name": "freehand-rs-src-0.9.1.zip", "browser_download_url": "https://example.test/src.zip", "digest": "sha256:aaaa"},
-                {"name": "FreeHand_0.9.1_x64-setup.exe", "browser_download_url": "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.9.1/FreeHand_0.9.1_x64-setup.exe", "digest": "sha256:0123456789abcdef"}
-            ]
-        });
-        let feed = feed_from_github_release(&release).expect("a tag and assets are enough");
-        assert_eq!(feed["version"], "0.9.1");
-        assert_eq!(feed["notes"], "Notes here.");
-        assert_eq!(feed["sha256"], "0123456789abcdef");
-        if cfg!(windows) {
-            assert!(feed["url"].as_str().unwrap().ends_with("FreeHand_0.9.1_x64-setup.exe"));
-        }
-        assert!(
-            feed_from_github_release(&json!({"assets": []})).is_none(),
-            "no tag_name is no update"
-        );
-    }
-
-    #[test]
-    fn only_this_projects_release_assets_skip_the_unsigned_update_switch() {
-        assert!(is_release_asset_url(
-            "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.1.5.22/FreeHand_0.1.5.22_x64-setup.exe"
-        ));
-        assert!(!is_release_asset_url(
-            "https://github.com/YoungWa1/FreeHand-rs/releases/download/../other/file.exe"
-        ));
-        assert!(!is_release_asset_url(
-            "https://github.com/someone/FreeHand-rs/releases/download/v1/x.exe"
-        ));
-        assert!(!is_release_asset_url(
-            "http://github.com/YoungWa1/FreeHand-rs/releases/download/v1/x.exe"
-        ));
-        assert!(!is_release_asset_url("https://example.test/FreeHand-setup.exe"));
     }
 }

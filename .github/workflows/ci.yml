@@ -21,6 +21,9 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+      - name: xtask check
+        # Python-free static gates (docs/28 §2): NUL bytes, README test count, web manifest + patch replay.
+        run: cargo xtask check
       - name: test
         # `FREEHAND_REQUIRE_DEPS=1` turns the "no Python / no desktop" SKIP branches into failures: a green run
         # here means every test really ran (python3 is preinstalled on the runner for the Copilot adapter tests).
