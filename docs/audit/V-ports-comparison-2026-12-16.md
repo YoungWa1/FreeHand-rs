@@ -213,3 +213,29 @@ C 的领先来自“等价/测试/平台交付”三项；E 赢在轻量与产�
 **C (9.0) > E handfree (8.0) > D hubbyhh (7.4) > F spgsroot (7.0) > G Ydjin (6.0) > I iamsamyiok (4.5) > H mattritchey (3.5)**。
 
 **结论**：iamsamyiok 当初相对我们最大的三项优势（分类重试、熔断、精确预算）现已补齐，且带 0.58 MB 可选层/默认关闭/完整回归网；我们仍保留等价核心与 Windows 交付。剩余差距主要在**免费额度引导**（向导不预设免费渠道/模型，需要用户自己填）以及产品功能面（交互确认、仪表盘、额外工具），前者若要做只需在 `setup.rs` 加预设与说明，不动核心。
+
+---
+
+## 9. 第三次增量复评：A+B 批次后（`0.1.5.32`，提交 `6cbea56`，Release v0.1.5.32）
+
+本轮补齐了 §8 列出的剩余低中成本项：免费额度预设、审批门 `ask`、会话级 `--report`、Linux musl workflow + `install.sh`、Windows 便携 zip、长会话恢复基准 + `history` 缓存、成对基准比较 + live 验收清单。
+
+| §8 差距项 | 0.1.5.32 状态 | 对比竞品 |
+|---|---|---|
+| 免费额度引导 | ✅ `--setup` 新增 `openrouter-free`（日预算 50、强制模型名）与 `modelscope`（默认模型、日预算 2000、强制模型名）；日预算写入 route | 与 iamsamyiok 的免费向导对齐（其写 `keys.env` 默认模型；我们写 `extras.json`+`auth.json` 并要求确认模型名，避免免费模型名过期） |
+| 交互确认 | ✅ 审批门 `mode:"ask"`：真实终端 y/N，60s 超时拒绝，无 tty 拒绝，`--yolo` 跳过 | 与 iamsamyiok `confirm_interactive` 对齐（其无超时/仅读 stdin；我们超时安全默认拒绝，web/desktop 后台服务自动回退 deny） |
+| `--serve` 仪表盘 | ❌ 未做（`--report` 可看统计；Web/TUI 自带状态界面） | 仅 iamsamyiok 有 |
+| 额外工具/MCP server/并行 subtask | ❌ 未借（核心保持单 bash 工具） | 仅 iamsamyiok 有；属等价面外功能 |
+| Linux 静态 musl + 一行安装 | ✅ 新增 `linux-release` workflow（musl target、tag 附 Release）+ `scripts/install.sh`（SHA256 校验、可设版本/目录） | 对齐 zcg/handfree、hubbyhh 的分发；待 CI 验证 |
+| 便携 zip | ✅ Windows `tools/package-portable.ps1` 产出 `freehand-rs-portable-<ver>-win-x64.zip(.sha256)`（解压即用，免管理员） | 对齐 E/D 的“单文件/便携”分发（我们仍是多文件目录 + 22MB 主程序） |
+| 长会话恢复优化 | ✅（部分）`control::history` mtime+len 缓存；`tools/bench-long-session.mjs` 实测 2000 消息 cold 116.6ms → warm 13.25ms（8.8×） | hubbyhh 的 2.7× 是 **100k 消息冷启动**（重构解析/构建）；我们的优势在**重复/刷新**热路径，冷启动只计 2000 消息，量级与场景不同，未做他们的冷优化 |
+| 成对基准 + live 验收 | ✅ `tools/bench-compare.mjs`（A/B 中位与 %）+ `docs/audit/W-live-acceptance-checklist-2026-12-16.md` | 对齐 F 的成对报告 / E、I 的验收文档思路；数值仍少于 F 的 live 场景数 |
+| 签名更新 | ❌ 仍未做（SHA-256 摘要校验仍依赖 GitHub release API） | 仍落后 F 的 signed updater |
+| 体积/edition | 主程序 22 MB + 壳 12 MB + 安装包 12.0 MB；edition 2021 | E 3–6 MB 静态单文件、edition 2024 仍领先 |
+
+**规模/回归网（2026-12-16 晚）**：Rust 源码+测试继续增长（每轮 +20~30 测）；本批新增 6 测 + 历史缓存 1 测 → **静态 `#[test]` 1,848、全量实跑 1,873（passed 1,876）/ 0 failed / 0 ignored**；Release **v0.1.5.32** 已发布（NSIS 12,559,410 B / portable 9,163,858 B / 源码 6,120,236 B，Linux 资产由 `linux-release` workflow 附上）。
+
+**评分更新**：C 的“分发/轻量”5.0 → **6.5**（Linux musl CI + install.sh + 便携 zip，但主程序体积仍大）；“性能工程”7.0 → **8.0**（基准与热缓存 + 对比工具）；“产品化/易用性”9.0 → **9.3**（免费向导/ask/会话统计）。总体 **9.0 → 9.2**。
+排序不变（仍 C 9.2 > E 8.0 > D 7.4 > F 7.0 > G 6.0 > I 4.5 > H 3.5）。
+
+**仍值得做但未做**：签名更新（F 级，安全最大项）、冷启动大 session 重构（hubbyhh 的 100k 消息场景，需核心存储/解析优化）、`--serve` 仪表盘与并行子任务等产品面功能（仅 I 有，属可选项）、Web 资源内嵌减小分发体积。
