@@ -21,6 +21,7 @@ param(
     [string]$NotesFile = '',
     [string]$CommitMessage = '',
     [switch]$SkipTests,
+    [switch]$SkipBuild,
     [switch]$NoPush,
     [string]$Repo = ''
 )
@@ -39,16 +40,21 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
 
 # 1. 静态门禁 + 测试（可跳过）
 Invoke-Checked 'cargo xtask check' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask check }
-if (-not $SkipTests) {
-    Invoke-Checked 'cargo test（desktop-core + desktop）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-desktop-core -p freehand-desktop }
-}
-
-# 2. 安装包与源码包
-Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }
 $installer = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
-if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成：$installer" }
 $sourceZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
-Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
+if ($SkipBuild) {
+    # Resume a run whose push/API step failed: reuse the artifacts already produced for this version.
+    foreach ($p in @($installer, $sourceZip)) { if (-not (Test-Path -LiteralPath $p)) { throw "缺少已有产物：$p（去掉 -SkipBuild 重新构建）" } }
+    Write-Host '==> 跳过测试与打包，复用已有产物' -ForegroundColor Yellow
+} else {
+    if (-not $SkipTests) {
+        Invoke-Checked 'cargo test（desktop-core + desktop）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-desktop-core -p freehand-desktop }
+    }
+    # 2. 安装包与源码包
+    Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }
+    if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成：$installer" }
+    Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
+}
 
 $shaOf = { param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
 $exeSha = & $shaOf $installer
@@ -67,9 +73,9 @@ if (-not $NoPush) {
         Invoke-Checked "git commit" { git commit -q -m $msg }
     }
     $pushed = $false
-    for ($i = 0; $i -lt 6 -and -not $pushed; $i++) {
-        git push 2>$null
-        if ($LASTEXITCODE -eq 0) { $pushed = $true } else { Start-Sleep -Seconds 5 }
+    for ($i = 0; $i -lt 12 -and -not $pushed; $i++) {
+        $null = & git push 2>&1
+        if ($LASTEXITCODE -eq 0) { $pushed = $true } else { Start-Sleep -Seconds 8 }
     }
     if (-not $pushed) { throw 'git push 失败（GitHub 连接不稳定或凭据无效）' }
 }
