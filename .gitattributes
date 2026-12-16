@@ -1,0 +1,9 @@
+# GitHub linguist: the vendored upstream baseline and the untouched upstream web assets are third-party code kept
+# for parity checks, not this port's languages. Keep them in the tree but out of the language breakdown, so the
+# repository reads as Rust (with the Python tooling under tools/ still counted).
+vendor/** linguist-vendored
+crates/freehand-server/web/** linguist-vendored
+desktop/ui-shell/** linguist-vendored
+desktop/probe/** linguist-vendored
+crates/**/tests/fixtures/** linguist-vendored
+tests/fixtures/** linguist-vendored
