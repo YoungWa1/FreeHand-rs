@@ -418,7 +418,7 @@ async fn test_only_the_page_that_holds_the_token_is_answered() {
         .unwrap()
         .contains("default-src 'self'"));
     let html = String::from_utf8(bytes_of(page).await.to_vec()).expect("utf8");
-    assert!(html.contains("<title>Freehand</title>"));
+    assert!(html.contains("<title>FreeHand-rs</title>"));
 
     let bad = send(&app, request(&fixture, Method::GET, "/?token=wrong")).await;
     assert_eq!(bad.status(), StatusCode::FORBIDDEN);

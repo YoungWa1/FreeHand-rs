@@ -1,0 +1,353 @@
+//! `freehand-rs`: optional productization layer around the upstream-compatible `freehand` CLI.
+//!
+//! Everything here is opt-in and outside the equivalence core: with no `$FREEHAND_HOME/extras.json` the wrapper
+//! forwards every argument to `freehand` unchanged. It adds:
+//!   * `--setup`   key/provider wizard (writes `extras.json`; saves keys through `freehand login --key-env`)
+//!   * approval    dangerous `bash` commands refused when enabled (via the `FREEHAND_BASH` hook); `--yolo` overrides
+//!   * routing     a priority pool with cooldown, daily budget and success-rate demotion, passed as plain flags
+//!   * `--doctor` / `--routes` / `--report`   local, no-network diagnostics
+//!
+//! The core binary's command surface, protocol and file formats are untouched (`docs/18` L-70).
+
+mod config;
+mod gate;
+mod report;
+mod router;
+mod setup;
+
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    Run,
+    Setup,
+    Doctor,
+    Report,
+    Routes,
+    Help,
+    Version,
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct Invocation {
+    mode: Option<Mode>,
+    passthrough: Vec<String>,
+    route: Option<String>,
+    yolo: bool,
+}
+
+fn set_mode(inv: &mut Invocation, mode: Mode) -> Result<(), String> {
+    if inv.mode.is_some_and(|existing| existing != mode) {
+        return Err("choose one of --setup, --doctor, --report, --routes, --help, --version".to_string());
+    }
+    inv.mode = Some(mode);
+    Ok(())
+}
+
+/// Split wrapper flags from the `freehand` arguments; everything unknown is passed through untouched.
+fn parse_args(args: &[String]) -> Result<Invocation, String> {
+    let mut inv = Invocation::default();
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        index += 1;
+        match arg.as_str() {
+            "--setup" => set_mode(&mut inv, Mode::Setup)?,
+            "--doctor" => set_mode(&mut inv, Mode::Doctor)?,
+            "--report" => set_mode(&mut inv, Mode::Report)?,
+            "--routes" => set_mode(&mut inv, Mode::Routes)?,
+            "--help" | "-h" => set_mode(&mut inv, Mode::Help)?,
+            "--version" | "-V" => set_mode(&mut inv, Mode::Version)?,
+            "--yolo" => inv.yolo = true,
+            "--route" => {
+                let Some(name) = args.get(index) else {
+                    return Err("--route needs a route name (see --routes)".to_string());
+                };
+                inv.route = Some(name.clone());
+                index += 1;
+            }
+            other if other.starts_with("--route=") => inv.route = Some(other["--route=".len()..].to_string()),
+            "--" => {
+                inv.passthrough.extend(args[index..].iter().cloned());
+                break;
+            }
+            other => inv.passthrough.push(other.to_string()),
+        }
+    }
+    Ok(inv)
+}
+
+fn here() -> PathBuf {
+    std::env::current_exe().unwrap_or_default()
+}
+
+/// The core `freehand` executable: `FREEHAND_BIN`, else beside this wrapper, else from `PATH`.
+fn find_freehand() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("FREEHAND_BIN") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let dir = here().parent()?.to_path_buf();
+    for name in if cfg!(windows) {
+        ["freehand.exe", "freehand"]
+    } else {
+        ["freehand", "freehand.exe"]
+    } {
+        let candidate = dir.join(name);
+        if candidate.is_file() {
+            return Some(candidate);
+        }
+    }
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        for name in if cfg!(windows) {
+            ["freehand.exe", "freehand"]
+        } else {
+            ["freehand", "freehand.exe"]
+        } {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+/// Save a key by driving the core's own `freehand login <service> --key-env <env>` over a pipe: `auth.json` keeps
+/// its upstream layout and permissions, and nothing here re-implements credential storage.
+fn save_key(freehand: &Path, service: &str, env_name: &str, key: &str) -> Result<(), String> {
+    let mut child = Command::new(freehand)
+        .args(["login", service, "--key-env", env_name])
+        .stdin(std::process::Stdio::piped())
+        .stdout(std::process::Stdio::inherit())
+        .stderr(std::process::Stdio::inherit())
+        .spawn()
+        .map_err(|error| format!("could not start {}: {error}", freehand.display()))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        writeln!(stdin, "{key}").map_err(|error| format!("could not pass the key to freehand: {error}"))?;
+    }
+    let status = child
+        .wait()
+        .map_err(|error| format!("freehand login failed: {error}"))?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(format!("freehand login exited with {status}; the key was not saved"))
+    }
+}
+
+fn help(out: &mut dyn Write) {
+    let _ = writeln!(
+        out,
+        "freehand-rs {} — FreeHand-rs 可选层（核心 freehand 的命令、协议、文件格式保持不变）\n\
+         \n\
+         用法：freehand-rs [可选层开关] [freehand 原样参数...]\n\
+         \n\
+         可选层开关：\n\
+         \x20 --setup          交互式向导：选提供商、填 API base/模型/密钥，保存密钥并写 extras.json\n\
+         \x20 --doctor         本地自检：核心程序、auth.json、路由与密钥、审批门（不联网）\n\
+         \x20 --routes         列出路由池及当前可用状态\n\
+         \x20 --report         本地统计：各路由调用/成功/失败/今日预算\n\
+         \x20 --route NAME     本次强制使用指定路由\n\
+         \x20 --yolo           本次跳过危险命令审批门\n\
+         \x20 --help / --version\n\
+         \n\
+         其余参数全部原样传给 freehand，例如：\n\
+         \x20 freehand-rs -p \"修复这个 bug\"\n\
+         \x20 freehand-rs -p \"...\" --json\n\
+         \x20 freehand-rs --provider openai-chat --api-base http://127.0.0.1:8000/v1 -p \"...\"\n\
+         \n\
+         配置文件：$FREEHAND_HOME/extras.json（状态：extras-state.json）。没有该文件时行为与 freehand 完全一致。",
+        env!("CARGO_PKG_VERSION")
+    );
+}
+
+fn main() -> std::process::ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    // The shell hook invocation from the runtime: `freehand-rs -lc <command>` (see `gate`).
+    if args.first().map(String::as_str) == Some("-lc") {
+        return std::process::ExitCode::from(gate::run(&args) as u8);
+    }
+    let inv = match parse_args(&args) {
+        Ok(inv) => inv,
+        Err(error) => {
+            eprintln!("freehand-rs: {error}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let home = freehand_session::paths::home();
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    match inv.mode.unwrap_or(Mode::Run) {
+        Mode::Help => {
+            help(&mut out);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Mode::Version => {
+            let _ = writeln!(out, "freehand-rs {} (optional layer)", env!("CARGO_PKG_VERSION"));
+            return std::process::ExitCode::SUCCESS;
+        }
+        Mode::Setup => {
+            let Some(freehand) = find_freehand() else {
+                eprintln!("freehand-rs: cannot find the core `freehand` executable (set FREEHAND_BIN or place it beside freehand-rs)");
+                return std::process::ExitCode::from(127);
+            };
+            let stdin = std::io::stdin();
+            let mut input = stdin.lock();
+            let result = setup::run(&home, &mut input, &mut out, &mut |service, env_name, key| {
+                save_key(&freehand, service, env_name, key)
+            });
+            return match result {
+                Ok(()) => std::process::ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("freehand-rs: {error}");
+                    std::process::ExitCode::from(1)
+                }
+            };
+        }
+        Mode::Doctor => {
+            let freehand = find_freehand().unwrap_or_else(|| PathBuf::from("freehand"));
+            return if report::doctor(&home, &freehand, &mut out) {
+                std::process::ExitCode::SUCCESS
+            } else {
+                std::process::ExitCode::from(1)
+            };
+        }
+        Mode::Report => {
+            report::report(&home, &mut out);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Mode::Routes => {
+            report::list_routes(&home, &mut out);
+            return std::process::ExitCode::SUCCESS;
+        }
+        Mode::Run => {}
+    }
+
+    let extras = match config::load(&home) {
+        Ok(extras) => extras,
+        Err(error) => {
+            eprintln!("freehand-rs: {error}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let now = now_secs();
+    let mut state = config::load_state(&home);
+    let route = match router::pick(&extras, &state, inv.route.as_deref(), now) {
+        Ok(route) => route,
+        Err(error) => {
+            eprintln!("freehand-rs: {error}");
+            return std::process::ExitCode::from(2);
+        }
+    };
+    let Some(freehand) = find_freehand() else {
+        eprintln!(
+            "freehand-rs: cannot find the core `freehand` executable (set FREEHAND_BIN or place it beside freehand-rs)"
+        );
+        return std::process::ExitCode::from(127);
+    };
+    let mut command = Command::new(&freehand);
+    if let Some(route) = &route {
+        command.args(router::route_flags(route, &inv.passthrough));
+    }
+    command.args(&inv.passthrough);
+
+    let yolo = inv.yolo
+        || std::env::var("FREEHAND_EXTRAS_YOLO")
+            .map(|value| value == "1")
+            .unwrap_or(false);
+    if inv.yolo {
+        command.env("FREEHAND_EXTRAS_YOLO", "1");
+    }
+    if extras.approval.enabled && extras.approval.mode == "deny" && !yolo {
+        match gate::resolve_real_bash() {
+            Some(real) => {
+                command.env("FREEHAND_BASH", here()).env("FREEHAND_REAL_BASH", real);
+            }
+            None => eprintln!("freehand-rs: approval gate is enabled but no real shell was found; running without it"),
+        }
+    }
+    let status = match command.status() {
+        Ok(status) => status,
+        Err(error) => {
+            eprintln!("freehand-rs: could not start {}: {error}", freehand.display());
+            return std::process::ExitCode::from(127);
+        }
+    };
+    if let (Some(route), Some(code)) = (&route, status.code()) {
+        state.record(route, code == 0, now);
+        config::save_state(&home, &state);
+    }
+    std::process::ExitCode::from(status.code().unwrap_or(1) as u8)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(list: &[&str]) -> Vec<String> {
+        list.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn freehand_arguments_pass_through_untouched_and_in_order() {
+        let inv = parse_args(&args(&["-p", "fix it", "--json", "--provider", "openai-chat"])).unwrap();
+        assert_eq!(inv.mode, None);
+        assert_eq!(
+            inv.passthrough,
+            args(&["-p", "fix it", "--json", "--provider", "openai-chat"])
+        );
+        assert!(!inv.yolo);
+        assert_eq!(inv.route, None);
+    }
+
+    #[test]
+    fn wrapper_flags_are_stripped_and_route_name_is_read_in_both_spellings() {
+        let inv = parse_args(&args(&["--yolo", "--route", "gw", "-p", "x"])).unwrap();
+        assert!(inv.yolo);
+        assert_eq!(inv.route.as_deref(), Some("gw"));
+        assert_eq!(inv.passthrough, args(&["-p", "x"]));
+        let inv = parse_args(&args(&["--route=backup", "--report"])).unwrap();
+        assert_eq!(inv.route.as_deref(), Some("backup"));
+        assert_eq!(inv.mode, Some(Mode::Report));
+        assert!(parse_args(&args(&["--route"])).is_err(), "--route needs a value");
+    }
+
+    #[test]
+    fn conflicting_modes_and_double_dash_are_handled() {
+        assert!(parse_args(&args(&["--setup", "--doctor"])).is_err());
+        let inv = parse_args(&args(&["-p", "--", "--yolo", "--route", "x"])).unwrap();
+        assert!(!inv.yolo);
+        assert_eq!(inv.passthrough, args(&["-p", "--yolo", "--route", "x"]));
+    }
+
+    #[test]
+    fn the_help_lists_every_optional_switch_and_says_core_is_untouched() {
+        let mut out = Vec::new();
+        help(&mut out);
+        let text = String::from_utf8(out).unwrap();
+        for needle in [
+            "--setup",
+            "--doctor",
+            "--routes",
+            "--report",
+            "--route NAME",
+            "--yolo",
+            "保持不变",
+        ] {
+            assert!(text.contains(needle), "help misses {needle}: {text}");
+        }
+    }
+}

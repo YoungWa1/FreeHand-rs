@@ -1,0 +1,16 @@
+[package]
+name = "freehand-extras"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Optional productization layer (wizard, approval gate, routing pool) around the FreeHand CLI"
+
+[[bin]]
+name = "freehand-rs"
+path = "src/main.rs"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+freehand-core = { path = "../freehand-core" }
+freehand-session = { path = "../freehand-session" }

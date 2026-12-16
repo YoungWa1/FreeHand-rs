@@ -413,7 +413,7 @@ fn m7_startup_contract_background_line_loopback_and_token() {
     assert_eq!(boot.status, 200, "the bootstrap URL serves the page: {}", boot.body);
     assert!(boot.header("set-cookie").is_none(), "0.1.4 keeps no ambient cookie");
     assert!(
-        boot.body.contains("<title>Freehand</title>"),
+        boot.body.contains("<title>FreeHand-rs</title>"),
         "the page is the real one"
     );
 

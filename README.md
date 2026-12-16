@@ -7,6 +7,24 @@ that leaves the decisions to the model — one `bash` tool, a transcript the mod
 This repository is the port, not the upstream project. The baseline it is measured against is pinned in
 [`UPSTREAM.lock`](UPSTREAM.lock) (0.1.5, 46 files, 22,141 lines).
 
+## Optional productization layer (`freehand-rs`)
+
+The installer ships a second binary, `freehand-rs` (`crates/freehand-extras`), that wraps the core `freehand`
+without changing its command surface, wire protocol or file formats (no `/extras.json` = arguments
+passed through unchanged):
+
+```powershell
+freehand-rs --setup                 # provider/model/key wizard; saves the key via `freehand login --key-env`
+freehand-rs --doctor                # local self-check (core binary, auth.json, routes/keys, approval gate)
+freehand-rs --routes                # routing pool + cooldown/budget status
+freehand-rs --report                # local per-route counters (no telemetry)
+freehand-rs -p "task"               # routes via the configured pool; other args pass through to freehand
+freehand-rs --yolo -p "task"        # one-run override of the dangerous-command gate
+```
+
+`/extras.json` holds routes (priority, daily_budget, cooldown_s), the default route and the approval
+settings. See `docs/18` L-70 and `docs/26` §10.
+
 ## Build and test
 
 ```powershell
@@ -37,6 +55,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.5.11
 | `crates/freehand-agent` | the turn loop, transcript, bash tool, compaction, hooks, status line |
 | `crates/freehand-session` | session folder layout, settings merge, attachments |
 | `crates/freehand-cli` / `-tui` / `-server` / `-workbench` | the four front ends |
+| `crates/freehand-extras` | 可选产品化层二进制 `freehand-rs`：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70） |
 | `desktop/` | Tauri v2 shell + NSIS installer |
 | `docs/` | architecture, per-module specs, acceptance, audit reports |
 | `tools/` | self-checks, acceptance matrix, parity bench, upstream fingerprint |
@@ -48,8 +67,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1800 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
-  `pwsh -File build.ps1 test`（含 desktop）实跑 1,825 个用例，0 failed / 0 ignored；`fmt` 通过。
+- Tests: 树内 `#[test]` 函数 1825 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
+  `pwsh -File build.ps1 test`（含 desktop）实跑 1,850 个用例，0 failed / 0 ignored；`fmt` 通过。
   （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
 - Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in

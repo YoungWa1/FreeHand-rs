@@ -1437,6 +1437,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "freehand-extras"
+version = "0.1.5"
+dependencies = [
+ "freehand-core",
+ "freehand-session",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "freehand-providers"
 version = "0.1.5"
 dependencies = [

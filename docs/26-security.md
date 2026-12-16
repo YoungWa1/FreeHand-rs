@@ -146,3 +146,10 @@ $py = $env:FREEHAND_TEST_PYTHON
 
 相关文档：`docs/25-build-test-release.md`（环境与发布）、`docs/18-implementation-differences.md`（与上游的差异登记）、
 `docs/audit/` 下的独立审计。
+
+## 10. 可选产品化层（`freehand-rs`）
+
+- `freehand-rs` 是随安装包附带的**可选包装器**（`crates/freehand-extras`）：核心 `freehand` 的命令面、协议、落盘格式与本仓库等价测试均不受影响；没有 `$FREEHAND_HOME/extras.json` 时参数原样转给 `freehand`。
+- **审批门**（`approval.enabled=true, mode="deny"`）：通过 `FREEHAND_BASH` 钩子把 bash 工具的每次 `-lc` 调用交给 `freehand-rs`，对内置子串规则（`rm -rf`、`mkfs`、`dd if=`、`git push --force`、`Remove-Item -Recurse`、`reg delete`、`shutdown` 等）与自定义 `extra_patterns` 命中时**拒绝执行**（退出 126，输出说明）；`--yolo`（或 `FREEHAND_EXTRAS_YOLO=1`、`mode:"yolo"/"off"`）对本次/配置放行。它**不提问**（bash 工具 stdin 为空）。这是“安全带”而非沙箱：可通过变量、编码、脚本绕过；处理不可信代码请用容器/虚拟机。
+- **路由池**（`routes[]`）：按优先级 / 成功率降级（≥5 次且 <40%）/ 冷却 / 每日预算选路由，只通过现有 `--provider/--api-base/--api-key-env/--model` 参数传给核心；调用方显式参数优先；状态（计数/冷却）只存 `extras-state.json`，不联网、不上报。
+- **密钥**：`--setup` 通过既有 `freehand login <service> --key-env <NAME>` 保存到 `auth.json`（沿用 0600/ACL）；`extras.json` 只存**环境变量名**，不存密钥。

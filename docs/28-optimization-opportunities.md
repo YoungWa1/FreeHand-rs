@@ -193,3 +193,5 @@
 - **§2/§4 Python-free 门禁起步**：新增 `xtask` crate（`cargo xtask check`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py`/`acceptance.py` 仍保留（尚未迁移）。
 
 尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引、§1.4 前端构建、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 产品缺口、§4 的 cargo-nextest/rust-cache/文档治理、§5 安全项。
+
+> 2026-12-16 增补（借 iamsamyiok/freehand-rs）：实现可选的 `freehand-rs` 包装层（`crates/freehand-extras`：`--setup` 向导、危险命令审批门、带冷却/预算/成功率的路由池、`--doctor/--routes/--report`），随安装器分发；核心 `freehand` 的命令面、协议、落盘零改动（`docs/18` L-70、`docs/26` §10）。其余竞品借鉴项（静态 musl、签名更新、单二进制内嵌、录例门禁并入 xtask 等）**按需求方要求不做**。

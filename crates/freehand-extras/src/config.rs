@@ -1,0 +1,181 @@
+//! Optional layer state: `extras.json` and `extras-state.json` under `$FREEHAND_HOME`.
+//!
+//! Nothing here is read by the upstream-compatible `freehand` binary; the wrapper `freehand-rs` reads it and passes
+//! ordinary CLI flags (`--provider`, `--api-base`, `--api-key-env`, `--model`) or environment hooks to it. An absent
+//! file means "no optional layer": routing pool unused, approval gate off.
+
+use std::path::{Path, PathBuf};
+
+use serde::{Deserialize, Serialize};
+
+/// One endpoint in the routing pool.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Route {
+    pub name: String,
+    /// `--provider` value: `openai-responses`, `openai-chat`, `anthropic` or `copilot`.
+    #[serde(default)]
+    pub provider: String,
+    #[serde(default)]
+    pub api_base: String,
+    #[serde(default)]
+    pub api_key_env: String,
+    #[serde(default)]
+    pub model: String,
+    /// Lower runs first.
+    #[serde(default)]
+    pub priority: i64,
+    /// Calls allowed per local day; `None` means no limit.
+    #[serde(default)]
+    pub daily_budget: Option<u64>,
+    /// How long this route sleeps after a failed run.
+    #[serde(default = "default_cooldown")]
+    pub cooldown_s: u64,
+}
+
+fn default_cooldown() -> u64 {
+    60
+}
+
+/// Approval gate for the `bash` tool, installed via the `FREEHAND_BASH` hook.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct Approval {
+    #[serde(default)]
+    pub enabled: bool,
+    /// `"deny"` (headless / no confirmation: refuse), `"yolo"` (allow), or `"off"` (same as disabled).
+    #[serde(default = "default_approval_mode")]
+    pub mode: String,
+    /// Extra lowercase substrings refused in addition to the built-in rules.
+    #[serde(default)]
+    pub extra_patterns: Vec<String>,
+}
+
+fn default_approval_mode() -> String {
+    "deny".to_string()
+}
+
+impl Default for Approval {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            mode: default_approval_mode(),
+            extra_patterns: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct Extras {
+    #[serde(default)]
+    pub setup_version: u32,
+    #[serde(default)]
+    pub default_route: Option<String>,
+    #[serde(default)]
+    pub routes: Vec<Route>,
+    #[serde(default)]
+    pub approval: Approval,
+}
+
+/// `$FREEHAND_HOME/extras.json`.
+pub fn config_path(home: &Path) -> PathBuf {
+    home.join("extras.json")
+}
+
+/// `$FREEHAND_HOME/extras-state.json`: router counters and cooldowns (never secrets).
+pub fn state_path(home: &Path) -> PathBuf {
+    home.join("extras-state.json")
+}
+
+/// Read `extras.json`; a missing file is the empty default, a broken file is an error (never silently overwrite it).
+pub fn load(home: &Path) -> Result<Extras, String> {
+    let path = config_path(home);
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Extras::default()),
+        Err(error) => return Err(format!("{} cannot be read ({error})", path.display())),
+    };
+    serde_json::from_str(&text).map_err(|error| {
+        format!(
+            "{} is not valid extras JSON ({error}). Fix it, or move it away to start from defaults.",
+            path.display()
+        )
+    })
+}
+
+/// Write `extras.json` atomically (temp + rename), creating `$FREEHAND_HOME` if needed.
+pub fn save(home: &Path, extras: &Extras) -> Result<(), String> {
+    std::fs::create_dir_all(home).map_err(|error| format!("cannot create {}: {error}", home.display()))?;
+    let text = serde_json::to_string_pretty(extras).map_err(|error| error.to_string())? + "\n";
+    let path = config_path(home);
+    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
+    std::fs::write(&tmp, text).map_err(|error| format!("cannot write {}: {error}", tmp.display()))?;
+    std::fs::rename(&tmp, &path).map_err(|error| {
+        let _ = std::fs::remove_file(&tmp);
+        format!("cannot replace {}: {error}", path.display())
+    })
+}
+
+/// Per-route counters persisted across runs.
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RouteState {
+    #[serde(default)]
+    pub day: u64,
+    #[serde(default)]
+    pub calls_today: u64,
+    #[serde(default)]
+    pub ok: u64,
+    #[serde(default)]
+    pub fail: u64,
+    #[serde(default)]
+    pub cooldown_until: u64,
+}
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct RouterState {
+    #[serde(default)]
+    pub routes: std::collections::BTreeMap<String, RouteState>,
+}
+
+/// Local day number (UTC days): budget and counters roll over when this changes.
+pub fn today(now_unix: u64) -> u64 {
+    now_unix / 86_400
+}
+
+pub fn load_state(home: &Path) -> RouterState {
+    std::fs::read_to_string(state_path(home))
+        .ok()
+        .and_then(|text| serde_json::from_str::<RouterState>(&text).ok())
+        .unwrap_or_default()
+}
+
+pub fn save_state(home: &Path, state: &RouterState) {
+    if let Ok(text) = serde_json::to_string_pretty(state) {
+        let _ = std::fs::write(state_path(home), format!("{text}\n"));
+    }
+}
+
+impl RouterState {
+    /// Record one run of `route` at `now_unix`. A route that fails sleeps for `cooldown_s`.
+    pub fn record(&mut self, route: &Route, ok: bool, now_unix: u64) {
+        let entry = self.routes.entry(route.name.clone()).or_default();
+        let day = today(now_unix);
+        if entry.day != day {
+            entry.day = day;
+            entry.calls_today = 0;
+        }
+        entry.calls_today += 1;
+        if ok {
+            entry.ok += 1;
+        } else {
+            entry.fail += 1;
+            entry.cooldown_until = now_unix.saturating_add(route.cooldown_s);
+        }
+    }
+
+    pub fn calls_today(&self, name: &str, now_unix: u64) -> u64 {
+        self.routes
+            .get(name)
+            .filter(|entry| entry.day == today(now_unix))
+            .map(|entry| entry.calls_today)
+            .unwrap_or(0)
+    }
+}

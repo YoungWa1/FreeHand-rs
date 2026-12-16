@@ -287,8 +287,8 @@ if (-not $LegacySidecar -and -not $SkipBackendBuild) {
     $vsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $vsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$vsDevCmd" 2 }
     $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { 'E:\Agent\.cargo-home' }
-    Write-Step '编译 Rust 后端（cargo build --release -p freehand-cli）'
-    $backendLine = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-cli' -f $vsDevCmd, $cargoHome, $repoRoot
+    Write-Step '编译 Rust 后端（cargo build --release -p freehand-cli -p freehand-extras）'
+    $backendLine = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-cli -p freehand-extras' -f $vsDevCmd, $cargoHome, $repoRoot
     cmd /c $backendLine
     if ($LASTEXITCODE -ne 0) { Stop-Package "后端编译失败（exit $LASTEXITCODE）" 2 }
 }
@@ -318,6 +318,26 @@ if ($LegacySidecar) {
     }
 } else {
     Stop-Package "缺少 Rust 后端：$rustBackend。先跑 cargo build --release -p freehand-cli，或用 -SkipBackendBuild 让脚本代跑" 2
+}
+
+# The optional productization layer (`freehand-rs`: --setup wizard, approval gate, routing pool). It wraps the
+# core `freehand.exe` beside it; when absent the installer is still complete, but a packaged build must not ship
+# half of it silently, so a missing binary stops the package.
+$rustExtras = Join-Path $targetRoot 'release\freehand-rs.exe'
+if ($SkipBuild -and -not (Test-Path -LiteralPath $rustExtras)) {
+    if (-not (Test-Path -LiteralPath (Join-Path $releaseDir 'freehand-rs.exe'))) {
+        Stop-Package "缺少可选层 freehand-rs.exe：$rustExtras（去掉 -SkipBackendBuild 让脚本代编）" 2
+    }
+} elseif (Test-Path -LiteralPath $rustExtras) {
+    $extrasTarget = Join-Path $releaseDir 'freehand-rs.exe'
+    if ([System.IO.Path]::GetFullPath($extrasTarget) -eq [System.IO.Path]::GetFullPath($rustExtras)) {
+        Write-Step ("extras 已在位：Rust freehand-rs.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustExtras).Length / 1MB))
+    } else {
+        Copy-Item -LiteralPath $rustExtras -Destination $extrasTarget -Force
+        Write-Step ("extras <- Rust freehand-rs.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustExtras).Length / 1MB))
+    }
+} else {
+    Stop-Package "缺少可选层 freehand-rs.exe：$rustExtras（先 cargo build --release -p freehand-extras，或去掉 -SkipBackendBuild）" 2
 }
 
 # The page itself. `hub::default_web_dir()` and `cli::web::web_dir()` both look for `web` **beside the backend
@@ -367,7 +387,7 @@ if ($effective -eq 'tauri') {
         & $cargoScript build --release
         if ($LASTEXITCODE -ne 0) { Stop-Package "编译失败（build.ps1 退出码 $LASTEXITCODE）" $LASTEXITCODE }
     }
-    foreach ($file in @('freehand-desktop.exe', 'freehand.exe')) {
+    foreach ($file in @('freehand-desktop.exe', 'freehand.exe', 'freehand-rs.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $releaseDir $file))) {
             Stop-Package "缺少打包输入：$releaseDir\$file" 6
         }

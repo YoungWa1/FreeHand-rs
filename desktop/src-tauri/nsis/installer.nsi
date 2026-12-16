@@ -189,6 +189,8 @@ Section "Install"
   SetOutPath "$INSTDIR"
   File "${srcdir}\freehand-desktop.exe"
   File "${srcdir}\freehand.exe"
+  ; 可选产品化层（--setup 向导 / 审批门 / 路由池）；核心 freehand 行为不变。
+  File "${srcdir}\freehand-rs.exe"
 !if "${icon}" != ""
   File /oname=icon.ico "${icon}"
 !endif
@@ -205,6 +207,7 @@ Section "Install"
   CreateShortCut "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk" "$INSTDIR\freehand-desktop.exe" "" "$INSTDIR\freehand-desktop.exe" 0
   CreateShortCut "$SMPROGRAMS\${APPNAME}\卸载 ${APPNAME}.lnk" "$INSTDIR\uninstall.exe"
   CreateShortCut "$DESKTOP\${APPNAME}.lnk" "$INSTDIR\freehand-desktop.exe" "" "$INSTDIR\freehand-desktop.exe" 0
+  CreateShortCut "$SMPROGRAMS\${APPNAME}\${APPNAME} CLI.lnk" "$INSTDIR\freehand-rs.exe"
 
   WriteRegStr HKLM "${UNKEY}" "DisplayName" "${APPNAME}"
   WriteRegStr HKLM "${UNKEY}" "DisplayVersion" "${version}"
@@ -237,11 +240,13 @@ Section "Uninstall"
   ; 所有用户的快捷方式。
   Delete "$DESKTOP\${APPNAME}.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\${APPNAME}.lnk"
+  Delete "$SMPROGRAMS\${APPNAME}\${APPNAME} CLI.lnk"
   Delete "$SMPROGRAMS\${APPNAME}\卸载 ${APPNAME}.lnk"
   RMDir "$SMPROGRAMS\${APPNAME}"
 
   Delete "$INSTDIR\freehand-desktop.exe"
   Delete "$INSTDIR\freehand.exe"
+  Delete "$INSTDIR\freehand-rs.exe"
   Delete "$INSTDIR\icon.ico"
   ; 2026-12-11 的一次安装留下过 freehand.exe.bak-*，不属于本安装器；只删自己的文件名，不递归删目录，
   ; 以免误删用户或其他工具放在 Program Files\FreeHand 下的东西。
