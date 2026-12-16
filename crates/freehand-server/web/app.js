@@ -966,6 +966,15 @@ function foldRun(nodes, took, live = false) {
   // The turn is the only group disclosure; its steps remain individually inspectable.
   for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
   box.classList.toggle("live", live);
+  // A live turn's body stays open so the streamed progress text and the steps are visible in order under the
+  // working line; when the turn ends it folds back to the closed "Worked for …" line with the answer below it.
+  if (live) {
+    box.open = true;
+    box.dataset.autoOpen = "1";
+  } else if (box.dataset.autoOpen) {
+    delete box.dataset.autoOpen;
+    box.open = false;
+  }
   const head = box.firstChild;
   const label = el("span", live ? "shimmer" : "", live ? liveLabel()
     : took >= 1 ? `Worked for ${duration(took)}` : "Worked");

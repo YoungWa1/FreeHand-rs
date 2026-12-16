@@ -775,3 +775,5 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 `工作中 · N 秒`/体顺序 `say→work→say→work`/运行行 `运行中 · N 秒`；完成后 `已工作 N 秒`、答案在体外；历史回放 `已工作 32 分 57 秒`、步骤状态 `102.4 秒`；
 中英文往返正常。`selfcheck --strict` 通过；`A-M6-06`/`A-M6-09` auto-pass；`cargo test -p freehand-server --test upstream_server --test request_pipeline` 通过。
 （原 `A-M2-06` 缺少 `providers.py:127` 片段的问题已随注释符号化修正为 `providers.read_stream`，manifest 已同步，不再失败。）
+
+> 2026-12-16 补：live `<details>` 运行中必须自动展开（`box.open = true`），否则过程文字被收起的 details 藏住；结束时自动收起。见 `docs/18` L-68。

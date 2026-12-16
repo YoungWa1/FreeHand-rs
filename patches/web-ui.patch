@@ -1,5 +1,5 @@
 diff --git a/app.js b/app.js
-index 925061b..fb3ef48 100644
+index 925061b..c18ecd9 100644
 --- a/app.js
 +++ b/app.js
 @@ -864,12 +864,11 @@ function toolDescription(args) {
@@ -35,7 +35,7 @@ index 925061b..fb3ef48 100644
    if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
    if (!box) {
      box = el("details", "turn");
-@@ -955,7 +957,12 @@ function foldRun(nodes, took, live = false) {
+@@ -955,16 +957,29 @@ function foldRun(nodes, took, live = false) {
    const first = nodes.find((n) => n !== box);
    if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
    else if (first && first !== box) first.before(box);
@@ -49,7 +49,17 @@ index 925061b..fb3ef48 100644
    // The turn is the only group disclosure; its steps remain individually inspectable.
    for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
    box.classList.toggle("live", live);
-@@ -964,7 +971,6 @@ function foldRun(nodes, took, live = false) {
++  // A live turn's body stays open so the streamed progress text and the steps are visible in order under the
++  // working line; when the turn ends it folds back to the closed "Worked for …" line with the answer below it.
++  if (live) {
++    box.open = true;
++    box.dataset.autoOpen = "1";
++  } else if (box.dataset.autoOpen) {
++    delete box.dataset.autoOpen;
++    box.open = false;
++  }
+   const head = box.firstChild;
+   const label = el("span", live ? "shimmer" : "", live ? liveLabel()
      : took >= 1 ? `Worked for ${duration(took)}` : "Worked");
    if (live) {
      label.dataset.label = liveLabel();
@@ -57,7 +67,7 @@ index 925061b..fb3ef48 100644
    }
    head.replaceChildren(label);
    const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
-@@ -1130,7 +1136,6 @@ function tick() {
+@@ -1130,7 +1145,6 @@ function tick() {
    const title = titles[titles.length - 1];
    if (title && title.dataset.label !== liveLabel()) {
      title.dataset.label = liveLabel();
