@@ -7,10 +7,10 @@
 //!
 //! Three deliberate differences, each visible to a caller and recorded in the report:
 //!
-//! * **No ChatGPT browser sign-in.** `POST /api/login` with `service == "chatgpt"` still answers the documented
-//!   shape — `{"signin": {"url", "error", "done"}}` — because the page renders by structure, but `error` says this
-//!   build has no sign-in and `done` is `false`. Upstream starts an OAuth flow and may block 20 s; this answers at
-//!   once. It is not a 501: the page would show a bare error box instead of the sign-in row.
+//! * **ChatGPT browser sign-in** runs the shared OAuth flow (`freehand_providers::oauth::login`, the same
+//!   PKCE/loopback code as `freehand login`): `POST /api/login` starts it, records the authorize URL in
+//!   `hub.signin` for the page to open, and updates `done`/`error` when the callback finishes (polled through
+//!   `GET /api/settings`, like the Copilot flow).
 //! * **The model list falls back to the public catalogue.** `GET /api/models` first asks an OpenAI-compatible
 //!   service for its own list (`GET {api_base}/models`, `auth.list_models`); when that cannot be asked (another
 //!   provider, no address, a network error) it reads the list a previous fetch cached in
@@ -952,25 +952,184 @@ fn sign_in_copilot(hub: Arc<Hub>, allow_plaintext: bool) -> Result<Value, RouteE
     Ok(hub.signin_snapshot().as_json())
 }
 
-/// `Hub.sign_in` (`server.Hub.sign_in`): upstream starts an OAuth flow and hands back the address. This build has no
-/// browser sign-in, so it says so in the `error` field the page already renders and reports `done: false`.
-///
-/// **Difference from upstream**: `error` is always set and `url` is always `null`; upstream would be the other way
-/// round. The shape is kept exactly, which is why this is not a 501.
-pub fn sign_in(hub: &Hub) -> Value {
+/// The `auth.json` store the server's OAuth flow writes to: the hub's FreeHand home, the same files and bytes
+/// the CLI's `Store` uses (`$FREEHAND_HOME/auth.json`, `auth.lock`, `host_id`).
+struct ServerAuthStore {
+    root: PathBuf,
+}
+
+impl ServerAuthStore {
+    fn new(root: &Path) -> Self {
+        ServerAuthStore {
+            root: root.to_path_buf(),
+        }
+    }
+
+    fn auth_path(&self) -> PathBuf {
+        freehand_session::paths::auth_json_under(&self.root)
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        freehand_session::paths::auth_lock_under(&self.root)
+    }
+
+    fn host_id_path(&self) -> PathBuf {
+        freehand_session::paths::host_id_under(&self.root)
+    }
+}
+
+/// `0600` on Unix; on Windows the profile directory's ACL is already user-private.
+fn private_permissions(path: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = path;
+    }
+}
+
+impl freehand_providers::oauth::LoginStore for ServerAuthStore {
+    fn host_id(&self) -> Result<String, freehand_providers::oauth::AuthError> {
+        let path = self.host_id_path();
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let value = text.trim();
+            if value.starts_with("urn:uuid:") {
+                return Ok(value.to_string());
+            }
+        }
+        let _ = std::fs::create_dir_all(&self.root);
+        let value = format!("urn:uuid:{}", freehand_providers::oauth::uuid4());
+        freehand_core::fsutil::write_atomic_unique(
+            &path,
+            format!(
+                "{value}
+"
+            )
+            .as_bytes(),
+        )
+        .map_err(freehand_providers::oauth::AuthError::from)?;
+        private_permissions(&path);
+        Ok(value)
+    }
+
+    fn active(&self) -> Result<Option<Value>, freehand_providers::oauth::AuthError> {
+        let data = self.load()?;
+        Ok(data
+            .get("active")
+            .and_then(Value::as_str)
+            .and_then(|subject| data.get("accounts").and_then(|accounts| accounts.get(subject)))
+            .filter(|account| account.is_object())
+            .cloned())
+    }
+
+    fn load(&self) -> Result<Value, freehand_providers::oauth::AuthError> {
+        let path = self.auth_path();
+        let mut data = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str::<Value>(&text).map_err(|error| {
+                freehand_providers::oauth::AuthError::new(format!(
+                    "{} is not valid JSON ({error}). Fix it, or move the file away.",
+                    path.display()
+                ))
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Object(serde_json::Map::new()),
+            Err(error) => {
+                return Err(freehand_providers::oauth::AuthError::new(format!(
+                    "{} cannot be read ({error}).",
+                    path.display()
+                )))
+            }
+        };
+        let Some(object) = data.as_object_mut() else {
+            return Err(freehand_providers::oauth::AuthError::new(format!(
+                "{} must hold a JSON object ({{...}}). Fix it, or move the file away.",
+                path.display()
+            )));
+        };
+        object.entry("active").or_insert(Value::Null);
+        object
+            .entry("accounts")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        Ok(data)
+    }
+
+    fn save(&self, data: &Value) -> Result<(), freehand_providers::oauth::AuthError> {
+        let _ = std::fs::create_dir_all(&self.root);
+        let text = freehand_session::store::py_dumps_indent_ascii(data);
+        let path = self.auth_path();
+        freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
+            .map_err(freehand_providers::oauth::AuthError::from)?;
+        private_permissions(&path);
+        Ok(())
+    }
+
+    fn lock(&self, timeout_ms: u64) -> Result<freehand_core::lock::Guard, freehand_providers::oauth::AuthError> {
+        let _ = std::fs::create_dir_all(&self.root);
+        freehand_core::lock::acquire_path(&self.lock_path(), timeout_ms)
+            .map_err(freehand_providers::oauth::AuthError::from)
+    }
+}
+
+/// `Hub.sign_in` (`server.Hub.sign_in`): start the ChatGPT browser sign-in through the shared OAuth module and
+/// return its state (with `url` as soon as the flow has an authorize address, waited for up to 20 s like
+/// upstream's `ready.wait(20)`). The page opens the URL and polls `GET /api/settings` until `signin.done`.
+pub fn sign_in(hub: &Arc<Hub>) -> Value {
     let state = SignInState {
         url: None,
-        error: Some(
-            "本构建未实现 ChatGPT 浏览器登录；请改用 OpenAI API key（`freehand login openai`，或在此粘贴）。"
-                .to_string(),
-        ),
+        error: None,
         done: Some(false),
         code: None,
         service: None,
     };
-    let body = state.as_json();
     hub.set_signin(state);
-    body
+    let worker_hub = Arc::clone(hub);
+    let (url_tx, url_rx) = std::sync::mpsc::channel::<String>();
+    let url_slot = std::sync::Mutex::new(Some(url_tx));
+    let spawned = std::thread::Builder::new()
+        .name("freehand-signin".to_string())
+        .spawn(move || {
+            let store = ServerAuthStore::new(&worker_hub.freehand_home());
+            let open_browser = |url: &str| {
+                // Publish the address before waking the waiting request, so its snapshot always carries it.
+                let mut current = worker_hub.signin_snapshot();
+                current.url = Some(url.to_string());
+                worker_hub.set_signin(current);
+                if let Ok(mut slot) = url_slot.lock() {
+                    if let Some(sender) = slot.take() {
+                        let _ = sender.send(url.to_string());
+                    }
+                }
+            };
+            let notify = |_text: &str| {};
+            let mut deps = freehand_providers::oauth::Deps::real();
+            deps.open_browser = Some(&open_browser);
+            deps.notify = &notify;
+            let outcome = freehand_providers::oauth::login(&store, &deps);
+            let mut state = worker_hub.signin_snapshot();
+            match outcome {
+                Ok(_) => {
+                    state.done = Some(true);
+                    state.error = None;
+                }
+                Err(error) => {
+                    state.done = Some(false);
+                    state.error = Some(error.to_string());
+                }
+            }
+            worker_hub.set_signin(state);
+        });
+    if spawned.is_err() {
+        let mut failed = hub.signin_snapshot();
+        failed.done = Some(false);
+        failed.error = Some("Could not start the ChatGPT sign-in.".to_string());
+        hub.set_signin(failed);
+        return hub.signin_snapshot().as_json();
+    }
+    // Ready when the address exists, the flow failed early (the sender is dropped), or 20 s have passed.
+    let _ = url_rx.recv_timeout(Duration::from_secs(20));
+    hub.signin_snapshot().as_json()
 }
 
 /// `session.set_default_provider` → `connections.switch_provider` (`session.set_default_provider`, `connections.py:...`):

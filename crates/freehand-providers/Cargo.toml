@@ -15,7 +15,7 @@ serde_json.workspace = true
   base64.workspace = true
   # RS256 for the Google service-account JWT grant. Already in the graph through rustls, so no new download.
 ring = "0.17"
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "json", "stream", "blocking"] }
 tokio = { version = "1", features = ["time", "macros", "net"] }
 # `Stream` is the trait `post_stream` returns and `StreamExt` drives it; reqwest's `stream` feature already
 # depends on this exact version, so it is not a new download.

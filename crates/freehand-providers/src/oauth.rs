@@ -36,7 +36,138 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
-use super::{active_account, py_float, py_str, py_truthy, AuthError, Store};
+use freehand_core::py::{py_str, truthy as py_truthy};
+
+/// A sign-in problem, in the words shown to the person (`auth.AuthError`). It lives in the shared OAuth module so
+/// the CLI and the web server use one flow and one type.
+#[derive(Debug)]
+pub struct AuthError(String);
+
+impl AuthError {
+    pub fn new(message: impl Into<String>) -> Self {
+        AuthError(message.into())
+    }
+
+    /// The sentence, for callers that print it without the error wrapper (`TokenError::message`).
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl std::fmt::Display for AuthError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for AuthError {}
+
+impl From<std::io::Error> for AuthError {
+    fn from(err: std::io::Error) -> Self {
+        AuthError(err.to_string())
+    }
+}
+
+/// The store operations the browser sign-in and token lifecycle need from `auth.json` (`auth.Store`): the CLI's
+/// `Store` and the web server's home-backed store both implement it.
+pub trait LoginStore {
+    fn host_id(&self) -> Result<String, AuthError>;
+    fn active(&self) -> Result<Option<Value>, AuthError>;
+    fn load(&self) -> Result<Value, AuthError>;
+    fn save(&self, data: &Value) -> Result<(), AuthError>;
+    fn lock(&self, timeout_ms: u64) -> Result<freehand_core::lock::Guard, AuthError>;
+}
+
+/// The wait for `auth.lock` during a refresh (`auth.Store.has_login`).
+pub const LOCK_TIMEOUT_MS: u64 = 30_000;
+
+/// `uuid.uuid4()` in the dashed spelling `auth.Store.host_id` uses (`urn:uuid:…`).
+pub fn uuid4() -> String {
+    let mut bytes = [0u8; 16];
+    if !fill_random(&mut bytes) {
+        let mixed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos() as u64)
+            .unwrap_or(0)
+            ^ ((std::process::id() as u64) << 32)
+            ^ 0x9E37_79B9_7F4A_7C15;
+        let mut state = mixed | 1;
+        for byte in bytes.iter_mut() {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            *byte = (state & 0xFF) as u8;
+        }
+    }
+    bytes[6] = (bytes[6] & 0x0F) | 0x40;
+    bytes[8] = (bytes[8] & 0x3F) | 0x80;
+    let hex: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    format!(
+        "{}-{}-{}-{}-{}",
+        &hex[0..8],
+        &hex[8..12],
+        &hex[12..16],
+        &hex[16..20],
+        &hex[20..32]
+    )
+}
+
+fn py_float(value: &Value) -> f64 {
+    match value {
+        Value::Number(number) => number.as_f64().unwrap_or(0.0),
+        Value::String(text) => text.trim().parse().unwrap_or(0.0),
+        _ => 0.0,
+    }
+}
+
+fn active_account(data: &Value) -> Option<Value> {
+    let subject = data.get("active")?.as_str()?;
+    data.get("accounts")?
+        .get(subject)
+        .filter(|account| account.is_object())
+        .cloned()
+}
+
+fn account_mut(data: &mut Value) -> Option<&mut Value> {
+    let subject = data.get("active")?.as_str()?.to_string();
+    data.get_mut("accounts")?.get_mut(&subject)
+}
+
+#[cfg(unix)]
+fn fill_random(buffer: &mut [u8]) -> bool {
+    use std::io::Read;
+    match fs::File::open("/dev/urandom") {
+        Ok(mut source) => source.read_exact(buffer).is_ok(),
+        Err(_) => false,
+    }
+}
+
+#[cfg(windows)]
+fn fill_random(buffer: &mut [u8]) -> bool {
+    use std::ffi::c_void;
+    #[link(name = "bcrypt")]
+    extern "system" {
+        fn BCryptGenRandom(algorithm: *mut c_void, bytes: *mut u8, count: u32, flags: u32) -> i32;
+    }
+    /// `BCRYPT_USE_SYSTEM_PREFERRED_RNG`.
+    const SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
+    // SAFETY: `buffer` is a live mutable slice and the call writes at most `len` bytes into it; the status is
+    // checked before the bytes are used.
+    let status = unsafe {
+        BCryptGenRandom(
+            std::ptr::null_mut(),
+            buffer.as_mut_ptr(),
+            buffer.len() as u32,
+            SYSTEM_PREFERRED_RNG,
+        )
+    };
+    status >= 0
+}
+
+#[cfg(not(any(unix, windows)))]
+fn fill_random(_buffer: &mut [u8]) -> bool {
+    false
+}
 
 /// The name shown in the sign-in page and sent as `agent_name_hint` on the first registration (`auth.fcntl`).
 pub const AGENT_NAME: &str = "Freehand";
@@ -430,7 +561,7 @@ pub struct SystemRng;
 impl Rng for SystemRng {
     fn bytes(&self, count: usize) -> Vec<u8> {
         let mut bytes = vec![0u8; count];
-        if !super::fill_random(&mut bytes) {
+        if !fill_random(&mut bytes) {
             // No system source: mix the clock and the process so the values stay unique to this run. A repeated
             // verifier would still be unusable to an attacker only through a collision across processes, and a
             // failed sign-in says so, so this is a fallback rather than an abort.
@@ -770,7 +901,7 @@ where
 /// Upstream ignores the return value too: the URL is printed either way, so a machine with no browser can still
 /// finish the sign-in by opening the link elsewhere. Also used by `login copilot`, whose device-code notice opens the
 /// verification page unless `--no-browser` was given (`cli.login_copilot`).
-pub(crate) fn open_url(url: &str) {
+pub fn open_url(url: &str) {
     #[cfg(windows)]
     {
         let mut open = std::process::Command::new("cmd");
@@ -819,7 +950,7 @@ static PRINT_NOTIFY: fn(&str) = print_notify;
 
 /// `auth.login(store, ...)` (`auth.login`): the browser sign-in, returning the account record and whether
 /// this registration is the account's first.
-pub fn login(store: &Store, deps: &Deps) -> Result<(Value, bool), AuthError> {
+pub fn login<S: LoginStore + ?Sized>(store: &S, deps: &Deps) -> Result<(Value, bool), AuthError> {
     let host_id = store.host_id()?;
     let existing = if deps.new_account { None } else { store.active()? };
     let reauth = existing
@@ -1079,8 +1210,8 @@ impl TokenError {
 ///
 /// The lock and the second `load` are the whole point: refresh tokens rotate, and two processes refreshing at once
 /// would invalidate one of them, so a process that finds the token already rotated by another uses that one.
-pub fn access_token(
-    store: &Store,
+pub fn access_token<S: LoginStore + ?Sized>(
+    store: &S,
     http: &dyn HttpClient,
     clock: &dyn Clock,
     force_refresh: bool,
@@ -1093,8 +1224,8 @@ pub fn access_token(
 /// The first read is a parameter so the double-check (`auth.Store.access_token`) is observable: a caller that read the
 /// account with `Store::active` and then waited for another process can hand that stale copy in, and the function
 /// compares it against what the file holds once the lock is taken. The public wrapper reads it itself.
-pub fn access_token_from(
-    store: &Store,
+pub fn access_token_from<S: LoginStore + ?Sized>(
+    store: &S,
     http: &dyn HttpClient,
     clock: &dyn Clock,
     force_refresh: bool,
@@ -1117,7 +1248,7 @@ pub fn access_token_from(
         }
     }
     let seen = account.get("access_token").filter(|token| py_truthy(token)).map(py_str);
-    let _guard = store.lock(super::LOCK_TIMEOUT_MS).map_err(TokenError::Auth)?;
+    let _guard = store.lock(LOCK_TIMEOUT_MS).map_err(TokenError::Auth)?;
     let mut data = store.load().map_err(TokenError::Auth)?;
     let subject = match data.get("active").and_then(Value::as_str) {
         Some(subject) => subject.to_string(),
@@ -1214,7 +1345,7 @@ fn not_signed_in() -> TokenError {
 ///
 /// The issued client ID and the host ID survive (that is [`clear_tokens`]'s contract), and the file is saved even
 /// when revocation failed — otherwise a credential the service already refused would stay on disk.
-pub fn logout(store: &Store, http: &dyn HttpClient, clock: &dyn Clock) -> Result<bool, AuthError> {
+pub fn logout<S: LoginStore + ?Sized>(store: &S, http: &dyn HttpClient, clock: &dyn Clock) -> Result<bool, AuthError> {
     let mut data = store.load()?;
     let account = match active_account(&data) {
         Some(account) if py_truthy(account.get("refresh_token").unwrap_or(&Value::Null)) => account,
@@ -1259,7 +1390,7 @@ pub fn logout(store: &Store, http: &dyn HttpClient, clock: &dyn Clock) -> Result
         }
         clock.sleep(1.0 * (attempt + 1) as f64);
     }
-    if let Some(account) = super::account_mut(&mut data) {
+    if let Some(account) = account_mut(&mut data) {
         clear_tokens(account);
     }
     store.save(&data)?;

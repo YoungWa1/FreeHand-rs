@@ -38,7 +38,6 @@
 #![allow(dead_code)]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fmt;
 use std::fs;
 use std::io::{self, BufRead, IsTerminal, Write};
 use std::path::{Path, PathBuf};
@@ -52,12 +51,10 @@ use freehand_providers::provider::Provider;
 use freehand_providers::send::{self, SendConfig};
 use freehand_session::{lock, paths, store};
 
-/// The browser sign-in and the token lifecycle, split out because it needs injected HTTP/clock/RNG/browser. It is
-/// a child of this module so the `#[path]` module declaration in the M4 acceptance test keeps working.
-#[path = "oauth.rs"]
-pub(crate) mod oauth;
+/// The browser sign-in and the token lifecycle, shared with the web server through `freehand-providers::oauth`.
+pub use freehand_providers::oauth;
 
-pub use oauth::TokenError;
+pub use oauth::{AuthError, TokenError};
 
 /// What `login` reads (`cli.main`). It lives beside the command's implementation rather than in `main.rs`
 /// because the integration tests include this file on its own (`#[path = "../src/auth.rs"]`), and it must resolve
@@ -133,39 +130,32 @@ pub(crate) const KEY_SERVICES: &[(&str, &str, &str)] = &[
     ("azure-claude", "Azure Foundry Claude", "ANTHROPIC_FOUNDRY_API_KEY"),
 ];
 
-/// A sign-in problem, in the words shown to the person (`auth.AuthError`).
-#[derive(Debug)]
-pub struct AuthError(String);
-
-impl AuthError {
-    fn new(message: impl Into<String>) -> Self {
-        AuthError(message.into())
-    }
-
-    /// The sentence, for callers that print it without the error wrapper (`TokenError::message`).
-    pub fn as_str(&self) -> &str {
-        &self.0
-    }
-}
-
-impl fmt::Display for AuthError {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(&self.0)
-    }
-}
-
-impl std::error::Error for AuthError {}
-
-impl From<io::Error> for AuthError {
-    fn from(err: io::Error) -> Self {
-        AuthError(err.to_string())
-    }
-}
-
 /// `auth.Store`: `$FREEHAND_HOME` (or a root injected by a test) and the three files under it.
 #[derive(Debug, Clone)]
 pub struct Store {
     root: PathBuf,
+}
+
+impl oauth::LoginStore for Store {
+    fn host_id(&self) -> Result<String, AuthError> {
+        Store::host_id(self)
+    }
+
+    fn active(&self) -> Result<Option<Value>, AuthError> {
+        Store::active(self)
+    }
+
+    fn load(&self) -> Result<Value, AuthError> {
+        Store::load(self)
+    }
+
+    fn save(&self, data: &Value) -> Result<(), AuthError> {
+        Store::save(self, data)
+    }
+
+    fn lock(&self, timeout_ms: u64) -> Result<freehand_core::lock::Guard, AuthError> {
+        Store::lock(self, timeout_ms)
+    }
 }
 
 impl Store {

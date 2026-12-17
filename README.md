@@ -97,9 +97,11 @@ equivalent where Rust cannot copy Python literally).
   ([`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)) and the known gaps are in
   [`docs/audit/Q-upstream-equivalence-2026-12-13.md`](docs/audit/Q-upstream-equivalence-2026-12-13.md) and the
   independent review in [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md).
-- Known gaps: Web ChatGPT sign-in is not implemented (the CLI has it); persistent MCP / ACP private MCP are POSIX-only
-  upstream; automatic updates are unsigned and disabled unless explicitly allowed. The TUI colours its blocks from the
-  upstream palettes (`docs/18` L-23); the security model for users is in [`docs/26-security.md`](docs/26-security.md).
+- Known gaps: automatic updates are unsigned (HTTPS + the release digest's SHA-256, no signature) and disabled unless
+  explicitly allowed. Web ChatGPT sign-in and ACP private MCP now use cross-platform Rust implementations (shared OAuth
+  flow for web + CLI; session MCP servers persisted in `.state/acp-mcp.json` and the persistent MCP proxy over a
+  loopback daemon), so neither depends on POSIX. The TUI colours its blocks from the upstream palettes (`docs/18`
+  L-23); the security model for users is in [`docs/26-security.md`](docs/26-security.md).
 
 ## License
 

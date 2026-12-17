@@ -99,9 +99,9 @@ pub fn run(action: McpAction) -> Result<i32, String> {
     }
 }
 
-/// `cli.cmd_mcp` → `mcp.serve_daemon`: the long-lived proxy that `--persistent` clients start. Upstream serves a
-/// Unix socket for the life of the process; this build has no persistent proxy (see `--persistent`'s note), so the
-/// action exists for parser compatibility and fails with a sentence instead of pretending to serve.
+/// `cli.cmd_mcp` → `mcp.serve_daemon`: the long-lived proxy that `--persistent` clients start. Upstream serves an
+/// `AF_UNIX` socket (POSIX-only); this port serves a loopback TCP socket guarded by a per-state token, so persistent
+/// MCP works on Windows too (`docs/18` L-24, `docs/audit/O` §2.2).
 fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, String> {
     let Some(spec) = known.get(name) else {
         eprintln!("{}", unknown_server(name, known));
@@ -574,8 +574,8 @@ pub fn result_text(result: &Value) -> String {
     out.join("\n")
 }
 
-/// `mcp.open_client`: a fresh client for this call. The persistent proxy is POSIX-only upstream
-/// and is not part of the stdio transport here, so `persistent` only changes what `list` prints.
+/// `mcp.open_client`: a fresh client for this call (a persistent server goes through
+/// [`persistent_request`], which starts or reaches the loopback daemon).
 fn server(name: &str, spec: &Value, timeout: f64) -> Server {
     let mut built = Server {
         name: name.to_string(),

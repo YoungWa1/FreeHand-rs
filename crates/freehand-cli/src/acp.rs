@@ -4,8 +4,9 @@
 //! `session/cancel`, with `session/update` notifications while a prompt runs. The model loop is not changed; this is
 //! another interface onto the same `Controller` the web server uses.
 //!
-//! **Difference from upstream, recorded in `docs/18`**: private MCP connections (`acp_mcp.py`) are not implemented —
-//! a non-empty `mcpServers` is refused instead of silently ignored, and `initialize` reports `http: false`.
+//! **Private MCP is implemented cross-platform** (upstream's `acp_mcp.py` relies on `AF_UNIX`/`fcntl`): the client's
+//! `mcpServers` are validated and persisted to the session's `.state/acp-mcp.json`, and the model's `freehand mcp`
+//! commands read them through `FREEHAND_SESSION` — no Unix socket and no POSIX-only code (`docs/18` L-24).
 
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};

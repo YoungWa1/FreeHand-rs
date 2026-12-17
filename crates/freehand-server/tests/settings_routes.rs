@@ -692,7 +692,7 @@ async fn login_with_a_key_saves_it_and_switches_the_provider() {
 }
 
 #[tokio::test]
-async fn login_with_chatgpt_answers_the_signin_shape_and_says_it_is_not_implemented() {
+async fn login_with_chatgpt_starts_the_oauth_flow_and_answers_the_signin_shape() {
     let fixture = Fixture::new();
     let app = fixture.app();
 
@@ -710,23 +710,20 @@ async fn login_with_chatgpt_answers_the_signin_shape_and_says_it_is_not_implemen
         set(&["url", "error", "done", "code", "service"]),
         "upstream's own shape (`server.Handler.get`, `549`)"
     );
-    assert_eq!(body["signin"]["url"], Value::Null);
+    // The shared OAuth flow has an authorize URL for the page to open; it is not the old "not implemented" stub.
+    let url = body["signin"]["url"].as_str().expect("authorize url");
+    assert!(url.contains("/api/accounts/authorize?"), "{url}");
+    assert!(url.contains("code_challenge_method=S256"), "{url}");
+    assert_eq!(body["signin"]["error"], Value::Null, "{body}");
     assert_eq!(
         body["signin"]["done"], false,
-        "`sign_in`'s own state carries `done: False` (`server.Hub.sign_in`)"
-    );
-    assert!(
-        body["signin"]["error"]
-            .as_str()
-            .expect("message")
-            .contains("本构建未实现"),
-        "{body}"
+        "the browser callback has not happened yet (`server.Hub.sign_in`)"
     );
 
     // `settings()` reports the same sign-in, as upstream's `self.signin` does.
     let settings = send(&app, signed(Method::GET, "/api/settings?no_project=1", &fixture.hub)).await;
     let settings = json_of(settings).await;
-    assert_eq!(settings["signin"]["error"], body["signin"]["error"]);
+    assert_eq!(settings["signin"]["url"], body["signin"]["url"]);
     assert_eq!(settings["signin"]["done"], false);
 }
 
