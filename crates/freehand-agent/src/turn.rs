@@ -1426,6 +1426,22 @@ async fn call_model_with(
     cfg: &Value,
     observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
 ) -> Result<ModelReply, RunErr> {
+    // Settings → Context prompt (`docs/07` 253): free text injected with every turn's request as a trailing
+    // note (developer message on Responses, user message on Chat), built on the side so the transcript on disk
+    // never grows with it. Compaction summary requests are left alone.
+    let context_prompt = cfg
+        .get("context_prompt")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|text| !text.is_empty());
+    let turn_items_with_prompt: Option<Vec<Value>> = match (&items, context_prompt) {
+        (CallItems::Turn, Some(text)) => {
+            let mut list = ctx.state.store.items.clone();
+            list.push(ctx.env.client.note(text));
+            Some(list)
+        }
+        _ => None,
+    };
     let policy = RetryPolicy::new(cfg);
     let mut waited = 0.0f64;
     let mut attempts: HashMap<Layer, u32> = HashMap::new();
@@ -1448,12 +1464,20 @@ async fn call_model_with(
                     .client
                     .call_streaming_cancellable(items, cfg, observer.clone(), ctx.io.cancel.clone())
             }
-            CallItems::Turn => ctx.env.client.call_streaming_cancellable(
-                &ctx.state.store.items,
-                cfg,
-                observer.clone(),
-                ctx.io.cancel.clone(),
-            ),
+            CallItems::Turn => match &turn_items_with_prompt {
+                Some(list) => ctx.env.client.call_streaming_cancellable(
+                    list,
+                    cfg,
+                    observer.clone(),
+                    ctx.io.cancel.clone(),
+                ),
+                None => ctx.env.client.call_streaming_cancellable(
+                    &ctx.state.store.items,
+                    cfg,
+                    observer.clone(),
+                    ctx.io.cancel.clone(),
+                ),
+            },
         };
         let result = match &ctx.io.cancel {
             Some(token) => tokio::select! {

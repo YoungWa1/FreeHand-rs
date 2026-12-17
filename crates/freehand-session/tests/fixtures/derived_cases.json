@@ -95,7 +95,9 @@
    "max_output_tokens",
    "model_options",
    "service_tier"
-  ],
+  ,
+      "context_prompt"
+    ],
   "provider_settings": [
    "model",
    "api_base",

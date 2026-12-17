@@ -8,8 +8,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "bc34723e880ea36d0b95d3cfe65353eeddec622024ffa22d51cb61f70d6eb8db",
-      "bytes": 305867,
+      "sha256": "cafc220ce2263e80d4dab585e7a34b0f1aa95f785fabc7a1331bb3348058bcab",
+      "bytes": 307727,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -126,8 +126,8 @@
     },
     {
       "path": "workbench.js",
-      "sha256": "c585b10f9161971ee7ecf94f00621c6c2fb3fb8ed71f99e71deaedbd8d47ea66",
-      "bytes": 169201,
+      "sha256": "437e92b70f523e5ccc5bfc4277e462ae46f3132f26e21283439b4c32af75f2ff",
+      "bytes": 170697,
       "local_patch": "patches/web-ui.patch"
     }
   ]

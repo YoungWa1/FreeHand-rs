@@ -1214,7 +1214,10 @@
     },
     async compaction(body) {
       const data = await request("advanced");
+      const settingsNow = await api(withCwd("/api/settings")).catch(() => null);
       if (!active(body)) return;
+      let contextPromptValue = typeof settingsNow?.values?.context_prompt === "string"
+        ? settingsNow.values.context_prompt : "";
       const sid = view.session;
       let defaults = data.values.compaction || {};
       let scope = sid ? "current" : "defaults";
@@ -1272,7 +1275,27 @@
           tuning,
           actions("", save),
           text(tr("A summary loses detail and costs tokens of its own. A start above the window, less the headroom, "
-            + "is capped there.", "摘要会丢失细节，并产生额外用量。超过“窗口减预留”的阈值会被截到该值。")));
+            + "is capped there.", "摘要会丢失细节，并产生额外用量。超过“窗口减预留”的阈值会被截到该值。")),
+          el("h3", "", tr("Context prompt", "上下文提示词")),
+          card(tr("Context prompt", "上下文提示词"),
+            tr("Injected into every model request as an extra note; not kept in the transcript",
+              "随每次模型请求注入上下文，不写入对话记录"),
+            (() => {
+              const box = el("textarea", "context-prompt");
+              box.rows = 4;
+              box.spellcheck = false;
+              box.value = contextPromptValue;
+              box.placeholder = tr("Extra text sent with every request, e.g. a rule the model must follow",
+                "每次请求都会注入模型上下文的文本，例如要求模型遵守的规则");
+              box.setAttribute("aria-label", tr("Context prompt", "上下文提示词"));
+              return row(box, button(tr("Save", "保存"), async () => {
+                try {
+                  await api("/api/settings", { key: "context_prompt", value: box.value, ...locationBody() });
+                  contextPromptValue = box.value;
+                  toast(tr("Saved", "已保存"));
+                } catch (err) { toast(err.message); }
+              }));
+            })()));
       };
       draw();
     },
@@ -2537,6 +2560,7 @@
     },
     async appearance(body) {
       body.replaceChildren();
+      const settingsNow = await api(withCwd("/api/settings")).catch(() => null);
       // the theme is kept by the server (every page and window shares it); the rest below is this browser's
       const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
         ? document.documentElement.dataset.theme : "system";

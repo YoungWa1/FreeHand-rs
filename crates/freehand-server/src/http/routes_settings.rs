@@ -60,12 +60,13 @@ const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 
 /// `server.Hub.settings`: the only keys `POST /api/settings` may set, and what each may hold. `null` always means
 /// "remove the key and go back to the default" (`server.Hub.settings`).
-pub const SETTINGS: [(&str, &[&str]); 5] = [
+pub const SETTINGS: [(&str, &[&str]); 6] = [
     ("show_thinking", &["titles", "full", "off"]),
     ("web_theme", &["system", "light", "dark"]),
     ("notify", &["bell", "system", "off"]),
     ("progress_updates", &[]),
     ("next_question", &[]),
+    ("context_prompt", &[]),
 ];
 
 /// `session.PROVIDER_SETTINGS` + `CONNECTION_SETTINGS` (`session.CONNECTION_SETTINGS`, `217`), for profile switching.
@@ -2333,6 +2334,11 @@ fn settings_key_allowed(key: &str, value: &Value) -> bool {
     };
     if value.is_null() {
         return true;
+    }
+    // `context_prompt` is free text, not a fixed set or a switch (`docs/07` 253). Bound it so a paste cannot
+    // turn every request's context into megabytes.
+    if key == "context_prompt" {
+        return value.as_str().is_some_and(|text| text.len() <= 8192);
     }
     if choices.is_empty() {
         // `type(value) is not bool` (`server.Handler.get`): `"true"` and `1` are refused, `True` is not.

@@ -530,6 +530,17 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     // `Agent.start()`: the system prompt comes from `prompt.md` on every run, never from `config.json`
     // (`agent.Agent.start`). The server used to skip this and sent `content: null`, which the gateway rejected with
     // 422 "Input should be a valid string".
+    // Settings → Thinking language is read live from the global settings at every turn start: a session's
+    // `config.json` is a snapshot from when it was created, and existing sessions must follow a change made after
+    // that. It is only a prompt addendum, not part of the connection, so the session copy is never authoritative.
+    let live_settings = load_settings(this.settings_path.as_deref());
+    for key in ["context_prompt"] {
+        if let Some(value) = live_settings.get(key).cloned() {
+            if let Value::Object(map) = &mut agent.cfg {
+                map.insert(key.to_string(), value);
+            }
+        }
+    }
     freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
     let started = now_secs();
     let runner = tokio::runtime::Builder::new_current_thread().enable_all().build();

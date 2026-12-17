@@ -716,14 +716,33 @@ function followScroll() {
   syncLatest();
 }
 
+// Content that belongs in the live turn's body the moment it arrives: thinking blocks, the reply being written,
+// steps and the context lines between them. `add()` puts these straight where `seq` says they belong instead of
+// at the log level until a later tool event folds them in (`docs/18` L-75).
+const LIVE_BODY = ".say:not(.think), .note.thinking, .work.live:not(.mine), .ctx.own, .ctx.live, .note.viewed, .note.logline";
+
+function liveBody() {
+  if (view.replaying) return null;
+  const box = log.lastElementChild;
+  return box && box.matches(".turn.live") ? box.lastElementChild : null;
+}
+
 function add(node, where) {
   if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
   const stick = nearBottom();
   const parent = where || log;
-  // while the model works its line stays last, at the foot of the turn: what comes in goes in above it
-  const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
-    : null) : null;
-  if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
+  const live = parent === log ? liveBody() : null;
+  if (live && node.matches(LIVE_BODY)) {
+    // Born in its place: in `seq` order among the live turn's body, so it is never shown elsewhere first and moved.
+    const seq = Number(node.dataset.seq);
+    const after = [...live.children].find((child) => Number(child.dataset.seq || Number.MAX_SAFE_INTEGER) > seq);
+    live.insertBefore(node, after || null);
+  } else {
+    // while the model works its line stays last, at the foot of the turn: what comes in goes in above it
+    const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
+      : null) : null;
+    if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
+  }
   if (stick) toBottom(); else syncLatest();
   return node;
 }
@@ -945,7 +964,7 @@ function foldRun(nodes, took, live = false) {
   // with the steps, in sequence. Only the newest text after the last step stays outside above the live line — it may
   // still be the answer, which the finished turn keeps below its header too. `docs/18` L-68.
   const inside = work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
-    .filter((n) => live ? n.matches(WORK) || n.matches(".say:not(.think)")
+    .filter((n) => live ? n.matches(WORK) || n.matches(".say:not(.think), .note.thinking, .work.live:not(.mine)")
       : !n.matches(".note:not(.viewed):not(.logline)"));
   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
   if (!box) {
@@ -1754,9 +1773,14 @@ function showEvent(ev) {
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
       if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
       closeBlocks();
+      // Each model call is its own stretch: the previous call's steps fold into their own group so the next
+      // call's thinking is inserted after them, and the two never read as consecutive thinking blocks above one
+      // group that hid actions between them (`docs/07` 252).
+      endGroup();
       working("thinking");
       break;
     case "text":
+      view.thinking = null;   // text after reasoning closes the thinking block so order stays chronological
       if (!view.text) {
         endGroup();
         const node = add(el("div", "say"));
@@ -1777,8 +1801,11 @@ function showEvent(ev) {
       // Show the model's reasoning as a collapsible "Thinking" block (it used to be dropped here, so nothing appeared).
       if (!ev.delta) break;
       if (!view.thinking) {
-        const box = el("details", "note thinking");
-        box.open = true;
+        // A new reasoning block begins after any steps still in an open group: close it so this block and the
+        // steps that follow keep their own places in the turn body.
+        endGroup();
+        const box = el("details", "note thinking viewed");
+        // collapsed by default: the summary shows there was thinking; click to read.
         box.append(el("summary", "", (document.documentElement.lang === "zh-CN" ? "思考" : "Thinking")));
         const body = el("div", "thinking-body");
         box.append(body);
@@ -1790,6 +1817,7 @@ function showEvent(ev) {
       break;
     }
     case "block_end":
+      view.thinking = null;   // a reasoning segment ended: the next thinking gets its own block at its place
       // Providers can split one reply across text items, even inside a Markdown fence.
       // Finish the pacing, but let the next text item resume the same Markdown source and node.
       if (view.text) {

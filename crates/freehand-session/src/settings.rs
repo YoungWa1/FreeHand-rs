@@ -15,7 +15,7 @@ use crate::paths;
 use crate::store;
 
 /// `session.USER_SETTINGS`: what a session copies from the settings as they are.
-pub const USER_SETTINGS: [&str; 21] = [
+pub const USER_SETTINGS: [&str; 22] = [
     "model",
     "reasoning_effort",
     "api_base",
@@ -37,6 +37,7 @@ pub const USER_SETTINGS: [&str; 21] = [
     "max_output_tokens",
     "model_options",
     "service_tier",
+    "context_prompt",
 ];
 
 /// `session.PROVIDER_SETTINGS`: copied only when the settings describe the same connection.
