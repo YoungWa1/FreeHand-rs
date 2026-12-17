@@ -16,6 +16,7 @@
 //! None of the three emits an SSE event upstream: the page redraws from `state`/`history` in the reply
 //! (`web/app.js:4512-4532`, `:4696-4704`). That is why the replies here carry them and the event log stays untouched.
 
+use super::routes_extras::open_store;
 use std::path::Path;
 use std::sync::Arc;
 
@@ -25,7 +26,6 @@ use axum::response::Response;
 use serde_json::{json, Value};
 
 use freehand_workbench::export::{timeline, TimelineEntry};
-use freehand_workbench::snapshots;
 use freehand_workbench::workbench::gitops;
 use freehand_workbench::ExtrasError;
 
@@ -244,27 +244,6 @@ async fn idle_folder(hub: &Arc<Hub>, workdir: &Path) -> Result<(), RouteError> {
         gitops::idle_folder(&host, &idle_dir, false).map_err(|error| control_error(error.message))
     })
     .await
-}
-
-/// `snapshots::begin_under` is the crate's only constructor and it records a checkpoint. Opening the store to undo
-/// or rewind must **not** add one — that would make the very action being asked for see a checkpoint of its own — so
-/// the session's `snapshots.json` is put back exactly as it was, the same thing `routes_extras::open_store` does.
-///
-/// The private git directory does get one extra commit from the constructor. It belongs to no session's index and
-/// `git diff` after it changes nothing, so it is invisible in every answer.
-fn open_store(home: &Path, workdir: &Path, session: &Path) -> Result<snapshots::Store, ExtrasError> {
-    let index = freehand_session::paths::snapshots_json(session);
-    let before = std::fs::read(&index).ok();
-    let store = snapshots::begin_under(home, &control::home_dir(), workdir, session)?;
-    match &before {
-        Some(bytes) => {
-            let _ = std::fs::write(&index, bytes);
-        }
-        None => {
-            let _ = std::fs::remove_file(&index);
-        }
-    }
-    Ok(store)
 }
 
 /// The images of the person's message number `n`, in the order they were sent (`server.Hub.folder`,

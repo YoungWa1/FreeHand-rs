@@ -113,28 +113,28 @@ impl FailoverClient {
         let entry = self.clients.get(&chosen)?;
         let route = inner.extras.routes.iter().find(|r| r.name == chosen).cloned();
         if let Some(route) = route {
-            inner.state.begin_attempt(&route, now);
-            config::save_state(&inner.home, &inner.state);
+            inner.state = config::mutate_state(&inner.home, |state| state.begin_attempt(&route, now));
         }
         Some((entry.0.clone(), Arc::clone(&entry.1)))
     }
     fn note_success(&self, route: &Route) {
         let mut inner = lock(&self.inner);
-        inner.state.note_success(route, now_secs());
+        let now = now_secs();
+        inner.state = config::mutate_state(&inner.home, |state| state.note_success(route, now));
         inner.active = Some(route.name.clone());
-        config::save_state(&inner.home, &inner.state);
     }
 
     /// Record a provider failure; returns whether the route was put into cooldown.
     fn note_failure(&self, route: &Route, failure: &ModelFailure, class: FailureClass) -> bool {
         let mut inner = lock(&self.inner);
-        let cooled = inner
-            .state
-            .note_failure(route, now_secs(), class, failure.status, failure.code.as_deref());
+        let mut cooled = false;
+        let now = now_secs();
+        inner.state = config::mutate_state(&inner.home, |state| {
+            cooled = state.note_failure(route, now, class, failure.status, failure.code.as_deref());
+        });
         if cooled && inner.active.as_deref() == Some(route.name.as_str()) {
             inner.active = None;
         }
-        config::save_state(&inner.home, &inner.state);
         cooled
     }
 

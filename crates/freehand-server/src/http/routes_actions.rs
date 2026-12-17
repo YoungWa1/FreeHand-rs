@@ -60,7 +60,9 @@ pub(crate) async fn p_suggestion(
     let turn = turn_of(&data);
     // `data.get("cancel") is True`: Python's `is` compares the singleton, not truthiness.
     let cancel = data.get("cancel") == Some(&Value::Bool(true));
-    Ok(reply::json(StatusCode::OK, controller.suggest(&turn, cancel)))
+    // `suggest` reads and writes the session's suggestion state on disk (X D8).
+    let suggestion = blocking::run(move || Ok::<_, RouteError>(controller.suggest(&turn, cancel))).await?;
+    Ok(reply::json(StatusCode::OK, suggestion))
 }
 
 /// `str(value or "")` for the turn: an empty string, `0`, `false`, `null`, `[]` and `{}` all become `""`.
@@ -87,7 +89,9 @@ pub(crate) async fn p_delete(
     AxumPath(sid): AxumPath<String>,
     State(hub): State<Arc<Hub>>,
 ) -> Result<Response, RouteError> {
-    hub.remove(&sid)?;
+    // Locking, trashing and git identity checks are blocking file work (X D8).
+    let hub = Arc::clone(&hub);
+    blocking::run(move || hub.remove(&sid)).await?;
     Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
 }
 
@@ -145,8 +149,14 @@ pub(crate) async fn p_config(
     let controller = hub.controller_async(&sid).await?;
     let key = python_str(data.get("key"));
     let value = data.get("value").cloned().unwrap_or(Value::Null);
-    controller.configure(&key, value, hub.settings_path.as_deref())?;
-    Ok(reply::json(StatusCode::OK, json!({ "state": controller.state() })))
+    let settings_path = hub.settings_path.clone();
+    // `configure` may write config.json; `state` reads the session and settings from disk (X D8).
+    let state = blocking::run(move || {
+        controller.configure(&key, value, settings_path.as_deref())?;
+        Ok::<_, RouteError>(controller.state())
+    })
+    .await?;
+    Ok(reply::json(StatusCode::OK, json!({ "state": state })))
 }
 
 /// Python's `str(value)` for the key: a missing key is `None`, booleans are capitalised, and a container is its JSON

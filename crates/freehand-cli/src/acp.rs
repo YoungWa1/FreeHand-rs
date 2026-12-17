@@ -143,33 +143,54 @@ pub fn run(overrides: Map<String, Value>) -> Result<i32, String> {
         tool: None,
         next_tool: 0,
     };
-    let stdin = std::io::stdin();
-    let mut reader = stdin.lock();
+    // stdin is read on its own thread so a `session/cancel` that arrives while a prompt is running can still be
+    // handled (X C1): the prompt loop selects on this channel together with the session's event subscription.
+    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Result<String, String>>();
+    std::thread::spawn(move || {
+        let stdin = std::io::stdin();
+        let mut reader = stdin.lock();
+        loop {
+            let mut buffer = Vec::new();
+            let read = {
+                // `os.read` + split, with upstream's cap: a line longer than MAX_BYTES is refused, not buffered without
+                // bound (`acp.MAX_BYTES`).
+                let mut limited = reader.by_ref().take((MAX_BYTES + 1) as u64);
+                limited.read_until(b'\n', &mut buffer).unwrap_or(0)
+            };
+            if read == 0 {
+                break;
+            }
+            if buffer.len() > MAX_BYTES {
+                let _ = tx.send(Err("ACP message exceeds 16 MiB.".to_string()));
+                break;
+            }
+            while matches!(buffer.last(), Some(b'\n' | b'\r')) {
+                buffer.pop();
+            }
+            if tx.send(Ok(String::from_utf8_lossy(&buffer).into_owned())).is_err() {
+                break;
+            }
+        }
+    });
+    let mut deferred: Vec<String> = Vec::new();
     loop {
-        let mut buffer = Vec::new();
-        let read = {
-            // `os.read` + split, with upstream's cap: a line longer than MAX_BYTES is refused, not buffered without
-            // bound (`acp.MAX_BYTES`).
-            let mut limited = reader.by_ref().take((MAX_BYTES + 1) as u64);
-            limited
-                .read_until(b'\n', &mut buffer)
-                .map_err(|error| format!("reading standard input: {error}"))?
+        let next = if !deferred.is_empty() {
+            Some(Ok(deferred.remove(0)))
+        } else {
+            rx.blocking_recv()
         };
-        if read == 0 {
-            break;
-        }
-        if buffer.len() > MAX_BYTES {
-            server.error(Value::Null, -32600, "ACP message exceeds 16 MiB.");
-            break;
-        }
-        while matches!(buffer.last(), Some(b'\n' | b'\r')) {
-            buffer.pop();
-        }
-        let line = String::from_utf8_lossy(&buffer);
+        let line = match next {
+            Some(Ok(line)) => line,
+            Some(Err(message)) => {
+                server.error(Value::Null, -32600, &message);
+                break;
+            }
+            None => break,
+        };
         if line.trim().is_empty() {
             continue;
         }
-        server.receive(&line);
+        server.receive_with(&line, &mut rx, &mut deferred);
     }
     Ok(0)
 }
@@ -186,7 +207,21 @@ impl Server {
         self.send(json!({"jsonrpc": "2.0", "id": id, "error": {"code": code, "message": message}}));
     }
 
-    fn receive(&mut self, raw: &str) {
+    fn receive_with(
+        &mut self,
+        raw: &str,
+        rx: &mut tokio::sync::mpsc::UnboundedReceiver<Result<String, String>>,
+        deferred: &mut Vec<String>,
+    ) {
+        self.receive_inner(raw, Some(rx), deferred)
+    }
+
+    fn receive_inner(
+        &mut self,
+        raw: &str,
+        rx: Option<&mut tokio::sync::mpsc::UnboundedReceiver<Result<String, String>>>,
+        deferred: &mut Vec<String>,
+    ) {
         let message: Value = match serde_json::from_str(raw) {
             Ok(message) => message,
             Err(_) => {
@@ -224,7 +259,11 @@ impl Server {
                 return;
             }
         };
-        match self.dispatch(method, &params, id.clone()) {
+        let result = match rx {
+            Some(rx) => self.dispatch_with(method, &params, id.clone(), Some(rx), deferred),
+            None => self.dispatch_with(method, &params, id.clone(), None, deferred),
+        };
+        match result {
             Ok(result) => {
                 if !notification {
                     self.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
@@ -238,7 +277,14 @@ impl Server {
         }
     }
 
-    fn dispatch(&mut self, method: &str, params: &Map<String, Value>, _id: Option<Value>) -> Result<Value, RpcError> {
+    fn dispatch_with(
+        &mut self,
+        method: &str,
+        params: &Map<String, Value>,
+        _id: Option<Value>,
+        rx: Option<&mut tokio::sync::mpsc::UnboundedReceiver<Result<String, String>>>,
+        deferred: &mut Vec<String>,
+    ) -> Result<Value, RpcError> {
         if method == "initialize" {
             if self.initialized {
                 return Err(RpcError::new(-32600, "Already initialized."));
@@ -283,7 +329,7 @@ impl Server {
                 conversation.controller.interrupt();
                 Ok(json!({}))
             }
-            "session/prompt" => self.prompt(params),
+            "session/prompt" => self.prompt(params, rx, deferred),
             _ => Err(RpcError::new(-32601, "Method not found")),
         }
     }
@@ -359,10 +405,11 @@ impl Server {
         } else {
             let names: Vec<Value> = mcp_servers.keys().cloned().map(Value::String).collect();
             let _ = std::fs::create_dir_all(directory.join(".state"));
-            let _ = std::fs::write(
+            let _ = freehand_core::fsutil::write_atomic_unique(
                 &marker,
-                serde_json::to_vec(&json!({"names": names, "servers": mcp_servers})).unwrap_or_default(),
+                &serde_json::to_vec(&json!({"names": names, "servers": mcp_servers})).unwrap_or_default(),
             );
+            crate::auth::restrict(&marker, false);
         }
         let mut controller = Controller::from_dir(directory.clone(), &cwd);
         controller.set_home(freehand_session::paths::home());
@@ -462,17 +509,17 @@ impl Server {
             },
         )
         .map_err(|_| RpcError::new(-32603, "Freehand could not complete the request."))?;
-        std::fs::write(
-            session.dir.join("prompt.md"),
-            freehand_core::prompt::session_prompt(false, true),
+        freehand_core::fsutil::write_atomic_unique(
+            &session.dir.join("prompt.md"),
+            freehand_core::prompt::session_prompt(false, true).as_bytes(),
         )
         .map_err(|_| RpcError::new(-32603, "Freehand could not complete the request."))?;
         let settings = freehand_session::settings::load_settings();
         let cache = freehand_session::models::models_cache_under(&freehand_session::paths::home());
         let config = freehand_session::config::new_config_with(cwd, true, Some(&self.overrides), &settings, &cache);
-        std::fs::write(
-            session.dir.join("config.json"),
-            freehand_session::store::py_dumps_indent_ascii(&Value::Object(config)),
+        freehand_core::fsutil::write_atomic_unique(
+            &session.dir.join("config.json"),
+            freehand_session::store::py_dumps_indent_ascii(&Value::Object(config)).as_bytes(),
         )
         .map_err(|_| RpcError::new(-32603, "Freehand could not complete the request."))?;
         Ok(session.dir)
@@ -499,7 +546,12 @@ impl Server {
         );
     }
 
-    fn prompt(&mut self, params: &Map<String, Value>) -> Result<Value, RpcError> {
+    fn prompt(
+        &mut self,
+        params: &Map<String, Value>,
+        mut rx: Option<&mut tokio::sync::mpsc::UnboundedReceiver<Result<String, String>>>,
+        deferred: &mut Vec<String>,
+    ) -> Result<Value, RpcError> {
         let sid = string(params, "sessionId")?;
         let Some(conversation) = self.sessions.get(&sid) else {
             return Err(RpcError::new(
@@ -518,7 +570,10 @@ impl Server {
             ));
         }
         let (text, images) = content(params.get("prompt"))?;
-        let session = conversation.controller.session();
+        // Clone the controller so the prompt loop can interrupt on `session/cancel` without keeping a borrow of
+        // `self.sessions` alive across `self.chunk`/`self.update` (X C1).
+        let controller = Arc::clone(&conversation.controller);
+        let session = controller.session();
         // Subscribe before `send`: a fast first delta must not be missed.
         let mut subscription = session.subscribe(Some(session.seq()));
         let _ = subscription.take_missed();
@@ -531,17 +586,56 @@ impl Server {
             .map_err(|_| RpcError::new(-32603, "Freehand could not complete the request."))?;
         {
             let _entered = runtime.enter();
-            if let Err(error) = conversation.controller.send(&text, images, "steer") {
+            if let Err(error) = controller.send(&text, images, "steer") {
                 return Err(RpcError::new(-32000, route_message(&error)));
             }
         }
         let status = runtime.block_on(async {
             let mut status = String::from("error");
             loop {
-                let Ok(Some(event)) =
-                    tokio::time::timeout(std::time::Duration::from_secs(120), subscription.recv()).await
-                else {
-                    break;
+                // While the turn runs, keep consuming stdin: `session/cancel` is acted on immediately (X C1), any
+                // other line is deferred until this response is sent so request ordering stays valid. There is no
+                // idle timeout (X C2): a long bash or subtask legitimately produces no events for minutes, and only
+                // `turn_end` decides the stop reason.
+                // While the turn runs, keep consuming stdin: `session/cancel` is acted on immediately (X C1), any
+                // other line is deferred until this response is sent so request ordering stays valid. There is no
+                // idle timeout (X C2): a long bash or subtask legitimately produces no events for minutes, and only
+                // `turn_end` decides the stop reason.
+                let event = tokio::select! {
+                    line = async {
+                        match rx.as_deref_mut() {
+                            Some(receiver) => receiver.recv().await,
+                            None => std::future::pending().await,
+                        }
+                    } => {
+                        match line {
+                            Some(Ok(line)) => {
+                                let is_cancel = serde_json::from_str::<Value>(&line).ok().is_some_and(|value| {
+                                    let Some(object) = value.as_object() else { return false };
+                                    if object.get("method").and_then(Value::as_str) != Some("session/cancel") {
+                                        return false;
+                                    }
+                                    object
+                                        .get("params")
+                                        .and_then(|params| params.get("sessionId"))
+                                        .and_then(Value::as_str)
+                                        .is_some_and(|session| session == sid.as_str())
+                                });
+                                if is_cancel {
+                                    controller.interrupt();
+                                } else {
+                                    deferred.push(line);
+                                }
+                            }
+                            Some(Err(_)) => break,
+                            None => {}
+                        }
+                        continue;
+                    }
+                    event = subscription.recv() => match event {
+                        Some(event) => event,
+                        None => break,
+                    },
                 };
                 match event.get("type").and_then(Value::as_str).unwrap_or("") {
                     "text" => {

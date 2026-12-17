@@ -120,30 +120,11 @@ impl Selection {
     }
 }
 
-/// Display width of one character: the same rule the renderer uses (East Asian wide and emoji are 2 cells).
+/// Display width of one character, from the renderer's own table (X E6): a second hand-written range table
+/// disagreed with unicode_width on emoji ZWJ sequences and newer wide characters, so selection copies landed on
+/// the wrong columns.
 pub fn cell_width(ch: char) -> usize {
-    let code = ch as u32;
-    if code == 0 {
-        return 0;
-    }
-    // Combining marks take no cell of their own.
-    if (0x0300..=0x036f).contains(&code) || (0x1ab0..=0x1aff).contains(&code) || (0x20d0..=0x20ff).contains(&code) {
-        return 0;
-    }
-    if (0x1100..=0x115f).contains(&code)
-        || (0x2e80..=0xa4cf).contains(&code)
-        || (0xac00..=0xd7a3).contains(&code)
-        || (0xf900..=0xfaff).contains(&code)
-        || (0xfe30..=0xfe4f).contains(&code)
-        || (0xff00..=0xff60).contains(&code)
-        || (0xffe0..=0xffe6).contains(&code)
-        || (0x1f300..=0x1f64f).contains(&code)
-        || (0x1f900..=0x1f9ff).contains(&code)
-        || (0x20000..=0x3fffd).contains(&code)
-    {
-        return 2;
-    }
-    1
+    crate::log::cell_width(ch)
 }
 
 /// The gutter's width in cells, or 0 when the line is not a threaded one.

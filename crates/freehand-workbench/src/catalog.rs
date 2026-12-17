@@ -437,6 +437,18 @@ fn collect_efforts(raw: &Value) -> Map<String, Value> {
 /// `efforts` is `efforts or cache.get("efforts") or {}` (`session._settings_lock`): a catalogue without effort data must
 /// not erase what an earlier sync learned.
 fn write_cache(home: &Path, raw: &Value, updates: &[(String, ModelEntry)]) -> Result<(), String> {
+    // Cross-process lock around the read-merge-write (X E10): two concurrent syncs (CLI + server) used to let the
+    // later writer overwrite the models the earlier one had just merged.
+    // The lock lives in the temp dir, keyed by the home path, so the home directory still holds only models.json
+    // after a sync (the atomic-write test asserts that).
+    let key = freehand_core::hash::sha256_hex(home.to_string_lossy().as_bytes());
+    let lock_path = std::env::temp_dir().join(format!("freehand-models-{}.lock", &key[..16]));
+    let _guard = freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Custom("models.lock"),
+        &lock_path,
+        freehand_core::lock::DEFAULT_TIMEOUTS,
+    )
+    .map_err(|error| format!("cannot lock the model cache: {error}"))?;
     let mut models = read_cache(home);
     for (slug, entry) in updates {
         models.entry(slug.clone()).or_default().merge(entry.clone());

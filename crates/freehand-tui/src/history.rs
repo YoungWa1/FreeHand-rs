@@ -64,12 +64,39 @@ pub fn store(path: &Path, cwd: &Path, text: &str) {
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
+    // One write under a lock (X E8): several write calls from two sessions could interleave into a broken record.
+    let mut record = format!("\n# {when} · {}\n", cwd.display());
+    for line in text.split('\n') {
+        record.push('+');
+        record.push_str(line);
+        record.push('\n');
+    }
+    let _guard = freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Custom("history.lock"),
+        &path.with_extension("lock"),
+        freehand_core::lock::LockTimeouts {
+            wait: std::time::Duration::from_millis(500),
+            ..freehand_core::lock::DEFAULT_TIMEOUTS
+        },
+    );
     let Ok(mut file) = fs::OpenOptions::new().create(true).append(true).open(path) else {
         return;
     };
-    let _ = write!(file, "\n# {when} · {}\n", cwd.display());
-    for line in text.split('\n') {
-        let _ = writeln!(file, "+{line}");
+    let _ = file.write_all(record.as_bytes());
+    // Keep the newest ~256 KiB so the shared history cannot grow without bound.
+    const MAX_HISTORY_BYTES: u64 = 256 * 1024;
+    if fs::metadata(path)
+        .map(|meta| meta.len() > MAX_HISTORY_BYTES)
+        .unwrap_or(false)
+    {
+        if let Ok(content) = fs::read_to_string(path) {
+            let mut start = content.len().saturating_sub(MAX_HISTORY_BYTES as usize);
+            while start < content.len() && !content.is_char_boundary(start) {
+                start += 1;
+            }
+            let cut = content[start..].find("\n# ").map(|at| start + at + 1).unwrap_or(start);
+            let _ = freehand_core::fsutil::write_atomic_unique(path, &content.as_bytes()[cut..]);
+        }
     }
 }
 

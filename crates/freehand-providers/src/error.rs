@@ -56,6 +56,12 @@ impl ModelError {
     ///
     /// New code should name the variant directly ([`ModelError::transport`], [`ModelError::stream`],
     /// [`ModelError::interrupted`]); this constructor stays because it is the shape every call site already uses.
+    /// One shape for a cancelled call (X B13): status 499, code `cancelled`, body "the turn was cancelled".
+    /// The request loop, the WebSocket path and Copilot all used to spell this three different ways.
+    pub fn cancelled() -> Self {
+        ModelError::new(499, "the turn was cancelled").with_code(Some("cancelled".to_string()))
+    }
+
     pub fn new(status: u16, body: impl Into<String>) -> Self {
         let body = body.into();
         match status {

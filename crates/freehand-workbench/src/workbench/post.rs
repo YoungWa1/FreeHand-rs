@@ -386,7 +386,14 @@ fn move_path(source: &Path, target: &Path) -> Result<(), ActionError> {
         Ok(()) => Ok(()),
         Err(_) => {
             copy_tree(source, target, false)?;
-            std::fs::remove_dir_all(source).map_err(unexpected_io)
+            match std::fs::remove_dir_all(source) {
+                Ok(()) => Ok(()),
+                Err(error) => {
+                    // Roll the copy back so a retry is not refused with "destination exists" (X E9).
+                    let _ = std::fs::remove_dir_all(target);
+                    Err(unexpected_io(error))
+                }
+            }
         }
     }
 }
@@ -485,20 +492,8 @@ fn write_private(path: &Path, text: &str) -> Result<(), ActionError> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(unexpected_io)?;
     }
-    let tmp = path.with_file_name(format!(
-        ".{}.{}.tmp",
-        path.file_name()
-            .map(|name| name.to_string_lossy().into_owned())
-            .unwrap_or_else(|| "auth.json".into()),
-        std::process::id()
-    ));
-    std::fs::write(&tmp, text).map_err(unexpected_io)?;
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o600));
-    }
-    std::fs::rename(&tmp, path).map_err(unexpected_io)?;
+    // Atomic (X E18): unique temp + fsync + rename; the file mode is tightened on the destination afterwards.
+    freehand_core::fsutil::write_atomic_unique(path, text.as_bytes()).map_err(unexpected_io)?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
@@ -1081,12 +1076,16 @@ fn copy_tree(source: &Path, target: &Path, ignore_git: bool) -> Result<(), Actio
         let kind = entry.file_type().map_err(unexpected_io)?;
         if kind.is_symlink() {
             if link_path(&from, &to).is_err() {
-                // Creating a link can need a privilege Windows does not grant; copying the target keeps the bytes.
+                // Creating a link can need a privilege Windows does not grant; a file target is copied as bytes.
+                // A directory symlink is refused rather than followed: a link cycle would recurse forever (X E5).
                 if from.is_dir() {
-                    copy_tree(&from, &to, ignore_git)?;
-                } else {
-                    std::fs::copy(&from, &to).map_err(unexpected_io)?;
+                    return Err(ActionError {
+                        status: 409,
+                        message: "Cannot copy a folder that contains a directory symbolic link here.".to_string(),
+                        code: "workbench",
+                    });
                 }
+                std::fs::copy(&from, &to).map_err(unexpected_io)?;
             }
         } else if kind.is_dir() {
             copy_tree(&from, &to, ignore_git)?;

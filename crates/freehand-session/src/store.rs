@@ -355,7 +355,7 @@ fn read_value(path: &Path) -> Option<Value> {
 fn write_meta(dir: &Path, meta: &SessionMeta) -> io::Result<()> {
     let path = paths::session_json(dir);
     fs::create_dir_all(dir)?;
-    fs::write(path, py_dumps_indent_ascii(&meta_json(meta)).into_bytes())
+    freehand_core::fsutil::write_atomic(&path, py_dumps_indent_ascii(&meta_json(meta)).as_bytes())
 }
 
 /// `session._atomic_write_json`: the exact bytes, through a sibling temporary file.
@@ -372,33 +372,8 @@ pub fn atomic_write_json(path: &Path, data: &Value) -> io::Result<()> {
     if let Some(parent) = path.parent() {
         fs::create_dir_all(parent)?;
     }
-    let tmp = path.with_file_name(format!(
-        ".{}.{}.{}.tmp",
-        file_name(path),
-        std::process::id(),
-        random_suffix()
-    ));
-    // `fsync` before the rename: without it the rename can reach the disk before the bytes it points at, and a crash
-    // leaves a zero-length `session.json` — the one file whose loss makes a session disappear from the list.
-    {
-        use std::io::Write as _;
-        let mut file = fs::File::create(&tmp)?;
-        if let Err(error) = file
-            .write_all(crate::transcript::py_dumps_indent(data).as_bytes())
-            .and_then(|()| file.sync_all())
-        {
-            drop(file);
-            let _ = fs::remove_file(&tmp);
-            return Err(error);
-        }
-    }
-    match fs::rename(&tmp, path) {
-        Ok(()) => Ok(()),
-        Err(err) => {
-            let _ = fs::remove_file(&tmp);
-            Err(err)
-        }
-    }
+    // One atomic writer for the workspace: unique temp name + fsync + rename + parent fsync (X A6).
+    freehand_core::fsutil::write_atomic_unique(path, crate::transcript::py_dumps_indent(data).as_bytes())
 }
 
 /// Read one session directory.
@@ -612,7 +587,9 @@ pub struct CreateOptions {
 pub fn create_at(root: &Path, options: CreateOptions) -> io::Result<Session> {
     let id = options.created.session_id(&options.suffix);
     let dir = root.join(&id);
-    fs::create_dir_all(&dir)?;
+    fs::create_dir_all(root)?;
+    // mkdir(exist_ok=False): an id collision is an error, never a silent overwrite of the existing session (X A2).
+    fs::create_dir(&dir)?;
     let meta = SessionMeta {
         id,
         cwd: normalize_cwd(&options.cwd),
@@ -700,82 +677,90 @@ pub fn fork_with(src: &Path, items: Option<Vec<Value>>, messages: Option<Value>)
     )?;
     let new = created.dir.clone();
 
-    // `session.new_config`: the settings, the prompt, the snapshots file, the two directories and the journal.
-    for name in ["config.json", "prompt.md", "snapshots.json"] {
-        let from = src.join(name);
-        if from.is_file() {
-            fs::copy(&from, new.join(name))?;
+    // A failed fork removes the half-built session again (X A10): no orphan directory that list() would show.
+    let filled: io::Result<()> = (|| -> io::Result<()> {
+        // `session.new_config`: the settings, the prompt, the snapshots file, the two directories and the journal.
+        for name in ["config.json", "prompt.md", "snapshots.json"] {
+            let from = src.join(name);
+            if from.is_file() {
+                fs::copy(&from, new.join(name))?;
+            }
         }
-    }
-    for name in ["images", "snapshots.git"] {
-        let from = src.join(name);
-        if from.is_dir() {
-            copy_dir(&from, &new.join(name))?;
+        for name in ["images", "snapshots.git"] {
+            let from = src.join(name);
+            if from.is_dir() {
+                copy_dir(&from, &new.join(name))?;
+            }
         }
+        fs::create_dir_all(paths::log_dir(&new))?;
+        let journal = paths::journal_jsonl(src);
+        if journal.is_file() {
+            fs::copy(&journal, paths::journal_jsonl(&new))?;
+        }
+
+        // The source's `.state/meta.json` carries the counters; the copy starts idle (`session.new_config`).
+        let mut meta = read_value(&paths::meta_json(src)).unwrap_or_else(|| Value::Object(Map::new()));
+        if let Some(map) = meta.as_object_mut() {
+            map.insert("status".to_string(), Value::String("idle".to_string()));
+            map.insert("finish_summary".to_string(), Value::Null);
+        }
+
+        // `messages.json` first, then `meta.json`, both through `_atomic_write_json` (`session._atomic_write_json`): a crash
+        // between them leaves the two files describing one session, never a half-written one.
+        let messages = match messages {
+            Some(value) => value,
+            None => read_value(&paths::messages_json(src)).unwrap_or_else(|| Value::Array(Vec::new())),
+        };
+        atomic_write_json(&paths::messages_json(&new), &messages)?;
+        fs::create_dir_all(paths::state_dir(&new))?;
+        atomic_write_json(&paths::meta_json(&new), &meta)?;
+
+        // The transcript with its hash and last-good copy is what `Agent(new)` writes (`session._transcript_items`). The items
+        // go through `_transcript_items`, so a fork of a session whose transcript was edited into a bare list works.
+        let items = match items {
+            Some(items) => items,
+            None => transcript_items(src),
+        };
+        let mut store = crate::transcript::TranscriptStore {
+            items,
+            ..crate::transcript::TranscriptStore::default()
+        };
+        crate::transcript::save_transcript(&mut store, &new, &mut meta, true)?;
+        let t0 = meta.get("t0").and_then(Value::as_f64).unwrap_or(0.0);
+        crate::transcript::save_meta(&new, &mut meta, t0)?;
+
+        // `session.info`: `src.get("title") or "Untitled"`, where `info()`'s title already fell back to the
+        // person's first words (`session.info`). Without that fallback an unnamed session forks as "Untitled (branch)"
+        // where Python names it "<first line> (branch)". A body `info()` refused outright gets no transcript fallback
+        // either, because upstream's `info()` returns before that line.
+        let body_is_object = read_value(&paths::session_json(src))
+            .map(|value| value.is_object())
+            .unwrap_or(false);
+        let source_title = if !source.meta.title.is_empty() {
+            source.meta.title.clone()
+        } else if body_is_object {
+            first_user_text(src)
+        } else {
+            String::new()
+        };
+        let title = if source_title.is_empty() {
+            "Untitled".to_string()
+        } else {
+            source_title
+        };
+        // A branch of a branch keeps a single marker (`session.fork`).
+        let title = if title.ends_with("(branch)") {
+            title
+        } else {
+            format!("{title} (branch)")
+        };
+        set_title(&new, &title)?;
+        Ok(())
+    })();
+    if let Err(error) = filled {
+        let _ = fs::remove_dir_all(&new);
+        return Err(error);
     }
-    fs::create_dir_all(paths::log_dir(&new))?;
-    let journal = paths::journal_jsonl(src);
-    if journal.is_file() {
-        fs::copy(&journal, paths::journal_jsonl(&new))?;
-    }
-
-    // The source's `.state/meta.json` carries the counters; the copy starts idle (`session.new_config`).
-    let mut meta = read_value(&paths::meta_json(src)).unwrap_or_else(|| Value::Object(Map::new()));
-    if let Some(map) = meta.as_object_mut() {
-        map.insert("status".to_string(), Value::String("idle".to_string()));
-        map.insert("finish_summary".to_string(), Value::Null);
-    }
-
-    // `messages.json` first, then `meta.json`, both through `_atomic_write_json` (`session._atomic_write_json`): a crash
-    // between them leaves the two files describing one session, never a half-written one.
-    let messages = match messages {
-        Some(value) => value,
-        None => read_value(&paths::messages_json(src)).unwrap_or_else(|| Value::Array(Vec::new())),
-    };
-    atomic_write_json(&paths::messages_json(&new), &messages)?;
-    fs::create_dir_all(paths::state_dir(&new))?;
-    atomic_write_json(&paths::meta_json(&new), &meta)?;
-
-    // The transcript with its hash and last-good copy is what `Agent(new)` writes (`session._transcript_items`). The items
-    // go through `_transcript_items`, so a fork of a session whose transcript was edited into a bare list works.
-    let items = match items {
-        Some(items) => items,
-        None => transcript_items(src),
-    };
-    let mut store = crate::transcript::TranscriptStore {
-        items,
-        ..crate::transcript::TranscriptStore::default()
-    };
-    crate::transcript::save_transcript(&mut store, &new, &mut meta, true)?;
-    let t0 = meta.get("t0").and_then(Value::as_f64).unwrap_or(0.0);
-    crate::transcript::save_meta(&new, &mut meta, t0)?;
-
-    // `session.info`: `src.get("title") or "Untitled"`, where `info()`'s title already fell back to the
-    // person's first words (`session.info`). Without that fallback an unnamed session forks as "Untitled (branch)"
-    // where Python names it "<first line> (branch)". A body `info()` refused outright gets no transcript fallback
-    // either, because upstream's `info()` returns before that line.
-    let body_is_object = read_value(&paths::session_json(src))
-        .map(|value| value.is_object())
-        .unwrap_or(false);
-    let source_title = if !source.meta.title.is_empty() {
-        source.meta.title.clone()
-    } else if body_is_object {
-        first_user_text(src)
-    } else {
-        String::new()
-    };
-    let title = if source_title.is_empty() {
-        "Untitled".to_string()
-    } else {
-        source_title
-    };
-    // A branch of a branch keeps a single marker (`session.fork`).
-    let title = if title.ends_with("(branch)") {
-        title
-    } else {
-        format!("{title} (branch)")
-    };
-    set_title(&new, &title)?;
     load(&new)
 }
 
@@ -785,7 +770,14 @@ fn copy_dir(from: &Path, to: &Path) -> io::Result<()> {
     for entry in fs::read_dir(from)? {
         let entry = entry?;
         let target = to.join(entry.file_name());
-        if entry.file_type()?.is_dir() {
+        let kind = fs::symlink_metadata(entry.path())?.file_type();
+        if kind.is_symlink() {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!("refusing to copy symlink {}", entry.path().display()),
+            ));
+        }
+        if kind.is_dir() {
             copy_dir(&entry.path(), &target)?;
         } else {
             fs::copy(entry.path(), &target)?;
@@ -812,6 +804,12 @@ pub fn set_preview(dir: &Path, preview: &str) -> io::Result<()> {
 
 fn update_body(dir: &Path, key: &str, value: &str) -> io::Result<()> {
     let path = paths::session_json(dir);
+    // Serialise the read-modify-write like every other session-state mutation (X A7).
+    let _guard = crate::lock::acquire_ordered(
+        crate::lock::LockKind::Session,
+        &paths::session_lock(dir),
+        crate::lock::DEFAULT_TIMEOUTS,
+    )?;
     let text = fs::read_to_string(&path)?;
     let mut body = serde_json::from_str::<Value>(&text)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {err}", path.display())))?;

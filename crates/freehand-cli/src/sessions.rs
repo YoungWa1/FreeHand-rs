@@ -266,13 +266,29 @@ fn export_markdown(dir: &Path) -> String {
                 }
                 // The first line of the saved output is the command; the body is what the person reads. The
                 // record's `output` is a path, never the text itself (`docs/02-runtime-agent-loop.md`).
-                let text = std::fs::read_to_string(json_str(event.get("output").unwrap_or(&Value::Null)))
-                    .map(|text| {
-                        text.split_once('\n')
-                            .map(|(_, rest)| rest.to_string())
-                            .unwrap_or_default()
-                    })
-                    .unwrap_or_default();
+                // The journal's `output` is a path; read it only when it resolves inside this session (X C11), so a
+                // crafted journal line cannot make an export read an arbitrary file.
+                let raw_path = std::path::PathBuf::from(json_str(event.get("output").unwrap_or(&Value::Null)));
+                let resolved = if raw_path.is_absolute() {
+                    raw_path
+                } else {
+                    dir.join(raw_path)
+                };
+                let inside = match (resolved.canonicalize(), dir.canonicalize()) {
+                    (Ok(target), Ok(root)) => target.starts_with(root),
+                    _ => false,
+                };
+                let text = if inside {
+                    std::fs::read_to_string(&resolved)
+                } else {
+                    Ok(String::new())
+                }
+                .map(|text| {
+                    text.split_once('\n')
+                        .map(|(_, rest)| rest.to_string())
+                        .unwrap_or_default()
+                })
+                .unwrap_or_default();
                 let body: Vec<&str> = text.trim_end_matches('\n').lines().collect();
                 let body = if body.len() > MAX_OUTPUT_LINES {
                     let half = MAX_OUTPUT_LINES / 2;

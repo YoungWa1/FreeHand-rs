@@ -2,9 +2,7 @@
 //!
 //! Ported from `session.PROVIDER_SETTINGS` (`USER_SETTINGS`, `PROVIDER_SETTINGS`), `session.PROVIDER_SETTINGS`
 //! (`SettingsError`, `read_settings`, `load_settings`) and `session.PROVIDER_SETTINGS` (`write_settings` through a
-//! temporary file). The compaction validation `read_settings` performs upstream (`compaction.validate`) is not
-//! ported yet: `freehand-agent` has no `validate` function and this workstream must not edit that crate. A bad
-//! `compaction` object therefore loads here where upstream refuses it; every other check is in place.
+//! temporary file). `compaction` is shape-checked here (`validate_compaction`, X A9); the other keys pass through.
 
 use std::fmt;
 use std::fs;
@@ -110,7 +108,40 @@ pub fn read_settings_under(home: &Path) -> Result<Map<String, Value>, SettingsEr
             json_type_name(&value)
         )));
     };
+    validate_compaction(&data)?;
     Ok(data)
+}
+
+/// Shape check for the `compaction` object (X A9): upstream's validation refuses a non-object or wrong value types;
+/// a bad object used to load here and fail later inside the agent run.
+fn validate_compaction(data: &Map<String, Value>) -> Result<(), SettingsError> {
+    let Some(value) = data.get("compaction") else {
+        return Ok(());
+    };
+    if value.is_null() {
+        return Ok(());
+    }
+    let Some(object) = value.as_object() else {
+        return Err(SettingsError("compaction must be a JSON object.".to_string()));
+    };
+    if let Some(enabled) = object.get("enabled") {
+        if !enabled.is_boolean() {
+            return Err(SettingsError("compaction.enabled must be true or false.".to_string()));
+        }
+    }
+    for key in ["threshold_tokens", "reserve_tokens", "keep_recent_tokens"] {
+        if let Some(field) = object.get(key) {
+            if field.is_null() {
+                continue;
+            }
+            if field.as_i64().map(|value| value < 0).unwrap_or(true) {
+                return Err(SettingsError(format!(
+                    "compaction.{key} must be a non-negative integer or null."
+                )));
+            }
+        }
+    }
+    Ok(())
 }
 
 /// `session.load_settings`: the settings, or `{}` when the file cannot be used.

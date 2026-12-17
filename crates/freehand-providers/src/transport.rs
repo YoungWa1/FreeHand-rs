@@ -132,7 +132,11 @@ impl BodyError {
             // (`agent.StreamInterrupted`). The transport cannot re-issue it itself: the caller owns the half-read
             // stream, so it decides.
             BodyError::Interrupted(_) => false,
-            BodyError::Failure { code, .. } => retry::stream_failure_parts_retryable(code.as_deref(), None),
+            // The stream's own `error.retry_after_ms` lives in the body; without it a `server_overloaded` carrying a
+            // wait was judged non-retryable here and retryable through `StreamFailure::is_retryable` (X B12).
+            BodyError::Failure { code, body } => {
+                crate::error::StreamFailure::new(code.clone(), body.clone()).is_retryable()
+            }
         }
     }
 }
@@ -198,7 +202,9 @@ impl RetryPolicy {
     /// the exponential skeleton — `agent.retry_delay` (`exc.retry_after if ... is not None else retry_delay(attempt)`).
     pub fn wait(&self, attempt: u32, retry_after: Option<f64>) -> f64 {
         if let Some(seconds) = retry_after {
-            return seconds;
+            if seconds.is_finite() {
+                return seconds.clamp(0.0, retry::MAX_RETRY_AFTER_SECS);
+            }
         }
         let base = retry::delay_base(attempt) * self.scale;
         if self.jitter {
@@ -262,6 +268,40 @@ pub async fn post_json_with(
     post_json_with_config(url, headers, body_bytes, policy, log, None).await
 }
 
+/// Hard cap for any reply body buffered in memory (X B3).
+pub const MAX_BODY_BYTES: usize = 64 * 1024 * 1024;
+
+/// Read a reply body chunk by chunk, refusing anything above [`MAX_BODY_BYTES`], and map transport errors the
+/// same way the previews tags did: a timeout is its own sentence, a cut connection is "the connection was cut".
+pub async fn read_body_capped(mut reply: reqwest::Response) -> Result<String, ModelError> {
+    let mut bytes: Vec<u8> = Vec::new();
+    loop {
+        match reply.chunk().await {
+            Ok(Some(chunk)) => {
+                if bytes.len() + chunk.len() > MAX_BODY_BYTES {
+                    return Err(ModelError::new(
+                        0,
+                        format!("the reply body exceeded the {MAX_BODY_BYTES} byte limit"),
+                    ));
+                }
+                bytes.extend_from_slice(&chunk);
+            }
+            Ok(None) => break,
+            Err(error) => {
+                return Err(if error.is_timeout() {
+                    ModelError::new(0, "the reply did not finish arriving before the request timed out")
+                } else {
+                    ModelError::new(
+                        0,
+                        format!("the connection was cut before the reply was finished: {error}"),
+                    )
+                });
+            }
+        }
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
 /// [`post_json_with`] with `config.json` in hand, so the read timeout is
 /// [`response_timeout`]'s `stream_idle_timeout_ms` rather than the default.
 pub async fn post_json_with_config(
@@ -276,16 +316,7 @@ pub async fn post_json_with_config(
     // `providers.Chat.normalize_parts.part`: reading the body is part of the request, and a truncated read raises instead of looking
     // like an empty reply. Swallowing it here reported "the service answered something unparseable" and then retried
     // a perfectly good status five times.
-    let body = reply.text().await.map_err(|error| {
-        if error.is_timeout() {
-            ModelError::new(0, "the reply did not finish arriving before the request timed out")
-        } else {
-            ModelError::new(
-                0,
-                format!("the connection was cut before the reply was finished: {error}"),
-            )
-        }
-    })?;
+    let body = read_body_capped(reply).await?;
     Ok(Response {
         status,
         headers: reply_headers,
@@ -472,7 +503,10 @@ async fn open(
                 }
                 // The header must be read before the body is consumed with the reply.
                 let retry_after = retry_after_of(&reply_headers);
-                let text = reply.text().await.unwrap_or_default();
+                let text = match read_body_capped(reply).await {
+                    Ok(text) => text,
+                    Err(error) => format!("[the error body could not be read: {}]", error.body()),
+                };
                 let code = error_code(&text);
                 let status_code = status.as_u16();
                 if attempt >= policy.max_retries || !request_retryable(status_code, code.as_deref()) {
@@ -559,8 +593,10 @@ async fn retry_in(log: Option<&RetryLog>, attempt: u32, status: u16, wait: f64) 
     if let Some(log) = log {
         log.record(attempt, status, wait);
     }
+    let wait = wait.clamp(0.0, retry::MAX_RETRY_AFTER_SECS);
     if wait > 0.0 {
-        tokio::time::sleep(Duration::from_secs_f64(wait)).await;
+        let delay = Duration::try_from_secs_f64(wait).unwrap_or(Duration::from_secs(300));
+        tokio::time::sleep(delay).await;
     }
 }
 
@@ -577,7 +613,12 @@ pub fn response_timeout(config: Option<&serde_json::Value>) -> f64 {
         .and_then(|cfg| cfg.get("stream_idle_timeout_ms"))
         .map(py_float)
         .unwrap_or(Some(DEFAULT_TIMEOUT_MS as f64));
-    (millis.unwrap_or(DEFAULT_TIMEOUT_MS as f64) / 1000.0).max(0.001)
+    let seconds = millis.unwrap_or(DEFAULT_TIMEOUT_MS as f64) / 1000.0;
+    if seconds.is_finite() {
+        seconds.clamp(0.001, 3600.0)
+    } else {
+        DEFAULT_TIMEOUT_MS as f64 / 1000.0
+    }
 }
 
 /// `float(x)`: numbers are themselves, strings parse, booleans are 1/0, anything else is `None`.
@@ -593,15 +634,25 @@ fn py_float(value: &serde_json::Value) -> Option<f64> {
     }
 }
 
-/// The client for one read timeout, cached when it is the default.
+/// The client for one read timeout, cached per timeout value (X B9).
+///
+/// A `reqwest::Client` is a connection pool: rebuilding it for every call throws away keep-alive and repeats the
+/// TLS setup. Previously only the default timeout was cached, so any `stream_idle_timeout_ms` customisation paid
+/// that cost on every model call. The table is small and bounded (32 entries).
 fn client(timeout: Duration) -> reqwest::Client {
-    // The default timeout is by far the common case, and a `reqwest::Client` is a connection pool: rebuilding it
-    // for every call would throw away the keep-alive that makes a burst of calls cheap.
-    static DEFAULT: OnceLock<reqwest::Client> = OnceLock::new();
-    if timeout == Duration::from_millis(DEFAULT_TIMEOUT_MS) {
-        return DEFAULT.get_or_init(|| build_client(timeout)).clone();
+    static CLIENTS: OnceLock<Mutex<std::collections::HashMap<u64, reqwest::Client>>> = OnceLock::new();
+    let key = timeout.as_millis() as u64;
+    let cache = CLIENTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if let Some(client) = guard.get(&key) {
+        return client.clone();
     }
-    build_client(timeout)
+    let client = build_client(timeout);
+    if guard.len() >= 32 {
+        guard.clear();
+    }
+    guard.insert(key, client.clone());
+    client
 }
 
 fn build_client(timeout: Duration) -> reqwest::Client {
@@ -635,7 +686,12 @@ fn local_refused_address(url: &str) -> bool {
         return false;
     };
     let host = host.trim_matches(['[', ']']).to_ascii_lowercase();
-    host == "localhost" || host == "::1" || host == "0.0.0.0" || host.starts_with("127.")
+    host == "localhost"
+        || host == "::1"
+        || host
+            .parse::<std::net::Ipv4Addr>()
+            .map(|ip| ip.is_loopback() || ip.is_unspecified())
+            .unwrap_or(false)
 }
 
 /// `agent._gave_up(..., local=True)`'s body (`agent.Agent.failure_text`). `failure_text` adds the leading
@@ -683,11 +739,22 @@ fn connection_message(err: &reqwest::Error) -> String {
 
 /// A uniform in `[0.9, 1.1)`, the spread `text.retry_delay` applies to the skeleton.
 fn jitter_factor() -> f64 {
+    // Mix the clock with a process-wide counter and the pid through a splitmix64 finaliser (X B16): raw subsecond
+    // nanos correlate when several calls start in the same clock tick, which defeats the point of jitter.
+    static STATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0x9e37_79b9_7f4a_7c15);
     let nanos = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map(|since| since.subsec_nanos())
+        .map(|since| u64::from(since.subsec_nanos()))
         .unwrap_or(0);
-    0.9 + 0.2 * (f64::from(nanos % 1_000_000_000) / 1_000_000_000.0)
+    let mut x = nanos
+        ^ STATE.fetch_add(0x9e37_79b9_7f4a_7c15, std::sync::atomic::Ordering::Relaxed)
+        ^ (u64::from(std::process::id()) << 32);
+    x ^= x >> 30;
+    x = x.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+    x ^= x >> 27;
+    x = x.wrapping_mul(0x94d0_49bb_1331_11eb);
+    x ^= x >> 31;
+    0.9 + 0.2 * (x as f64 / u64::MAX as f64)
 }
 
 #[cfg(test)]

@@ -433,7 +433,14 @@ fn executable(directory: &Path, program: &str) -> bool {
 
 #[cfg(not(windows))]
 fn executable(directory: &Path, program: &str) -> bool {
-    directory.join(program).is_file()
+    use std::os::unix::fs::PermissionsExt;
+    // An existing but non-executable file must not stop the helper chain (X E13): `which` semantics require the
+    // executable bit.
+    directory
+        .join(program)
+        .metadata()
+        .map(|meta| meta.is_file() && meta.permissions().mode() & 0o111 != 0)
+        .unwrap_or(false)
 }
 
 fn run_process(argv: &[&str], input: Option<&[u8]>, timeout: Duration) -> Result<Output, String> {

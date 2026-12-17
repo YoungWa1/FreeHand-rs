@@ -141,22 +141,61 @@ pub struct RouterState {
     pub routes: std::collections::BTreeMap<String, RouteState>,
 }
 
-/// Local day number (UTC days): budget and counters roll over when this changes.
+/// UTC day number: budget and counters roll over at 00:00 UTC (deliberately UTC, not local time; X B14).
 pub fn today(now_unix: u64) -> u64 {
     now_unix / 86_400
 }
 
 pub fn load_state(home: &Path) -> RouterState {
-    std::fs::read_to_string(state_path(home))
-        .ok()
-        .and_then(|text| serde_json::from_str::<RouterState>(&text).ok())
-        .unwrap_or_default()
+    let path = state_path(home);
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return RouterState::default();
+    };
+    match serde_json::from_str::<RouterState>(&text) {
+        Ok(state) => state,
+        Err(_) => {
+            // Never silently drop a broken state file: keep a copy next to it before falling back (X B4).
+            let backup = path.with_extension("json.corrupt");
+            let _ = std::fs::remove_file(&backup);
+            let _ = std::fs::rename(&path, &backup);
+            RouterState::default()
+        }
+    }
 }
 
+/// The lock file every process that rewrites `extras-state.json` takes (X B5).
+pub fn state_lock_path(home: &Path) -> PathBuf {
+    home.join("extras-state.lock")
+}
+
+/// Write the state atomically (unique temp + fsync + rename), reporting errors instead of swallowing them (X B4).
+pub fn try_save_state(home: &Path, state: &RouterState) -> Result<(), String> {
+    let text = serde_json::to_string_pretty(state).map_err(|error| error.to_string())? + "\n";
+    std::fs::create_dir_all(home).map_err(|error| format!("cannot create {}: {error}", home.display()))?;
+    freehand_core::fsutil::write_atomic_unique(&state_path(home), text.as_bytes())
+        .map_err(|error| format!("cannot write {}: {error}", state_path(home).display()))
+}
+
+/// Best-effort atomic save (for callers that already serialise state themselves).
 pub fn save_state(home: &Path, state: &RouterState) {
-    if let Ok(text) = serde_json::to_string_pretty(state) {
-        let _ = std::fs::write(state_path(home), format!("{text}\n"));
-    }
+    let _ = try_save_state(home, state);
+}
+
+/// Load, mutate and save the routing state under one cross-process lock (X B4/B5), so concurrent CLI/server
+/// writers cannot lose each other's counters or cooldown entries. Returns the updated state.
+pub fn mutate_state<F: FnOnce(&mut RouterState)>(home: &Path, f: F) -> RouterState {
+    let _guard = freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Custom("extras-state.lock"),
+        &state_lock_path(home),
+        freehand_core::lock::LockTimeouts {
+            wait: std::time::Duration::from_secs(5),
+            ..freehand_core::lock::DEFAULT_TIMEOUTS
+        },
+    );
+    let mut state = load_state(home);
+    f(&mut state);
+    let _ = try_save_state(home, &state);
+    state
 }
 
 impl RouterState {

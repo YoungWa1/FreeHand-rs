@@ -153,7 +153,7 @@ impl WsError {
             WsError::Protocol(text) => Verdict::Fallback(format!("WebSocket protocol failed ({text}).")),
             // Cancellation is not the service's answer. The socket path reports it as `SocketError::Cancelled`
             // before consulting a verdict; this arm exists so the enum stays total.
-            WsError::Cancelled => Verdict::Raise(ModelError::new(0, "the WebSocket call was cancelled")),
+            WsError::Cancelled => Verdict::Raise(ModelError::cancelled()),
             // Mid-stream this never reaches a verdict; a stall before the first event is a retry, not a fallback.
             WsError::Stalled { limit_secs } => Verdict::Raise(ModelError::new(
                 200,
@@ -646,6 +646,26 @@ impl WsConn {
     /// Defect 19 fixed: upstream wrote `Host: {u.netloc}` (`wsclient.WebSocket.__init__`), which put `user:password@` into the
     /// request when the URL carried userinfo. The authority here is `host[:port]` only.
     pub async fn connect(url: &str, headers: &[(String, String)]) -> Result<Self, WsError> {
+        Self::connect_with_timeout(url, headers, std::time::Duration::from_secs(30)).await
+    }
+
+    /// [`Self::connect`] with an explicit handshake deadline covering TCP connect, proxy CONNECT and the TLS/WS
+    /// upgrade (X B6): before this none of those phases had any timeout.
+    pub async fn connect_with_timeout(
+        url: &str,
+        headers: &[(String, String)],
+        timeout: std::time::Duration,
+    ) -> Result<Self, WsError> {
+        match tokio::time::timeout(timeout, Self::connect_inner(url, headers)).await {
+            Ok(result) => result,
+            Err(_) => Err(WsError::Io(format!(
+                "the WebSocket handshake did not finish within {:.1} s",
+                timeout.as_secs_f64()
+            ))),
+        }
+    }
+
+    async fn connect_inner(url: &str, headers: &[(String, String)]) -> Result<Self, WsError> {
         let parsed = Url::parse(url)
             .map_err(|error| WsError::Protocol(format!("the WebSocket URL could not be parsed: {error}")))?;
         let secure = match parsed.scheme() {
@@ -1025,7 +1045,7 @@ pub async fn call_over_socket(
     state.last_transport = Transport::WebSocket; // providers.Responses.send
     state.response_started = true; // providers.Responses.send
     let url = ws_url(request.url);
-    let mut conn = match WsConn::connect(&url, request.headers).await {
+    let mut conn = match WsConn::connect_with_timeout(&url, request.headers, request.stall).await {
         Ok(conn) => conn,
         Err(error) => match error.verdict() {
             Verdict::Raise(model_error) => return Err(SocketError::Status(model_error)),
@@ -1122,7 +1142,7 @@ pub async fn try_call_over_socket(
     state.last_transport = Transport::WebSocket; // providers.Responses.send
     state.response_started = true; // providers.Responses.send
     let url = ws_url(request.url);
-    let mut conn = match WsConn::connect(&url, request.headers).await {
+    let mut conn = match WsConn::connect_with_timeout(&url, request.headers, request.stall).await {
         Ok(conn) => conn,
         Err(error) => {
             return match error.verdict() {

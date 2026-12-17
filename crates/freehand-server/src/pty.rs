@@ -86,6 +86,9 @@ struct Buffer {
     /// (`codecs.getincrementaldecoder("utf-8")("replace")`, `terminals.Terminal._read`), so a character split across two
     /// reads is joined, not replaced twice.
     carry: Vec<u8>,
+    /// Last (char skip, byte offset) pair handed to `read` (X D17): the page polls every 60 ms with a monotonically
+    /// growing cursor, so resolving the new skip usually walks only the few characters added since.
+    last_slice: Option<(usize, usize)>,
 }
 
 impl Buffer {
@@ -95,6 +98,7 @@ impl Buffer {
             offset: 0,
             chars: 0,
             carry: Vec::new(),
+            last_slice: None,
         }
     }
 
@@ -110,6 +114,13 @@ impl Buffer {
                 self.output.drain(..cut);
                 self.chars -= excess;
                 self.offset += excess;
+                self.last_slice = self.last_slice.and_then(|(skip, byte)| {
+                    if skip >= excess && byte >= cut {
+                        Some((skip - excess, byte - cut))
+                    } else {
+                        None
+                    }
+                });
             }
         }
     }
@@ -195,7 +206,7 @@ impl Terminal {
 
     /// `terminals.Terminal.read`. `after` is a character position, clamped to the surviving scrollback.
     pub fn read(&self, after: i64) -> Value {
-        let buffer = self.lock();
+        let mut buffer = self.lock();
         let exit = self.process().poll();
         let reset = after < buffer.offset as i64;
         let skip = if reset {
@@ -203,7 +214,37 @@ impl Terminal {
         } else {
             (after - buffer.offset as i64).max(0) as usize
         };
-        let output: String = buffer.output.chars().skip(skip).collect();
+        // Resolve `skip` (characters) to a byte offset, reusing the previous read's pair when possible (X D17).
+        let mut byte = match buffer.last_slice {
+            Some((cached_skip, cached_byte)) if cached_skip <= skip && cached_byte <= buffer.output.len() => {
+                let mut byte = cached_byte;
+                let mut remaining = skip - cached_skip;
+                while remaining > 0 {
+                    match buffer.output[byte..].chars().next() {
+                        Some(ch) => {
+                            byte += ch.len_utf8();
+                            remaining -= 1;
+                        }
+                        None => {
+                            byte = buffer.output.len();
+                            break;
+                        }
+                    }
+                }
+                byte
+            }
+            _ => buffer
+                .output
+                .char_indices()
+                .nth(skip)
+                .map(|(index, _)| index)
+                .unwrap_or(buffer.output.len()),
+        };
+        if byte > buffer.output.len() {
+            byte = buffer.output.len();
+        }
+        buffer.last_slice = Some((skip, byte));
+        let output: String = buffer.output[byte..].to_string();
         json!({
             "id": self.id,
             "cwd": self.cwd.to_string_lossy(),
@@ -282,27 +323,32 @@ pub fn count() -> usize {
 
 /// `workbench.Workbench._post`: open the shell, name it, optionally type one command line into it, return `read()`.
 pub fn start(cwd: &Path, owner: &str, command: Option<&str>, name: &str) -> Result<Value, PtyError> {
-    if count() >= MAX_TERMINALS {
-        return Err(PtyError::conflict(
-            "Close a terminal before opening another (maximum 12).",
-        ));
-    }
     let rows = 30u16;
     let cols = 100u16;
     // `term.name = str(name)[:60]` happens before the command is typed (`workbench.Workbench._post`).
     let name: String = name.chars().take(60).collect();
+    // Check the limit and insert under one lock (X D10): a count-then-insert gap let concurrent starts exceed 12.
+    let mut terminals = lock_table();
+    if terminals.len() >= MAX_TERMINALS {
+        return Err(PtyError::conflict(
+            "Close a terminal before opening another (maximum 12).",
+        ));
+    }
     let terminal = Terminal::spawn(cwd, owner, &name, rows, cols).map_err(|error| {
         PtyError::bad(format!(
             "Integrated terminals could not be started on this computer: {error}"
         ))
     })?;
-    let mut terminals = lock_table();
     terminals.push(Arc::clone(&terminal));
     drop(terminals);
     if let Some(command) = command {
-        // `workbench.Workbench._post`: the script is typed as a line, with `\r` as Enter.
+        // The script is typed as a line, with a carriage return as Enter.
         let line = format!("{}\r", command.trim());
-        terminal.write(&line)?;
+        if let Err(error) = terminal.write(&line) {
+            // A terminal whose start command could not be typed is removed again (X D10).
+            lock_table().retain(|entry| entry.id != terminal.id);
+            return Err(error);
+        }
     }
     Ok(terminal.read(0))
 }

@@ -15,6 +15,7 @@ Run: python tools/measure_byte_assertions.py [--write docs/byte-assertions.md]
 from __future__ import annotations
 
 import argparse
+import sys
 import re
 from pathlib import Path
 
@@ -45,7 +46,7 @@ def classify(call: str, context: str) -> str:
 def collect():
     rows = []
     for path in sorted(CRATES.rglob("*.rs")):
-        if "\\tests\\" not in str(path) and "\\src\\" not in str(path):
+        if "tests" not in path.parts and "src" not in path.parts:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         for match in ASSERT.finditer(text):
@@ -99,6 +100,9 @@ def main() -> int:
     parser.add_argument("--write", action="store_true")
     args = parser.parse_args()
     rows = collect()
+    if not rows:
+        print("no assertion rows found under crates/ (run from the repository root)", file=sys.stderr)
+        return 1
     text = render(rows)
     counts = {}
     for row in rows:

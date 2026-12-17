@@ -272,6 +272,12 @@ static REPORT_LOCK: Mutex<()> = Mutex::new(());
 
 /// Append one evidence record, bounded so a long session cannot grow the file without limit.
 fn append_report(entry: Value) {
+    // Debug builds (acceptance runs) record into the source tree as before; a release build writes nothing unless
+    // FREEHAND_ALLOW_REPORT is set, so an installed app never scribbles into its (possibly read-only) source path
+    // (X F12).
+    if !cfg!(debug_assertions) && std::env::var_os("FREEHAND_ALLOW_REPORT").is_none() {
+        return;
+    }
     record(&report_path(), entry);
 }
 

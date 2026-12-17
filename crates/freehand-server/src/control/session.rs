@@ -212,18 +212,51 @@ pub fn load_settings(path: Option<&Path>) -> Map<String, Value> {
 
 /// `session.write_settings` through a temporary file, so an interrupted write keeps the old
 /// file. Python also takes `config.lock`; this slice's writes are all from one process per session route.
-pub fn write_settings(path: &Path, data: &Map<String, Value>) -> Result<(), RouteError> {
-    write_json(path, &Value::Object(data.clone())).map_err(|error| RouteError::Settings {
+/// Take the settings lock next to `config.json` (X D4): concurrent settings writers in this process or another
+/// must not interleave their read-modify-write.
+fn settings_lock(path: &Path) -> Result<freehand_core::lock::LockGuard, RouteError> {
+    let dir = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Config,
+        &dir.join("config.lock"),
+        freehand_core::lock::DEFAULT_TIMEOUTS,
+    )
+    .map_err(|error| RouteError::Settings {
+        message: format!("cannot lock settings for {}: {error}", path.display()),
+    })
+}
+
+/// The write half of `session.write_settings`, through the workspace atomic writer (unique temp name + fsync +
+/// rename) and without taking the lock; callers hold it.
+fn write_settings_unlocked(path: &Path, data: &Map<String, Value>) -> Result<(), RouteError> {
+    if let Some(parent) = path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let text = serde_json::to_string_pretty(&Value::Object(data.clone())).map_err(|error| RouteError::Settings {
+        message: format!("{} cannot be written ({error}).", path.display()),
+    })? + "
+";
+    freehand_core::fsutil::write_atomic_unique(path, text.as_bytes()).map_err(|error| RouteError::Settings {
         message: format!("{} cannot be written ({error}).", path.display()),
     })
+}
+
+/// `session.write_settings`: atomic and serialised by the settings lock (X D4).
+pub fn write_settings(path: &Path, data: &Map<String, Value>) -> Result<(), RouteError> {
+    let _guard = settings_lock(path)?;
+    write_settings_unlocked(path, data)
 }
 
 /// `session.save_setting`: read, set one key, write. A file that cannot be read is an error
 /// rather than something to overwrite.
 pub fn save_setting(path: &Path, key: &str, value: Value) -> Result<(), RouteError> {
+    let _guard = settings_lock(path)?;
     let mut data = read_settings(Some(path))?;
     data.insert(key.to_string(), value);
-    write_settings(path, &data)
+    write_settings_unlocked(path, &data)
 }
 
 /// `session.trust`: `true`/`false` once decided, else `None` — an edited value of any other
@@ -243,6 +276,7 @@ pub fn trust_for(cwd: &Path, settings: &Map<String, Value>) -> Option<bool> {
 
 /// `session.set_trust`.
 pub fn set_trust(path: &Path, cwd: &Path, trusted: bool) -> Result<(), RouteError> {
+    let _guard = settings_lock(path)?;
     let mut data = read_settings(Some(path))?;
     let mut projects = data
         .get("projects")
@@ -254,7 +288,7 @@ pub fn set_trust(path: &Path, cwd: &Path, trusted: bool) -> Result<(), RouteErro
         Value::String(if trusted { "trusted" } else { "untrusted" }.to_string()),
     );
     data.insert("projects".to_string(), Value::Object(projects));
-    write_settings(path, &data)
+    write_settings_unlocked(path, &data)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -737,10 +771,14 @@ pub fn history(dir: &Path) -> Value {
         }
     }
     let value = build_history(dir);
-    cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner())
-        .insert(dir.to_path_buf(), (length, journal_mtime, images_mtime, value.clone()));
+    {
+        let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        // Bounded so a long-lived server does not keep every session's full history in memory (X D5).
+        if guard.len() >= 32 {
+            guard.clear();
+        }
+        guard.insert(dir.to_path_buf(), (length, journal_mtime, images_mtime, value.clone()));
+    }
     value
 }
 

@@ -69,29 +69,33 @@ fn adopt_legacy_home(target: &Path, legacy: &Path) {
     if target.exists() || !legacy.is_dir() {
         return;
     }
-    if copy_home_tree(legacy, target).is_ok() {
+    if copy_tree(legacy, target, true).is_ok() {
         shell_log("migrated the previous FreeHand data directory into FreeHand-rs");
     }
 }
 
-/// Copy user data except regenerable caches/logs (`.webview-data`, `shell.log*`, `web.log*`, `shell-report.txt`).
-fn copy_home_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+/// Copy a directory tree. With `skip_ephemeral` (the brand migration), regenerable caches and logs
+/// (`.webview-data`, `shell.log*`, `web.log*`, `shell-report.txt`, `web-fallback*`) are left out; the checkout
+/// adoption copies everything. One implementation for both callers (X F19).
+fn copy_tree(from: &Path, to: &Path, skip_ephemeral: bool) -> std::io::Result<()> {
     std::fs::create_dir_all(to)?;
     for entry in std::fs::read_dir(from)? {
         let entry = entry?;
-        let name = entry.file_name();
-        let name = name.to_string_lossy();
-        let ephemeral = matches!(
-            name.as_ref(),
-            ".webview-data" | "shell.log" | "shell.log.1" | "shell-report.txt" | "web.log" | "web.log.1"
-        ) || name.starts_with("web-fallback");
-        if ephemeral {
-            continue;
+        if skip_ephemeral {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let ephemeral = matches!(
+                name.as_ref(),
+                ".webview-data" | "shell.log" | "shell.log.1" | "shell-report.txt" | "web.log" | "web.log.1"
+            ) || name.starts_with("web-fallback");
+            if ephemeral {
+                continue;
+            }
         }
         let path = entry.path();
         let destination = to.join(entry.file_name());
         if path.is_dir() {
-            copy_home_tree(&path, &destination)?;
+            copy_tree(&path, &destination, skip_ephemeral)?;
         } else {
             std::fs::copy(&path, &destination)?;
         }
@@ -109,24 +113,9 @@ fn adopt_checkout_home(target: &Path) {
     if !legacy.is_dir() {
         return;
     }
-    if copy_tree(&legacy, target).is_ok() {
+    if copy_tree(&legacy, target, false).is_ok() {
         shell_log("adopted the checkout's .freehand-home into the installed home");
     }
-}
-
-fn copy_tree(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
-    std::fs::create_dir_all(to)?;
-    for entry in std::fs::read_dir(from)? {
-        let entry = entry?;
-        let path = entry.path();
-        let destination = to.join(entry.file_name());
-        if path.is_dir() {
-            copy_tree(&path, &destination)?;
-        } else {
-            std::fs::copy(&path, &destination)?;
-        }
-    }
-    Ok(())
 }
 
 /// The FreeHand command line: packaged next to the shell, or the checkout's venv during development.
@@ -273,11 +262,7 @@ fn spawn_watchdog(app: AppHandle) {
             shell_log("watchdog: restarting the service after two failed pings");
             let reply = restart_blocking();
             if let Some(url) = reply["url"].as_str() {
-                if let Some(window) = app.get_webview_window("main") {
-                    if let Ok(parsed) = url.parse() {
-                        let _ = window.navigate(parsed);
-                    }
-                }
+                navigate_to_service(&app, url);
                 eprintln!("[watchdog] service replaced: {url}");
                 shell_log(&format!("watchdog: navigated to the replacement service {url}"));
                 continue;
@@ -293,6 +278,25 @@ fn spawn_watchdog(app: AppHandle) {
             break;
         }
     });
+}
+
+/// Publish a replacement service's port and navigate the main window to it (X F1): `on_navigation` and
+/// `trusted_caller` read [`SERVICE_PORT`], so both follow the restarted service instead of rejecting it forever.
+fn navigate_to_service(app: &AppHandle, url: &str) {
+    if let Some((port, _)) = split_service_url(url) {
+        SERVICE_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
+    }
+    let Some(window) = app.get_webview_window("main") else {
+        return;
+    };
+    match url.parse() {
+        Ok(parsed) => {
+            if let Err(error) = window.navigate(parsed) {
+                shell_log(&format!("navigation to the replacement service failed: {error}"));
+            }
+        }
+        Err(error) => shell_log(&format!("replacement service URL is invalid ({error}): {url}")),
+    }
 }
 
 /// The recovery prompt after a failed restart: **Retry** runs the start path again (and re-arms the watchdog), **Quit**
@@ -311,11 +315,7 @@ fn ask_to_recover(app: AppHandle, detail: &str) {
             }
             let reply = restart_blocking();
             if let Some(url) = reply["url"].as_str() {
-                if let Some(window) = app_for_answer.get_webview_window("main") {
-                    if let Ok(parsed) = url.parse() {
-                        let _ = window.navigate(parsed);
-                    }
-                }
+                navigate_to_service(&app_for_answer, url);
                 shell_log(&format!("recovery: retry started the service at {url}"));
             } else {
                 shell_log(&format!("recovery: retry failed: {reply}"));
@@ -324,21 +324,46 @@ fn ask_to_recover(app: AppHandle, detail: &str) {
         });
 }
 
+/// Serialises every read-modify-write of `desktop-state.json` in this process (X F3): `menu::save_window` and the
+/// IPC commands used to hold different (or no) locks and overwrote each other's keys.
+pub(crate) static STATE_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
 fn read_state() -> Value {
-    std::fs::read(state_file())
-        .ok()
-        .and_then(|b| serde_json::from_slice(&b).ok())
-        .unwrap_or_else(|| json!({}))
+    let path = state_file();
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(_) => return json!({}),
+    };
+    match serde_json::from_slice::<Value>(&raw) {
+        Ok(value) if value.is_object() => value,
+        _ => {
+            // A corrupt or non-object file is backed up instead of being silently replaced or indexed into (X F3).
+            let backup = path.with_extension("json.corrupt");
+            let _ = std::fs::remove_file(&backup);
+            let _ = std::fs::rename(&path, &backup);
+            json!({})
+        }
+    }
 }
 
-fn write_state(value: &Value) {
+fn write_state_locked(value: &Value) {
     let path = state_file();
     if let Some(dir) = path.parent() {
         let _ = std::fs::create_dir_all(dir);
     }
     if let Ok(raw) = serde_json::to_vec_pretty(value) {
-        let _ = std::fs::write(path, raw);
+        // Atomic replace: a crash mid-write keeps the previous state instead of leaving half a JSON file (X F3).
+        let _ = freehand_core::fsutil::write_atomic_unique(&path, &raw);
     }
+}
+
+/// Read, mutate and write `desktop-state.json` under [`STATE_LOCK`], returning the new state.
+pub(crate) fn update_state(change: impl FnOnce(&mut Value)) -> Value {
+    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let mut state = read_state();
+    change(&mut state);
+    write_state_locked(&state);
+    state
 }
 
 /// Merge one level deep, the way the page's `saveUIState({k: v})` calls expect.
@@ -377,9 +402,7 @@ async fn save_as_impl(app: AppHandle, name: String) -> Option<String> {
 
 fn set_shortcuts_impl(keys: Value) -> Value {
     // The menu is rebuilt from these keys; until the menu module lands, record them so the page can read them back.
-    let mut state = read_state();
-    state["shortcuts"] = keys;
-    write_state(&state);
+    update_state(|state| state["shortcuts"] = keys);
     json!({"ok": true})
 }
 
@@ -393,10 +416,14 @@ fn set_language_impl(app: AppHandle, lang: String) -> Value {
     } else {
         "en"
     };
-    let mut state = read_state();
-    if state.get("lang").and_then(Value::as_str) != Some(lang) {
-        state["lang"] = Value::String(lang.to_string());
-        write_state(&state);
+    let mut changed = false;
+    update_state(|state| {
+        if state.get("lang").and_then(Value::as_str) != Some(lang) {
+            state["lang"] = Value::String(lang.to_string());
+            changed = true;
+        }
+    });
+    if changed {
         menu::relabel(&app);
     }
     json!({"ok": true, "lang": lang})
@@ -523,6 +550,10 @@ fn fetch_text(url: &str) -> Option<String> {
             "--fail",
             "--silent",
             "--show-error",
+            "--connect-timeout",
+            "5",
+            "--max-time",
+            "20",
             "-H",
             "Accept: application/vnd.github+json",
             "-H",
@@ -633,7 +664,17 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             .collect();
         let path = std::env::temp_dir().join(format!("freehand-update-{}-{name}", std::process::id()));
         let status = quiet_command("curl")
-            .args(["-L", "--fail", "--silent", "--show-error", "-o"])
+            .args([
+                "-L",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--connect-timeout",
+                "10",
+                "--max-time",
+                "600",
+                "-o",
+            ])
             .arg(&path)
             .arg(&url)
             .status();
@@ -662,8 +703,8 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             .and_then(|feed| feed.get("sha256").and_then(Value::as_str).map(str::to_string))
             .filter(|digest| !digest.is_empty());
         match expected {
-            Some(digest) => match std::fs::read(&installer) {
-                Ok(bytes) if freehand_core::hash::sha256_hex(&bytes).eq_ignore_ascii_case(&digest) => {}
+            Some(digest) => match freehand_core::hash::sha256_file_hex(&installer) {
+                Ok(actual) if actual.eq_ignore_ascii_case(&digest) => {}
                 _ => {
                     let _ = std::fs::remove_file(&installer);
                     return json!({
@@ -680,7 +721,15 @@ pub(crate) fn install_update_impl(url: String) -> Value {
         }
     }
     match quiet_command(&installer).spawn() {
-        Ok(_) => {
+        Ok(mut child) => {
+            // Give an installer that fails immediately a chance to show it (X F2).
+            std::thread::sleep(std::time::Duration::from_millis(300));
+            if let Ok(Some(status)) = child.try_wait() {
+                if !status.success() {
+                    let _ = std::fs::remove_file(&installer);
+                    return json!({"ok": false, "error": format!("the installer exited immediately with {status}")});
+                }
+            }
             // The installer replaces this binary; leaving now lets it write the file.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -695,9 +744,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
 fn save_ui_state_impl(changes: Value) -> Value {
     // Re-read before merging: `set_shortcuts` and `remember_folder` write the same file, and a snapshot taken at
     // startup would silently undo them.
-    let mut ui = read_state();
-    merge(&mut ui, &changes);
-    write_state(&ui);
+    update_state(|ui| merge(ui, &changes));
     json!({"ok": true})
 }
 
@@ -711,9 +758,7 @@ fn last_folder_impl() -> Option<String> {
 }
 
 fn remember_folder_impl(folder: Option<String>) {
-    let mut state = read_state();
-    state["folder"] = folder.map(Value::String).unwrap_or(Value::Null);
-    write_state(&state);
+    update_state(|state| state["folder"] = folder.map(Value::String).unwrap_or(Value::Null));
 }
 
 fn attention_impl(app: AppHandle) {
@@ -830,7 +875,17 @@ guarded_command!(
     set_language_impl
 );
 guarded_command!(async restart_service() -> Value, refused_json(), restart_service_impl);
-guarded_command!(check_updates() -> Value, refused_json(), check_updates_impl);
+#[tauri::command]
+async fn check_updates(window: tauri::WebviewWindow) -> Value {
+    if !trusted_caller(&window) {
+        return refused_json();
+    }
+    // The GitHub round trip runs on the blocking pool, not the UI/async worker (X F2).
+    match tauri::async_runtime::spawn_blocking(check_updates_impl).await {
+        Ok(value) => value,
+        Err(_) => json!({"ok": false, "error": "Could not check for updates."}),
+    }
+}
 guarded_command!(
     install_update(url: String) -> Value,
     refused_json(),
@@ -1032,7 +1087,8 @@ fn main() {
                 .data_directory(service_home().join(".webview-data"))
                 .initialization_script(&shim)
                 .on_navigation(move |target| {
-                    let allowed = navigation_allowed(target, service_port);
+                    // Read the live port, not the one captured at window creation (X F1).
+                    let allowed = navigation_allowed(target, SERVICE_PORT.load(std::sync::atomic::Ordering::Relaxed));
                     if !allowed {
                         shell_log(&format!("navigation refused: {target}"));
                     }

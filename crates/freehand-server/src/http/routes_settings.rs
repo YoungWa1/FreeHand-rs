@@ -1221,14 +1221,35 @@ fn random_id() -> String {
 /// the cache is missing and the sync fails, `freehand_workbench::catalog::fallback_slugs` answers with the models
 /// this build can price, so a fresh install is never left with a 502.
 pub(crate) async fn models_now(hub: &Hub, settings: &Map<String, Value>) -> Vec<String> {
+    // Per-home single-flight (X D9): only one catalogue sync runs per FreeHand home; a request that arrives while a
+    // sync is in flight reads that home's cache instead of piling another blocking task onto the pool. The lock is
+    // keyed by home because several homes (tests, two profiles) may be served by one process.
+    static SYNCS: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, std::sync::Arc<std::sync::Mutex<()>>>>,
+    > = std::sync::OnceLock::new();
     let home = hub.freehand_home();
     let settings = settings.clone();
-    let handle =
-        blocking::run(move || Ok::<_, RouteError>(freehand_workbench::catalog::ensure_slugs(&home, &settings)));
+    let table = SYNCS.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
+    let home_lock = {
+        let mut guard = table.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        std::sync::Arc::clone(
+            guard
+                .entry(home.clone())
+                .or_insert_with(|| std::sync::Arc::new(std::sync::Mutex::new(()))),
+        )
+    };
+    let handle = blocking::run(move || {
+        let Ok(_guard) = home_lock.try_lock() else {
+            let cached = freehand_workbench::catalog::read_cache(&home);
+            if cached.is_empty() {
+                return Ok::<_, RouteError>(freehand_workbench::catalog::fallback_slugs());
+            }
+            return Ok(cached.keys().cloned().collect());
+        };
+        Ok::<_, RouteError>(freehand_workbench::catalog::ensure_slugs(&home, &settings))
+    });
     // The first paint cannot wait for a network catalogue: the shell asks for this route while it draws and gives up
-    // after 20s (a fresh install once made the whole page retry every three seconds). Give the sync a short budget;
-    // on timeout the blocking task keeps running in the background and writes the cache, and this reply uses the
-    // built-in fallback list, which is what the old 502 workaround did.
+    // after 20s. Give the sync a short budget; on timeout the reply uses the built-in fallback list.
     match tokio::time::timeout(Duration::from_secs(6), handle).await {
         Ok(Ok(models)) => models,
         _ => freehand_workbench::catalog::fallback_slugs(),
@@ -1288,22 +1309,32 @@ fn opencode_session_id() -> String {
 /// Host names are resolved here so an answer pointing at a link-local address is caught even when the name looks
 /// ordinary. A name that cannot be resolved is left to the request itself: it cannot reach anything, and the caller's
 /// existing `network` failure is the truthful answer (`https://chat.invalid/v1` in the acceptance test).
+#[cfg(test)]
 fn discovery_address_allowed(host: &str, port: Option<u16>) -> bool {
+    !matches!(discovery_decision(host, port), Err(()))
+}
+
+/// Resolve `host` once and decide (X D3):
+///
+/// * `Err(())` — definitely refused (empty/metadata host, or any answer on a disallowed address);
+/// * `Ok(Some((name, addr)))` — allowed, and the caller pins `addr` for `name` so the HTTP client never resolves
+///   the name a second time (DNS rebinding);
+/// * `Ok(None)` — the name does not resolve right now. Nothing can be reached, so the request itself produces the
+///   truthful `network` failure upstream reports (acceptance exercises `https://chat.invalid/v1`).
+fn discovery_decision(host: &str, port: Option<u16>) -> Result<Option<(String, std::net::SocketAddr)>, ()> {
     const METADATA_HOSTS: [&str; 4] = ["metadata.google.internal", "metadata.goog", "instance-data", "metadata"];
     let name = host.trim_matches(['[', ']']).to_ascii_lowercase();
     if name.is_empty() || METADATA_HOSTS.contains(&name.as_str()) {
-        return false;
+        return Err(());
     }
-    let Ok(addresses) = (name.as_str(), port.unwrap_or(443)).to_socket_addrs() else {
-        // Nothing to check: an unresolvable name cannot be steered at an internal address by this guard's absence.
-        return true;
+    let Ok(iter) = (name.as_str(), port.unwrap_or(443)).to_socket_addrs() else {
+        return Ok(None);
     };
-    for address in addresses {
-        if !discovery_ip_allowed(address.ip()) {
-            return false;
-        }
+    let addresses: Vec<std::net::SocketAddr> = iter.collect();
+    if addresses.is_empty() || !addresses.iter().all(|address| discovery_ip_allowed(address.ip())) {
+        return Err(());
     }
-    true
+    Ok(Some((name, addresses[0])))
 }
 
 /// The address half of [`discovery_address_allowed`]: link-local (IPv4 `169.254.0.0/16`, IPv6 `fe80::/10`), the AWS
@@ -1312,10 +1343,16 @@ fn discovery_ip_allowed(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => !(v4.is_link_local() || v4.is_unspecified() || v4.is_multicast() || v4.is_broadcast()),
         IpAddr::V6(v6) => {
+            // An IPv4-mapped address must pass the IPv4 rules: `::ffff:169.254.169.254` was allowed before (X D3).
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return discovery_ip_allowed(IpAddr::V4(v4));
+            }
             let segments = v6.segments();
             let link_local = segments[0] & 0xffc0 == 0xfe80;
             let imds_v6 = segments == [0xfd00, 0x0ec2, 0, 0, 0, 0, 0, 0x0254];
-            !(link_local || imds_v6 || v6.is_unspecified() || v6.is_multicast())
+            let six_to_four = segments[0] == 0x2002;
+            let teredo = segments[0] == 0x2001 && segments[1] == 0x0000;
+            !(link_local || imds_v6 || six_to_four || teredo || v6.is_unspecified() || v6.is_multicast())
         }
     }
 }
@@ -1344,24 +1381,33 @@ pub(crate) fn discover_openai_compatible_models(
     let Ok(parsed) = reqwest::Url::parse(base) else {
         return Err(DiscoveryFailure::blocked());
     };
-    if !matches!(parsed.scheme(), "http" | "https")
-        || !discovery_address_allowed(parsed.host_str().unwrap_or_default(), parsed.port_or_known_default())
-    {
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    if !matches!(parsed.scheme(), "http" | "https") {
         return Err(DiscoveryFailure::blocked());
     }
+    let pinned = match discovery_decision(&host, parsed.port_or_known_default()) {
+        Ok(pinned) => pinned,
+        Err(()) => return Err(DiscoveryFailure::blocked()),
+    };
 
     let key = if mode == "none" {
         None
     } else {
         control::auth_api_key_for(env, auth_json)
     };
-    let client = match reqwest::blocking::Client::builder()
+    let mut builder = reqwest::blocking::Client::builder()
         .timeout(std::time::Duration::from_secs(5))
         // No redirects: a `/models` endpoint that redirects is not one this build can use, and following one would let
         // a public address bounce the keyed request to a host the guard above never saw.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
-    {
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some((resolved_host, address)) = pinned {
+        if host.parse::<IpAddr>().is_err() {
+            // Pin the validated answer: the HTTP client must not resolve the name a second time (X D3). `resolve`
+            // rejects IP literals as the domain, hence the check.
+            builder = builder.resolve(&resolved_host, address);
+        }
+    }
+    let client = match builder.build() {
         Ok(client) => client,
         Err(_) => return Err(DiscoveryFailure::network()),
     };

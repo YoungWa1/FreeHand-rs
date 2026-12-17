@@ -51,8 +51,18 @@ pub(crate) async fn g_pdf(
     if info.get("kind").and_then(Value::as_str) != Some("pdf") {
         return Err(RouteError::api(StatusCode::UNSUPPORTED_MEDIA_TYPE, "Not a PDF."));
     }
-    // `OSError` here is the source's generic 500, the shape `blocking::io` builds.
-    let body = blocking::io(move || std::fs::read(&file)).await?;
+    // Check the size before reading (X D15): the old order read an arbitrarily large file into memory and only then
+    // answered 413. The post-read check stays for a file that grew between the two.
+    let body = blocking::run(move || {
+        let length = std::fs::metadata(&file)
+            .map(|meta| meta.len())
+            .map_err(|error| reply::unexpected_error(format!("OSError: {error}")))?;
+        if length > 30_000_000 {
+            return Err(RouteError::api(StatusCode::PAYLOAD_TOO_LARGE, "PDF is too large."));
+        }
+        std::fs::read(&file).map_err(|error| reply::unexpected_error(format!("OSError: {error}")))
+    })
+    .await?;
     if body.len() > 30_000_000 {
         return Err(RouteError::api(StatusCode::PAYLOAD_TOO_LARGE, "PDF is too large."));
     }
@@ -458,13 +468,14 @@ pub(crate) async fn p_title(
 
 /// `snapshots::begin_under` is the crate's only constructor and it records a checkpoint; a read-only caller puts
 /// `snapshots.json` back so merely looking at the checkpoints does not add one.
-fn open_store(home: &Path, workdir: &Path, session: &Path) -> Result<snapshots::Store, ExtrasError> {
+pub(crate) fn open_store(home: &Path, workdir: &Path, session: &Path) -> Result<snapshots::Store, ExtrasError> {
     let index = freehand_session::paths::snapshots_json(session);
     let before = std::fs::read(&index).ok();
     let store = snapshots::begin_under(home, &control::home_dir(), workdir, session)?;
     match &before {
         Some(bytes) => {
-            let _ = std::fs::write(&index, bytes);
+            // Atomic rollback of the index (X D6): a crash must not leave a half-written snapshots.json.
+            let _ = freehand_core::fsutil::write_atomic_unique(&index, bytes);
         }
         None => {
             let _ = std::fs::remove_file(&index);

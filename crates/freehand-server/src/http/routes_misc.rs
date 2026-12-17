@@ -74,7 +74,8 @@ pub async fn p_mcp(
     State(hub): State<Arc<Hub>>,
     JsonBody(mut data): JsonBody,
 ) -> Result<Response, RouteError> {
-    let mut settings = control::read_settings(hub.settings_path.as_deref())?;
+    let settings_path = hub.settings_path.clone();
+    let mut settings = blocking::run(move || control::read_settings(settings_path.as_deref())).await?;
     let name = py_str_or_empty(data.get("name"));
     let servers = settings
         .remove("mcp_servers")
@@ -83,7 +84,8 @@ pub async fn p_mcp(
 
     if truthy(data.get("remove")) {
         let kept: Map<String, Value> = servers.into_iter().filter(|(key, _)| *key != name).collect();
-        save_mcp_servers(&hub, kept)?;
+        let hub_save = Arc::clone(&hub);
+        blocking::run(move || save_mcp_servers(&hub_save, kept)).await?;
         return settings_response(&hub, &data);
     }
 
@@ -157,7 +159,8 @@ pub async fn p_mcp(
 
     let mut table = servers;
     table.insert(name, spec);
-    save_mcp_servers(&hub, table)?;
+    let hub_save = Arc::clone(&hub);
+    blocking::run(move || save_mcp_servers(&hub_save, table)).await?;
     settings_response(&hub, &data)
 }
 
@@ -309,7 +312,7 @@ pub async fn p_file_action(
     // `server.Handler.post`: a browser action names the document on the preview origin, minted here after the path has
     // passed the session's root check.
     let browser_url = if action == "browser" && crate::html_preview::is_html(&path) {
-        hub.html_previews.url(&path)
+        hub.html_previews.url(&path).map_err(reply::unexpected_error)?
     } else {
         String::new()
     };

@@ -57,11 +57,19 @@ pub fn acquire(session: &Path, timeout_ms: u64) -> io::Result<Guard> {
 }
 
 /// Take an arbitrary lock file's exclusive lock, waiting at most `timeout_ms`.
+/// `Instant + Duration` panics on overflow; an effectively-infinite timeout clamps to ten years instead (X A17).
+fn deadline_after(timeout: Duration) -> Instant {
+    const EFFECTIVELY_FOREVER: Duration = Duration::from_secs(10 * 365 * 24 * 3600);
+    Instant::now()
+        .checked_add(timeout.min(EFFECTIVELY_FOREVER))
+        .unwrap_or_else(Instant::now)
+}
+
 pub fn acquire_path(path: &Path, timeout_ms: u64) -> io::Result<Guard> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let deadline = Instant::now() + Duration::from_millis(timeout_ms);
+    let deadline = deadline_after(Duration::from_millis(timeout_ms));
     loop {
         match try_acquire_path(path) {
             Ok(guard) => return Ok(guard),
@@ -412,7 +420,7 @@ fn open_carrier(path: &Path, budget: Duration) -> io::Result<File> {
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
-    let deadline = Instant::now() + budget;
+    let deadline = deadline_after(budget);
     loop {
         match open(path) {
             Ok(file) => return Ok(file),
@@ -442,7 +450,7 @@ fn is_sharing_violation(_err: &io::Error) -> bool {
 
 /// Take the exclusive lock on an already-open carrier, retrying a held lock until `wait` runs out.
 fn lock_within(file: &File, path: &Path, wait: Duration) -> io::Result<()> {
-    let deadline = Instant::now() + wait;
+    let deadline = deadline_after(wait);
     loop {
         match platform::lock_exclusive(file) {
             Ok(()) => return Ok(()),

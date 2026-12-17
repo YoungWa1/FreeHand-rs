@@ -108,15 +108,19 @@ pub fn retry_after(headers: &[(String, String)]) -> Option<f64> {
 
     if let Ok(seconds) = raw.parse::<f64>() {
         return if seconds.is_finite() {
-            Some(seconds.max(0.0))
+            Some(seconds.clamp(0.0, MAX_RETRY_AFTER_SECS))
         } else {
             None
         };
     }
 
     let at = http_date_seconds(raw)?;
-    Some((at - now_seconds()).max(0.0))
+    Some((at - now_seconds()).clamp(0.0, MAX_RETRY_AFTER_SECS))
 }
+
+/// Upper bound on a server-supplied retry wait (X B1). Without it a header like `Retry-After: 1e300` reaches
+/// `Duration::from_secs_f64` (which panics on overflow) and `999999999` turns into an uncancellable sleep.
+pub const MAX_RETRY_AFTER_SECS: f64 = 300.0;
 
 /// Whether a stream that failed *inside* the events is worth reconnecting (`agent.Agent.call_model`).
 ///
@@ -396,12 +400,15 @@ mod tests {
         let past = vec![("Retry-After".to_string(), "Thu, 01 Jan 1970 00:16:40 GMT".to_string())];
         assert_eq!(retry_after(&past), Some(0.0));
 
-        // A date one hour ahead yields about 3600 seconds; the clock moves, so the value is bracketed.
+        // A date one hour ahead is clamped to the cap (X B1): no server-supplied wait may exceed it.
         let ahead = now_seconds() + 3600.0;
         let date = http_date_from_seconds(ahead);
         let headers = vec![("Retry-After".to_string(), date)];
         let seconds = retry_after(&headers).expect("an HTTP date parses");
-        assert!((3595.0..=3600.0).contains(&seconds), "got {seconds}");
+        assert!(
+            (MAX_RETRY_AFTER_SECS - 1.0..=MAX_RETRY_AFTER_SECS).contains(&seconds),
+            "got {seconds}"
+        );
 
         // The three formats RFC 9110 allows all parse.
         assert_eq!(http_date_seconds("Sun, 06 Nov 1994 08:49:37 GMT"), Some(784_111_777.0));

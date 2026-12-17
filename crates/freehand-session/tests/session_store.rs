@@ -305,8 +305,9 @@ fn session_ids_are_local_stamp_plus_six_hex() {
 fn create_writes_the_upstream_session_json_bytes() {
     let cases = fixture();
     let temp = Temp::new("bytes");
-    let root = temp.sessions();
-    for case in cases["session_json"].as_array().unwrap() {
+    for (index, case) in cases["session_json"].as_array().unwrap().iter().enumerate() {
+        // Each fixture case gets its own sessions root: an id collision is an error now, never an overwrite.
+        let root = temp.sessions().join(format!("case-{index}"));
         let body = &case["body"];
         let label = case["case"].as_str().unwrap();
         let session = store::create_at(
@@ -1246,4 +1247,93 @@ fn list_of_a_missing_root_is_empty() {
         .unwrap()
         .is_empty());
     assert!(store::find(&temp.join("nope"), "x").unwrap().is_none());
+}
+
+// ---- X audit regressions (R1) -------------------------------------------------------------------------------------- //
+
+#[test]
+fn x_a1_snapshot_store_key_uses_the_plain_resolved_path() {
+    let temp = Temp::new("snapshot-key");
+    let work = temp.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let store = paths::snapshot_store_under(&temp.join("home"), &work);
+    let name = store.file_name().unwrap().to_string_lossy().into_owned();
+    assert!(
+        !name.contains('?'),
+        "verbatim prefix leaked into the store name: {name}"
+    );
+    let resolved = freehand_core::paths::strip_verbatim_path(&work.canonicalize().unwrap());
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(resolved.to_string_lossy().as_bytes());
+    let key: String = digest.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    let expected = format!("{}-{key}", resolved.file_name().unwrap().to_string_lossy());
+    assert_eq!(name, expected);
+}
+
+#[test]
+fn x_a2_create_at_refuses_to_overwrite_an_existing_session_id() {
+    let temp = Temp::new("collision");
+    let root = temp.sessions();
+    let created = LocalTime {
+        year: 2026,
+        month: 12,
+        day: 16,
+        hour: 10,
+        minute: 0,
+        second: 0,
+        offset_minutes: 0,
+    };
+    let options = || CreateOptions {
+        cwd: PathBuf::from("C:/work"),
+        project: None,
+        interactive: false,
+        created,
+        suffix: "abc123".to_string(),
+        worktree: None,
+        title: "first".to_string(),
+        preview: String::new(),
+    };
+    let first = store::create_at(&root, options()).unwrap();
+    let precious = "{\"id\":\"precious\",\"turns\":3}\n";
+    fs::write(paths::session_json(&first.dir), precious).unwrap();
+    let error = store::create_at(&root, options()).unwrap_err();
+    assert_eq!(error.kind(), io::ErrorKind::AlreadyExists);
+    assert_eq!(fs::read_to_string(paths::session_json(&first.dir)).unwrap(), precious);
+}
+
+#[test]
+fn x_a3_an_unreadable_transcript_is_not_overwritten_by_the_next_save() {
+    use freehand_session::transcript::{save_transcript, TranscriptStore};
+    let temp = Temp::new("unreadable-transcript");
+    let dir = temp.join("session");
+    fs::create_dir_all(paths::state_dir(&dir)).unwrap();
+    fs::write(paths::meta_json(&dir), "{\"t0\":0}\n").unwrap();
+    // A directory at transcript.json makes the read fail with IsADirectory on every platform.
+    fs::create_dir_all(paths::transcript_json(&dir)).unwrap();
+    let mut meta = json!({});
+    let mut store = TranscriptStore::load_with_meta(&dir, &mut meta);
+    assert!(store.read_failed.is_some(), "the read error must be recorded");
+    assert!(save_transcript(&mut store, &dir, &mut meta, true).is_err());
+    assert!(
+        paths::transcript_json(&dir).is_dir(),
+        "the unreadable path must be left alone"
+    );
+}
+
+#[test]
+fn x_a3_link_over_cleans_the_temporary_file_when_rename_fails() {
+    use freehand_session::transcript::link_over;
+    let temp = Temp::new("link-over");
+    let from = temp.join("from.json");
+    fs::write(&from, "data").unwrap();
+    let to = temp.join("target");
+    fs::create_dir_all(&to).unwrap();
+    assert!(link_over(&from, &to).is_err());
+    assert!(!temp.join("target.tmp").exists());
+    let leftovers: Vec<_> = fs::read_dir(&temp.path)
+        .unwrap()
+        .flatten()
+        .filter(|e| e.file_name().to_string_lossy().contains(".tmp"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover tmp: {leftovers:?}");
 }

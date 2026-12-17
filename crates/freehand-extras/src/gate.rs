@@ -21,12 +21,16 @@ pub const RULES: &[(&str, &str)] = &[
     ("rm -rf", "recursive forced delete"),
     ("rm -fr", "recursive forced delete"),
     ("rm -r -f", "recursive forced delete"),
+    ("rm -r --force", "recursive forced delete"),
+    ("rm --recursive --force", "recursive forced delete"),
+    ("rm --recursive -f", "recursive forced delete"),
     ("remove-item -recurse", "PowerShell recursive delete"),
     ("rmdir /s", "recursive directory delete"),
     ("del /f /s /q", "forced recursive delete"),
     ("mkfs", "filesystem format"),
     ("dd if=", "raw disk write"),
     ("format c:", "system drive format"),
+    ("format d:", "drive format"),
     ("diskpart", "disk partitioning"),
     ("bcdedit", "boot configuration change"),
     ("vssadmin delete", "shadow copy deletion"),
@@ -47,8 +51,15 @@ pub const RULES: &[(&str, &str)] = &[
 /// First matching danger rule for `command` (case-insensitive), including the person's extra substrings.
 pub fn danger(command: &str, extra: &[String]) -> Option<String> {
     let lower = command.to_ascii_lowercase();
+    // Matching runs on the raw text and on a whitespace-collapsed copy (X F11): `rm  -rf` with a double space or a
+    // tab used to slip through.
+    let spaced = lower.split_whitespace().collect::<Vec<_>>().join(" ");
     for (pattern, reason) in RULES {
-        if lower.contains(pattern) {
+        // `--force-with-lease` is the safe force-push; it is not the `--force` this rule means.
+        if matches!(*pattern, "git push --force" | "git push -f") && lower.contains("--force-with-lease") {
+            continue;
+        }
+        if lower.contains(pattern) || spaced.contains(pattern) {
             return Some((*reason).to_string());
         }
     }
@@ -180,7 +191,15 @@ pub fn run(args: &[String]) -> i32 {
         return 127;
     };
     let command = args.get(1).cloned().unwrap_or_default();
-    let extras = freehand_routing::config::load(&freehand_session::paths::home()).unwrap_or_default();
+    // Fail closed (X F4): a broken extras.json used to fall back to the default "approval off" and let every
+    // dangerous command through silently.
+    let extras = match freehand_routing::config::load(&freehand_session::paths::home()) {
+        Ok(extras) => extras,
+        Err(error) => {
+            eprintln!("[freehand-rs gate] cannot read extras.json ({error}); refusing to run the command");
+            return 126;
+        }
+    };
     let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
         .map(|value| value == "1")
         .unwrap_or(false);

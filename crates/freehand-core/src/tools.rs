@@ -159,7 +159,30 @@ fn timeout_is_seconds(value: &Value) -> bool {
         // `str.isdigit()` is true for Unicode decimal digits (e.g. "٣") and false for "" or "1e3".
         Value::String(s) => {
             let s = s.trim();
-            !s.is_empty() && s.chars().all(|c| c.is_numeric())
+            // Python's `str.isdigit()`: decimal digits plus superscripts ¹²³, but not fraction characters like ½ (X A15).
+            !s.is_empty()
+                && s.chars().all(|c| {
+                    c.is_ascii_digit()
+                        || matches!(c, '²' | '³' | '¹')
+                        || (c.is_numeric()
+                            && !matches!(
+                                c,
+                                '½' | '¼'
+                                    | '¾'
+                                    | '⅓'
+                                    | '⅔'
+                                    | '⅕'
+                                    | '⅖'
+                                    | '⅗'
+                                    | '⅘'
+                                    | '⅙'
+                                    | '⅚'
+                                    | '⅛'
+                                    | '⅜'
+                                    | '⅝'
+                                    | '⅞'
+                            ))
+                })
         }
         _ => false,
     }

@@ -332,6 +332,9 @@ pub fn response(session: &Arc<Session>, after: Option<u64>, ping: Duration) -> R
         HeaderValue::from_static("text/event-stream; charset=utf-8"),
     );
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    // Same envelope headers as every JSON reply (X D12).
+    headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
+    headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));
     headers.insert(header::CONNECTION, HeaderValue::from_static("close"));
     // A stream has no length; remove anything a wrapper may have added.
     headers.remove(header::CONTENT_LENGTH);

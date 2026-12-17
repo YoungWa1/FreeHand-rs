@@ -252,12 +252,18 @@ STATE_NAMES = ("meta.json", "transcript.last_good.json", "last_error.txt")
 def check_state_paths() -> None:
     for path in CRATES.rglob("src/**/*.rs"):
         text = path.read_text(encoding="utf-8", errors="replace")
+        # Same exclusions as xtask/src/selfcheck.rs (X F13): helpers in lib.rs/paths.rs, test modules and an
+        # explicit .join(".state") are all correct.
+        if path.name in ("lib.rs", "paths.rs"):
+            continue
+        cut = text.find("#[cfg(test)]")
+        production = text[:cut] if cut >= 0 else text
         for name in STATE_NAMES:
-            for match in re.finditer(r"join\(\s*\"" + re.escape(name) + r"\s*\)", text):
-                line = text[: match.start()].count("\n") + 1
-                # The helper definitions in lib.rs are where these names are allowed to appear.
-                if path.name == "lib.rs":
+            pattern = r'join\(\s*"' + re.escape(name) + r'"\s*\)'
+            for match in re.finditer(pattern, production):
+                if production[: match.start()].rstrip().endswith('.join(".state")'):
                     continue
+                line = production[: match.start()].count("\n") + 1
                 fail("state-path", f"{path.relative_to(ROOT)}:{line}: joins {name} directly; use state_dir()/meta_path()")
 
 

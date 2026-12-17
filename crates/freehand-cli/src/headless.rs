@@ -218,7 +218,8 @@ async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, opt
         .to_string();
     write_prompt(&dir, &provider_name, false);
     let text = store::py_dumps_indent_ascii(&Value::Object(cfg.clone()));
-    std::fs::write(dir.join("config.json"), text).map_err(|error| format!("could not write config.json: {error}"))?;
+    freehand_core::fsutil::write_atomic_unique(&dir.join("config.json"), text.as_bytes())
+        .map_err(|error| format!("could not write config.json: {error}"))?;
 
     if let Some(problem) = credentials_problem(&cfg, &freehand_session::paths::auth_json()) {
         // `cli.cmd_check`: the session is removed again before a request that could only come back 401.
@@ -238,7 +239,7 @@ async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, opt
     // `/review`) is sent as the text it stands for, as the terminal sends it.
     let task = crate::usercommands::expand(cwd, task, trusted, &taken_commands()).unwrap_or_else(|| task.to_string());
     let context = context_block(cwd, 40000, trusted);
-    std::fs::write(dir.join("task.md"), format!("{context}{task}\n"))
+    freehand_core::fsutil::write_atomic_unique(&dir.join("task.md"), format!("{context}{task}\n").as_bytes())
         .map_err(|error| format!("could not write task.md: {error}"))?;
 
     drive(&dir, cfg, None, options).await
@@ -872,8 +873,15 @@ fn project_key(cwd: &Path) -> String {
 
 /// `str(path)` as Python spells it: no `\\?\` prefix, forward slashes turned back on Windows.
 fn path_text(path: &Path) -> String {
-    let text = path.to_string_lossy().replace('/', "\\");
-    text.strip_prefix(r"\\?\").map(str::to_string).unwrap_or(text)
+    // Separators are only rewritten on Windows (X C3): on Unix a backslash is a legal file-name character, and
+    // replacing '/' broke /commands, context blocks and trust keys.
+    let text = path.to_string_lossy();
+    let stripped = freehand_core::paths::strip_verbatim(&text);
+    if cfg!(windows) {
+        stripped.replace('/', "\\")
+    } else {
+        stripped
+    }
 }
 
 fn git_root(cwd: &Path) -> Option<PathBuf> {
@@ -1097,7 +1105,9 @@ pub(crate) fn write_prompt(_dir: &Path, _provider_name: &str, interactive: bool)
     // One source of truth for the three pieces (`freehand-core::prompt`); the web server appends `DISPLAY_NOTE`
     // through the same function. A CLI session is never a web session, so `web = false` here.
     let text = prompt::session_prompt(false, interactive);
-    let _ = std::fs::write(_dir.join("prompt.md"), text);
+    if let Err(error) = freehand_core::fsutil::write_atomic_unique(&_dir.join("prompt.md"), text.as_bytes()) {
+        eprintln!("freehand: could not write prompt.md: {error}");
+    }
 }
 
 /// `session.create()`'s two per-session files (`session.create`): `prompt.md` and `config.json`.
@@ -1108,7 +1118,9 @@ pub(crate) fn write_prompt(_dir: &Path, _provider_name: &str, interactive: bool)
 pub(crate) fn write_session_files(dir: &Path, provider_name: &str, cfg: &Map<String, Value>, interactive: bool) {
     write_prompt(dir, provider_name, interactive);
     let text = store::py_dumps_indent_ascii(&Value::Object(cfg.clone()));
-    let _ = std::fs::write(dir.join("config.json"), text);
+    if let Err(error) = freehand_core::fsutil::write_atomic_unique(&dir.join("config.json"), text.as_bytes()) {
+        eprintln!("freehand: could not write config.json: {error}");
+    }
 }
 
 /// `providers.<Class>.image_part` (`providers.Copilot`, providers._chat_effort, providers.Chat.from_json; Copilot inherits `Chat`'s at providers.Anthropic.params). The

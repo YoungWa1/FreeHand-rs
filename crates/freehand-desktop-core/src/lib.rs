@@ -27,12 +27,24 @@ pub fn service_url_from_line(line: &str) -> Result<String, String> {
     let value: Value = serde_json::from_str(line)
         .map_err(|error| format!("FreeHand-rs's local service printed an unreadable address ({error}): {line}"))?;
     let url = value["url"].as_str().unwrap_or_default();
-    if !url.starts_with("http://127.0.0.1:") {
+    // Parse instead of prefix matching (X A4): `http://127.0.0.1:9@evil.com/?token=x` starts with the loopback prefix
+    // and contains `token=`, yet points at another host.
+    let parsed =
+        url::Url::parse(url).map_err(|_| format!("FreeHand-rs's local service did not stay on this machine: {url}"))?;
+    let loopback = parsed.scheme() == "http"
+        && parsed.host_str() == Some("127.0.0.1")
+        && parsed.port().is_some()
+        && parsed.username().is_empty()
+        && parsed.password().is_none();
+    if !loopback {
         return Err(format!(
             "FreeHand-rs's local service did not stay on this machine: {url}"
         ));
     }
-    if !url.contains("token=") {
+    if !parsed
+        .query_pairs()
+        .any(|(key, value)| key == "token" && !value.is_empty())
+    {
         return Err(format!(
             "FreeHand-rs's local service printed an address without a sign-in token: {url}"
         ));
@@ -66,13 +78,16 @@ pub fn split_service_url(url: &str) -> Option<(u16, String)> {
 
 /// Compare dotted versions numerically; a missing segment is `0`, so `0.1.4` == `0.1.4.0`.
 pub fn version_newer(candidate: &str, current: &str) -> bool {
-    let parse = |text: &str| -> Vec<u64> {
+    // Any non-numeric segment (a prerelease like `0.1.6-rc.1`, a `v` prefix that was not stripped) makes the
+    // version unparsable rather than silently zero (X A8).
+    let parse = |text: &str| -> Option<Vec<u64>> {
         text.split('.')
-            .map(|part| part.trim().parse::<u64>().unwrap_or(0))
-            .collect()
+            .map(|part| part.trim().parse::<u64>().ok())
+            .collect::<Option<Vec<u64>>>()
     };
-    let mut left = parse(candidate);
-    let mut right = parse(current);
+    let (Some(mut left), Some(mut right)) = (parse(candidate), parse(current)) else {
+        return false;
+    };
     let width = left.len().max(right.len());
     left.resize(width, 0);
     right.resize(width, 0);
@@ -113,20 +128,24 @@ pub fn feed_from_github_release(release: &Value) -> Option<Value> {
         let lower = name(asset);
         wanted.iter().any(|suffix| lower.ends_with(suffix))
     };
+    // No platform asset means no update (X A5): falling back to `assets.first()` handed the caller a source zip with
+    // an empty sha256, which the verify step then had nothing to check against.
     let asset = assets
         .iter()
         .find(|asset| matches_platform(asset) && name(asset).contains("setup"))
-        .or_else(|| assets.iter().find(matches_platform))
-        .or_else(|| assets.first());
+        .or_else(|| assets.iter().find(matches_platform))?;
     let url = asset
-        .and_then(|asset| asset.get("browser_download_url"))
+        .get("browser_download_url")
         .and_then(Value::as_str)
         .unwrap_or_default();
     let sha256 = asset
-        .and_then(|asset| asset.get("digest"))
+        .get("digest")
         .and_then(Value::as_str)
         .and_then(|digest| digest.strip_prefix("sha256:"))
         .unwrap_or_default();
+    if url.is_empty() || sha256.is_empty() {
+        return None;
+    }
     let notes = release.get("body").and_then(Value::as_str).unwrap_or_default();
     Some(json!({
         "version": version,
@@ -142,7 +161,40 @@ pub fn is_release_asset_url(url: &str) -> bool {
     let Some(rest) = url.strip_prefix(&format!("https://github.com/{GITHUB_REPO}/releases/download/")) else {
         return false;
     };
-    !rest.is_empty() && !rest.split('/').any(|segment| segment.is_empty() || segment == "..")
+    // Decode once per segment before judging (X A13): `..%2f..` or `%2e%2e` slipped past the literal check.
+    fn decode(segment: &str) -> Option<String> {
+        let bytes = segment.as_bytes();
+        let mut out = Vec::with_capacity(bytes.len());
+        let mut index = 0;
+        while index < bytes.len() {
+            match bytes[index] {
+                b'%' if index + 2 < bytes.len() => {
+                    let high = (bytes[index + 1] as char).to_digit(16)?;
+                    let low = (bytes[index + 2] as char).to_digit(16)?;
+                    out.push((high * 16 + low) as u8);
+                    index += 3;
+                }
+                b'%' => return None,
+                byte => {
+                    out.push(byte);
+                    index += 1;
+                }
+            }
+        }
+        String::from_utf8(out).ok()
+    }
+    !rest.is_empty()
+        && rest.split('/').all(|segment| {
+            if segment.is_empty() || segment.contains('\\') {
+                return false;
+            }
+            match decode(segment) {
+                Some(text) => {
+                    !text.is_empty() && text != "." && text != ".." && !text.contains('/') && !text.contains('\\')
+                }
+                None => false,
+            }
+        })
 }
 
 /// Whether a local path is an installer the shell may run: an existing installer file inside FreeHand-rs's own home or
@@ -168,7 +220,9 @@ pub fn installer_path_allowed(path: &Path, home: &Path, temp: &Path) -> bool {
             .map(|root| resolved.starts_with(root))
             .unwrap_or(false)
     };
-    inside(temp) || inside(home)
+    // Installers live in `$FREEHAND_HOME/updates` (or the temp dir); the rest of the home tree, sessions included,
+    // is not somewhere the page may point execution at (X A14).
+    inside(temp) || inside(&home.join("updates"))
 }
 
 /// Rotate `path` to `path.1` once it grows past `max_bytes`; returns whether it rotated. Used for `shell.log`, which
@@ -221,6 +275,13 @@ mod tests {
     fn an_address_without_a_token_is_refused() {
         let error = service_url_from_line(r#"{"url":"http://127.0.0.1:5678/"}"#).unwrap_err();
         assert!(error.contains("without a sign-in token"), "{error}");
+        for tricky in [
+            r#"{"url":"http://127.0.0.1:9@evil.com/?token=x"}"#,
+            r#"{"url":"http://127.0.0.1:5678/?xtoken=x"}"#,
+            r#"{"url":"http://127.0.0.1:5678/?token="}"#,
+        ] {
+            assert!(service_url_from_line(tricky).is_err(), "{tricky} must be refused");
+        }
     }
 
     #[test]
@@ -246,6 +307,8 @@ mod tests {
         assert!(!version_newer("0.1.5.24", "0.1.5.25"));
         assert!(!version_newer("0.1.5.25", "0.1.5.25.0"));
         assert!(version_newer("0.1.10", "0.1.9"));
+        assert!(!version_newer("0.1.6-rc.1", "0.1.5"));
+        assert!(!version_newer("garbage", "0.1.5"));
     }
 
     #[test]
@@ -268,6 +331,14 @@ mod tests {
         assert!(
             feed_from_github_release(&json!({"assets": []})).is_none(),
             "no tag_name is no update"
+        );
+        let zip_only = json!({
+            "tag_name": "v0.9.2",
+            "assets": [{"name": "freehand-rs-src-0.9.2.zip", "browser_download_url": "https://example.test/src.zip", "digest": "sha256:aaaa"}]
+        });
+        assert!(
+            feed_from_github_release(&zip_only).is_none(),
+            "a source zip is not a platform asset"
         );
     }
 
@@ -296,12 +367,23 @@ mod tests {
         std::fs::create_dir_all(&temp).unwrap();
         let installer = temp.join("FreeHand-setup.exe");
         let script = temp.join("payload.txt");
-        let in_home = home.join("update.exe");
+        let updates = home.join("updates");
+        std::fs::create_dir_all(&updates).unwrap();
+        let in_home = updates.join("update.exe");
         std::fs::write(&installer, b"stub").unwrap();
         std::fs::write(&script, b"stub").unwrap();
         std::fs::write(&in_home, b"stub").unwrap();
         assert!(installer_path_allowed(&installer, &home, &temp), "temp .exe is allowed");
-        assert!(installer_path_allowed(&in_home, &home, &temp), "home .exe is allowed");
+        assert!(
+            installer_path_allowed(&in_home, &home, &temp),
+            "home/updates .exe is allowed"
+        );
+        let elsewhere = home.join("elsewhere.exe");
+        std::fs::write(&elsewhere, b"stub").unwrap();
+        assert!(
+            !installer_path_allowed(&elsewhere, &home, &temp),
+            "home root .exe is not an installer folder"
+        );
         assert!(
             !installer_path_allowed(&script, &home, &temp),
             "non-installer extension refused"

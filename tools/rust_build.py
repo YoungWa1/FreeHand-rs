@@ -83,8 +83,15 @@ def leftovers(log: str) -> list[Path]:
 
 def clear(paths: list[Path]) -> int:
     removed = 0
+    # Only ever delete inside this script's own temp root (X F16): a path parsed out of compiler output must not
+    # point somewhere else.
+    allowed = Path(environment()["TEMP"]).resolve()
     for path in {p for p in paths}:
         try:
+            resolved = path.resolve()
+            if not resolved.is_relative_to(allowed):
+                print(f"  refusing to remove {path} outside {allowed}", file=sys.stderr)
+                continue
             if path.is_dir():
                 shutil.rmtree(path)
             elif path.exists():

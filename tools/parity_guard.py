@@ -109,7 +109,7 @@ def production_sources() -> list[tuple[str, str]]:
             parts = path.relative_to(ROOT).parts
             if "tests" in parts or "target" in parts:
                 continue
-            if root.name == "src-tauri" and parts[1:2] != ("src",):
+            if root.name == "src-tauri" and parts[2:3] != ("src",):
                 continue
             if "crates" in parts:
                 try:
@@ -121,7 +121,15 @@ def production_sources() -> list[tuple[str, str]]:
                 if index != parts.index("crates") + 2:
                     continue
             text = path.read_text(encoding="utf-8", errors="replace")
-            text = text.split("#[cfg(test)]", 1)[0]
+            # Cut only at a `#[cfg(test)]` module, not at the first inline test attribute (X F13): an inline
+            # `#[cfg(test)]` helper before production code used to hide everything after it from the scan.
+            for marker in ("#[cfg(test)]
+mod tests", "#[cfg(test)]
+mod tests"):
+                at = text.find(marker)
+                if at >= 0:
+                    text = text[:at]
+                    break
             out.append((path.relative_to(ROOT).as_posix(), text))
     return out
 

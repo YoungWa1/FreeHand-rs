@@ -155,16 +155,22 @@ fn percent_decode(text: &str) -> String {
                 out.push(b' ');
                 index += 1;
             }
-            b'%' if index + 2 < bytes.len() => match u8::from_str_radix(&text[index + 1..index + 3], 16) {
-                Ok(byte) => {
-                    out.push(byte);
-                    index += 3;
+            // Decode over bytes, never by slicing &str at byte offsets (X C6): a non-ASCII byte next to '%' used to
+            // land the slice inside a multi-byte character and panic.
+            b'%' if index + 2 < bytes.len() => {
+                let high = (bytes[index + 1] as char).to_digit(16);
+                let low = (bytes[index + 2] as char).to_digit(16);
+                match (high, low) {
+                    (Some(high), Some(low)) => {
+                        out.push((high * 16 + low) as u8);
+                        index += 3;
+                    }
+                    _ => {
+                        out.push(bytes[index]);
+                        index += 1;
+                    }
                 }
-                Err(_) => {
-                    out.push(bytes[index]);
-                    index += 1;
-                }
-            },
+            }
             byte => {
                 out.push(byte);
                 index += 1;

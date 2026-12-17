@@ -98,10 +98,17 @@ fn is_executable(path: &Path) -> bool {
 
 /// The person's home (`Path.home()`), not `$FREEHAND_HOME`.
 fn user_home() -> Option<PathBuf> {
-    std::env::var_os("HOME")
-        .filter(|value| !value.is_empty())
-        .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()))
-        .map(PathBuf::from)
+    // On Windows USERPROFILE is the native home; HOME may hold an MSYS-style path (X E17).
+    let names: &[&str] = if cfg!(windows) {
+        &["USERPROFILE", "HOME"]
+    } else {
+        &["HOME", "USERPROFILE"]
+    };
+    names.iter().find_map(|name| {
+        std::env::var_os(name)
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+    })
 }
 
 /// `os.path.realpath` for a program `which` found: symlinked launchers (`/usr/local/bin/node` -> the versioned

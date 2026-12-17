@@ -212,7 +212,25 @@ impl SendConfig {
 
     /// `providers.key_env(cfg, provider)` (`providers.key_env`, 0.1.5).
     pub fn api_key_env(&self) -> Option<String> {
-        key_env(&self.effective_config(), self.provider)
+        // Build only the two keys `key_env` reads instead of cloning the whole config through `effective_config`
+        // on every call (X B17).
+        let mut map = Map::new();
+        match self.config.get("api_key_env") {
+            Some(value) => {
+                map.insert("api_key_env".to_string(), value.clone());
+            }
+            None => {
+                if let Some(env) = self.api_key_env.as_ref().filter(|env| !env.is_empty()) {
+                    map.insert("api_key_env".to_string(), Value::String(env.clone()));
+                }
+            }
+        }
+        if !self.api_base.is_empty() {
+            map.insert("api_base".to_string(), Value::String(self.api_base.clone()));
+        } else if let Some(base) = self.config.get("api_base") {
+            map.insert("api_base".to_string(), base.clone());
+        }
+        key_env(&Value::Object(map), self.provider)
     }
 }
 
@@ -370,6 +388,10 @@ pub async fn send_with_observer(
             streamed && matches!(cfg.provider, Provider::Responses | Provider::Chat | Provider::Anthropic);
         let chat_state = std::sync::Arc::new(std::sync::Mutex::new(ChatStreamState::default()));
         let relay_state = std::sync::Arc::new(std::sync::Mutex::new(AnthropicRelayState::default()));
+        // A frame that is not JSON cannot travel out of the callback; it is recorded here and raised before the reply
+        // is assembled (X B18), instead of being skipped and surfacing later as "the stream ended early".
+        let stream_error: std::sync::Arc<std::sync::Mutex<Option<ModelError>>> =
+            std::sync::Arc::new(std::sync::Mutex::new(None));
         // Streamed replies are read frame by frame, so the interface draws each increment as it arrives; the full
         // body is still assembled afterwards for the provider's own reply assembler.
         let response = if incremental {
@@ -377,12 +399,26 @@ pub async fn send_with_observer(
             let provider = cfg.provider;
             let chat_sink = chat_state.clone();
             let relay_sink = relay_state.clone();
+            let error_sink = std::sync::Arc::clone(&stream_error);
             let on_event = move |event: crate::sse::SseEvent| {
                 if provider == Provider::Anthropic {
-                    if let Some(data) = event.json() {
-                        if let Ok(mut state) = relay_sink.lock() {
-                            state.feed(event.event.as_deref().unwrap_or(""), &data, sink.as_deref());
+                    let Some(data) = event.json() else {
+                        if let Ok(mut slot) = error_sink.lock() {
+                            if slot.is_none() {
+                                *slot = Some(ModelError::new(
+                                    200,
+                                    format!(
+                                        "the Anthropic stream carried an event that is not valid JSON ({}): {}",
+                                        event.event.as_deref().unwrap_or("message"),
+                                        event.data
+                                    ),
+                                ));
+                            }
                         }
+                        return;
+                    };
+                    if let Ok(mut state) = relay_sink.lock() {
+                        state.feed(event.event.as_deref().unwrap_or(""), &data, sink.as_deref());
                     }
                     return;
                 }
@@ -428,7 +464,11 @@ pub async fn send_with_observer(
             let retry_after = response.retry_after();
             return Err(ModelError::new(response.status.as_u16(), response.body).with_retry_after(retry_after));
         }
-        let streamed = body_streamed(&body);
+        if let Ok(mut slot) = stream_error.lock() {
+            if let Some(error) = slot.take() {
+                return Err(error);
+            }
+        }
         if incremental && cfg.provider == Provider::Chat {
             // A frame's failure cannot travel out of the callback, so it is re-raised here before the reply is built.
             let mut state = chat_state.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
@@ -502,7 +542,7 @@ pub fn ws_request_payload(body: &Value) -> String {
 /// The error a cancelled request ends with. The loop turns a cancelled turn into `TurnEnd::Cancelled` before it
 /// judges the failure (`turn.rs`), so this is a value the caller only sees when it cancels without the loop.
 fn cancelled_request() -> ModelError {
-    ModelError::new(0, "the request was cancelled").with_code(Some("cancelled".to_string()))
+    ModelError::cancelled()
 }
 
 async fn send_with_steer_inner(
@@ -613,7 +653,7 @@ async fn send_with_steer_inner(
                     Err(ModelError::new(200, failure.message).with_retry_after(failure.retry_after))
                 }
                 crate::ws::SocketError::Stream(error) => Err(ModelError::new(200, error.to_string())),
-                crate::ws::SocketError::Cancelled => Err(ModelError::new(499, "the turn was cancelled")),
+                crate::ws::SocketError::Cancelled => Err(ModelError::cancelled()),
             }
         }
     }
@@ -1787,6 +1827,15 @@ impl HttpOnce for ReqwestHttp {
                     crate::transport::BodyError::Interrupted(message) => interrupted(message),
                     crate::transport::BodyError::Failure { body, .. } => ModelError::new(200, body),
                 })?;
+                if all.len() + chunk.len() > crate::transport::MAX_BODY_BYTES {
+                    return Err(ModelError::new(
+                        200,
+                        format!(
+                            "the streamed reply exceeded the {} byte limit",
+                            crate::transport::MAX_BODY_BYTES
+                        ),
+                    ));
+                }
                 all.extend_from_slice(&chunk);
                 // `providers.py` reads event by event: a complete frame is handed over before the next byte arrives.
                 for event in decoder.push(&chunk) {

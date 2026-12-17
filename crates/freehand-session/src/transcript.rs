@@ -92,6 +92,9 @@ pub struct TranscriptStore {
     pub saved_len: usize,
     pub saved_bytes: usize,
     pub edited_pending: bool,
+    /// Set when `transcript.json` exists but could not be read (an I/O error other than `NotFound`).
+    /// `save_transcript` refuses to write while set, so a read failure cannot become an overwrite (X A3).
+    pub read_failed: Option<String>,
 }
 
 /// `py_dumps_indent({"items": items})` without cloning `items`.
@@ -196,7 +199,13 @@ pub fn link_over(from: &Path, to: &Path) -> io::Result<()> {
     let tmp = tmp_path(to);
     let _ = std::fs::remove_file(&tmp);
     match std::fs::hard_link(from, &tmp) {
-        Ok(()) => std::fs::rename(&tmp, to),
+        Ok(()) => match std::fs::rename(&tmp, to) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                let _ = std::fs::remove_file(&tmp);
+                Err(error)
+            }
+        },
         Err(_) => copy_over(from, to),
     }
 }
@@ -230,6 +239,11 @@ pub fn copy_over(from: &Path, to: &Path) -> io::Result<()> {
 ///   or stale copy (for example the compact form a rejected-edit test installs) still goes through [`link_over`], so
 ///   the rollback baseline is always the bytes the API accepted, never an older inode with different bytes.
 pub fn save_transcript(store: &mut TranscriptStore, dir: &Path, meta: &mut Value, good: bool) -> io::Result<()> {
+    if let Some(error) = &store.read_failed {
+        return Err(io::Error::other(format!(
+            "transcript.json could not be read earlier ({error}); refusing to overwrite it"
+        )));
+    }
     let meta_map = meta
         .as_object_mut()
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "meta must be a JSON object"))?;
@@ -365,16 +379,23 @@ impl TranscriptStore {
 
         let path = paths::transcript_json(dir);
         if path.exists() {
-            // A read error is treated like an unreadable payload (Python re-raises here); the fallback is the same.
-            let raw = std::fs::read(&path).unwrap_or_default();
-            match parse_transcript_items(&raw) {
-                Ok(items) => {
-                    store.items = items;
-                    store.transcript_sha = sha256_hex(&raw);
-                }
-                Err(_) => {
-                    // A broken transcript is recoverable only from `last_good`, and the hash must not claim the
-                    // broken bytes are ours (`agent.Agent.load_state`).
+            match std::fs::read(&path) {
+                Ok(raw) => match parse_transcript_items(&raw) {
+                    Ok(items) => {
+                        store.items = items;
+                        store.transcript_sha = sha256_hex(&raw);
+                    }
+                    Err(_) => {
+                        // A broken transcript is recoverable only from `last_good`, and the hash must not claim the
+                        // broken bytes are ours (`agent.Agent.load_state`).
+                        store.items = read_last_good_items(dir).unwrap_or_default();
+                        store.transcript_sha = String::new();
+                    }
+                },
+                // An existing file that cannot be read is not an empty transcript: keep the fallback for this
+                // process but forbid saving over the real bytes (X A3).
+                Err(error) => {
+                    store.read_failed = Some(error.to_string());
                     store.items = read_last_good_items(dir).unwrap_or_default();
                     store.transcript_sha = String::new();
                 }
@@ -509,7 +530,11 @@ fn read_last_good_items(dir: &Path) -> Option<Vec<Value>> {
 /// `{:.1}` formatting (correctly rounded decimal output) does. The result is parsed back into a JSON number that
 /// keeps the exact literal, so `py_dumps_indent` re-spells it with `repr(float)`.
 fn py_round_1(value: f64) -> Value {
-    serde_json::from_str(&format!("{value:.1}")).unwrap_or(Value::Null)
+    // A non-finite elapsed time cannot be represented in JSON; write 0.0 rather than a silent `null` (X A16).
+    if !value.is_finite() {
+        return Value::from(0.0);
+    }
+    serde_json::from_str(&format!("{value:.1}")).unwrap_or(Value::from(0.0))
 }
 
 /// `time.time()` in seconds with a fractional part.

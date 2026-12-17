@@ -995,8 +995,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         // Optional subtasks (`FREEHAND_SUBTASKS=1`): every `subtask` call of this reply starts together before
         // the loop records results in the model's order, so sibling subtasks really overlap.
         let tool_calls = calls.len();
-        let mut subtask_handles: std::collections::HashMap<usize, tokio::task::JoinHandle<Result<String, String>>> =
-            std::collections::HashMap::new();
+        let mut subtask_handles: SubtaskGuard = SubtaskGuard::default();
         if crate::subtask::enabled() {
             if let Some(binary) = crate::subtask::resolve_binary() {
                 let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(crate::subtask::concurrency()));
@@ -1030,7 +1029,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                     let cancel = cancel.clone();
                     let binary = binary.clone();
                     let semaphore = std::sync::Arc::clone(&semaphore);
-                    subtask_handles.insert(
+                    subtask_handles.0.insert(
                         index,
                         tokio::spawn(async move {
                             crate::subtask::run(
@@ -1054,7 +1053,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             if is_cancelled(ctx) {
                 return Ok(TurnEnd::Cancelled);
             }
-            match run_one_call(ctx, call, index + 1, subtask_handles.remove(&index)).await {
+            match run_one_call(ctx, call, index + 1, subtask_handles.0.remove(&index)).await {
                 Ok(()) => {}
                 Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
                 Err(RunErr::Failed(failure)) => return Err(failure),
@@ -2633,8 +2632,20 @@ fn meta_f64(meta: &Value, key: &str) -> f64 {
 }
 
 fn bump(meta: &mut Value, key: &str, delta: i64) {
-    let next = meta.get(key).and_then(Value::as_i64).unwrap_or(0) + delta;
-    set(meta, key, json!(next));
+    // Same rule as `agent::bump` (X C9): integral floats count and overflow saturates instead of panicking.
+    let current = match meta.get(key) {
+        Some(Value::Number(number)) => number
+            .as_i64()
+            .or_else(|| {
+                number
+                    .as_f64()
+                    .filter(|value| value.is_finite())
+                    .map(|value| value as i64)
+            })
+            .unwrap_or(0),
+        _ => 0,
+    };
+    set(meta, key, json!(current.saturating_add(delta)));
 }
 
 fn bump_f64(meta: &mut Value, key: &str, delta: f64) {
@@ -3213,5 +3224,18 @@ mod tests {
             classify_recovery(&failure(500, "boom", None), none),
             vec![Recovery::Report]
         );
+    }
+}
+
+/// Aborts still-running subtasks when the turn returns early (X C8): a cancelled or failed turn used to drop the
+/// `JoinHandle`s, leaving children detached until they noticed the cancel token (or longer).
+#[derive(Default)]
+struct SubtaskGuard(std::collections::HashMap<usize, tokio::task::JoinHandle<Result<String, String>>>);
+
+impl Drop for SubtaskGuard {
+    fn drop(&mut self) {
+        for (_, handle) in self.0.drain() {
+            handle.abort();
+        }
     }
 }

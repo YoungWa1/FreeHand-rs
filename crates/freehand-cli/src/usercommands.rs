@@ -251,11 +251,15 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 fn path_text(path: &Path) -> String {
-    path.to_string_lossy()
-        .replace('/', "\\")
-        .strip_prefix(r"\\?\")
-        .map(str::to_string)
-        .unwrap_or_else(|| path.to_string_lossy().replace('/', "\\"))
+    // Separators are only rewritten on Windows (X C3): on Unix a backslash is a legal file-name character, and
+    // replacing '/' broke /commands, context blocks and trust keys.
+    let text = path.to_string_lossy();
+    let stripped = freehand_core::paths::strip_verbatim(&text);
+    if cfg!(windows) {
+        stripped.replace('/', "\\")
+    } else {
+        stripped
+    }
 }
 
 #[cfg(test)]

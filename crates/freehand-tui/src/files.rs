@@ -142,11 +142,23 @@ impl FileIndex {
             .stderr(Stdio::null());
         freehand_core::win::hide_console(&mut command);
         let mut child = command.spawn().ok()?;
+        // Drain stdout while the child runs (X E1): waiting for exit first deadlocked any repository whose
+        // `git ls-files` output did not fit in the pipe buffer, so a large repo always hit the 5 s timeout.
+        let stdout_pipe = child.stdout.take();
+        let stdout_thread = std::thread::spawn(move || {
+            use std::io::Read;
+            let mut out = Vec::new();
+            if let Some(mut stdout) = stdout_pipe {
+                let _ = stdout.read_to_end(&mut out);
+            }
+            out
+        });
         let started = Instant::now();
         loop {
             match child.try_wait() {
                 Ok(Some(status)) => {
                     if !status.success() {
+                        let _ = stdout_thread.join();
                         return None;
                     }
                     break;
@@ -155,21 +167,19 @@ impl FileIndex {
                 Err(_) => {
                     let _ = child.kill();
                     let _ = child.wait();
+                    let _ = stdout_thread.join();
                     return None;
                 }
             }
             if started.elapsed() > Duration::from_secs(5) {
                 freehand_agent::bash::kill_tree(child.id());
                 let _ = child.wait();
+                let _ = stdout_thread.join();
                 return None;
             }
             std::thread::sleep(Duration::from_millis(5));
         }
-        let mut out = Vec::new();
-        if let Some(mut stdout) = child.stdout.take() {
-            use std::io::Read;
-            let _ = stdout.read_to_end(&mut out);
-        }
+        let out = stdout_thread.join().unwrap_or_default();
         let text = String::from_utf8_lossy(&out);
         let files: Vec<String> = text
             .split('\0')

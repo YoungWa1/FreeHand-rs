@@ -18,6 +18,7 @@ Run: python tools/contract_extract.py [--write]
 from __future__ import annotations
 
 import argparse
+import sys
 import re
 from collections import Counter
 from pathlib import Path
@@ -101,7 +102,7 @@ def layer_of(body: str) -> str:
 def collect():
     rows = []
     for path in sorted(CRATES.rglob("*.rs")):
-        if "\\src\\" not in str(path) and "\\tests\\" not in str(path):
+        if "src" not in path.parts and "tests" not in path.parts:
             continue
         text = path.read_text(encoding="utf-8", errors="ignore")
         if "#[" not in text:
@@ -169,6 +170,9 @@ def main() -> int:
     parser.add_argument("--write", action="store_true", help="write docs/contract.draft.md")
     args = parser.parse_args()
     rows = collect()
+    if not rows:
+        print("no Rust sources found under crates/ (run from the repository root)", file=sys.stderr)
+        return 1
     text = render(rows)
     counts = Counter(row["layer"] for row in rows)
     print(f"tests={len(rows)} lines={len(text.splitlines())} layers={dict(counts)}")

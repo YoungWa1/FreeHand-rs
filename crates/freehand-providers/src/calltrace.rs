@@ -150,6 +150,9 @@ pub struct Trace {
     seen: HashSet<String>,
     n: u64,
     last: Vec<String>,
+    /// Held while this writer exists (X B8): two sessions writing the same trace directory used to interleave lines
+    /// and duplicate blob numbers.
+    _lock: freehand_core::lock::Guard,
 }
 
 impl Trace {
@@ -157,6 +160,11 @@ impl Trace {
     pub fn new(directory: impl AsRef<Path>) -> Result<Trace, String> {
         let dir = directory.as_ref().to_path_buf();
         fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+        let lock_path = dir.join("calltrace.lock");
+        // A plain carrier lock with a timeout, not acquire_ordered (X B8): the trace writer lives through the whole
+        // turn, and the ordered stack forbids taking the session lock (order 0) after a Custom lock (order 3).
+        let _lock = freehand_core::lock::acquire_path(&lock_path, 3_000)
+            .map_err(|err| format!("cannot lock {}: {err}", lock_path.display()))?;
         let blobs = dir.join(BLOBS_FILE);
         let requests = dir.join(REQUESTS_FILE);
 
@@ -194,6 +202,7 @@ impl Trace {
             seen,
             n,
             last,
+            _lock,
         })
     }
 
@@ -571,7 +580,8 @@ impl Reader {
             blob_text.push('\n');
         }
         let out_blobs = out.join(BLOBS_FILE);
-        fs::write(&out_blobs, blob_text).map_err(|err| format!("cannot write {}: {err}", out_blobs.display()))?;
+        freehand_core::fsutil::write_atomic_unique(&out_blobs, blob_text.as_bytes())
+            .map_err(|err| format!("cannot write {}: {err}", out_blobs.display()))?;
 
         let mut writer = Trace::new(out)?;
         let mut lines: Vec<String> = Vec::new();
@@ -607,7 +617,8 @@ impl Reader {
             text.push('\n');
         }
         let out_requests = out.join(REQUESTS_FILE);
-        fs::write(&out_requests, text).map_err(|err| format!("cannot write {}: {err}", out_requests.display()))
+        freehand_core::fsutil::write_atomic_unique(&out_requests, text.as_bytes())
+            .map_err(|err| format!("cannot write {}: {err}", out_requests.display()))
     }
 
     fn body_of(&self, request: &Request) -> Result<Value, String> {
@@ -689,7 +700,9 @@ fn append(path: &Path, text: &str) -> Result<(), String> {
         .open(path)
         .map_err(|err| format!("cannot open {}: {err}", path.display()))?;
     file.write_all(text.as_bytes())
-        .map_err(|err| format!("cannot write {}: {err}", path.display()))
+        .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
+    file.sync_data()
+        .map_err(|err| format!("cannot sync {}: {err}", path.display()))
 }
 
 fn read_text(path: &Path) -> Result<Option<String>, String> {

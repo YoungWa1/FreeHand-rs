@@ -74,25 +74,31 @@ const COMMAND_NAME_MAX: usize = 40;
 /// `project_path(s)` with `str(query.get("path") or "")`, so a missing `path` is the empty string — which matches no
 /// session unless its `session.json` literally holds `"project": ""`. That is copied, not "fixed" to a working
 /// default. Order is `all_sessions()`'s: the one written to last first.
-pub(crate) async fn g_archived(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Response {
+pub(crate) async fn g_archived(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Result<Response, RouteError> {
     let query = crate::server::query_first(&uri);
     let project = if query.get("no_project").map(String::as_str) == Some("1") {
         None
     } else {
         Some(query.get("path").cloned().unwrap_or_default())
     };
-    let found = control::listed_sessions(&hub.sessions_root());
-    let controllers = hub.controller_snapshot();
-    let hits: Vec<Value> = found
-        .iter()
-        .filter(|info| {
-            truthy(info.get("archived"))
-                && truthy(info.get("interactive"))
-                && control::project_path(info).as_deref() == project.as_deref()
-        })
-        .map(|info| control::row(info, &controllers))
-        .collect();
-    reply::json(StatusCode::OK, json!({ "hits": hits }))
+    let hub = Arc::clone(&hub);
+    // `listed_sessions` walks every session folder (X D8).
+    let hits = blocking::run(move || {
+        let found = control::listed_sessions(&hub.sessions_root());
+        let controllers = hub.controller_snapshot();
+        let hits = found
+            .iter()
+            .filter(|info| {
+                truthy(info.get("archived"))
+                    && truthy(info.get("interactive"))
+                    && control::project_path(info).as_deref() == project.as_deref()
+            })
+            .map(|info| control::row(info, &controllers))
+            .collect::<Vec<Value>>();
+        Ok::<_, RouteError>(hits)
+    })
+    .await?;
+    Ok(reply::json(StatusCode::OK, json!({ "hits": hits })))
 }
 
 // ---- G10: slash commands ------------------------------------------------------------------------------------------
@@ -111,7 +117,12 @@ pub(crate) async fn g_commands(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: 
     } else {
         Some(hub.controller_async(&sid).await?)
     };
-    let commands = commands_for(&hub, location.as_deref(), controller.as_deref());
+    // `commands_for` reads user command/skill directories and config (X D8).
+    let hub_for_work = Arc::clone(&hub);
+    let commands = blocking::run(move || {
+        Ok::<_, RouteError>(commands_for(&hub_for_work, location.as_deref(), controller.as_deref()))
+    })
+    .await?;
     Ok(reply::json(StatusCode::OK, json!({ "commands": commands })))
 }
 
@@ -464,7 +475,7 @@ pub(crate) async fn g_search(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Ur
         Ok::<_, RouteError>((hits, projects))
     })
     .await
-    .unwrap_or_else(|_| (Vec::new(), Vec::new()));
+    .map_err(|_| reply::unexpected_error("the search worker failed"))?;
     Ok(reply::json(
         StatusCode::OK,
         json!({ "hits": hits, "projects": projects }),
@@ -535,8 +546,19 @@ fn first_matching_line(dir: &Path, needle: &str) -> Option<String> {
 /// The window around the match (`server.Hub.row`): `"…"` when the match is past 40 characters, then 40 before
 /// and 80 from it — in characters, as Python's string slicing is.
 fn excerpt(line: &str, needle: &str) -> String {
-    let lower = line.to_lowercase();
-    let at = char_index_of(&lower, needle).unwrap_or(0);
+    // Map each lowered character back to its original index (X D14): a character whose lowercase expands to several
+    // chars (İ -> i + combining dot) made the lowered index point at the wrong place in the original line.
+    let mut lower = String::new();
+    let mut map: Vec<usize> = Vec::new();
+    for (index, ch) in line.chars().enumerate() {
+        for lowered in ch.to_lowercase() {
+            lower.push(lowered);
+            map.push(index);
+        }
+    }
+    let needle_lower: String = needle.chars().flat_map(|ch| ch.to_lowercase()).collect();
+    let at_lower = char_index_of(&lower, &needle_lower).unwrap_or(0);
+    let at = map.get(at_lower).copied().unwrap_or(0);
     let chars: Vec<char> = line.chars().collect();
     let start = at.saturating_sub(40);
     let end = (at + 80).min(chars.len());
@@ -691,7 +713,7 @@ pub(crate) async fn g_files(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri
     let files = match location {
         Some(cwd) => blocking::run(move || Ok::<_, RouteError>(files_in(&cwd, &q)))
             .await
-            .unwrap_or_default(),
+            .map_err(|_| reply::unexpected_error("the file-list worker failed"))?,
         None => Vec::new(),
     };
     Ok(reply::json(StatusCode::OK, json!({ "files": files })))
@@ -817,8 +839,13 @@ pub(crate) async fn g_session_models(
     State(hub): State<Arc<Hub>>,
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
-    let config = read_config(controller.dir());
-    let settings = control::load_settings(hub.settings_path.as_deref());
+    let dir = controller.dir().to_path_buf();
+    let settings_path = hub.settings_path.clone();
+    // Reading the session config and the settings file is blocking disk IO (X D8).
+    let (config, settings) = blocking::run(move || {
+        Ok::<_, RouteError>((read_config(&dir), control::load_settings(settings_path.as_deref())))
+    })
+    .await?;
     let body = crate::http::routes_settings::models_reply(&hub, &config, &settings, true).await?;
     Ok(reply::json(StatusCode::OK, body))
 }

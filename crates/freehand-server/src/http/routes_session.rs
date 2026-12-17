@@ -292,7 +292,8 @@ pub(crate) async fn p_message(
     // file names, which `kept_pictures` validates before opening anything.
     let names = data.get("pictures").cloned();
     let images_dir = controller.dir().to_path_buf();
-    images.extend(blocking::run(move || kept_pictures(&images_dir, names.as_ref())).await?);
+    let image_max = hub.config.image_max;
+    images.extend(blocking::run(move || kept_pictures(&images_dir, names.as_ref(), image_max)).await?);
     let mode = data.get("mode").and_then(Value::as_str).unwrap_or("steer");
     if mode != "steer" && mode != "queue" {
         // `server.Handler.events`: checked here, before `send`, exactly as the source does.
@@ -309,7 +310,11 @@ pub(crate) async fn p_message(
 }
 
 /// `Hub.pictures` (`server.Hub.pictures`): images kept with the session, by name, to send again.
-fn kept_pictures(dir: &std::path::Path, names: Option<&Value>) -> Result<Vec<(String, Vec<u8>)>, RouteError> {
+fn kept_pictures(
+    dir: &std::path::Path,
+    names: Option<&Value>,
+    image_max: usize,
+) -> Result<Vec<(String, Vec<u8>)>, RouteError> {
     let Some(Value::Array(names)) = names else {
         return Ok(Vec::new());
     };
@@ -327,6 +332,14 @@ fn kept_pictures(dir: &std::path::Path, names: Option<&Value>) -> Result<Vec<(St
         let path = dir.join("images").join(name);
         if !safe || !path.is_file() {
             return Err(no_picture());
+        }
+        // The size limit applies to kept pictures too (X D16).
+        let length = fs::metadata(&path).map(|meta| meta.len()).unwrap_or(0);
+        if length > image_max as u64 {
+            return Err(RouteError::api(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                format!("{name} is larger than 4 MB."),
+            ));
         }
         let bytes = fs::read(&path).map_err(|_| no_picture())?;
         found.push((name.to_string(), bytes));

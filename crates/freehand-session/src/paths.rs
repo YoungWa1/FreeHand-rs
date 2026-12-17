@@ -214,7 +214,10 @@ pub fn snapshot_store(workdir: &Path) -> PathBuf {
 }
 
 pub fn snapshot_store_under(home: &Path, workdir: &Path) -> PathBuf {
-    let resolved = workdir.canonicalize().unwrap_or_else(|_| workdir.to_path_buf());
+    // Windows canonicalize returns a verbatim path; Python's Path.resolve() does not, and one folder must map to
+    // one store key on both runtimes (X A1).
+    let resolved =
+        freehand_core::paths::strip_verbatim_path(&workdir.canonicalize().unwrap_or_else(|_| workdir.to_path_buf()));
     let key = hex16(&resolved.to_string_lossy());
     let name = resolved
         .file_name()

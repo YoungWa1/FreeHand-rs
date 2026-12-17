@@ -8,7 +8,6 @@ pub mod post;
 pub(crate) mod safe_path;
 
 use std::collections::{BTreeMap, HashMap};
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -837,6 +836,42 @@ fn tail_chars(text: &str, limit: usize) -> String {
     text.chars().skip(count - limit).collect()
 }
 
+/// Read at most `limit` bytes from `reader`, keep draining so the child never blocks on a full pipe, and append a
+/// marker when output was dropped (X E3).
+pub(crate) fn read_bounded(mut reader: impl std::io::Read, limit: usize) -> Vec<u8> {
+    let mut out = Vec::new();
+    let mut chunk = [0u8; 65_536];
+    let mut truncated = false;
+    loop {
+        match reader.read(&mut chunk) {
+            Ok(0) => break,
+            Ok(read) => {
+                if out.len() < limit {
+                    let take = (limit - out.len()).min(read);
+                    out.extend_from_slice(&chunk[..take]);
+                    if take < read {
+                        truncated = true;
+                    }
+                } else {
+                    truncated = true;
+                }
+            }
+            Err(_) => break,
+        }
+    }
+    if truncated {
+        out.extend_from_slice(
+            format!(
+                "
+…[output truncated at {limit} bytes]…
+"
+            )
+            .as_bytes(),
+        );
+    }
+    out
+}
+
 fn head_chars(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
@@ -868,18 +903,12 @@ pub fn run(cwd: &Path, argv: &[String], timeout: Duration) -> Result<String, Act
         message: format!("Could not start {}. Is it installed?", argv[0]),
         code: "workbench",
     })?;
-    let mut stdout_pipe = child.stdout.take().expect("piped");
-    let mut stderr_pipe = child.stderr.take().expect("piped");
-    let stdout_thread = std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = stdout_pipe.read_to_end(&mut buffer);
-        buffer
-    });
-    let stderr_thread = std::thread::spawn(move || {
-        let mut buffer = Vec::new();
-        let _ = stderr_pipe.read_to_end(&mut buffer);
-        buffer
-    });
+    let stdout_pipe = child.stdout.take().expect("piped");
+    let stderr_pipe = child.stderr.take().expect("piped");
+    // Bounded capture (X E3): a chatty git command cannot grow the process heap without limit; the tail is what
+    // callers show, so the marker also says how much was dropped.
+    let stdout_thread = std::thread::spawn(move || read_bounded(stdout_pipe, 8 * 1024 * 1024));
+    let stderr_thread = std::thread::spawn(move || read_bounded(stderr_pipe, 8 * 1024 * 1024));
     let start = Instant::now();
     let status = loop {
         match child.try_wait() {

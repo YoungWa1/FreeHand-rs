@@ -64,16 +64,17 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
             "--routes" => set_mode(&mut inv, Mode::Routes)?,
             "--serve" => {
                 set_mode(&mut inv, Mode::Serve)?;
-                if let Some(value) = args
-                    .get(index)
-                    .filter(|value| value.chars().all(|ch| ch.is_ascii_digit()))
-                {
-                    inv.serve_port = Some(
-                        value
-                            .parse::<u16>()
-                            .map_err(|_| format!("--serve port must be 0-65535, got {value}"))?,
-                    );
-                    index += 1;
+                if let Some(value) = args.get(index) {
+                    if value.chars().next().is_some_and(|ch| ch.is_ascii_digit()) {
+                        // Anything that starts like a port must parse as one (X F18): `--serve 12abc` used to be
+                        // passed through silently as a positional argument.
+                        inv.serve_port = Some(
+                            value
+                                .parse::<u16>()
+                                .map_err(|_| format!("--serve port must be 0-65535, got {value}"))?,
+                        );
+                        index += 1;
+                    }
                 }
             }
             other if other.starts_with("--serve=") => {
@@ -92,6 +93,10 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
                 let Some(name) = args.get(index) else {
                     return Err("--route needs a route name (see --routes)".to_string());
                 };
+                if name.starts_with('-') {
+                    // Do not swallow the next option as a route name (X F18).
+                    return Err(format!("--route needs a route name, got the option {name}"));
+                }
                 inv.route = Some(name.clone());
                 index += 1;
             }
@@ -206,7 +211,7 @@ fn main() -> std::process::ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     // The shell hook invocation from the runtime: `freehand-rs -lc <command>` (see `gate`).
     if args.first().map(String::as_str) == Some("-lc") {
-        return std::process::ExitCode::from(gate::run(&args) as u8);
+        return std::process::ExitCode::from(exit_status_u8(Some(gate::run(&args))));
     }
     let inv = match parse_args(&args) {
         Ok(inv) => inv,
@@ -357,13 +362,21 @@ fn main() -> std::process::ExitCode {
     // the same state file; only the non-failover single-route path records the process outcome here.
     if failover.is_none() {
         if let (Some(route), Some(code)) = (&route, status.code()) {
-            let mut state = config::load_state(&home);
-            state.record(route, code == 0, now);
-            config::save_state(&home, &state);
+            let _ = config::mutate_state(&home, |state| state.record(route, code == 0, now));
         }
     }
 
-    std::process::ExitCode::from(status.code().unwrap_or(1) as u8)
+    std::process::ExitCode::from(exit_status_u8(status.code()))
+}
+
+/// Map a 32-bit child status onto an 8-bit process exit without turning a failure into 0 (X F7): 256 used to
+/// truncate to 0 and look like success.
+fn exit_status_u8(code: Option<i32>) -> u8 {
+    match code {
+        Some(0) => 0,
+        Some(code) if (1..=255).contains(&code) => code as u8,
+        _ => 1,
+    }
 }
 
 #[cfg(test)]

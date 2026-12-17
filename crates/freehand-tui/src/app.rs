@@ -936,6 +936,8 @@ impl App {
         let text = expand_pastes(&text, &self.pastes);
         self.pastes.clear();
         self.cursor = 0;
+        // A selection cannot outlive the text it pointed into (X E11): a stale anchor highlighted new input.
+        self.input_anchor = None;
         self.history_at = None;
         self.menu_dismissed = false;
         if text.trim().is_empty() {
@@ -1680,6 +1682,7 @@ impl App {
         self.history_at = Some(at);
         self.input = self.history[at].clone();
         self.cursor = self.char_len();
+        self.input_anchor = None;
     }
 
     fn history_next(&mut self) {
@@ -1692,6 +1695,7 @@ impl App {
             self.input = self.draft.clone();
         }
         self.cursor = self.char_len();
+        self.input_anchor = None;
     }
 
     fn scroll_page(&mut self, direction: isize) {

@@ -84,7 +84,17 @@ pub fn list_routes(home: &Path, out: &mut dyn Write) {
 pub fn doctor(home: &Path, freehand: &Path, out: &mut dyn Write) -> bool {
     let mut ok = true;
     let _ = writeln!(out, "FreeHand-rs 可选层自检（不联网、不上报）");
-    if freehand.is_file() || std::env::var_os("PATH").is_some() {
+    // "Some PATH variable exists" is always true and made this check a false positive (X F8): look for the binary.
+    let on_path = std::env::var_os("PATH")
+        .map(|paths| {
+            std::env::split_paths(&paths).any(|dir| {
+                dir.join("freehand.exe").is_file()
+                    || dir.join("freehand").is_file()
+                    || dir.join("freehand-rs.exe").is_file()
+            })
+        })
+        .unwrap_or(false);
+    if freehand.is_file() || on_path {
         let _ = writeln!(out, "  核心程序 freehand：{}", freehand.display());
     } else {
         let _ = writeln!(out, "  [x] 找不到核心程序 freehand（设 FREEHAND_BIN 或放到同目录）");

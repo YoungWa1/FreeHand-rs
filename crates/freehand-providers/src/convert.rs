@@ -507,13 +507,16 @@ fn chat_user(parts: &[Value]) -> Value {
 fn push_tool_call(out: &mut Vec<Value>, call: Value) {
     if let Some(last) = out.last_mut() {
         if last.get("role").and_then(Value::as_str) == Some("assistant") {
-            let map = last.as_object_mut().expect("messages are objects");
-            map.entry("tool_calls")
-                .or_insert_with(|| Value::Array(Vec::new()))
-                .as_array_mut()
-                .expect("tool_calls is a list")
-                .push(call);
-            return;
+            if let Some(map) = last.as_object_mut() {
+                let entry = map.entry("tool_calls").or_insert_with(|| Value::Array(Vec::new()));
+                if let Some(list) = entry.as_array_mut() {
+                    list.push(call);
+                    return;
+                }
+                // A malformed existing `tool_calls` is replaced instead of panicking (X B15).
+                *entry = Value::Array(vec![call]);
+                return;
+            }
         }
     }
     out.push(json!({"role": "assistant", "content": "", "tool_calls": [call]}));

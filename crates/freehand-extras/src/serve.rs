@@ -45,13 +45,32 @@ pub fn run(home: &Path, port: u16) -> Result<(), String> {
         bound.port()
     );
     let _ = std::io::stdout().flush();
+    // One thread per connection with a hard cap (X F9): the previous serial loop let any local client that sent a
+    // partial request stall the status page for five seconds. Up to 32 connections run concurrently; beyond that new
+    // connections are closed.
+    struct ActiveGuard(std::sync::Arc<std::sync::atomic::AtomicUsize>);
+    impl Drop for ActiveGuard {
+        fn drop(&mut self) {
+            self.0.fetch_sub(1, std::sync::atomic::Ordering::Relaxed);
+        }
+    }
+    let active = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
     for stream in listener.incoming() {
         let Ok(mut stream) = stream else {
             continue;
         };
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
-        let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
-        let _ = handle_connection(&mut stream, home, bound.port());
+        if active.load(std::sync::atomic::Ordering::Relaxed) >= 32 {
+            continue;
+        }
+        active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let guard = ActiveGuard(std::sync::Arc::clone(&active));
+        let home = home.to_path_buf();
+        std::thread::spawn(move || {
+            let _guard = guard;
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let _ = stream.set_write_timeout(Some(Duration::from_secs(5)));
+            let _ = handle_connection(&mut stream, &home, bound.port());
+        });
     }
     Ok(())
 }

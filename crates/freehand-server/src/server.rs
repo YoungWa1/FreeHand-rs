@@ -438,19 +438,41 @@ fn percent_decode(raw: &str) -> String {
 /// Both `ticket` and `token` are bearer values in the query string (`/` is opened as `/?token=…`, image and page
 /// URLs carry a ticket); writing either to `web.log` leaves a usable credential on disk, and the background daemon
 /// keeps that file (with a `.1` rotation beside it). The path and the shape of the query are what the log is for.
+/// Percent-decode a query key for comparison (`%74icket` -> `ticket`).
+fn decoded_key(key: &str) -> String {
+    let bytes = key.as_bytes();
+    let mut out = String::with_capacity(key.len());
+    let mut index = 0;
+    while index < bytes.len() {
+        if bytes[index] == b'%' && index + 2 < bytes.len() {
+            let high = (bytes[index + 1] as char).to_digit(16);
+            let low = (bytes[index + 2] as char).to_digit(16);
+            if let (Some(high), Some(low)) = (high, low) {
+                out.push((high * 16 + low) as u8 as char);
+                index += 3;
+                continue;
+            }
+        }
+        out.push(bytes[index] as char);
+        index += 1;
+    }
+    out
+}
+
 fn log_target(uri: &axum::http::Uri) -> String {
     let mut target = uri.path().to_string();
     if let Some(query) = uri.query() {
-        let redacted: Vec<&str> = query
+        let redacted: Vec<String> = query
             .split('&')
             .map(|pair| {
-                if pair.starts_with("ticket=") {
-                    "ticket=…"
-                } else if pair.starts_with("token=") {
-                    "token=…"
-                } else {
-                    pair
+                // Compare the percent-decoded, case-folded key (X D13): `%74icket=` and `TOKEN=` were written to
+                // web.log verbatim. The original key spelling is kept; only the value is hidden.
+                let (key, _) = pair.split_once('=').unwrap_or((pair, ""));
+                let decoded = decoded_key(key).to_ascii_lowercase();
+                if decoded == "ticket" || decoded == "token" {
+                    return format!("{key}=…");
                 }
+                pair.to_string()
             })
             .collect();
         target.push('?');

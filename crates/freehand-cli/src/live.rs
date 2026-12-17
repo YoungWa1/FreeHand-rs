@@ -165,7 +165,7 @@ impl LiveSession {
     fn persist_cfg(&self) {
         let shared = self.shared();
         let text = store::py_dumps_indent_ascii(&Value::Object(shared.cfg.clone()));
-        let _ = std::fs::write(paths::config_json(&shared.dir), text);
+        let _ = freehand_core::fsutil::write_atomic_unique(&paths::config_json(&shared.dir), text.as_bytes());
     }
 
     /// Open the snapshot store for the current session, if this folder has one.
@@ -1587,6 +1587,9 @@ impl Turn for LiveTurn {
         };
         let (tx, rx) = mpsc::channel();
         self.events = Some(rx);
+        // A fresh token for this command (X C4): an Esc that cancelled an earlier turn left the token cancelled, so
+        // the next `!command` was killed on its first poll.
+        self.control.reset();
         let control = self.control.clone();
         let worker = std::thread::spawn(move || {
             let _ = tx.send(json!({"type": "tool_start", "name": "bash", "args": {"command": command}}));
@@ -1627,14 +1630,31 @@ impl Turn for LiveTurn {
                 readers.push(std::thread::spawn(move || {
                     use std::io::Read;
                     let mut source = source;
+                    // Bound the captured output of an interactive !command (X C15): keep draining so the child never
+                    // blocks on a full pipe, but stop accumulating and forwarding past 2 MiB.
+                    const MAX_OUTPUT_BYTES: usize = 2 * 1024 * 1024;
                     let mut buffer = [0u8; 8192];
                     while let Ok(read) = source.read(&mut buffer) {
                         if read == 0 {
                             break;
                         }
                         let text = String::from_utf8_lossy(&buffer[..read]).to_string();
-                        output.lock().unwrap_or_else(|error| error.into_inner()).push_str(&text);
-                        let _ = tx.send(json!({"type": "tool_output", "delta": text}));
+                        let mut out = output.lock().unwrap_or_else(|error| error.into_inner());
+                        if out.len() >= MAX_OUTPUT_BYTES {
+                            continue;
+                        }
+                        let remaining = MAX_OUTPUT_BYTES - out.len();
+                        let piece: String = text.chars().take(remaining).collect();
+                        out.push_str(&piece);
+                        if out.len() >= MAX_OUTPUT_BYTES {
+                            out.push_str(
+                                "
+…[output truncated]…
+",
+                            );
+                        }
+                        drop(out);
+                        let _ = tx.send(json!({"type": "tool_output", "delta": piece}));
                     }
                 }));
             }
@@ -2406,7 +2426,10 @@ fn save_setting(key: &str, value: Value) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, store::py_dumps_indent_ascii(&Value::Object(settings)));
+    let _ = freehand_core::fsutil::write_atomic_unique(
+        &path,
+        store::py_dumps_indent_ascii(&Value::Object(settings)).as_bytes(),
+    );
 }
 
 /// The person's home directory, which `snapshots.rs` compares against to switch undo off in `~`.
@@ -2829,7 +2852,10 @@ fn set_trust(cwd: &Path, trusted: bool) {
     if let Some(parent) = path.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
-    let _ = std::fs::write(path, store::py_dumps_indent_ascii(&Value::Object(settings)));
+    let _ = freehand_core::fsutil::write_atomic_unique(
+        &path,
+        store::py_dumps_indent_ascii(&Value::Object(settings)).as_bytes(),
+    );
 }
 
 /// The provider a new session would name, for the prompt's image-part wording (`session.new_config`'s `name`).

@@ -282,6 +282,10 @@ fn replace_executable(exe: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     let backup = parent.join(format!(".{name}.old-{pid}"));
     let _ = std::fs::remove_file(&staging);
     std::fs::write(&staging, bytes).map_err(|error| format!("writing {}: {error}", staging.display()))?;
+    // fsync before the rename (X C13): a crash must not leave a truncated executable in place of the old one.
+    if let Ok(handle) = std::fs::OpenOptions::new().write(true).open(&staging) {
+        let _ = handle.sync_all();
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;

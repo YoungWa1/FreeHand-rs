@@ -90,7 +90,7 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
-fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str, default: &str) -> String {
+fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str, default: &str) -> Result<String, String> {
     if default.is_empty() {
         let _ = write!(out, "{prompt}: ");
     } else {
@@ -98,14 +98,17 @@ fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str, default: &str
     }
     let _ = out.flush();
     let mut line = String::new();
-    if input.read_line(&mut line).is_err() {
-        return default.to_string();
+    // EOF is an abort, not "accept the default" (X F10): piped empty input used to silently choose a provider and
+    // turn the approval gate on.
+    match input.read_line(&mut line) {
+        Ok(0) | Err(_) => return Err("输入结束，向导已取消（未写入任何配置）".to_string()),
+        Ok(_) => {}
     }
     let answer = line.trim();
     if answer.is_empty() {
-        default.to_string()
+        Ok(default.to_string())
     } else {
-        answer.to_string()
+        Ok(answer.to_string())
     }
 }
 
@@ -128,7 +131,7 @@ pub fn run(
     for (index, preset) in PRESETS.iter().enumerate() {
         let _ = writeln!(out, "  {}. {}", index + 1, preset.label);
     }
-    let choice = ask(input, out, "选择提供商", "1");
+    let choice = ask(input, out, "选择提供商", "1")?;
     let index = choice
         .parse::<usize>()
         .ok()
@@ -137,12 +140,12 @@ pub fn run(
         - 1;
     let preset = &PRESETS[index];
 
-    let api_base = ask(input, out, "API base（留空用默认）", preset.api_base);
-    let mut model = ask(input, out, "模型（留空用默认）", preset.model);
+    let api_base = ask(input, out, "API base（留空用默认）", preset.api_base)?;
+    let mut model = ask(input, out, "模型（留空用默认）", preset.model)?;
     if preset.require_model && model.is_empty() {
         for _ in 0..3 {
             let _ = writeln!(out, "该渠道没有通用默认模型：请填写免费模型名（见服务商模型列表）。");
-            model = ask(input, out, "模型", "");
+            model = ask(input, out, "模型", "")?;
             if !model.is_empty() {
                 break;
             }
@@ -151,17 +154,13 @@ pub fn run(
             return Err(format!("渠道 {} 需要模型名，未填写", preset.key));
         }
     }
-    let api_key_env = ask(input, out, "密钥环境变量名", preset.api_key_env);
-    let key = ask(input, out, "API key（留空则跳过保存；已存在环境变量也可留空）", "");
+    let api_key_env = ask(input, out, "密钥环境变量名", preset.api_key_env)?;
+    let key = ask(input, out, "API key（留空则跳过保存；已存在环境变量也可留空）", "")?;
 
     let mut saved_key = false;
-    if !key.is_empty() {
-        save_key(preset.login_service, &api_key_env, &key)?;
-        saved_key = true;
-    }
 
     let default_budget = preset.budget.map(|budget| budget.to_string()).unwrap_or_default();
-    let budget_text = ask(input, out, "每日调用预算（次数，留空不限）", &default_budget);
+    let budget_text = ask(input, out, "每日调用预算（次数，留空不限）", &default_budget)?;
     let daily_budget = if budget_text.is_empty() {
         None
     } else {
@@ -178,7 +177,7 @@ pub fn run(
         out,
         "启用危险命令审批门？（拒绝 rm -rf / 强推等；--yolo 可临时放行）[Y/n]",
         "y",
-    );
+    )?;
     let gate_enabled = !matches!(gate_answer.to_ascii_lowercase().as_str(), "n" | "no");
 
     let mut extras = config::load(home).unwrap_or_default();
@@ -204,6 +203,12 @@ pub fn run(
         mode: "deny".to_string(),
         extra_patterns: extras.approval.extra_patterns,
     };
+    // Every answer is collected and validated before anything is written (X F10): a rejected budget used to leave
+    // the API key already saved in auth.json.
+    if !key.is_empty() {
+        save_key(preset.login_service, &api_key_env, &key)?;
+        saved_key = true;
+    }
     config::save(home, &extras)?;
 
     let _ = writeln!(out, "\n已写入 {}", config::config_path(home).display());

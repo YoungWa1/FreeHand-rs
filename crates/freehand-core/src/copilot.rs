@@ -39,7 +39,7 @@
 use std::io::{BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdin, ExitStatus, Stdio};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
@@ -294,23 +294,9 @@ pub fn remember(home: &Path, status: &Map<String, Value>) {
 
     let path = home.join(STATUS_FILE);
     let _ = std::fs::create_dir_all(home);
-    let temp = home.join(format!(
-        "copilot-status.{}.{}.tmp",
-        std::process::id(),
-        TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed)
-    ));
-    let written = std::fs::write(&temp, text).is_ok()
-        && (std::fs::rename(&temp, &path).is_ok() || {
-            // Windows rename usually replaces an existing destination; if this filesystem refuses, fall back to the
-            // two-step form. Either way the caller sees a complete file or the previous one.
-            let _ = std::fs::remove_file(&path);
-            std::fs::rename(&temp, &path).is_ok()
-        });
-    let _ = written;
-    let _ = std::fs::remove_file(&temp);
+    // The workspace atomic writer (X A12): unique temp name, fsync, rename, with no window where the file is absent.
+    let _ = crate::fsutil::write_atomic_unique(&path, text.as_bytes());
 }
-
-static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
 /// `available() and (cached authenticated or a GitHub token in the environment)`.
 pub fn ready(home: &Path) -> bool {

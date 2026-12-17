@@ -2035,6 +2035,10 @@ fn safe_url(url: &str, image: bool) -> Option<String> {
     if trimmed.is_empty() {
         return None;
     }
+    if trimmed.starts_with("//") || trimmed.contains('\\') {
+        // Protocol-relative and backslash forms inherit `file://` and reach a UNC share (X E4).
+        return None;
+    }
     let lower = trimmed.to_ascii_lowercase();
     if ["http://", "https://", "mailto:", "file:"]
         .iter()

@@ -95,9 +95,13 @@ if (-not $Repo) {
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-release-" + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp | Out-Null
 $utf8 = New-Object System.Text.UTF8Encoding $false
+# The token goes into a header file read by curl (X F17): an argument on the command line is visible to every
+# process on the machine while curl runs.
+$headerFile = Join-Path $tmp 'auth-header.txt'
+[System.IO.File]::WriteAllText($headerFile, "Authorization: Bearer $token", $utf8)
 
 function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '') {
-    $args = @('-s', '-X', $method, '-H', "Authorization: Bearer $token", '-H', 'Accept: application/vnd.github+json')
+    $args = @('-s', '-X', $method, '-H', "@$headerFile", '-H', 'Accept: application/vnd.github+json')
     if ($uploadFile) {
         $args += @('-H', 'Content-Type: application/octet-stream', '--data-binary', "@$uploadFile")
     } elseif ($bodyFile) {

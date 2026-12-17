@@ -920,7 +920,10 @@ fn skills<H: GetHost + ?Sized>(host: &H) -> Result<Value, ActionError> {
         if size > SKILL_BYTES_LIMIT {
             continue;
         }
-        let text = std::fs::read_to_string(&path).map_err(|error| ActionError::unexpected(format!("{error}")))?;
+        // One unreadable or non-UTF-8 SKILL.md is skipped instead of failing the whole list (X E15).
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
         items.push(json!({
             "name": path.parent().and_then(|parent| parent.file_name()).map(|name| name.to_string_lossy().into_owned()).unwrap_or_default(),
             "text": text,
@@ -984,8 +987,11 @@ fn files<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Action
         })
     });
     let mut rows = Vec::new();
+    let mut cut = false;
     for (path, is_dir) in entries {
         if rows.len() >= FILES_LIMIT {
+            // Only a list that actually stopped early is "cut" (X E16): exactly FILES_LIMIT entries is complete.
+            cut = true;
             break;
         }
         let name = path
@@ -1017,7 +1023,7 @@ fn files<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Action
         "root": base.to_string_lossy(),
         "folder": folder.to_string_lossy(),
         "items": rows,
-        "cut": rows.len() == FILES_LIMIT,
+        "cut": cut,
     }))
 }
 

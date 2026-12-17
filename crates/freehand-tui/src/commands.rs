@@ -2019,17 +2019,10 @@ pub fn commas(n: u64) -> String {
     out
 }
 
-/// `tui.fit(text, width)`: cut to *width* cells, ending in `…` (`tui.py`).
+/// Cut to *width* display cells, ending in an ellipsis (X E7). Delegates to the layout helper so CJK/emoji
+/// text is measured in cells, not characters.
 fn fit(text: &str, width: usize) -> String {
-    if text.chars().count() <= width {
-        return text.to_string();
-    }
-    if width == 0 {
-        return String::new();
-    }
-    let mut out: String = text.chars().take(width.saturating_sub(1)).collect();
-    out.push('…');
-    out
+    crate::layout::fit(text, width)
 }
 
 /// Python's `repr` of a string, as `f"No MCP server is called {arg!r}"` uses it: single quotes, escaped.

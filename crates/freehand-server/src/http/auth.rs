@@ -40,6 +40,9 @@ pub fn own_origin(hub: &Hub) -> [String; 2] {
 }
 
 /// `Host` alone (`server.Handler.own_origin`): missing means `http://`, which matches nothing.
+///
+/// Only the exact lowercase loopback spellings `127.0.0.1:<port>` and `localhost:<port>` are accepted (X D18);
+/// `[::1]` and mixed-case hosts are refused, matching the upstream `own_origin()` list.
 pub fn host_is_own(headers: &HeaderMap, hub: &Hub) -> bool {
     let host = header_text(headers, header::HOST).unwrap_or("");
     let origin = format!("http://{host}");

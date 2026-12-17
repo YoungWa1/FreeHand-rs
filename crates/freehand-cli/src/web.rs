@@ -559,13 +559,30 @@ fn wait_until_down(pid: u32, timeout: Duration) -> bool {
 fn pid_alive(pid: u32) -> bool {
     let filter = format!("PID eq {pid}");
     match freehand_core::win::command("tasklist")
-        .args(["/FI", &filter, "/NH"])
+        .args(["/FI", &filter, "/FO", "CSV", "/NH"])
         .stdin(Stdio::null())
         .output()
     {
-        Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()),
+        Ok(output) => tasklist_has_pid(&output.stdout, pid),
         Err(_) => false,
     }
+}
+
+/// Whether a `tasklist /FO CSV /NH` reply has a row whose PID column is exactly `pid` (X C5). A substring search
+/// over the whole output matched any other pid containing these digits.
+#[cfg(windows)]
+fn tasklist_has_pid(stdout: &[u8], pid: u32) -> bool {
+    let text = String::from_utf8_lossy(stdout);
+    let wanted = pid.to_string();
+    text.lines().any(|line| {
+        let trimmed = line.trim();
+        if !trimmed.starts_with('"') {
+            return false; // "INFO: No tasks are running..." has no quoted CSV row
+        }
+        let mut fields = trimmed.split('"').skip(1).step_by(2);
+        let _image = fields.next();
+        fields.next() == Some(wanted.as_str())
+    })
 }
 
 #[cfg(not(windows))]

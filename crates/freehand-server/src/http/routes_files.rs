@@ -496,7 +496,8 @@ pub(crate) async fn g_file_preview(
     // `server.address`: an HTML document is not handed to the page as text; it gets an address on the
     // separate preview origin, which `Hub.html_previews` starts on first use.
     if body.get("kind").and_then(Value::as_str) == Some("html") {
-        body["preview_url"] = json!(hub.html_previews.url(&path));
+        let preview = hub.html_previews.url(&path).map_err(reply::unexpected_error)?;
+        body["preview_url"] = json!(preview);
     }
     Ok(reply::json(StatusCode::OK, body))
 }

@@ -83,8 +83,10 @@ impl HtmlPreviews {
     /// `HTMLPreviews.url`: the address a document in *path*'s folder is served at, starting the listener on first use.
     ///
     /// Only the authenticated file routes mint a grant, and only after resolving the session's allowed roots.
-    pub fn url(&self, path: &Path) -> String {
-        let addr = self.ensure_listener();
+    /// Fails with a sentence when the preview listener cannot start (X D11); previously the caller got a URL on
+    /// port 0 that could never load.
+    pub fn url(&self, path: &Path) -> Result<String, String> {
+        let addr = self.ensure_listener()?;
         let root = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         let grant = {
             let mut roots = self.inner.roots.lock().unwrap_or_else(PoisonError::into_inner);
@@ -104,34 +106,27 @@ impl HtmlPreviews {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        format!("http://127.0.0.1:{}/{}/{}", addr.port(), grant, quote(&name))
+        Ok(format!("http://127.0.0.1:{}/{}/{}", addr.port(), grant, quote(&name)))
     }
 
-    fn ensure_listener(&self) -> SocketAddr {
+    fn ensure_listener(&self) -> Result<SocketAddr, String> {
         let mut addr = self.inner.addr.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(addr) = *addr {
-            return addr;
+            return Ok(addr);
         }
-        let listener = match TcpListener::bind(("127.0.0.1", 0)) {
-            Ok(listener) => listener,
-            Err(_) => {
-                // Upstream raises out of `url()`; there is no address to hand back. A loopback bind that fails is a
-                // machine in trouble, so the caller sees the failure as an unstarted preview rather than a panic.
-                return SocketAddr::from(([127, 0, 0, 1], 0));
-            }
-        };
-        let bound = match listener.local_addr() {
-            Ok(addr) => addr,
-            Err(_) => SocketAddr::from(([127, 0, 0, 1], 0)),
-        };
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .map_err(|error| format!("the local preview server could not start: {error}"))?;
+        let bound = listener
+            .local_addr()
+            .map_err(|error| format!("the local preview server could not start: {error}"))?;
         let inner = Arc::clone(&self.inner);
         let port = bound.port();
         std::thread::Builder::new()
             .name("freehand-html-preview".to_string())
             .spawn(move || serve(inner, listener, port))
-            .ok();
+            .map_err(|error| format!("the local preview server could not start: {error}"))?;
         *addr = Some(bound);
-        bound
+        Ok(bound)
     }
 
     /// `HTMLPreviews.close`: stop accepting, forget every grant. Safe to call more than once.

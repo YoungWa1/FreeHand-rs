@@ -17,7 +17,6 @@
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::menu::{Menu, MenuBuilder, MenuItem, SubmenuBuilder};
 use tauri::{
@@ -35,8 +34,6 @@ const SHORTCUT_POLL: Duration = Duration::from_millis(700);
 /// Geometry writes are throttled while the user drags the window.
 const GEOMETRY_THROTTLE_MS: u64 = 1000;
 
-/// Serialises our read-modify-write of `desktop-state.json` with itself.
-static STATE_LOCK: Mutex<()> = Mutex::new(());
 static LAST_GEOMETRY_SAVE: AtomicU64 = AtomicU64::new(0);
 
 type Accels = Vec<(&'static str, Option<String>)>;
@@ -449,6 +446,9 @@ fn install_menu_events(app: &AppHandle) {
                 }
             }
             "check-updates" => {
+                // The network check runs off the UI thread (X F2): an offline or slow GitHub used to freeze the window.
+                let app = app.clone();
+                std::thread::spawn(move || {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
                 let result = crate::check_updates_for_menu();
                 let message = result
@@ -477,24 +477,28 @@ fn install_menu_events(app: &AppHandle) {
                             if !accepted {
                                 return;
                             }
-                            let outcome = crate::install_update_impl(url.clone());
-                            if outcome.get("ok").and_then(Value::as_bool) != Some(true) {
-                                let error = outcome
-                                    .get("error")
-                                    .and_then(Value::as_str)
-                                    .unwrap_or("The update could not be installed.")
-                                    .to_string();
-                                handle
-                                    .dialog()
-                                    .message(error)
-                                    .title("Check for Updates")
-                                    .kind(MessageDialogKind::Error)
-                                    .show(|_| {});
-                            }
+                            let handle = handle.clone();
+                            std::thread::spawn(move || {
+                                let outcome = crate::install_update_impl(url.clone());
+                                if outcome.get("ok").and_then(Value::as_bool) != Some(true) {
+                                    let error = outcome
+                                        .get("error")
+                                        .and_then(Value::as_str)
+                                        .unwrap_or("The update could not be installed.")
+                                        .to_string();
+                                    handle
+                                        .dialog()
+                                        .message(error)
+                                        .title("Check for Updates")
+                                        .kind(MessageDialogKind::Error)
+                                        .show(|_| {});
+                                }
+                            });
                         });
                 } else {
                     app.dialog().message(message).title("Check for Updates").show(|_| {});
                 }
+                });
             }
             "about" => emit(app, "about", Value::Null),
             "sidebar" => emit(app, "sidebar", Value::Null),
@@ -608,28 +612,36 @@ fn millis() -> u64 {
 /// The file is shared with `main.rs` (`folder`, `shortcuts`, UI state), so the whole object is read back and
 /// only the `window` key is replaced.
 fn save_window(win: &WebviewWindow) {
-    let _guard = STATE_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     let maximized = win.is_maximized().unwrap_or(false);
-    let mut state = crate::read_state();
-    let mut next = state
-        .get("window")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
     // A maximized window reports the maximized frame; keep the last normal geometry as the restore point.
-    if !maximized {
-        if let Ok(pos) = win.outer_position() {
-            next.insert("x".into(), json!(pos.x));
-            next.insert("y".into(), json!(pos.y));
+    let geometry = if maximized {
+        None
+    } else {
+        let position = win.outer_position().ok().map(|pos| (pos.x, pos.y));
+        let size = win.inner_size().ok().map(|size| (size.width, size.height));
+        Some((position, size))
+    };
+    // Same lock as every IPC state writer (X F3): the window geometry and the page's UI state no longer overwrite
+    // each other with stale snapshots.
+    crate::update_state(|state| {
+        let mut next = state
+            .get("window")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if let Some((position, size)) = geometry {
+            if let Some((x, y)) = position {
+                next.insert("x".into(), json!(x));
+                next.insert("y".into(), json!(y));
+            }
+            if let Some((width, height)) = size {
+                next.insert("width".into(), json!(width));
+                next.insert("height".into(), json!(height));
+            }
         }
-        if let Ok(size) = win.inner_size() {
-            next.insert("width".into(), json!(size.width));
-            next.insert("height".into(), json!(size.height));
-        }
-    }
-    next.insert("maximized".into(), json!(maximized));
-    state["window"] = Value::Object(next);
-    crate::write_state(&state);
+        next.insert("maximized".into(), json!(maximized));
+        state["window"] = Value::Object(next);
+    });
 }
 
 // ---- tests ---------------------------------------------------------------------------------------------------- //

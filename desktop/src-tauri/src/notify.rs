@@ -211,8 +211,12 @@ fn remember(id: &str) {
     }
     let mut guard = SEEN.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     let set = guard.get_or_insert_with(HashSet::new);
-    if set.len() >= SEEN_CAP {
-        set.clear();
+    if set.len() >= SEEN_CAP && !set.contains(id) {
+        // Evict one old id instead of clearing the table (X F14): clearing let a long session re-notify every
+        // recent id, and a currently-shown notification was lost from the set.
+        if let Some(victim) = set.iter().next().cloned() {
+            set.remove(&victim);
+        }
     }
     set.insert(id.to_string());
 }

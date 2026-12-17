@@ -119,10 +119,10 @@ fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, St
         let _ = std::fs::create_dir_all(parent);
     }
     let body = serde_json::json!({"port": port, "token": token, "pid": std::process::id()});
-    // Atomic replacement: a client that reads while a new daemon takes over must not see half a document.
-    let temporary = state.with_extension(format!("tmp-{}", std::process::id()));
-    let _ = std::fs::write(&temporary, body.to_string());
-    let _ = std::fs::rename(&temporary, &state);
+    // Atomic replacement: a client that reads while a new daemon takes over must not see half a document. The file
+    // carries the daemon's bearer token, so it is restricted to this user like auth.json (X C14).
+    let _ = freehand_core::fsutil::write_atomic_unique(&state, body.to_string().as_bytes());
+    crate::auth::restrict(&state, false);
     let started = std::time::Instant::now();
     let mut last = std::time::Instant::now();
     while last.elapsed() < Duration::from_secs(300) && started.elapsed() < Duration::from_secs(3600) {
@@ -717,18 +717,29 @@ fn scratch_dir() -> PathBuf {
 /// `base64.b64decode` for the standard alphabet, ignoring whitespace. Written out rather than pulled in so this
 /// crate keeps its dependency list (the decoder is only used for a tool result that carries an image).
 fn decode_base64(text: &str) -> Option<Vec<u8>> {
-    let mut out = Vec::with_capacity(text.len() / 4 * 3);
+    // Strict enough not to silently truncate (X C12): whitespace is ignored, but the length must be a multiple of 4
+    // and '=' may appear only as up to two trailing padding characters.
+    let compact: Vec<u8> = text
+        .bytes()
+        .filter(|byte| !matches!(byte, b' ' | b'\t' | b'\r' | b'\n'))
+        .collect();
+    if compact.is_empty() || !compact.len().is_multiple_of(4) {
+        return None;
+    }
+    let padding = compact.iter().rev().take_while(|&&byte| byte == b'=').count();
+    if padding > 2 || compact[..compact.len() - padding].contains(&b'=') {
+        return None;
+    }
+    let mut out = Vec::with_capacity(compact.len() / 4 * 3);
     let mut bits: u32 = 0;
     let mut held = 0u32;
-    for byte in text.bytes() {
+    for &byte in &compact[..compact.len() - padding] {
         let value = match byte {
             b'A'..=b'Z' => byte - b'A',
             b'a'..=b'z' => byte - b'a' + 26,
             b'0'..=b'9' => byte - b'0' + 52,
             b'+' => 62,
             b'/' => 63,
-            b'=' => break,
-            b' ' | b'\t' | b'\r' | b'\n' => continue,
             _ => return None,
         };
         bits = (bits << 6) | u32::from(value);

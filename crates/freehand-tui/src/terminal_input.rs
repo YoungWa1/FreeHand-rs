@@ -94,7 +94,18 @@ impl Parser {
                         out.push(Incoming::Paste(text));
                         continue;
                     }
-                    None => break,
+                    None => {
+                        // Bound an unterminated paste (X E12): terminal noise or a lost terminator must not grow the
+                        // buffer without limit or swallow every later key.
+                        const MAX_PASTE: usize = 10 * 1024 * 1024;
+                        if self.buffer.len() > MAX_PASTE {
+                            let text: Vec<u8> = self.buffer.drain(..MAX_PASTE).collect();
+                            self.paste = None;
+                            out.push(Incoming::Paste(String::from_utf8_lossy(&text).into_owned()));
+                            continue;
+                        }
+                        break;
+                    }
                 }
             }
             match self.parse_one() {
@@ -209,14 +220,14 @@ impl Parser {
 
     fn parse_csi(&mut self) -> Step {
         let mut end = None;
-        for index in 2..self.buffer.len() {
-            let byte = self.buffer[index];
+        for (index, &byte) in self.buffer.iter().enumerate().skip(2) {
             if (0x40..=0x7e).contains(&byte) {
                 end = Some(index);
                 break;
             }
             if index > 64 {
-                return Step::Done(self.buffer.len(), None);
+                // Consume only the malformed sequence, not every byte that arrived after it (X E12).
+                return Step::Done(index + 1, None);
             }
         }
         let Some(end) = end else { return Step::Need };

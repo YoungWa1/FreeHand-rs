@@ -264,25 +264,9 @@ pub(crate) fn stop_shell(sid: &str) -> bool {
             let _ = child.kill();
         }
     }
-    #[cfg(windows)]
-    {
-        let mut command = freehand_core::win::command("taskkill");
-        // Wait for `taskkill`: `/T` must have walked and killed the grandchildren before the output pipes can
-        // reach EOF, or `run_shell_for` would keep joining readers after the direct child is gone.
-        // `taskkill` can refuse a process that is still being created or already gone; retry briefly so `/T` has
-        // really walked the tree before the output pipes are expected to close.
-        let _ = command
-            .args(["/PID", &pid.to_string(), "/T", "/F"])
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .status();
-    }
-    #[cfg(not(windows))]
-    {
-        let mut command = std::process::Command::new("kill");
-        freehand_core::win::hide_console(&mut command);
-        let _ = command.args(["-TERM", &pid.to_string()]).status();
-    }
+    // Walk the whole tree on both platforms: Windows taskkill /F /T, Unix kill(-pid) on the process group the
+    // child leads via process_group(0) (X D1; previously Unix only sent TERM to the direct pid).
+    freehand_agent::bash::kill_tree(pid);
     true
 }
 
@@ -302,14 +286,29 @@ fn run_shell_for(
     let shell = freehand_agent::bash::locate_shell(|name| std::env::var_os(name), |path| path.is_file());
     // `freehand_core::win::command`: `bash` is a console program, and a GUI-started one would open a console
     // window for every `!command` (the defect fixed in `871e32d`).
-    let mut child = freehand_core::win::command(&shell)
+    let mut builder = freehand_core::win::command(&shell);
+    builder
         .arg("-lc")
         .arg(command)
         .current_dir(cwd)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .spawn()?;
+        .stderr(Stdio::piped());
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        // Own process group: the Stop path kills -pid and reaches every grandchild (X D1).
+        builder.process_group(0);
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
+        // creation_flags assigns: both flags in one call or CREATE_NO_WINDOW is dropped.
+        builder.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
+    }
+    let mut child = builder.spawn()?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let child = Arc::new(Mutex::new(child));
@@ -329,7 +328,7 @@ fn run_shell_for(
     }
     // `stderr=STDOUT` upstream: both pipes feed one buffer as the bytes arrive, so a compiler's diagnostics land
     // where the command's own output would.
-    let gathered: Arc<Mutex<Vec<u8>>> = Arc::new(Mutex::new(Vec::new()));
+    let gathered: Arc<Mutex<Captured>> = Arc::new(Mutex::new(Captured::default()));
     let mut readers = Vec::new();
     for source in [
         stdout.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
@@ -353,12 +352,17 @@ fn run_shell_for(
                 break status;
             }
             // A Stop that arrived before the child existed only set the flag; act on it here, under the same lock.
-            if sid.is_some_and(|sid| {
-                shell_stopped()
+            if let Some(sid) = sid {
+                let stopped = shell_stopped()
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
-                    .contains(sid)
-            }) {}
+                    .contains(sid);
+                if stopped {
+                    // A Stop that arrived before the pid was published only set the flag; act on it here, under
+                    // the same child lock (X D1).
+                    let _ = child.kill();
+                }
+            }
         }
         std::thread::sleep(std::time::Duration::from_millis(50));
     };
@@ -376,7 +380,10 @@ fn run_shell_for(
     for reader in readers {
         let _ = reader.join();
     }
-    let bytes = std::mem::take(&mut *gathered.lock().unwrap_or_else(PoisonError::into_inner));
+    let bytes = {
+        let mut captured = gathered.lock().unwrap_or_else(PoisonError::into_inner);
+        captured.finish()
+    };
     let text = String::from_utf8_lossy(&bytes).into_owned();
     let rc = match status.code() {
         Some(code) => i64::from(code),
@@ -394,17 +401,63 @@ fn run_shell_for(
     Ok((rc, text))
 }
 
-fn collect(mut source: Box<dyn Read + Send>, into: &Arc<Mutex<Vec<u8>>>) {
+fn collect(mut source: Box<dyn Read + Send>, into: &Arc<Mutex<Captured>>) {
     let mut chunk = [0u8; 65_536];
     loop {
         match source.read(&mut chunk) {
             Ok(0) => break,
-            Ok(read) => into
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .extend_from_slice(&chunk[..read]),
+            Ok(read) => into.lock().unwrap_or_else(PoisonError::into_inner).push(&chunk[..read]),
             Err(_) => break,
         }
+    }
+}
+
+/// Head + tail capture for `!command` output (X D2): the final text is clipped to 40 000 characters anyway, so
+/// keeping every byte in between only lets a chatty command exhaust memory. Once the cap is reached the middle is
+/// dropped and counted.
+#[derive(Default)]
+struct Captured {
+    head: Vec<u8>,
+    tail: std::collections::VecDeque<u8>,
+    omitted: usize,
+}
+
+impl Captured {
+    const HEAD_CAP: usize = 512 * 1024;
+    const TAIL_CAP: usize = 512 * 1024;
+
+    fn push(&mut self, mut chunk: &[u8]) {
+        if self.head.len() < Self::HEAD_CAP {
+            let take = (Self::HEAD_CAP - self.head.len()).min(chunk.len());
+            self.head.extend_from_slice(&chunk[..take]);
+            chunk = &chunk[take..];
+        }
+        if chunk.is_empty() {
+            return;
+        }
+        self.tail.extend(chunk);
+        if self.tail.len() > Self::TAIL_CAP {
+            let cut = self.tail.len() - Self::TAIL_CAP;
+            self.tail.drain(..cut);
+            self.omitted += cut;
+        }
+    }
+
+    fn finish(&mut self) -> Vec<u8> {
+        let mut out = std::mem::take(&mut self.head);
+        if self.omitted > 0 {
+            out.extend_from_slice(
+                format!(
+                    "
+…[{} bytes omitted]…
+",
+                    self.omitted
+                )
+                .as_bytes(),
+            );
+        }
+        out.extend(self.tail.drain(..));
+        out
     }
 }
 

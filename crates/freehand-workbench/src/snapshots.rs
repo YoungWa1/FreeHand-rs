@@ -22,7 +22,6 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
@@ -155,7 +154,14 @@ impl Store {
         };
         match serde_json::from_str::<Vec<Checkpoint>>(&text) {
             Ok(entries) => Ok(entries),
-            Err(_) => Ok(Vec::new()),
+            Err(_) => {
+                // Keep the unreadable list before treating it as empty (X E2): the next save would otherwise
+                // silently replace every checkpoint in it.
+                let backup = self.index.with_extension("json.corrupt");
+                let _ = fs::remove_file(&backup);
+                let _ = fs::rename(&self.index, &backup);
+                Ok(Vec::new())
+            }
         }
     }
 
@@ -200,7 +206,8 @@ impl Store {
         if let Some(parent) = self.index.parent() {
             fs::create_dir_all(parent)?;
         }
-        fs::write(&self.index, render_entries(entries))?;
+        // Atomic replace (X E2): a crash during the rewrite must leave the previous checkpoint list, not half a file.
+        freehand_core::fsutil::write_atomic_unique(&self.index, render_entries(entries).as_bytes())?;
         Ok(())
     }
 
@@ -425,7 +432,9 @@ impl Store {
             let target = self.workdir.join(&change.path);
             if change.status == "A" {
                 match fs::symlink_metadata(&target) {
-                    Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => fs::remove_dir_all(&target)?,
+                    Ok(meta) if meta.is_dir() => fs::remove_dir_all(&target)?,
+                    // A directory symlink is removed with remove_dir (X E19); remove_file fails on Windows.
+                    Ok(meta) if meta.file_type().is_symlink() && target.is_dir() => fs::remove_dir(&target)?,
                     Ok(_) => fs::remove_file(&target)?,
                     Err(_) => {}
                 }
@@ -642,13 +651,18 @@ impl Store {
         ) else {
             return Ok(None);
         };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0);
         let dir = std::env::temp_dir().join(format!(
-            "freehand-merge-{}-{}",
+            "freehand-merge-{}-{}-{nanos}",
             std::process::id(),
             NEXT_MERGE.fetch_add(1, Ordering::SeqCst)
         ));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir)?;
+        // Exclusive create with an unpredictable name (X E14): a predictable directory in a shared temp could be
+        // pre-created (or planted as a symlink) by another user and redirect the three writes.
+        fs::create_dir(&dir)?;
         let names = ["current", "turn-end", "turn-start"];
         for (name, data) in names.iter().zip([&ours, &base, &theirs]) {
             fs::write(dir.join(name), data)?;
@@ -1438,18 +1452,10 @@ fn run_raw(mut command: Command, timeout: Duration) -> Result<(Option<i32>, Vec<
         }
         Err(err) => return Err(ExtrasError::Io(err)),
     };
-    let mut out_pipe = child.stdout.take().expect("stdout is piped");
-    let mut err_pipe = child.stderr.take().expect("stderr is piped");
-    let out_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = out_pipe.read_to_end(&mut buf);
-        buf
-    });
-    let err_reader = std::thread::spawn(move || {
-        let mut buf = Vec::new();
-        let _ = err_pipe.read_to_end(&mut buf);
-        buf
-    });
+    let out_pipe = child.stdout.take().expect("stdout is piped");
+    let err_pipe = child.stderr.take().expect("stderr is piped");
+    let out_reader = std::thread::spawn(move || crate::workbench::read_bounded(out_pipe, 8 * 1024 * 1024));
+    let err_reader = std::thread::spawn(move || crate::workbench::read_bounded(err_pipe, 8 * 1024 * 1024));
     let deadline = Instant::now() + timeout;
     let code = loop {
         match child.try_wait() {
