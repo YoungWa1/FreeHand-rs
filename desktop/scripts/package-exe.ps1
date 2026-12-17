@@ -113,7 +113,11 @@ function Stop-Package([string]$Text, [int]$Code = 1) {
 if (-not $SkipGates) {
     $gateVsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $gateVsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$gateVsDevCmd" 2 }
-    $gateCargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { 'E:\Agent\.cargo-home' }
+    # Medium 树的工具链优先（与 env.ps1 同序）：Low IL 树（E:\Agent\.cargo-home）启动的测试进程会以 0xC0000022 失败。
+    $gateMediumHome = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
+    $gateCargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME }
+        elseif (Test-Path -LiteralPath (Join-Path $gateMediumHome 'bin\cargo.exe')) { $gateMediumHome }
+        else { 'E:\Agent\.cargo-home' }
     $gateRepoRoot = Split-Path -Parent $Desktop
     function Invoke-ReleaseGate([string]$Label, [string]$CargoArgs) {
         Write-Step "发布门禁：$Label（cargo $CargoArgs）"
@@ -310,7 +314,10 @@ if (-not $releaseDir) { $releaseDir = $releaseCandidates[0] }
 if (-not $LegacySidecar -and -not $SkipBackendBuild) {
     $vsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $vsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$vsDevCmd" 2 }
-    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { 'E:\Agent\.cargo-home' }
+    $mediumHome = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME }
+        elseif (Test-Path -LiteralPath (Join-Path $mediumHome 'bin\cargo.exe')) { $mediumHome }
+        else { 'E:\Agent\.cargo-home' }
     Write-Step '编译 Rust 后端（cargo build --release -p freehand-cli -p freehand-extras）'
     $backendLine = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-cli -p freehand-extras' -f $vsDevCmd, $cargoHome, $repoRoot
     cmd /c $backendLine

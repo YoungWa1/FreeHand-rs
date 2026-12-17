@@ -1091,3 +1091,89 @@ async fn every_steer_message_sent_while_busy_runs_in_order() {
         .collect();
     assert_eq!(texts, vec!["one", "two", "three"]);
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 2026-12-18: a message sent while the turn is settling
+
+/// 一次 turn 结束时会等快照（`wait_snapshot`）并报告变更（`report_changes`）。这个窗口里用户发来的消息曾经进入
+/// inbox 后没人取走：turn 已经做完了最后一次 `take_pending`，`finish_turn` 又清空了 `queued`/`waiting`，于是页面
+/// 在 `idle` 后看不到任何东西，直到下一条消息的 `consume_pending` 才把它作为 `queued: true` 交付出来。
+/// 现在收尾在 `work` 里、最后一次取队列之前完成，收尾后再取一次，消息成为下一轮。
+#[tokio::test]
+async fn a_message_sent_while_the_turn_is_settling_starts_the_next_turn() {
+    let scripted = Scripted::new(vec![text_reply("first"), text_reply("second")]);
+    let fixture = Fixture::new(Arc::clone(&scripted));
+    fixture.seed();
+    let app = fixture.app();
+
+    // 快照门一直不开：turn 的收尾会停在 `wait_snapshot` 上，直到本测试把它打开（模拟慢快照）。
+    let settling = Arc::new(freehand_agent::agent::ToolsGate::new());
+    let held = Arc::clone(&settling);
+    fixture
+        .controller()
+        .set_tools_gate_factory(Some(Arc::new(move |_cwd: &Path, _session: &Path, _label: &str| {
+            Arc::clone(&held)
+        })));
+
+    send(
+        &app,
+        signed_post(
+            &format!("/api/sessions/{SID}/message"),
+            &fixture.hub,
+            &json!({ "text": "one" }),
+        ),
+    )
+    .await;
+    // 等到 `turn_end` 出现：turn 已结束，但收尾还没完（`busy` 仍为 true，`idle` 尚未发出）。
+    let deadline = SystemTime::now() + Duration::from_secs(10);
+    loop {
+        if fixture.types().iter().any(|kind| kind == "turn_end") {
+            break;
+        }
+        assert!(
+            SystemTime::now() < deadline,
+            "the turn never ended: {:?}",
+            fixture.types()
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    tokio::time::sleep(Duration::from_millis(50)).await; // 让 worker 进入收尾的 `wait_snapshot`
+
+    // 收尾期间发来的消息：`busy` 仍为 true，所以它进入了 inbox。
+    let response = send(
+        &app,
+        signed_post(
+            &format!("/api/sessions/{SID}/message"),
+            &fixture.hub,
+            &json!({ "text": "two", "mode": "steer" }),
+        ),
+    )
+    .await;
+    assert_eq!(json_of(response).await, json!({ "result": "queued" }));
+
+    // 快照好了，收尾完成；消息应当成为第二轮，而不是留在 inbox 里。
+    settling.set();
+    fixture.idle().await;
+
+    let events = fixture.events();
+    let types = types_of(&events);
+    assert_eq!(
+        count(&types, "turn_end"),
+        2,
+        "the message sent while settling started the next turn: {types:?}"
+    );
+    let user_two = events
+        .iter()
+        .find(|event| event["type"] == json!("user") && event["text"] == json!("two"))
+        .expect("the second message's user event");
+    assert_eq!(
+        user_two["queued"],
+        json!(false),
+        "promoted as the next turn, not delivered as a queued echo: {user_two}"
+    );
+    assert!(
+        !types.contains(&"returned"),
+        "the message must not be handed back to the input: {types:?}"
+    );
+    assert_eq!(scripted.calls(), 2, "both turns called the model");
+}

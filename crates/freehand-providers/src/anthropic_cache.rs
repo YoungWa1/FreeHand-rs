@@ -11,10 +11,10 @@
 //!
 //! [`openrouter_cache_control`] is the OpenRouter `anthropic/*` variant of the same idea (`providers.Responses`).
 //!
-//! **Known gap (X audit B7):** `cache_points` / `mark_cache_points` are not wired into the production Anthropic
-//! request builder yet — `send.rs` has its own `AnthropicRelayState` for the event side and `trace_request` passes
-//! `None` for cache points. Wiring them (or retiring this module and its duplicate relay) is tracked in
-//! `docs/audit/X-line-audit-and-iteration-2026-12-16.md` §8.
+//! **Wired (0.1.5.43, X audit B7):** `send.rs` calls [`cache_points`] on every Anthropic request, rewrites the wire
+//! `messages` with [`mark_cache_points`], and passes the points to `trace_request` (the trace keeps the unmarked
+//! body). The stream side still has its own `AnthropicRelayState` in `send.rs`; this module's [`Relay`] is the older
+//! duplicate kept for its tests — folding the two relays together is an open cleanup, not a behaviour gap.
 
 use freehand_core::py::py_int;
 use freehand_core::py::truthy as py_truthy;

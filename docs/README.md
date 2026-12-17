@@ -10,6 +10,7 @@
 | [26-security.md](26-security.md) | **用户向安全模型**：能力边界（无沙箱）、信任文件夹、凭据与权限、web 鉴权/预览源、桌面导航守卫、更新与外部请求清单 | 部署/使用/评审安全时 |
 | [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.5 的 `file.py:行号`；由 `tools/upstream_symbols.py --write-map` 生成，`--check` 防止注释退回漂移行号 | 追上游升级、定位移植落点时 |
 | [28-optimization-opportunities.md](28-optimization-opportunities.md) | **脱离上游约束后的优化机会清单（建议稿）**：性能热点、parity 包袱清理、产品缺口、工程/CI、安全加固、落地迭代顺序与风险 | 规划下一步优化时 |
+| [audit/Z-review-and-next-iteration-2026-12-18.md](audit/Z-review-and-next-iteration-2026-12-18.md) | **审查测评与下一轮迭代需求（0.1.5.43 之后，2026-12-18）**：实测基线、上轮清单闭合核对、本轮发现 Z1–Z9（含 3 例偶发测试的根因）、R1–R7 迭代需求与执行顺序 | **下一轮开工前 / 接手第一周** |
 | [benchmarks.md](benchmarks.md) | **性能/内存基准**：`tools/bench.py` 方法、2026-12-15 结果表与局限 | 判断性能回归时 |
 | [00-overview.md](00-overview.md) | 原项目架构解剖、crate 划分、文件映射、技术选型、不变量 | 开工前必读 |
 | [01-alignment.md](01-alignment.md) | 对齐与验收：差分测试体系、四级对齐、fixture 机制、验收命令 | 写第一行代码前 |
@@ -47,6 +48,11 @@
 | [24-refactoring-rationale.md](24-refactoring-rationale.md) | **两天重构思路总整理（2026-12-14 ~ 12-15）**：批次轨迹、按主题的纵向线索、协作方式、经验教训、复现配方、未决项 | **接手/复盘/追上游升级前** |
 
 ## 当前执行路线
+
+**2026-12-17 0.1.5.38–0.1.5.43 批次摘要**（台账 `docs/07` 249–256）：0.1.5.38–40 思考语言设置（0.1.5.41 撤回）；0.1.5.39–40 Web UI 思考/正文原生插入 live 回合原位、只读选中复制、每次模型调用前关闭动作组（思考→动作组交替）；0.1.5.41–42 上下文提示词 `context_prompt`（设置→上下文选项卡，≤8192 B，每回合注入、不写 transcript）；0.1.5.42/43 12-17 复评全量修复（`values` 断言、clippy `single_element_loop`、`cargo fmt`、`apply_live_context_prompt` 清空移除 + 3 单测、`package-exe.ps1` 硬前置门禁、bash 提权诊断、B7 prompt-cache 接线 + 端到端测试）；0.1.5.43 去掉每回合体高度上限（整页单一滚动）。验证：fmt / clippy / `xtask check` / `acceptance --strict`（69/0/47/3）通过，全量 124 目标 1,880 通过。
+
+**2026-12-18 审查测评 → R1 全量修（Z1–Z9 + 消息滞留修复）**：先测 0.1.5.43 基线——`fmt`、`clippy -D warnings`、`cargo xtask check`、`cargo xtask acceptance --strict`（当时 69/0/47/3）通过，全量 124 目标 1,877 通过 / 3 偶发（`catalog` 端口复用 2 例 + `upstream_server` interrupt/gate 时序 1 例，已定位并修复）。发现 Z1–Z9 后按 R1 全量修：① **消息滞留根因修复**（“发消息无影无踪，再发一条才出来”）：`control/turn.rs` 把收尾（等快照 + 报告变更）移到最后一次取队列之前、收尾后再取一次 inbox/deferred 并继续下一轮，`finish_turn` 的 `take_pending` 收进锁内；新增回归测试 `turn_engine::a_message_sent_while_the_turn_is_settling_starts_the_next_turn`（修复前失败、修复后通过）。② Z1 模块文档、Z2 calltrace 时点、Z3 context_prompt 文案、Z4 README 批次摘要、Z5 CI gates 切 xtask、Z6 打包门禁 CARGO_HOME、Z7 A-M0-02 auto-pass（→ 70/0/46/3）、Z8 catalog 端口竞态、Z9 interrupt 测试竞态全部修完。验证：`fmt`/`clippy -D warnings`/`xtask check`/`acceptance --strict`（70/0/46/3 PASS）通过；全量结果见 `docs/audit/Z` §9.1。详见 `docs/audit/Z-review-and-next-iteration-2026-12-18.md` 与台账 `docs/07` 第 258 条。
+
 
 **2026-12-16 Web UI 运行态分段 + 中文贯彻（对上游 0.1.5 的登记偏离）**：用户截图反馈 FreeHand 自带 Web UI“完成后分段、运行中不分段，且设置简体中文未贯彻运行态”。根因均在上游 `web/app.js`/`i18n.js`（与 `vendor/freehand-0.1.5` 逐字节相同）：运行中 `foldRun(live)` 只收工具组、过程文字留块外上方；`liveLabel()` 用模型 description；`running · …` 硬编码且 `.step` 被 i18n 排除。按需求方“按建议修”：运行中改走与完成后相同顺序（过程文字+步骤按序进体、结尾流式答案留外上方、live 体贴底滚动）；块头固定本地化 `Working`/`Stopping…`（工作中/正在停止…）；`i18n.js` 补时长/运行/步骤状态 pattern 并只放开 `.step .status`（模型标题仍原文）。补丁与复核：`patches/web-ui.patch` + `patches/web-ui.json`；`A-M6-09` 改为“上游原文+补丁==本目录”，`selfcheck` 报未登记漂移；`MANIFEST.json` 重算；`docs/18` L-68、`docs/16` §7.33、`docs/11`/`docs/17` 同步；台账第 241 条。真实 Edge CDP 冒烟（运行中/完成后 DOM、中英文往返、历史回放）通过；`selfcheck --strict` 通过、A-M6-06/A-M6-09 auto-pass。
 

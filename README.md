@@ -87,7 +87,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1862 个（`cargo xtask check` / `tools/selfcheck.py` 校验）；2026-12-17 全量 `cargo test --workspace` 实跑 1,880 个用例，0 failed / 0 ignored（在 `env.ps1` 预期的 Medium 工具链 `%LOCALAPPDATA%ust-env` 与 `%LOCALAPPDATA%h-target` 下；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `xtask check` / `acceptance --strict` 通过。
+- Tests: 树内 `#[test]` 函数 1863 个（`cargo xtask check` / `tools/selfcheck.py` 校验）；2026-12-18 全量 `cargo test --workspace --no-fail-fast -j 2` 实跑 1,881 个用例，0 failed / 0 ignored（在 `env.ps1` 预期的 Medium 工具链 `%LOCALAPPDATA%
+ust-env` 与 `%LOCALAPPDATA%h-target` 下；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `xtask check` / `acceptance --strict` 通过。
   （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
 - Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in

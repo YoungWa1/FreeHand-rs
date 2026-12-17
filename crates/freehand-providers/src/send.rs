@@ -407,6 +407,10 @@ pub async fn send_with_observer(
     // `providers.Anthropic.send`: `points = cache_points(agent.request_ends, params["messages"])`, and the wire body is
     // `mark_cache_points(params["messages"], points)` when the points are non-empty.
     let points = anthropic_cache_points(cfg, &body);
+    // `providers.Anthropic.send`: `agent.sending(params, "messages", points)` runs *before* the wire body is
+    // rewritten (`wire = {**params, "messages": mark_cache_points(...)}`), so the call trace keeps the unmarked
+    // messages and receives the points beside them (2026-12-18 review Z2).
+    let plain_body: Option<Value> = (!points.is_empty()).then(|| body.clone());
     if !points.is_empty() {
         if let Some(Value::Array(messages)) = body.get_mut("messages") {
             crate::anthropic_cache::mark_cache_points(messages, &points);
@@ -431,7 +435,11 @@ pub async fn send_with_observer(
             api_key(cfg)
         };
         let headers = request_headers(cfg, key.as_deref())?;
-        let traced = trace_request(cfg, &body, (!points.is_empty()).then_some(points.as_slice()));
+        let traced = trace_request(
+            cfg,
+            plain_body.as_ref().unwrap_or(&body),
+            (!points.is_empty()).then_some(points.as_slice()),
+        );
         let streamed = body_streamed(&body);
         // Every provider's frames can be normalised one at a time now: Responses carries a `type`, Chat's choices are
         // independent, Anthropic's relay keeps one block-kind map.

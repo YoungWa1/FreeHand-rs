@@ -32,18 +32,23 @@ jobs:
         run: cargo test --workspace --exclude freehand-desktop --no-fail-fast
 
   gates:
-    # The project's own document/acceptance gates. They need Python; the upstream checkout is not in this repository,
-    # so `selfcheck` reports its line-reference note and `parity` is not run here (see docs/16 §6.3).
+    # The project's own document/acceptance gates, single-sourced in `cargo xtask` (docs/28 §2; X audit R6): `check`
+    # and `acceptance` replaced `tools/selfcheck.py` / `tools/acceptance.py`. `parity_guard.py` stays Python (it
+    # hashes the recorded corpus and needs neither upstream nor a Rust build). The upstream checkout is not in this
+    # repository, so xtask's upstream-baseline criterion is manual here (docs/16 §6.3).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - name: xtask check
+        run: cargo xtask check
+      - name: xtask acceptance
+        run: cargo xtask acceptance --strict
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - name: selfcheck
-        run: python tools/selfcheck.py --strict
-      - name: acceptance
-        run: python tools/acceptance.py --strict
       - name: parity guard
         # Recorded corpus hashes, held-out isolation and the anti-cheat static checks (no upstream / Rust build).
         run: python tools/parity_guard.py --strict

@@ -24,8 +24,8 @@ pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast
 
 # 4) 文档 / 验收门禁（Python 脚本；默认用仓库内 vendor/freehand-0.1.5 作上游基线）
 $py = $env:FREEHAND_TEST_PYTHON
-& $py tools\selfcheck.py --strict
-& $py tools\acceptance.py --strict
+cargo xtask check                          # 等价于 tools\selfcheck.py --strict（Python-free 门禁，docs/28 §2）
+cargo xtask acceptance --strict            # 等价于 tools\acceptance.py --strict
 & $py tools\parity_modelcalls.py          # 需要先有 parity_stream 示例（见 §5.4）
 & $py tools\parity_guard.py --strict      # 差分语料防篡改 + 留出隔离 + 反作弊静态检查
 & $py toolsench.py --samples 7 --json benchmarks
@@ -209,8 +209,8 @@ server 342、session 75、tui 212、workbench 188（另有桌面壳 15）。改�
 ### 5.2 `tools/acceptance.py --strict`
 
 > **Python-free 等价命令**：`cargo xtask acceptance --strict`（`xtask/src/acceptance.rs`，`tools/acceptance.py` + `tools/acceptance/*.py` 的 Rust 移植）。
-> 判定、汇总与退出码一致；唯一差异是 `A-M0-02` 的第二半（`gen_fixtures.py --check` 需要 Python）在 xtask 里按 `manual` 记。
-> `cargo xtask check` 同样覆盖 `tools/selfcheck.py` 的全部 13 项检查。
+> 判定、汇总与退出码一致；`A-M0-02` 在 xtask 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
+> Python 版还会跑 `gen_fixtures.py --check`（需要 Python）。`cargo xtask check` 同样覆盖 `tools/selfcheck.py` 的全部 13 项检查。
 
 119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。auto-pass 70 条左右，其中 existence 档只核对测试/夹具
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
@@ -409,11 +409,11 @@ freehand update
 | job | 平台 | 内容 |
 |---|---|---|
 | `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --exclude freehand-desktop --no-fail-fast` |
-| `gates` | ubuntu-latest | `python tools/selfcheck.py --strict`；`python tools/acceptance.py --strict`（上游用 `vendor/freehand-0.1.5`） |
+| `gates` | ubuntu-latest | `cargo xtask check`；`cargo xtask acceptance --strict`；`python tools/parity_guard.py --strict` |
 | `desktop` | windows-latest | `cargo clippy -p freehand-desktop --all-targets -- -D warnings` |
 | `parity` | ubuntu-latest，仅 tag / 手动 | 装上游 Python 依赖；`cargo build --release -p freehand-cli`；`python tools/parity.py --all`；`cargo build -p freehand-providers --example parity_stream` + `python tools/parity_modelcalls.py` |
 
-注意：CI 的 Rust 用 `dtolnay/rust-toolchain@stable`，而本机由 `rust-toolchain.toml` 钉在 `1.100.1`（lint 结论以此为准）；
+注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；
 CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）。
 
 ---

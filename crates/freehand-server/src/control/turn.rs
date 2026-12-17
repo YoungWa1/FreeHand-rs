@@ -534,198 +534,238 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     // `config.json` is a snapshot from when it was created, and existing sessions must follow a change made after
     // that — including clearing it, where the key is removed from the settings and the session copy must go too
     // (2026-12-17 review 4.4). It is only a prompt addendum, not part of the connection, so the session copy is
-    // never authoritative.
+    // never authoritative: the per-turn replay edits the in-memory `agent.cfg` only, and the session's
+    // `config.json` file keeps its creation-time copy (2026-12-18 review Z3).
     let live_settings = load_settings(this.settings_path.as_deref());
     apply_live_context_prompt(&mut agent.cfg, &live_settings);
     freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
     let started = now_secs();
     let runner = tokio::runtime::Builder::new_current_thread().enable_all().build();
     let mut next = Some((text, images, Vec::<Value>::new()));
-    while let Some((message, message_images, pending_parts)) = next.take() {
-        let _session_lock = match agent.lock_session() {
-            Ok(lock) => lock,
-            Err(error) => {
+    let mut resume_after_settle = false;
+    loop {
+        while let Some((message, message_images, pending_parts)) = next.take() {
+            resume_after_settle = false;
+            let _session_lock = match agent.lock_session() {
+                Ok(lock) => lock,
+                Err(error) => {
+                    this.emit(json!({
+                        "type": "turn_end",
+                        "status": "error",
+                        "summary": format!("not started: {error}"),
+                    }));
+                    break;
+                }
+            };
+            // `control.Controller.turn.record`: `ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)` and then
+            // `self.agent.tools_gate = ready`. It goes before `submit` because upstream's gate is installed before the
+            // message is even appended; nothing in `submit` runs a command, so only the first `bash` call ever waits.
+            let snapshot_items = agent.store.items.len();
+            let snapshot_sent = now_secs();
+            let (snapshot_gate, snapshot_commit) =
+                this.start_tools_gate(&snapshot_label(&message), &message, snapshot_items, snapshot_sent);
+            *lock_or_recover(&this.snapshot) = Some((Arc::clone(&snapshot_gate), snapshot_commit));
+            agent.tools_gate = Some(snapshot_gate);
+            let cfg = agent.cfg.clone();
+            // `agent.meta["session_id"]`, a 32-hex id the meta initialises (`providers.Responses.name/319`), not the session
+            // directory's name. The directory is `20261203-184831-3bc82d`, which is not a UUID: passing it made
+            // `str(uuid.UUID(...))` fail before the request left, and the page showed "HTTP 0: badly formed
+            // hexadecimal UUID string" for every message.
+            let session_id = match agent.meta.get("session_id").and_then(serde_json::Value::as_str) {
+                Some(id) if id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit()) => id.to_string(),
+                // A meta without one - or one holding the session directory's name, which is not a UUID - would make
+                // `str(uuid.UUID(...))` fail before the request left. Generate the id the meta should have had and keep
+                // it, the way `agent.Agent.__init__` initialises it once per session.
+                _ => {
+                    let id = freehand_agent::agent::session_id();
+                    if let Some(map) = agent.meta.as_object_mut() {
+                        map.insert("session_id".to_string(), serde_json::json!(id));
+                    }
+                    id
+                }
+            };
+            let client = match (this.client_factory)(&cfg, &session_id) {
+                Ok(client) => client,
+                Err(error) => {
+                    this.emit(json!({ "type": "turn_end", "status": "error", "summary": error }));
+                    break;
+                }
+            };
+            agent.set_client(Arc::clone(&client));
+            // `agent.request_ends` (`agent.Agent`): the session's prompt-cache history outlives each turn's client.
+            client.set_request_ends(Arc::clone(&this.request_ends));
+            // `control.Controller.send`: `submit(..., clear_cancel=False)`. The stop button was reset by `send` before this worker
+            // existed; resetting it here would drop a `cancel()` that arrived in between.
+            // `control.Controller.send`: every image a turn is sent is kept in the session's `images/` first, so opening
+            // the session later can show it again and the history's `pictures` has a file to name.
+            for (_, data) in &message_images {
+                let _ = freehand_workbench::export::store_image(&this.dir, data);
+            }
+            let mut parts = pending_parts;
+            parts.extend(
+                message_images
+                    .iter()
+                    .filter_map(|(_, data)| freehand_core::tokens::image_part(data)),
+            );
+            if let Err(error) = agent.submit_keeping_cancel_with_images(&message, parts) {
+                if agent.control.is_cancelled() {
+                    // The person stopped it before the message was even appended: the same receipt, from the same place.
+                    let (dropped, returned_images) = pending_payload(&agent, &this);
+                    let receipt = interrupted_receipt(&this, dropped, returned_images);
+                    this.lock_runtime().interrupted = Some(receipt);
+                    break;
+                }
                 this.emit(json!({
                     "type": "turn_end",
                     "status": "error",
-                    "summary": format!("not started: {error}"),
+                    "summary": format!("the message could not be saved: {error}"),
                 }));
                 break;
             }
-        };
-        // `control.Controller.turn.record`: `ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)` and then
-        // `self.agent.tools_gate = ready`. It goes before `submit` because upstream's gate is installed before the
-        // message is even appended; nothing in `submit` runs a command, so only the first `bash` call ever waits.
-        let snapshot_items = agent.store.items.len();
-        let snapshot_sent = now_secs();
-        let (snapshot_gate, snapshot_commit) =
-            this.start_tools_gate(&snapshot_label(&message), &message, snapshot_items, snapshot_sent);
-        *lock_or_recover(&this.snapshot) = Some((Arc::clone(&snapshot_gate), snapshot_commit));
-        agent.tools_gate = Some(snapshot_gate);
-        let cfg = agent.cfg.clone();
-        // `agent.meta["session_id"]`, a 32-hex id the meta initialises (`providers.Responses.name/319`), not the session
-        // directory's name. The directory is `20261203-184831-3bc82d`, which is not a UUID: passing it made
-        // `str(uuid.UUID(...))` fail before the request left, and the page showed "HTTP 0: badly formed
-        // hexadecimal UUID string" for every message.
-        let session_id = match agent.meta.get("session_id").and_then(serde_json::Value::as_str) {
-            Some(id) if id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit()) => id.to_string(),
-            // A meta without one - or one holding the session directory's name, which is not a UUID - would make
-            // `str(uuid.UUID(...))` fail before the request left. Generate the id the meta should have had and keep
-            // it, the way `agent.Agent.__init__` initialises it once per session.
-            _ => {
-                let id = freehand_agent::agent::session_id();
-                if let Some(map) = agent.meta.as_object_mut() {
-                    map.insert("session_id".to_string(), serde_json::json!(id));
+            let outcome = match &runner {
+                // `control.Controller.turn`: the web turn is `Agent.submit(...)`, i.e. the *interactive* loop. Calling the
+                // headless `run` here re-injected `task.md` ("No task given." when absent) and overwrote the message
+                // `submit_keeping_cancel` had just appended, so one message produced two model calls.
+                Ok(runner) => runner.block_on(agent.run_interactive(Arc::clone(&client))),
+                Err(error) => {
+                    this.emit(json!({
+                        "type": "turn_end",
+                        "status": "error",
+                        "summary": format!("could not start the turn runtime: {error}"),
+                    }));
+                    break;
                 }
-                id
-            }
-        };
-        let client = match (this.client_factory)(&cfg, &session_id) {
-            Ok(client) => client,
-            Err(error) => {
-                this.emit(json!({ "type": "turn_end", "status": "error", "summary": error }));
-                break;
-            }
-        };
-        agent.set_client(Arc::clone(&client));
-        // `agent.request_ends` (`agent.Agent`): the session's prompt-cache history outlives each turn's client.
-        client.set_request_ends(Arc::clone(&this.request_ends));
-        // `control.Controller.send`: `submit(..., clear_cancel=False)`. The stop button was reset by `send` before this worker
-        // existed; resetting it here would drop a `cancel()` that arrived in between.
-        // `control.Controller.send`: every image a turn is sent is kept in the session's `images/` first, so opening
-        // the session later can show it again and the history's `pictures` has a file to name.
-        for (_, data) in &message_images {
-            let _ = freehand_workbench::export::store_image(&this.dir, data);
-        }
-        let mut parts = pending_parts;
-        parts.extend(
-            message_images
-                .iter()
-                .filter_map(|(_, data)| freehand_core::tokens::image_part(data)),
-        );
-        if let Err(error) = agent.submit_keeping_cancel_with_images(&message, parts) {
-            if agent.control.is_cancelled() {
-                // The person stopped it before the message was even appended: the same receipt, from the same place.
+            };
+            // `control.Controller.turn`: `finally: self.agent.tools_gate = None`. The next turn installs its own gate; leaving
+            // this one set would make that turn's commands wait on a snapshot of the previous one (already open, so
+            // harmless — but a gate from a *cancelled* turn that never opened would deadlock it).
+            agent.tools_gate = None;
+
+            // `control.Controller.idle`: a cancelled turn's receipt is emitted in the `finally`, before `idle`, so a visible
+            // "Stopped" means the cleanup it protects has already happened.
+            if outcome == RunOutcome::Cancelled {
+                // 0.1.5 `on_cancel`: close open tool calls and save the partial turn while the session lock is held,
+                // before another process can start a turn on the same transcript.
                 let (dropped, returned_images) = pending_payload(&agent, &this);
+                let _ = agent.interrupted();
                 let receipt = interrupted_receipt(&this, dropped, returned_images);
                 this.lock_runtime().interrupted = Some(receipt);
                 break;
             }
+
+            // `control.Controller.work`: `replied` keeps the summary empty — the text is already on the page.
+            let (status, summary) = turn_status(&outcome, &agent.last_summary);
+            let elapsed_s = round1(now_secs() - started);
             this.emit(json!({
                 "type": "turn_end",
-                "status": "error",
-                "summary": format!("the message could not be saved: {error}"),
+                "status": status,
+                "summary": summary,
+                "elapsed_s": elapsed_s,
             }));
-            break;
-        }
-        let outcome = match &runner {
-            // `control.Controller.turn`: the web turn is `Agent.submit(...)`, i.e. the *interactive* loop. Calling the
-            // headless `run` here re-injected `task.md` ("No task given." when absent) and overwrote the message
-            // `submit_keeping_cancel` had just appended, so one message produced two model calls.
-            Ok(runner) => runner.block_on(agent.run_interactive(Arc::clone(&client))),
-            Err(error) => {
-                this.emit(json!({
-                    "type": "turn_end",
-                    "status": "error",
-                    "summary": format!("could not start the turn runtime: {error}"),
-                }));
+            // `control.Controller.work`: after `turn_end`, observational only.
+            if let Some(hooks) = agent.hooks.as_ref() {
+                hooks.post_turn(status, elapsed_s);
+            }
+
+            // `control.Controller.turn`: a replied or done turn starts one auto-title try in the background, once per opened
+            // session. It is an extra model call of its own; the turn itself is finished by now.
+            if matches!(status, "replied" | "done")
+                && !this.titling.swap(true, Ordering::SeqCst)
+                && this.on_disk
+                && auto_titles(this.settings_path.as_deref())
+            {
+                let dir = this.dir.clone();
+                let home = this.home.clone();
+                let client_factory = Arc::clone(&this.client_factory);
+                std::thread::spawn(move || {
+                    let _ = auto_title(&dir, &home, &client_factory);
+                });
+            }
+
+            // `control.Controller.turn`: a steer the live socket did not take starts the next turn before a deferred `queue`
+            // message does. A failed turn starts nothing: its follow-ups are returned to the input instead (`returned`).
+            if status == "error" {
                 break;
             }
-        };
-        // `control.Controller.turn`: `finally: self.agent.tools_gate = None`. The next turn installs its own gate; leaving
-        // this one set would make that turn's commands wait on a snapshot of the previous one (already open, so
-        // harmless — but a gate from a *cancelled* turn that never opened would deadlock it).
-        agent.tools_gate = None;
-
-        // `control.Controller.idle`: a cancelled turn's receipt is emitted in the `finally`, before `idle`, so a visible
-        // "Stopped" means the cleanup it protects has already happened.
-        if outcome == RunOutcome::Cancelled {
-            // 0.1.5 `on_cancel`: close open tool calls and save the partial turn while the session lock is held,
-            // before another process can start a turn on the same transcript.
-            let (dropped, returned_images) = pending_payload(&agent, &this);
-            let _ = agent.interrupted();
-            let receipt = interrupted_receipt(&this, dropped, returned_images);
-            this.lock_runtime().interrupted = Some(receipt);
-            break;
-        }
-
-        // `control.Controller.work`: `replied` keeps the summary empty — the text is already on the page.
-        let (status, summary) = turn_status(&outcome, &agent.last_summary);
-        let elapsed_s = round1(now_secs() - started);
-        this.emit(json!({
-            "type": "turn_end",
-            "status": status,
-            "summary": summary,
-            "elapsed_s": elapsed_s,
-        }));
-        // `control.Controller.work`: after `turn_end`, observational only.
-        if let Some(hooks) = agent.hooks.as_ref() {
-            hooks.post_turn(status, elapsed_s);
-        }
-
-        // `control.Controller.turn`: a replied or done turn starts one auto-title try in the background, once per opened
-        // session. It is an extra model call of its own; the turn itself is finished by now.
-        if matches!(status, "replied" | "done")
-            && !this.titling.swap(true, Ordering::SeqCst)
-            && this.on_disk
-            && auto_titles(this.settings_path.as_deref())
-        {
-            let dir = this.dir.clone();
-            let home = this.home.clone();
-            let client_factory = Arc::clone(&this.client_factory);
-            std::thread::spawn(move || {
-                let _ = auto_title(&dir, &home, &client_factory);
-            });
-        }
-
-        // `control.Controller.turn`: a steer the live socket did not take starts the next turn before a deferred `queue`
-        // message does. A failed turn starts nothing: its follow-ups are returned to the input instead (`returned`).
-        if status == "error" {
-            break;
-        }
-        let queued_next = {
-            let mut runtime = this.lock_runtime();
-            let mut pending = agent.take_pending();
-            if !pending.is_empty() {
-                // Every steered message becomes a turn, in order: the first starts now and the rest wait at the
-                // front of `deferred`, ahead of queue-mode messages. Previously only the first ran and the rest
-                // were dropped by `take_pending().into_iter().next()`.
-                let first = pending.remove(0);
-                for extra in pending.into_iter().rev() {
-                    runtime
-                        .deferred
-                        .insert(0, (extra.text, parts_to_images(&extra.images), "steer".to_string()));
+            let queued_next = take_queued_next(&this, &agent);
+            match queued_next {
+                Some((text, images, mode, parts)) => {
+                    emit_queued_user(&this, &text, &images, &parts, &mode);
+                    next = Some((text, images, parts));
                 }
-                Some((
-                    first.text,
-                    parts_to_images(&first.images),
-                    "steer".to_string(),
-                    Vec::new(),
-                ))
-            } else if runtime.deferred.is_empty() {
-                None
-            } else {
-                let (text, images, mode) = runtime.deferred.remove(0);
-                Some((text, images, mode, Vec::new()))
+                None => {
+                    resume_after_settle = true;
+                    break;
+                }
             }
-        };
-        match queued_next {
+        }
+        // `control.Controller.turn`: upstream waits for the snapshot and reports the turn's changes (`ready.wait()`,
+        // `report_changes`) *before* `work` takes the next queued message (`take_pending`). This port used to do that
+        // wait inside `finish_turn`, after the last `take_pending`: a message sent during the (possibly slow) snapshot
+        // wait went into the inbox and stayed there — the page cleared its waiting chip on `idle` and showed nothing
+        // until the next message's `consume_pending` delivered it (2026-12-18 report: "sent, then no sign of it").
+        // Settling here, then looking again, gives those messages the next turn they were waiting for.
+        let snapshot_commit = this.wait_snapshot(!agent.control.is_cancelled());
+        let turn = agent.meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
+        this.report_changes(snapshot_commit, turn);
+        this.mark_journal();
+        if !resume_after_settle {
+            break;
+        }
+        match take_queued_next(&this, &agent) {
             Some((text, images, mode, parts)) => {
-                let entry = this.forget_waiting(&text, &mode);
-                this.emit(json!({
-                    "type": "user",
-                    "text": text,
-                    "queued": false,
-                    "images": images.len() + parts.len(),
-                    "queue_id": entry.map(|entry| entry.get("id").cloned().unwrap_or(Value::Null)),
-                    "n": asked_count(&this.dir),
-                }));
+                emit_queued_user(&this, &text, &images, &parts, &mode);
                 next = Some((text, images, parts));
             }
             None => break,
         }
     }
     finish_turn(&this, agent);
+}
+
+/// `control.Controller.work`: the next message after a turn ends — a steered message still in the inbox first (the
+/// first starts now, the rest wait at the front of `deferred`), then a `queue`-mode message from `deferred`.
+fn take_queued_next(
+    this: &Arc<Controller>,
+    agent: &Agent,
+) -> Option<(String, Vec<(String, Vec<u8>)>, String, Vec<Value>)> {
+    let mut runtime = this.lock_runtime();
+    let mut pending = agent.take_pending();
+    if !pending.is_empty() {
+        // Every steered message becomes a turn, in order: the first starts now and the rest wait at the front of
+        // `deferred`, ahead of queue-mode messages. Previously only the first ran and the rest were dropped by
+        // `take_pending().into_iter().next()`.
+        let first = pending.remove(0);
+        for extra in pending.into_iter().rev() {
+            runtime
+                .deferred
+                .insert(0, (extra.text, parts_to_images(&extra.images), "steer".to_string()));
+        }
+        Some((
+            first.text,
+            parts_to_images(&first.images),
+            "steer".to_string(),
+            Vec::new(),
+        ))
+    } else if runtime.deferred.is_empty() {
+        None
+    } else {
+        let (text, images, mode) = runtime.deferred.remove(0);
+        Some((text, images, mode, Vec::new()))
+    }
+}
+
+/// The `user` event that starts a turn whose message waited in the queue (`control.Controller.work`).
+fn emit_queued_user(this: &Arc<Controller>, text: &str, images: &[(String, Vec<u8>)], parts: &[Value], mode: &str) {
+    let entry = this.forget_waiting(text, mode);
+    this.emit(json!({
+        "type": "user",
+        "text": text,
+        "queued": false,
+        "images": images.len() + parts.len(),
+        "queue_id": entry.map(|entry| entry.get("id").cloned().unwrap_or(Value::Null)),
+        "n": asked_count(&this.dir),
+    }));
 }
 
 /// Decode input_image parts back into bytes for the next turn's submit and history (`control.history`).
@@ -747,17 +787,14 @@ fn parts_to_images(parts: &[Value]) -> Vec<(String, Vec<u8>)> {
 /// `work`'s `finally` (`control.Controller.follow_output.read`). The order is the source's: put the agent back, clear the flags, emit
 /// `returned` (read before the clear), then the interrupt receipt, then `idle`.
 pub fn finish_turn(this: &Arc<Controller>, agent: Agent) {
-    // A steered message that raced the end of the turn is cleared here and handed back with the deferred queue,
-    // instead of staying in the inbox to be delivered (duplicated) by the next user message.
-    let leftover = agent.take_pending();
-    // `control.Controller.follow_output.read`: wait for the initial snapshot, then close its checkpoint with the turn's final tree. A
-    // stopped turn (`control.Controller.follow_output.read`) only reports when the snapshot had already finished.
-    let snapshot_commit = this.wait_snapshot(!agent.control.is_cancelled());
-    let turn = agent.meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
-    this.report_changes(snapshot_commit, turn);
-    this.mark_journal();
+    // The snapshot wait and `report_changes` run in `work` before its last queue check (2026-12-18 fix), so the
+    // `take_pending` below only has to cover the instant between that check and this lock.
     let (returned, interrupted) = {
         let mut runtime = this.lock_runtime();
+        // Taken under the same lock that clears `busy`: a message that raced the very end of the turn goes back to
+        // the input with the deferred queue, instead of staying in the inbox to be delivered (duplicated) by the
+        // next user message.
+        let leftover = agent.take_pending();
         // Put the agent back *before* clearing `busy`: a reader that sees `busy == false` then finds it here.
         runtime.agent = Some(agent);
         runtime.steer = None;

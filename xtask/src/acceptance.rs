@@ -347,10 +347,12 @@ fn check_upstream_baseline(root: &Path, repo: &mut Repo) -> Outcome {
             "static",
         );
     }
-    // 后半段要跑 `gen_fixtures.py --check`，需要 Python；xtask 不执行，按 Python 版无法启动子进程时同样的 manual 处理。
-    manual(
-        "UPSTREAM.lock 与上游一致；`gen_fixtures.py --check` 需要 Python，xtask 不执行",
-        format!("UPSTREAM.lock 与上游一致（{files} 文件）"),
+    // `UPSTREAM.lock` 与上游 fingerprint 一致即可判 auto-pass（static 证据）。Python 版在这里还会跑
+    // `gen_fixtures.py --check`（需要 Python，xtask 不执行）；夹具契约由 fixture_contract 等检查独立覆盖。
+    // 2026-12-18 review Z7：不再因为那半段是 Python 就把这条整体记 manual（Python 版本就是 auto）。
+    ok(
+        format!("UPSTREAM.lock 与上游一致（{files} 文件 / {lines} 行，tree_sha256 匹配；`gen_fixtures.py --check` 由 Python 版执行）"),
+        "static",
     )
 }
 

@@ -2538,7 +2538,12 @@ async fn test_a_name_is_cleaned_of_what_models_wrap_it_in() {
 
 #[tokio::test]
 async fn test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping() {
-    let fixture = Fixture::with_client(PORT, Scripted::new(vec![text_reply("never")]));
+    // Hold the model call until the stop is in: an immediate scripted reply could finish (`replied`) before
+    // `/interrupt` reached the controller under the parallel full run, so the cancel landed on a finished turn
+    // (2026-12-18 review Z9). With the call held, `/interrupt` cancels the running call and its cancellation is
+    // what the turn reports.
+    let model = Gate::closed();
+    let fixture = Fixture::with_client(PORT, Scripted::gated(vec![text_reply("never")], Arc::clone(&model)));
     fixture.seed_agent();
     let app = fixture.app();
     let gate = Arc::new(freehand_agent::agent::ToolsGate::new());
@@ -2571,6 +2576,7 @@ async fn test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping() {
         started.elapsed() < Duration::from_secs(2),
         "Stop waited for the snapshot"
     );
+    model.open();
     gate.set();
     fixture.idle().await;
 

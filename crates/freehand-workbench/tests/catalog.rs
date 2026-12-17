@@ -378,9 +378,11 @@ fn a_failed_sync_falls_back_to_the_price_table() {
 #[test]
 fn an_unreachable_catalogue_falls_back_too() {
     let home = Home::new("sync-unreachable");
-    // Bind and drop to get a port nothing listens on.
-    let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-    let url = format!("http://127.0.0.1:{port}/api.json");
+    // Port 1 is never a catalogue server. A port taken with `bind("127.0.0.1:0")` and dropped again is reused by
+    // another test's `FakeCatalog` under the parallel full run: the request then reached that server, this test
+    // synced its fixture (16 slugs) instead of falling back, and the other test counted a second request
+    // (2026-12-18 review Z8).
+    let url = "http://127.0.0.1:1/api.json".to_string();
 
     let slugs = catalog::ensure_slugs(&home.path, &settings(json!({ "model_catalog_url": url })));
     assert_eq!(slugs, catalog::fallback_slugs());
