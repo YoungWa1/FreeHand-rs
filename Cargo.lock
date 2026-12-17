@@ -1470,6 +1470,7 @@ dependencies = [
 name = "freehand-routing"
 version = "0.1.5"
 dependencies = [
+ "freehand-core",
  "serde",
  "serde_json",
 ]
@@ -5940,6 +5941,7 @@ checksum = "ea6fc2961e4ef194dcbfe56bb845534d0dc8098940c7e5c012a258bfec6701bd"
 name = "xtask"
 version = "0.1.5"
 dependencies = [
+ "regex",
  "serde_json",
  "sha2 0.10.9",
 ]

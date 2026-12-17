@@ -7,4 +7,5 @@ description = "Repository checks that do not need Python (docs/28 §2)"
 
 [dependencies]
 serde_json.workspace = true
+regex.workspace = true
 sha2.workspace = true

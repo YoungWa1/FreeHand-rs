@@ -208,6 +208,10 @@ server 342、session 75、tui 212、workbench 188（另有桌面壳 15）。改�
 
 ### 5.2 `tools/acceptance.py --strict`
 
+> **Python-free 等价命令**：`cargo xtask acceptance --strict`（`xtask/src/acceptance.rs`，`tools/acceptance.py` + `tools/acceptance/*.py` 的 Rust 移植）。
+> 判定、汇总与退出码一致；唯一差异是 `A-M0-02` 的第二半（`gen_fixtures.py --check` 需要 Python）在 xtask 里按 `manual` 记。
+> `cargo xtask check` 同样覆盖 `tools/selfcheck.py` 的全部 13 项检查。
+
 119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。auto-pass 70 条左右，其中 existence 档只核对测试/夹具
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 

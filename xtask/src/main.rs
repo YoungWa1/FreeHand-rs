@@ -7,7 +7,11 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-use sha2::{Digest, Sha256};
+mod acceptance;
+mod selfcheck;
+mod util;
+
+use crate::util::sha256_hex;
 
 fn root() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR"))
@@ -58,7 +62,11 @@ fn check_no_nul(root: &Path) -> Vec<String> {
 /// Count the `#[test]` / `#[tokio::test]` attributes the README promises, and compare it with the number there.
 fn check_readme_test_count(root: &Path) -> Vec<String> {
     let mut count = 0usize;
-    for path in source_files(root) {
+    let mut counted = Vec::new();
+    rs_files(&root.join("crates"), &mut counted);
+    rs_files(&root.join("desktop/src-tauri/src"), &mut counted);
+    counted.sort();
+    for path in counted {
         let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
         let mut rest = text.as_str();
         while let Some(at) = rest.find("#[") {
@@ -87,10 +95,6 @@ fn check_readme_test_count(root: &Path) -> Vec<String> {
         return vec![format!("README claims {claimed} test functions, tree has {count}")];
     }
     Vec::new()
-}
-
-fn sha256_hex(bytes: &[u8]) -> String {
-    Sha256::digest(bytes).iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The vendored frontend must match `MANIFEST.json`, and every registered local patch file must be exactly
@@ -199,23 +203,36 @@ fn check_web(root: &Path) -> Vec<String> {
     let _ = std::fs::remove_dir_all(&tmp);
     problems
 }
-
 fn main() {
-    let action = std::env::args().nth(1).unwrap_or_else(|| "check".to_string());
+    let args: Vec<String> = std::env::args().collect();
+    let action = args.get(1).cloned().unwrap_or_else(|| "check".to_string());
+    let root = root();
+    if action == "acceptance" {
+        let code = acceptance::run(&root, &args[2..]);
+        std::process::exit(code);
+    }
     if action != "check" {
-        eprintln!("usage: cargo xtask check");
+        eprintln!("usage: cargo xtask <check|acceptance> [--strict] [--json] [--out FILE]");
         std::process::exit(2);
     }
-    let root = root();
     let mut problems = Vec::new();
+    let mut notes = Vec::new();
     problems.extend(check_no_nul(&root));
     problems.extend(check_readme_test_count(&root));
     problems.extend(check_web(&root));
+    selfcheck::run(&root, &mut notes, &mut problems);
+    if !notes.is_empty() {
+        println!("notes:");
+        for note in &notes {
+            println!("  {note}");
+        }
+    }
     if problems.is_empty() {
-        println!("xtask check: ok (NUL bytes, README test count, web manifest + patch replay)");
+        println!("\nxtask check: ok (selfcheck.py checks + NUL bytes, README test count, web manifest + patch replay)");
     } else {
+        println!("\nproblems:");
         for problem in &problems {
-            println!("problem: {problem}");
+            println!("  {problem}");
         }
         eprintln!("\n{} problem(s)", problems.len());
         std::process::exit(1);

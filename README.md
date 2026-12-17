@@ -53,9 +53,10 @@ pwsh -File build.ps1 test        # cargo test (workspace); short flags pass thro
 # 环境、构建、测试、打包与依赖的完整手册见 docs/25-build-test-release.md
 cargo fmt --all --check
 cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings
-cargo xtask check                # Python-free checks: NUL bytes, README test count, web manifest + patch replay
+cargo xtask check                # Python-free gates: selfcheck.py checks + NUL bytes, README test count, web manifest + patch replay
+cargo xtask acceptance --strict  # Python-free acceptance: docs/11-acceptance.md 119 criteria (same verdicts as tools/acceptance.py)
 python tools\selfcheck.py --strict
-python tools\acceptance.py --strict
+python tools\acceptance.py --strict   # Python equivalents kept for cross-checking where an interpreter exists
 ```
 
 The desktop shell and installer:
@@ -86,7 +87,7 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1858 个（`tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
+- Tests: 树内 `#[test]` 函数 1856 个（`cargo xtask check` / `tools/selfcheck.py` 校验）；2026-12-16 Windows 全量
   `pwsh -File build.ps1 test`（含 desktop）实跑 1,873 个用例，0 failed / 0 ignored；`fmt` 通过。
   （静态函数数与运行用例数的差来自被多个集成测试 crate 共享的 `tests/common` 模块。）
 - Upstream 0.1.5 is vendored and verified by fingerprint; Rust comments name upstream symbols

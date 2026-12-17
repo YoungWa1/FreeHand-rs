@@ -1,0 +1,664 @@
+//! Port of `tools/selfcheck.py` (docs/28 §2/§4): the same static checks, runnable without a Python interpreter.
+//!
+//! Each function mirrors one `check_*` in the Python script; messages and contracts are kept identical so the two
+//! can be compared line for line until `selfcheck.py` is retired.
+
+use crate::util::{read_text, sha256_hex, walk};
+use std::collections::{BTreeMap, BTreeSet};
+use std::path::{Path, PathBuf};
+
+use regex::Regex;
+use sha2::{Digest, Sha256};
+
+fn rel(root: &Path, path: &Path) -> String {
+    path.strip_prefix(root)
+        .unwrap_or(path)
+        .to_string_lossy()
+        .replace('\\', "/")
+}
+
+fn doc_files(root: &Path) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for entry in std::fs::read_dir(root.join("docs")).into_iter().flatten().flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) == Some("md") {
+            out.push(path);
+        }
+    }
+    out.sort();
+    out
+}
+
+/// `crates.rglob("src/**/*.rs")`: any `.rs` file under a directory component named `src`.
+fn crate_src_files(root: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    walk(&root.join("crates"), "rs", &mut all);
+    all.retain(|p| {
+        p.strip_prefix(root.join("crates"))
+            .map(|r| r.components().any(|c| c.as_os_str() == "src"))
+            .unwrap_or(false)
+    });
+    all
+}
+
+fn crate_test_files(root: &Path) -> Vec<PathBuf> {
+    let mut all = Vec::new();
+    walk(&root.join("crates"), "rs", &mut all);
+    all.retain(|p| {
+        p.strip_prefix(root.join("crates"))
+            .map(|r| r.components().any(|c| c.as_os_str() == "tests"))
+            .unwrap_or(false)
+    });
+    all
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 1. crate names in docs must exist
+
+const PLANNED: &[&str] = &[
+    "freehand-session",
+    "freehand-cli",
+    "freehand-tui",
+    "freehand-server",
+    "freehand-workbench",
+    "freehand-mcp",
+    "freehand-hooks",
+    "freehand-daemon",
+    "freehand-runtime",
+    "freehand-desktop",
+    "freehand-ai",
+    "freehand-rs",
+];
+
+fn workspace_members(root: &Path) -> BTreeSet<String> {
+    let text = read_text(&root.join("Cargo.toml"));
+    let Some(members) = Regex::new(r"(?s)members\s*=\s*\[(.*?)\]").unwrap().captures(&text) else {
+        return BTreeSet::new();
+    };
+    let names = Regex::new(r#""([^"]+)""#).unwrap();
+    let name_re = Regex::new(r#"(?m)^name\s*=\s*"([^"]+)""#).unwrap();
+    let mut out = BTreeSet::new();
+    for raw in names.captures_iter(&members[1]) {
+        let manifest = root.join(&raw[1]).join("Cargo.toml");
+        if manifest.exists() {
+            if let Some(found) = name_re.captures(&read_text(&manifest)) {
+                out.insert(found[1].to_string());
+            }
+        }
+    }
+    out
+}
+
+fn check_crate_names(root: &Path, members: &BTreeSet<String>, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let re = Regex::new(r"cargo test -p ([a-z0-9-]+)").unwrap();
+    let mut seen = BTreeSet::new();
+    for doc in doc_files(root) {
+        let text = read_text(&doc);
+        for cap in re.captures_iter(&text) {
+            let name = cap[1].to_string();
+            if !members.contains(&name) && !PLANNED.contains(&name.as_str()) {
+                problems.push(format!(
+                    "[crate-name] {}: `cargo test -p {name}` but no such crate",
+                    doc.file_name().and_then(|n| n.to_str()).unwrap_or_default()
+                ));
+            }
+            seen.insert(name);
+        }
+    }
+    notes.push(format!(
+        "[crate-name] {} distinct crate names in commands, {} members",
+        seen.len(),
+        members.len()
+    ));
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 2. test counts written in docs must match the tree
+
+fn count_tests(crate_dir: &Path) -> usize {
+    let re = Regex::new(r"#\[(?:tokio::)?test\]").unwrap();
+    let mut total = 0;
+    let mut files = Vec::new();
+    walk(&crate_dir.join("src"), "rs", &mut files);
+    walk(&crate_dir.join("tests"), "rs", &mut files);
+    for path in files {
+        total += re.find_iter(&read_text(&path)).count();
+    }
+    total
+}
+
+fn check_test_counts(root: &Path, members: &BTreeSet<String>, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let mut actual: BTreeMap<String, usize> = BTreeMap::new();
+    for entry in std::fs::read_dir(root.join("crates")).into_iter().flatten().flatten() {
+        let path = entry.path();
+        let manifest = path.join("Cargo.toml");
+        if !manifest.exists() {
+            continue;
+        }
+        let text = read_text(&manifest);
+        for crate_name in members {
+            if text.contains(&format!("name = \"{crate_name}\"")) {
+                actual.insert(crate_name.clone(), count_tests(&path));
+            }
+        }
+    }
+    notes.push(format!(
+        "[test-count] actual per crate: {}",
+        actual
+            .iter()
+            .map(|(k, v)| format!("{k}={v}"))
+            .collect::<Vec<_>>()
+            .join(", ")
+    ));
+    let plan = read_text(&root.join("docs/10-master-plan.md"));
+    let per_crate = Regex::new(r"`cargo test -p (freehand-[a-z-]+)`[^\n]*?\*\*(\d+)[^*]{0,12}测试").unwrap();
+    for cap in per_crate.captures_iter(&plan) {
+        let crate_name = &cap[1];
+        let claimed: usize = cap[2].parse().unwrap_or(0);
+        if let Some(&n) = actual.get(crate_name) {
+            if n != claimed {
+                problems.push(format!(
+                    "[test-count] 10-master-plan claims {claimed} tests for {crate_name}, tree has {n}"
+                ));
+            }
+        }
+    }
+    let total_re = Regex::new(r"\*\*(\d+) (?:测试|passed)\*\*").unwrap();
+    for cap in total_re.captures_iter(&plan) {
+        let claimed: usize = cap[1].parse().unwrap_or(0);
+        if !actual.values().any(|&n| n == claimed) {
+            problems.push(format!(
+                "[test-count] 10-master-plan claims **{claimed}**, which matches no crate total"
+            ));
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 3. dead enum variants
+
+fn check_dead_variants(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let src_files: Vec<(PathBuf, String)> = crate_src_files(root)
+        .into_iter()
+        .map(|p| {
+            let t = read_text(&p);
+            (p, t)
+        })
+        .collect();
+    let test_texts: Vec<String> = crate_test_files(root).into_iter().map(|p| read_text(&p)).collect();
+    let enum_re = Regex::new(r"(?s)((?:#\[[^\n]*\]\s*)*)pub enum (\w+)\s*\{(.*?)\n\}").unwrap();
+    let variant_re = Regex::new(r"(?m)^\s{4}([A-Z]\w*)").unwrap();
+    for (path, text) in &src_files {
+        for cap in enum_re.captures_iter(text) {
+            let attrs = &cap[1];
+            let name = &cap[2];
+            let body = &cap[3];
+            if attrs.contains("Subcommand") || attrs.contains("Args") {
+                continue;
+            }
+            for v in variant_re.captures_iter(body) {
+                let variant = &v[1];
+                let needle = format!("{name}::{variant}");
+                let mut production = 0usize;
+                for (other, other_text) in &src_files {
+                    if other == path {
+                        continue;
+                    }
+                    production += other_text.matches(&needle).count();
+                }
+                let self_re = Regex::new(&format!(r"\bSelf::{}\b", regex::escape(variant))).unwrap();
+                let inside = text.matches(&needle).count() + self_re.find_iter(text).count();
+                let tests: usize = test_texts.iter().map(|t| t.matches(&needle).count()).sum();
+                if production == 0 && inside <= 1 {
+                    if tests > 0 {
+                        notes.push(format!(
+                            "[test-only] {}: `{needle}` is only exercised by tests",
+                            rel(root, path)
+                        ));
+                    } else {
+                        problems.push(format!(
+                            "[dead-code] {}: `{needle}` is never constructed",
+                            rel(root, path)
+                        ));
+                    }
+                }
+            }
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 4. fields the runtime normalises must appear in the Rust reply structs
+
+const NORMALISED: &[&str] = &["incomplete_details", "refusal", "stop_reason", "model", "usage"];
+
+fn check_normalised_fields(root: &Path, problems: &mut Vec<String>) {
+    let send = root.join("crates/freehand-providers/src/send.rs");
+    if !send.exists() {
+        return;
+    }
+    let text = read_text(&send);
+    let Some(cap) = Regex::new(r"(?s)pub struct SendReply\s*\{(.*?)\n\}")
+        .unwrap()
+        .captures(&text)
+    else {
+        problems.push("[data-flow] send.rs: SendReply not found".to_string());
+        return;
+    };
+    let body = &cap[1];
+    for field in NORMALISED {
+        if !body.contains(field) {
+            problems.push(format!(
+                "[data-flow] send.rs: SendReply does not carry `{field}` from the normalised response"
+            ));
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 5. modules that are tested but never used in production
+
+fn top_level_rs(dir: &Path) -> String {
+    let mut files = Vec::new();
+    walk(dir, "rs", &mut files);
+    files
+        .iter()
+        .filter(|p| p.parent() == Some(dir))
+        .map(|p| read_text(p))
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+fn check_unwired_modules(root: &Path, problems: &mut Vec<String>) {
+    let providers = root.join("crates/freehand-providers/src");
+    let agent = root.join("crates/freehand-agent/src");
+    if !providers.exists() || !agent.exists() {
+        return;
+    }
+    let production = format!("{}\n{}", top_level_rs(&providers), top_level_rs(&agent));
+    for module in ["cleanup", "anthropic_cache", "calltrace"] {
+        let stripped = production.replace(&format!("pub mod {module};"), "");
+        if !stripped.contains(module) {
+            problems.push(format!(
+                "[unwired] providers::{module} exists but no production code calls it"
+            ));
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 7. state files must be reached through the helpers, not by joining their names at the session root
+
+const STATE_NAMES: &[&str] = &["meta.json", "transcript.last_good.json", "last_error.txt"];
+
+fn check_state_paths(root: &Path, problems: &mut Vec<String>) {
+    let patterns: Vec<Regex> = STATE_NAMES
+        .iter()
+        .map(|n| Regex::new(&format!(r#"join(\(s*"{}"\s*\))"#, regex::escape(n))).unwrap())
+        .collect();
+    for path in crate_src_files(root) {
+        // lib.rs and paths.rs are where the helpers define these names; that is the one allowed place.
+        let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+        if fname == "lib.rs" || fname == "paths.rs" {
+            continue;
+        }
+        let text = read_text(&path);
+        let production = production_prefix(&text);
+        for (name, re) in STATE_NAMES.iter().zip(&patterns) {
+            for m in re.find_iter(production) {
+                // `.join(".state").join("meta.json")` already names the real location; only a root-level join drifts.
+                if production[..m.start()].trim_end().ends_with(r#".join(".state")."#) {
+                    continue;
+                }
+                let line = production[..m.start()].matches('\n').count() + 1;
+                problems.push(format!(
+                    "[state-path] {}:{line}: joins {name} directly; use state_dir()/meta_path()",
+                    rel(root, &path)
+                ));
+            }
+        }
+    }
+}
+
+/// Production code only: fixtures in `#[cfg(test)] mod tests` write files directly and are not shipped behaviour.
+fn production_prefix(text: &str) -> &str {
+    let mut from = 0;
+    while let Some(at) = text[from..].find("mod tests") {
+        let pos = from + at;
+        // Snap to a UTF-8 boundary (X F15): a fixed byte offset can land inside a multi-byte character.
+        let mut start = pos.saturating_sub(80);
+        while start < pos && !text.is_char_boundary(start) {
+            start += 1;
+        }
+        let head = &text[start..pos];
+        if head.contains("#[cfg(test)]") {
+            return &text[..pos];
+        }
+        from = pos + 1;
+    }
+    text
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 6. source references in the docs: the file must exist, the line must be in range, the symbol should be nearby
+
+fn upstream_root(root: &Path) -> Option<PathBuf> {
+    let mut candidates: Vec<PathBuf> = Vec::new();
+    if let Ok(p) = std::env::var("FREEHAND_UPSTREAM") {
+        candidates.push(PathBuf::from(p));
+    }
+    candidates.push(root.join("vendor/freehand-0.1.5"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.5"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.5"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand"));
+    candidates.into_iter().find(|c| c.join("src/freehand").exists())
+}
+
+fn upstream_py_files(root: &Path) -> BTreeMap<String, PathBuf> {
+    let mut files: BTreeMap<String, PathBuf> = BTreeMap::new();
+    let Some(up) = upstream_root(root) else { return files };
+    for sub in ["src/freehand", "tests", "desktop", "scripts"] {
+        let base = up.join(sub);
+        if !base.exists() {
+            continue;
+        }
+        let mut found = Vec::new();
+        walk(&base, "py", &mut found);
+        for p in found {
+            let name = p.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+            files.entry(name).or_insert(p);
+        }
+    }
+    files
+}
+
+fn check_source_refs(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let files = upstream_py_files(root);
+    if files.is_empty() {
+        notes.push("[source-ref] upstream checkout not found; line references unchecked".to_string());
+        return;
+    }
+    let ref_re = Regex::new(r"([A-Za-z0-9_\-]+\.py):(\d+)(?:-(\d+))?").unwrap();
+    let quote_re = Regex::new(r"`([A-Za-z_][A-Za-z0-9_]{2,})`").unwrap();
+    let mut drifted = 0usize;
+    let mut total = 0usize;
+    for doc in doc_files(root) {
+        let text = read_text(&doc);
+        let doc_name = doc.file_name().and_then(|n| n.to_str()).unwrap_or_default().to_string();
+        for (idx, line) in text.lines().enumerate() {
+            let lineno = idx + 1;
+            for cap in ref_re.captures_iter(line) {
+                total += 1;
+                let name = &cap[1];
+                let first: usize = cap[2].parse().unwrap_or(0);
+                let end: usize = cap.get(3).map(|m| m.as_str().parse().unwrap_or(first)).unwrap_or(first);
+                let Some(path) = files.get(name) else {
+                    problems.push(format!(
+                        "[source-ref] {doc_name}:{lineno}: `{name}` does not exist upstream"
+                    ));
+                    continue;
+                };
+                let lines: Vec<String> = read_text(path).lines().map(str::to_string).collect();
+                if end > lines.len() || first < 1 {
+                    problems.push(format!(
+                        "[source-ref] {doc_name}:{lineno}: `{name}:{first}-{end}` beyond the file ({} lines)",
+                        lines.len()
+                    ));
+                    continue;
+                }
+                let quoted: Vec<&str> = quote_re
+                    .captures_iter(line)
+                    .map(|c| c.get(1).unwrap().as_str())
+                    .filter(|q| *q != name)
+                    .collect();
+                if quoted.is_empty() {
+                    continue;
+                }
+                let lo = first.saturating_sub(81);
+                let hi = (end + 80).min(lines.len());
+                let window = lines[lo..hi].join("\n");
+                if !quoted.iter().any(|q| window.contains(q)) {
+                    drifted += 1;
+                }
+            }
+        }
+    }
+    notes.push(format!(
+        "[source-ref] {total} source references checked, {drifted} with the quoted symbol outside +-80 lines"
+    ));
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 8. the upstream baseline must be the one everything was measured against
+
+fn check_upstream_lock(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let Some(up) = upstream_root(root) else {
+        notes.push("[upstream] no baseline checkout; UPSTREAM.lock not checked".to_string());
+        return;
+    };
+    let lock_path = root.join("UPSTREAM.lock");
+    if !lock_path.exists() {
+        problems
+            .push("[upstream] UPSTREAM.lock is missing; run tools/upstream_lock.py to pin the baseline".to_string());
+        return;
+    }
+    let lock: serde_json::Value = serde_json::from_str(&read_text(&lock_path)).unwrap_or(serde_json::Value::Null);
+    let base = up.join("src/freehand");
+    let mut files = Vec::new();
+    walk(&base, "py", &mut files);
+    let mut hasher = Sha256::new();
+    let mut count = 0usize;
+    for path in &files {
+        let data = std::fs::read(path).unwrap_or_default();
+        let r = path
+            .strip_prefix(&base)
+            .unwrap_or(path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        hasher.update(format!("{r}{}", sha256_hex(&data)).as_bytes());
+        count += 1;
+    }
+    let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    let expected = lock.get("tree_sha256").and_then(|v| v.as_str()).unwrap_or_default();
+    if hex != expected {
+        problems.push(format!(
+            "[upstream] baseline changed since UPSTREAM.lock ({} files then, {count} now): fixtures, doc line references and acceptance results all need re-checking",
+            lock.get("files").and_then(|v| v.as_u64()).unwrap_or(0)
+        ));
+    } else {
+        notes.push(format!(
+            "[upstream] baseline matches the lock ({}, {count} files)",
+            lock.get("version").and_then(|v| v.as_str()).unwrap_or("?")
+        ));
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 10. a console program started from the GUI must not open a console window (ledger #152, #186)
+
+const CONSOLE_SKIP: &[&str] = &["win.rs", "tui.rs", "pty.rs", "commands.rs"];
+const CONSOLE_MARKERS: &[&str] = &[
+    "hide_console",
+    "creation_flags",
+    "freehand_core::win::command",
+    "#[cfg(unix",
+    "#[cfg(all(unix",
+    "#[cfg(target_os",
+];
+
+fn check_console_windows(root: &Path, problems: &mut Vec<String>) {
+    let mut files = crate_src_files(root);
+    walk(&root.join("desktop/src-tauri/src"), "rs", &mut files);
+    let re = Regex::new(r"Command::new\(").unwrap();
+    for path in files {
+        if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+            if CONSOLE_SKIP.contains(&name) {
+                continue;
+            }
+        }
+        // freehand-rs (freehand-extras) is a console-subsystem CLI wrapper: its children share the caller's console
+        // and no window pops over a GUI, so the GUI-only rule does not apply there.
+        if rel(root, &path).starts_with("crates/freehand-extras/") {
+            continue;
+        }
+        let text = read_text(&path);
+        let lines: Vec<&str> = text.lines().collect();
+        for m in re.find_iter(&text) {
+            let line = text[..m.start()].matches('\n').count() + 1;
+            let lo = line.saturating_sub(8);
+            let hi = (line + 19).min(lines.len());
+            let window = lines[lo.min(lines.len())..hi].join("\n");
+            if CONSOLE_MARKERS.iter().any(|marker| window.contains(marker)) {
+                continue;
+            }
+            problems.push(format!(
+                "[console-window] {}:{line}: Command::new without hide_console/creation_flags; the child would open a console window over the application",
+                rel(root, &path)
+            ));
+        }
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 11. the server must not keep a second builder for new-session configs (ledger #188)
+
+fn check_new_config_delegation(root: &Path, problems: &mut Vec<String>) {
+    let path = root.join("crates/freehand-server/src/control/mod.rs");
+    if !path.exists() {
+        return;
+    }
+    let text = read_text(&path);
+    let Some(start) = text.find("pub fn new_config(") else {
+        problems.push(
+            "[new-config] freehand-server/src/control/mod.rs has no `pub fn new_config`; it moved or was renamed"
+                .to_string(),
+        );
+        return;
+    };
+    let end = text[start..].find("\n}\n").map(|i| start + i).unwrap_or(text.len());
+    let body = &text[start..end];
+    if !body.contains("new_config_with") {
+        problems.push(
+            "[new-config] freehand-server/src/control.rs::new_config does not call freehand_session::config::new_config_with; a second skeleton drifts from the session crate (ledger #188: web sessions lost api_base)"
+                .to_string(),
+        );
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 12. 参考项目只读：不得把 freehand-rs-main 的代码移植进来
+
+const REFERENCE: &str = r"E:\Agent\freehand-rs-main\src";
+
+fn long_logic_lines(root: &Path) -> BTreeMap<String, Vec<String>> {
+    let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut files = Vec::new();
+    walk(root, "rs", &mut files);
+    for path in files {
+        let text = read_text(&path);
+        let r = rel(root, &path);
+        for line in text.lines() {
+            let value = line.trim();
+            if value.chars().count() < 60 {
+                continue;
+            }
+            if value.starts_with("//")
+                || value.starts_with("///")
+                || value.starts_with("use ")
+                || value.starts_with("pub use ")
+                || value.starts_with("#[")
+                || value.starts_with("#![")
+            {
+                continue;
+            }
+            if !value.chars().any(|c| c.is_alphanumeric()) {
+                continue;
+            }
+            out.entry(value.to_string()).or_default().push(r.clone());
+        }
+    }
+    out
+}
+
+fn check_reference_copy(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let reference_dir = Path::new(REFERENCE);
+    if !reference_dir.is_dir() {
+        notes.push(format!(
+            "[reference-copy] 未执行：本机没有参考项目 {REFERENCE}（该检查只看本机副本，不代表已确认无移植）"
+        ));
+        return;
+    }
+    let reference = long_logic_lines(reference_dir);
+    let ours = long_logic_lines(&root.join("crates"));
+    let copied: Vec<(&String, &Vec<String>, &Vec<String>)> = ours
+        .iter()
+        .filter(|(line, _)| reference.get(*line).map(|places| places.len() <= 2).unwrap_or(false))
+        .map(|(line, places)| (line, places, reference.get(line).unwrap()))
+        .collect();
+    if let Some((line, places, ref_places)) = copied.first() {
+        problems.push(format!(
+            "[reference-copy] {} 行与本机参考项目逐字相同；参考项目只读、不得移植（见 AGENTS.md）。 例：{:?} ↔ {:?}: {:?}",
+            copied.len(),
+            &places[..places.len().min(2)],
+            &ref_places[..ref_places.len().min(2)],
+            line.chars().take(90).collect::<String>()
+        ));
+    } else {
+        notes.push("[reference-copy] 未发现与本机参考项目逐字相同的长逻辑行".to_string());
+    }
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 13. Rust comments name upstream symbols, not drifting `file.py:line` references
+
+fn check_no_upstream_line_refs(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let files = upstream_py_files(root);
+    if files.is_empty() {
+        notes.push("[upstream-line-refs] upstream checkout not found; Rust line references unchecked".to_string());
+        return;
+    }
+    let ref_re = Regex::new(r"([A-Za-z0-9_\-]+\.py):(\d+)").unwrap();
+    let mut files_to_scan = crate_src_files(root);
+    walk(&root.join("desktop/src-tauri/src"), "rs", &mut files_to_scan);
+    let mut offenders = Vec::new();
+    for path in files_to_scan {
+        let text = read_text(&path);
+        for (idx, line) in text.lines().enumerate() {
+            for cap in ref_re.captures_iter(line) {
+                if files.contains_key(&cap[1]) {
+                    offenders.push(format!("{}:{}: {}:{}", rel(root, &path), idx + 1, &cap[1], &cap[2]));
+                }
+            }
+        }
+    }
+    if let Some(first) = offenders.first() {
+        problems.push(format!(
+            "[upstream-line-refs] {} drifting upstream line reference(s) in Rust sources; use the symbol name (docs/27-upstream-symbol-map.md). 例：{first}",
+            offenders.len()
+        ));
+    } else {
+        notes.push("[upstream-line-refs] no upstream file.py:line references remain in Rust sources".to_string());
+    }
+}
+
+/// Run every check that used to live in `tools/selfcheck.py` except the ones `main.rs` already owns
+/// (README test count, raw NUL bytes, web manifest + patch replay).
+pub fn run(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
+    let members = workspace_members(root);
+    if members.is_empty() {
+        problems.push("[workspace] could not read workspace members".to_string());
+        return;
+    }
+    check_crate_names(root, &members, notes, problems);
+    check_test_counts(root, &members, notes, problems);
+    check_dead_variants(root, notes, problems);
+    check_normalised_fields(root, problems);
+    check_unwired_modules(root, problems);
+    check_source_refs(root, notes, problems);
+    check_state_paths(root, problems);
+    check_console_windows(root, problems);
+    check_new_config_delegation(root, problems);
+    check_upstream_lock(root, notes, problems);
+    check_reference_copy(root, notes, problems);
+    check_no_upstream_line_refs(root, notes, problems);
+}

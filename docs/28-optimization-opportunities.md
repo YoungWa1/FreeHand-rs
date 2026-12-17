@@ -190,13 +190,15 @@
 - **§1.5 `shell.log` 轮转**：桌面壳 `shell_log` 在超过 1 MiB 时轮转为 `shell.log.1`（`freehand-desktop-core::rotate_log_if_big`）。
 - **§4 桌面纯逻辑抽 crate**：新增 `crates/freehand-desktop-core`（`navigation_allowed`、`split_service_url`、`service_url_from_line`、`version_newer`、`feed_from_github_release`、`is_release_asset_url`、`installer_path_allowed`、日志轮转 + 11 个测试），Linux CI 可测；`desktop/src-tauri` 仅保留 Tauri/WebView 胶水。
 - **§4 发布流程脚本化**：新增 `tools/release.ps1`：`-Version 0.1.5.26` 一条命令完成 xtask 检查 →（可选）测试 → NSIS 安装包 → 源码 zip → git 提交/推送（重试）→ GitHub Release（已存在则复用）→ 上传资产 → 打印 SHA256。凭据优先 `$env:GITHUB_TOKEN`，否则读 Git Credential Manager。
-- **§2/§4 Python-free 门禁起步**：新增 `xtask` crate（`cargo xtask check`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py`/`acceptance.py` 仍保留（尚未迁移）。
+- **§2/§4 Python-free 门禁起步**：新增 `xtask` crate（`cargo xtask check`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py` 的 13 项检查已全部移植进 `xtask check`（`xtask/src/selfcheck.rs`）；`tools/acceptance.py` 与 `tools/acceptance/*.py`（18 个检查器、119 条判据，约 2900 行）也已移植为 `cargo xtask acceptance`（`xtask/src/acceptance.rs`）：`--strict` 通过，汇总 69 auto-pass / 0 auto-fail / 47 manual / 3 unknown（原 Python 版 70/0/46/3，差的 1 条是 `A-M0-02` 需要 Python 跑 `gen_fixtures.py --check`）。`parity*.py`、`gen_fixtures.py`、`contract_extract.py` 仍需上游 Python 作参照，保留 Python。
 
 尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引、§1.4 前端构建、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 产品缺口、§4 的 cargo-nextest/rust-cache/文档治理、§5 安全项。
 
 > 2026-12-16 增补（借 iamsamyiok/freehand-rs）：实现可选的 `freehand-rs` 包装层（`crates/freehand-extras`：`--setup` 向导、危险命令审批门、带冷却/预算/成功率的路由池、`--doctor/--routes/--report`），随安装器分发；核心 `freehand` 的命令面、协议、落盘零改动（`docs/18` L-70、`docs/26` §10）。其余竞品借鉴项（静态 musl、签名更新、单二进制内嵌、录例门禁并入 xtask 等）**按需求方要求不做**。
 
 > 2026-12-16 续（第 2 项全量）：路由池升级为**请求级**故障转移——共享 `freehand-routing`（状态分类：Switch\/Retry\/Fatal、按状态码冷却、连续重试阈值、按请求计日预算）+ `freehand-agent::failover`（同 transcript API 过滤、粘性主路由、Switch 同调用内切换、Retry 交回 turn 预算、Fatal 不干预核心恢复、Per-route config 覆盖合并）；`freehand-rs` 自动启用（显式路由参数或 copilot 除外）。真实两假 provider 冒烟与全量测试通过；见 `docs/18` L-71、`docs/26` §10。
+
+> 2026-12-16 审计修复（`docs/audit/X-line-audit-and-iteration-2026-12-16.md` §8）：6 个子 agent 逐行审计（109 条：高 16 / 中 47 / 低 46）后完成全量修复第一批——16 条高全部落地（快照 verbatim 键、create_at 不覆盖、transcript 读失败不覆盖、路由状态原子/锁、Retry-After/超时/响应上限、WebSocket 握手超时、ACP 并发取消、path_text/pid_alive/percent_decode、`!command` Stop/进程组/输出上限、SSRF 钉 IP、git ls-files 死锁、snapshots 索引原子、桌面端口热更新/更新异步/状态锁、subtask 中止等），并修复大部分中项（见 §8 已修复/未实施清单）。设计新增 6 个回归测试；README 测试函数数 1856。
 
 > 2026-12-16 A+B 批次：① 可选层——免费渠道预设（OpenRouter 免费 / 魔搭，含模型必填 + 日预算）、审批门 `ask` 终端确认（60s 超时拒绝/无 tty 拒绝）、`--report` 会话统计；② 分发——Linux musl workflow + `scripts/install.sh` 一行安装、Windows 便携 zip；③ 性能——`tools/bench-long-session.mjs` 长会话恢复基准、`tools/bench-compare.mjs` 成对对比、`control::history` mtime+len 缓存。详见 `docs/18` L-72、`docs/07` 245、`docs/audit/W`。
 
