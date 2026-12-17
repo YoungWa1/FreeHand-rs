@@ -123,6 +123,11 @@ pub struct SendConfig {
     pub turn: i64,
     /// The session's call trace, when the caller keeps one (`agent._trace`). Shared so several calls append to it.
     pub trace: Option<Arc<std::sync::Mutex<Option<crate::calltrace::Trace>>>>,
+    /// `agent.request_ends` (`agent.Agent`): the message counts of the last Anthropic requests, where the explicit
+    /// prompt-cache breakpoints go (`providers.Anthropic.send`; [`crate::anthropic_cache::REQUEST_ENDS`] kept).
+    /// Shared, because the send layer both reads it before building the body and advances it after a reply that
+    /// carried a stop reason. A fresh `Arc` (the default) is a caller with no cache history: no breakpoints.
+    pub request_ends: Arc<std::sync::Mutex<Vec<usize>>>,
 }
 
 impl Default for SendConfig {
@@ -140,6 +145,7 @@ impl Default for SendConfig {
             config: json!({}),
             turn: 0,
             trace: None,
+            request_ends: Arc::new(std::sync::Mutex::new(Vec::new())),
         }
     }
 }
@@ -312,9 +318,44 @@ pub async fn send(
     send_with_observer(items, cfg, tools, http, None).await
 }
 
+/// The internal config key that marks a compaction summary request (`compaction.SummaryRequest`): upstream runs
+/// those on `compaction.Context`, whose `request_ends` is its own empty list, so they carry no explicit prompt-cache
+/// breakpoints and never advance the session's history. Removed from the config before the body is built; it is never
+/// sent over the wire.
+pub const SUMMARY_REQUEST_KEY: &str = "__freehand_summary_request";
+
+/// The explicit prompt-cache breakpoints for an Anthropic request (`providers.Anthropic.send`):
+/// `points = cache_points(agent.request_ends, params["messages"])`. Empty for every other provider.
+pub fn anthropic_cache_points(cfg: &SendConfig, body: &Value) -> Vec<usize> {
+    if cfg.provider != Provider::Anthropic {
+        return Vec::new();
+    }
+    let ends = cfg.request_ends.lock().map(|ends| ends.clone()).unwrap_or_default();
+    let Some(messages) = body.get("messages").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    crate::anthropic_cache::cache_points(&ends, messages)
+}
+
+/// `agent.request_ends = (agent.request_ends + [len(params["messages"])])[-3:]` (`providers.Anthropic.send`),
+/// run once a reply reached the service and carried a stop reason.
+fn advance_request_ends(cfg: &SendConfig, messages: usize) {
+    if cfg.provider != Provider::Anthropic {
+        return;
+    }
+    if let Ok(mut ends) = cfg.request_ends.lock() {
+        ends.push(messages);
+        let keep = crate::anthropic_cache::REQUEST_ENDS;
+        let excess = ends.len().saturating_sub(keep);
+        if excess > 0 {
+            ends.drain(..excess);
+        }
+    }
+}
+
 /// Record a request in the session's call trace, returning its number (`calltrace.Trace.request`). A trace that cannot be
 /// written is a diagnostic, not a failed turn: the call goes on without it.
-fn trace_request(cfg: &SendConfig, body: &Value) -> Option<u64> {
+fn trace_request(cfg: &SendConfig, body: &Value, cache_points: Option<&[usize]>) -> Option<u64> {
     let trace = cfg.trace.as_ref()?;
     let key = match cfg.provider {
         Provider::Responses => "input",
@@ -324,7 +365,7 @@ fn trace_request(cfg: &SendConfig, body: &Value) -> Option<u64> {
     let object = body.as_object()?;
     let mut guard = trace.lock().ok()?;
     let trace = guard.as_mut()?;
-    trace.request(object, key, cfg.turn, None).ok()
+    trace.request(object, key, cfg.turn, cache_points).ok()
 }
 
 /// Record the outcome of request `n`. `fields` carry the reply's `output`/`usage`/`status` when there is one.
@@ -362,7 +403,17 @@ pub async fn send_with_observer(
     }
     let google = google_auth(cfg);
     let url = request_url(cfg)?;
-    let body = request_body(cfg, items, tools);
+    let mut body = request_body(cfg, items, tools);
+    // `providers.Anthropic.send`: `points = cache_points(agent.request_ends, params["messages"])`, and the wire body is
+    // `mark_cache_points(params["messages"], points)` when the points are non-empty.
+    let points = anthropic_cache_points(cfg, &body);
+    if !points.is_empty() {
+        if let Some(Value::Array(messages)) = body.get_mut("messages") {
+            crate::anthropic_cache::mark_cache_points(messages, &points);
+        }
+    }
+    // Marking only edits blocks; the message count is `len(params["messages"])` for `request_ends`.
+    let messages_len = body.get("messages").and_then(Value::as_array).map(Vec::len);
     // `_post` (`providers._post`): `json.dumps(body)`, default separators and `ensure_ascii=True`.
     let payload = jsonpy::dumps_ascii(&body).into_bytes();
     let mut force_refresh = false;
@@ -380,7 +431,7 @@ pub async fn send_with_observer(
             api_key(cfg)
         };
         let headers = request_headers(cfg, key.as_deref())?;
-        let traced = trace_request(cfg, &body);
+        let traced = trace_request(cfg, &body, (!points.is_empty()).then_some(points.as_slice()));
         let streamed = body_streamed(&body);
         // Every provider's frames can be normalised one at a time now: Responses carries a `type`, Chat's choices are
         // independent, Anthropic's relay keeps one block-kind map.
@@ -483,6 +534,11 @@ pub async fn send_with_observer(
             streamed,
             if incremental { None } else { observer.as_deref() },
         )?;
+        // `agent.request_ends` advances only here, after a reply that reached the service and had a stop reason
+        // (`providers.Anthropic.send`); `reply()` already rejected a stream that ended without one.
+        if let Some(len) = messages_len {
+            advance_request_ends(cfg, len);
+        }
         let mut fields = Map::new();
         fields.insert("output".to_string(), Value::Array(out.items.clone()));
         fields.insert("usage".to_string(), out.usage.clone());
@@ -598,7 +654,7 @@ async fn send_with_steer_inner(
             // `agent.sending` runs for the socket too: `providers.send_ws` returns the same normalised response
             // and `Agent.sending`/`_outcome` wrap every provider call (`agent.Agent.sending`). The HTTP path below
             // traces itself, so this branch must not also run through it.
-            let traced = trace_request(cfg, &body);
+            let traced = trace_request(cfg, &body, None);
             for event in &result.events {
                 let Some(data) = event.json() else { continue };
                 let kind = data
@@ -641,7 +697,7 @@ async fn send_with_steer_inner(
             // A socket error after the request went out is this call's outcome; record it before returning. A
             // cancellation has no response payload upstream and is not an API failure, so it leaves no response row.
             if !matches!(error, crate::ws::SocketError::Cancelled) {
-                let traced = trace_request(cfg, &body);
+                let traced = trace_request(cfg, &body, None);
                 let mut fields = Map::new();
                 fields.insert("status".to_string(), json!(200));
                 fields.insert("error".to_string(), Value::String(error.to_string()));

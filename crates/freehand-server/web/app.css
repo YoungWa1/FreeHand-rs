@@ -472,8 +472,9 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
               font-size: 13px; margin-top: 6px; color: var(--muted); }
 .transport-warning { border-left: 3px solid var(--amber); padding-left: 14px; }
 .turn[open] { border-bottom: 1px solid var(--hair); padding-bottom: 10px; margin-bottom: 16px; }
-.turn > .body { max-height: min(320px, 50vh); overflow: auto; overscroll-behavior: contain;
-                scrollbar-width: thin; padding-right: 10px; }
+/* Local patch (docs/18 L-77): a turn's body is not height-capped and does not scroll on its own; the whole log
+   scrolls as one page, so a long reply is readable without a nested scrollbar. */
+.turn > .body { padding-right: 10px; }
 /* Work opens directly onto readable steps, not another command-count disclosure. */
 .work.cmds > summary { display: none; }
 

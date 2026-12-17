@@ -65,6 +65,10 @@ pub struct SendClient {
     trace: Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>,
     /// `meta["turn"]`, set by the loop before each call so the trace's `turn` field is current.
     turn: Arc<std::sync::atomic::AtomicI64>,
+    /// `agent.request_ends` (`agent.Agent`): the session's Anthropic prompt-cache history, shared with the Controller
+    /// so it survives the per-turn client. The outer lock lets [`ModelClient::set_request_ends`] install the
+    /// session's list; a client with no shared session keeps a fresh empty one.
+    request_ends: Arc<Mutex<Arc<Mutex<Vec<usize>>>>>,
 }
 
 impl ModelClient for SendClient {
@@ -118,6 +122,19 @@ impl ModelClient for SendClient {
 
     fn set_turn(&self, turn: i64) {
         self.turn.store(turn, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn set_request_ends(&self, ends: Arc<std::sync::Mutex<Vec<usize>>>) {
+        *self.request_ends.lock().unwrap_or_else(|error| error.into_inner()) = ends;
+    }
+
+    fn clear_request_ends(&self) {
+        self.request_ends
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clear();
     }
 
     fn trace_note(&self, kind: &str, fields: Map<String, Value>) {
@@ -285,6 +302,7 @@ impl SendClient {
         let delivered = Arc::clone(&self.delivered);
         let trace = Arc::clone(&self.trace);
         let stream_trace = Arc::clone(&self.trace);
+        let request_ends = Arc::clone(&self.request_ends);
         // `agent._summary` (`agent.Agent.take_pending`): reasoning-summary deltas accumulate until the summary part done
         // event writes one `summary` note on the trace. This is display/audit state, so it stays beside the
         // observer instead of the turn loop.
@@ -293,6 +311,13 @@ impl SendClient {
         Box::pin(async move {
             let joined = tokio::task::spawn_blocking(move || {
                 let mut config = config;
+                // A compaction summary request runs on its own cache history (`compaction.Context.request_ends = []`);
+                // the marker is internal and is removed before the body is built.
+                let summary_request = config
+                    .as_object_mut()
+                    .and_then(|map| map.remove(freehand_providers::send::SUMMARY_REQUEST_KEY))
+                    .and_then(|value| value.as_bool())
+                    .unwrap_or(false);
                 // A routing-pool route client carries its own endpoint/model/key-variable choices: the turn loop
                 // passes the session config to `call`, and without this merge every route would still send the
                 // primary route's model and base URL (found by the real-server smoke test).
@@ -303,6 +328,11 @@ impl SendClient {
                     config["plan"] = Value::Bool(true);
                 }
                 let mut send_cfg = SendConfig::new(provider, config);
+                send_cfg.request_ends = if summary_request {
+                    Arc::new(Mutex::new(Vec::new()))
+                } else {
+                    Arc::clone(&request_ends.lock().unwrap_or_else(|error| error.into_inner()))
+                };
                 send_cfg.session_id = Some(session_id);
                 send_cfg.stored_api_key = stored_key.clone();
                 send_cfg.turn = turn;
@@ -613,6 +643,7 @@ fn build_single_client_with_overrides(
         steers: freehand_providers::ws::SteerQueue::new(),
         delivered: Arc::new(Mutex::new(Vec::new())),
         trace: Arc::new(Mutex::new(trace)),
+        request_ends: Arc::new(Mutex::new(Arc::new(Mutex::new(Vec::new())))),
         turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
     }))
 }
@@ -1134,6 +1165,7 @@ mod copilot_tests {
             steers: freehand_providers::ws::SteerQueue::new(),
             delivered: Arc::new(Mutex::new(Vec::new())),
             trace: Arc::new(Mutex::new(None)),
+            request_ends: Arc::new(Mutex::new(Arc::new(Mutex::new(Vec::new())))),
             turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
         }
     }

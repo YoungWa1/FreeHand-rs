@@ -430,6 +430,12 @@ impl Controller {
         let mut changes = Map::new();
         changes.insert(key.to_string(), value.clone());
         if key == "model" {
+            // `agent.use` (`agent.Agent`): switching the model resets `request_ends`, so the first request on the
+            // new model starts a fresh prompt-cache history.
+            self.request_ends
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clear();
             let model = value.as_str().unwrap_or("").to_string();
             let settings = load_settings(settings_path);
             let gateway = settings

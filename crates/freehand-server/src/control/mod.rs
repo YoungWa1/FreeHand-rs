@@ -348,6 +348,9 @@ pub struct Controller {
     /// reach the running turn without the `Agent` its worker thread is holding.
     cancel: Mutex<Option<Control>>,
     client_factory: Arc<ClientFactory>,
+    /// `agent.request_ends` (`agent.Agent`): the session's Anthropic prompt-cache history. Each turn builds its own
+    /// client, so the Controller — which outlives the turns, as the upstream agent does — is what keeps it.
+    request_ends: Arc<std::sync::Mutex<Vec<usize>>>,
     /// `~/.freehand/auth.json` (`providers.api_key`'s second source). Injectable so a test never reads the real one.
     auth_json: PathBuf,
     /// `auth.home()`: where the model cache (`models.json`) lives; injected with the hub's home so `efforts` reads the
@@ -447,6 +450,7 @@ impl Controller {
             auth_json: freehand_session::paths::auth_json(),
             home: freehand_session::paths::home(),
             settings_path: Some(freehand_session::paths::settings_path()),
+            request_ends: Arc::new(std::sync::Mutex::new(Vec::new())),
             closed: AtomicBool::new(false),
             titling: AtomicBool::new(false),
             suggestions,
@@ -474,6 +478,7 @@ impl Controller {
             auth_json: freehand_session::paths::auth_json(),
             home: freehand_session::paths::home(),
             settings_path: Some(freehand_session::paths::settings_path()),
+            request_ends: Arc::new(std::sync::Mutex::new(Vec::new())),
             closed: AtomicBool::new(false),
             titling: AtomicBool::new(false),
             suggestions: Mutex::new(SuggestionStore::open(&suggestion_state_path(Path::new(sid)))),
@@ -498,6 +503,7 @@ impl Controller {
             auth_json: freehand_session::paths::auth_json(),
             home: freehand_session::paths::home(),
             settings_path: Some(freehand_session::paths::settings_path()),
+            request_ends: Arc::new(std::sync::Mutex::new(Vec::new())),
             closed: AtomicBool::new(false),
             titling: AtomicBool::new(false),
             suggestions: Mutex::new(SuggestionStore::open(&suggestion_state_path(Path::new(sid)))),

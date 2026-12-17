@@ -265,6 +265,18 @@ impl ModelClient for FailoverClient {
         }
     }
 
+    fn set_request_ends(&self, ends: Arc<std::sync::Mutex<Vec<usize>>>) {
+        for (_, client) in self.clients.values() {
+            client.set_request_ends(Arc::clone(&ends));
+        }
+    }
+
+    fn clear_request_ends(&self) {
+        for (_, client) in self.clients.values() {
+            client.clear_request_ends();
+        }
+    }
+
     fn trace_note(&self, kind: &str, fields: serde_json::Map<String, Value>) {
         self.active_client().trace_note(kind, fields);
     }

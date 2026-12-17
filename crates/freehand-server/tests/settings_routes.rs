@@ -210,6 +210,7 @@ async fn settings_document_has_every_documented_field() {
             "notify",
             "progress_updates",
             "next_question",
+            "context_prompt",
         ])
     );
     assert_eq!(keys(&body["paths"]), set(&["config", "sessions"]));

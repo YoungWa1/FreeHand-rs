@@ -432,6 +432,14 @@ pub trait ModelClient: Send + Sync {
     /// `meta["turn"]`, so a transport that writes the call trace can stamp it (`calltrace.Trace.request`).
     fn set_turn(&self, _turn: i64) {}
 
+    /// `agent.request_ends` (`agent.Agent`): the message counts of the last three Anthropic requests, shared with the
+    /// client so the explicit prompt-cache breakpoints survive across turns and across per-turn clients. A scripted
+    /// client has no cache history, so the default keeps nothing.
+    fn set_request_ends(&self, _ends: Arc<std::sync::Mutex<Vec<usize>>>) {}
+
+    /// `agent.request_ends = []` (`agent.Agent.compact_context`): an accepted compaction starts a fresh cache history.
+    fn clear_request_ends(&self) {}
+
     /// `agent.trace.note(self._req, kind, **fields)` (`agent.Agent._on_stream`, agent.Agent.handle_refusal): a summary or refusal note attached
     /// to the request that produced it. A scripted client has no trace, so the default is a no-op.
     fn trace_note(&self, _kind: &str, _fields: Map<String, Value>) {}
@@ -1442,6 +1450,21 @@ async fn call_model_with(
         }
         _ => None,
     };
+    // `compaction.Context` keeps its own `request_ends = []`: the summary request carries no explicit prompt-cache
+    // breakpoints and does not advance the session's history. Built beside the retry loop so the borrow outlives the
+    // awaited request future.
+    let summary_cfg: Option<Value> = if let CallItems::External(_) = &items {
+        let mut guarded = cfg.clone();
+        if let Value::Object(map) = &mut guarded {
+            map.insert(
+                freehand_providers::send::SUMMARY_REQUEST_KEY.to_string(),
+                Value::Bool(true),
+            );
+        }
+        Some(guarded)
+    } else {
+        None
+    };
     let policy = RetryPolicy::new(cfg);
     let mut waited = 0.0f64;
     let mut attempts: HashMap<Layer, u32> = HashMap::new();
@@ -1460,17 +1483,17 @@ async fn call_model_with(
         // polled `check` (`providers.Copilot`) can stop; every other client ignores it.
         let request = match items {
             CallItems::External(items) => {
+                let guarded = summary_cfg.as_ref().unwrap_or(cfg);
                 ctx.env
                     .client
-                    .call_streaming_cancellable(items, cfg, observer.clone(), ctx.io.cancel.clone())
+                    .call_streaming_cancellable(items, guarded, observer.clone(), ctx.io.cancel.clone())
             }
             CallItems::Turn => match &turn_items_with_prompt {
-                Some(list) => ctx.env.client.call_streaming_cancellable(
-                    list,
-                    cfg,
-                    observer.clone(),
-                    ctx.io.cancel.clone(),
-                ),
+                Some(list) => {
+                    ctx.env
+                        .client
+                        .call_streaming_cancellable(list, cfg, observer.clone(), ctx.io.cancel.clone())
+                }
                 None => ctx.env.client.call_streaming_cancellable(
                     &ctx.state.store.items,
                     cfg,
@@ -1832,6 +1855,8 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     }
     save_transcript_now(ctx, true)?;
     save_meta_now(ctx)?;
+    // `agent.Agent.compact_context`: the accepted summary resets the prompt-cache history (`self.request_ends = []`).
+    ctx.env.client.clear_request_ends();
     compaction_event(
         ctx,
         "compaction",

@@ -207,7 +207,10 @@ pub async fn run(
         // `{timeout}` is the whole number of seconds the caller asked for (`int(float(value))`, `agent.Agent.tool_bash`).
         format!("[killed after {}s timeout]", timeout.as_secs())
     } else {
-        format!("[exit {rc}, {dur:.1}s]")
+        match shell_startup_failure(rc) {
+            Some(hint) => format!("[exit {rc}, {dur:.1}s] {hint}"),
+            None => format!("[exit {rc}, {dur:.1}s]"),
+        }
     };
     let mut text = String::new();
     if !shown.trim().is_empty() {
@@ -312,6 +315,21 @@ fn version_exit_code(status: ExitStatus) -> i64 {
     #[cfg(not(unix))]
     {
         -1
+    }
+}
+
+/// A note appended to the tool result when the shell died before running the command because this session is
+/// elevated (2026-12-17 review 4.6): MSYS2's bash exits with `STATUS_DLL_INIT_FAILED` (0xC0000142) or
+/// `STATUS_ACCESS_DENIED` (0xC0000022) while creating `BaseNamedObjects\msys-2.0…` in an administrator session.
+/// Without it the model sees only a large negative exit status and reads it as the command's own result.
+fn shell_startup_failure(rc: i64) -> Option<&'static str> {
+    if cfg!(windows) && matches!(rc, -1073741502 | -1073741790) {
+        Some(concat!(
+            "(the shell did not start: Git Bash/MSYS2 exits with this status in an elevated (administrator) session; ",
+            "run FreeHand as a normal user, or point FREEHAND_BASH at another bash)"
+        ))
+    } else {
+        None
     }
 }
 
@@ -646,6 +664,16 @@ where
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn msys_startup_failure_statuses_get_a_diagnostic() {
+        if cfg!(windows) {
+            assert!(shell_startup_failure(-1073741502).is_some(), "0xC0000142");
+            assert!(shell_startup_failure(-1073741790).is_some(), "0xC0000022");
+        }
+        assert!(shell_startup_failure(0).is_none());
+        assert!(shell_startup_failure(7).is_none());
+    }
 
     fn vars() -> Vec<(OsString, OsString)> {
         vec![

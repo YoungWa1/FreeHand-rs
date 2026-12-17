@@ -530,17 +530,13 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     // `Agent.start()`: the system prompt comes from `prompt.md` on every run, never from `config.json`
     // (`agent.Agent.start`). The server used to skip this and sent `content: null`, which the gateway rejected with
     // 422 "Input should be a valid string".
-    // Settings → Thinking language is read live from the global settings at every turn start: a session's
+    // Settings → Context prompt is read live from the global settings at every turn start: a session's
     // `config.json` is a snapshot from when it was created, and existing sessions must follow a change made after
-    // that. It is only a prompt addendum, not part of the connection, so the session copy is never authoritative.
+    // that — including clearing it, where the key is removed from the settings and the session copy must go too
+    // (2026-12-17 review 4.4). It is only a prompt addendum, not part of the connection, so the session copy is
+    // never authoritative.
     let live_settings = load_settings(this.settings_path.as_deref());
-    for key in ["context_prompt"] {
-        if let Some(value) = live_settings.get(key).cloned() {
-            if let Value::Object(map) = &mut agent.cfg {
-                map.insert(key.to_string(), value);
-            }
-        }
-    }
+    apply_live_context_prompt(&mut agent.cfg, &live_settings);
     freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
     let started = now_secs();
     let runner = tokio::runtime::Builder::new_current_thread().enable_all().build();
@@ -592,6 +588,8 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
             }
         };
         agent.set_client(Arc::clone(&client));
+        // `agent.request_ends` (`agent.Agent`): the session's prompt-cache history outlives each turn's client.
+        client.set_request_ends(Arc::clone(&this.request_ends));
         // `control.Controller.send`: `submit(..., clear_cancel=False)`. The stop button was reset by `send` before this worker
         // existed; resetting it here would drop a `cancel()` that arrived in between.
         // `control.Controller.send`: every image a turn is sent is kept in the session's `images/` first, so opening
@@ -1165,6 +1163,23 @@ pub fn store_queue_image(dir: &Path, _name: &str, data: &[u8]) -> String {
         .unwrap_or_default()
 }
 
+/// Apply the global `context_prompt` to a session's config (`docs/18` L-76): the global setting is authoritative on
+/// every turn start, so a value set after the session was created takes effect, and clearing it (the key is removed
+/// from the settings file, `routes_settings.rs`) also drops the copy the session config was created with.
+fn apply_live_context_prompt(cfg: &mut Value, live_settings: &serde_json::Map<String, Value>) {
+    let Value::Object(map) = cfg else {
+        return;
+    };
+    match live_settings.get("context_prompt") {
+        Some(value) => {
+            map.insert("context_prompt".to_string(), value.clone());
+        }
+        None => {
+            map.remove("context_prompt");
+        }
+    }
+}
+
 pub fn agent_error(message: String) -> RouteError {
     RouteError::api_with(
         StatusCode::INTERNAL_SERVER_ERROR,
@@ -1172,4 +1187,41 @@ pub fn agent_error(message: String) -> RouteError {
         "error",
         json!({ "detail": message }),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_live_context_prompt_overrides_the_session_copy() {
+        let mut cfg = json!({ "context_prompt": "old" });
+        let settings: serde_json::Map<String, Value> = json!({ "context_prompt": "new" })
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        apply_live_context_prompt(&mut cfg, &settings);
+        assert_eq!(cfg["context_prompt"], "new");
+    }
+
+    #[test]
+    fn clearing_the_context_prompt_drops_the_session_copy() {
+        // Saving an empty value removes the key from the settings file; the session's snapshot must not survive.
+        let mut cfg = json!({ "context_prompt": "old", "model": "m" });
+        let settings = serde_json::Map::new();
+        apply_live_context_prompt(&mut cfg, &settings);
+        assert!(cfg.get("context_prompt").is_none());
+        assert_eq!(cfg["model"], "m");
+    }
+
+    #[test]
+    fn a_non_object_config_is_left_alone() {
+        let mut cfg = json!(null);
+        let settings: serde_json::Map<String, Value> = json!({ "context_prompt": "new" })
+            .as_object()
+            .cloned()
+            .unwrap_or_default();
+        apply_live_context_prompt(&mut cfg, &settings);
+        assert_eq!(cfg, Value::Null);
+    }
 }

@@ -1,10 +1,11 @@
 {
-  "note": "上游 web/ 原样拷贝（0.1.5）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html 外，其余文件与上游 SHA256 全等。这四个文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68/L-69，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表。",
+  "note": "上游 web/ 原样拷贝（0.1.5）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html、app.css 外，其余文件与上游 SHA256 全等。这些文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68/L-69/L-78，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表。",
   "files": [
     {
       "path": "app.css",
-      "sha256": "8689fa6459a9078f1845d3a38df9d9d6f578b8f5c6a8f390cd35d2f2953098d3",
-      "bytes": 135859
+      "sha256": "a6a8736c7634611e15335632e5107f3d35fea89edf66ca8a42ed71c56c5c0a07",
+      "bytes": 135939,
+      "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "app.js",

@@ -19,7 +19,7 @@
 //! ```
 
 use std::pin::Pin;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use freehand_providers::provider::{format_names, providers, Provider};
 use freehand_providers::send::{api_key, body_streamed, normalize_uuid, send, HttpOnce, SendConfig};
@@ -287,6 +287,67 @@ async fn anthropic_call_sends_the_messages_body_and_assembles_the_stream() {
     // Anthropic's `input_tokens` excludes the cache, so it is added back (`providers.Anthropic`).
     assert_eq!(sent.usage["input_tokens"], 7);
     assert_eq!(sent.usage["output_tokens"], 5);
+}
+
+// --------------------------------------------------------------------------------------------------------------- //
+// 3b. `providers.Anthropic.send`: explicit prompt-cache breakpoints from `agent.request_ends`, and its advance.
+
+#[tokio::test]
+async fn anthropic_cache_points_mark_earlier_messages_and_advance_request_ends() {
+    let items = vec![
+        json!({"role": "user", "content": [{"type": "text", "text": "one"}]}),
+        json!({"role": "assistant", "content": [{"type": "text", "text": "two"}]}),
+        json!({"role": "user", "content": [{"type": "text", "text": "three"}]}),
+    ];
+    let config = json!({"model": "claude-opus-5-5", "prompt": "p", "stream": true});
+    let ends = Arc::new(std::sync::Mutex::new(vec![2usize]));
+    let cfg = SendConfig {
+        provider: Provider::Anthropic,
+        api_key: Some("sk-ant-test".into()),
+        request_ends: Arc::clone(&ends),
+        ..SendConfig::new(Provider::Anthropic, config)
+    };
+    let stream = [
+        "event: message_start",
+        "data: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"model\":\"claude-opus-5-5\",\
+         \"usage\":{\"input_tokens\":7,\"output_tokens\":1}}}",
+        "",
+        "event: content_block_start",
+        "data: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}",
+        "",
+        "event: content_block_delta",
+        "data: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"ok\"}}",
+        "",
+        "event: content_block_stop",
+        "data: {\"type\":\"content_block_stop\",\"index\":0}",
+        "",
+        "event: message_delta",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\"usage\":{\"output_tokens\":5}}",
+        "",
+        "event: message_stop",
+        "data: {\"type\":\"message_stop\"}",
+        "",
+    ]
+    .join("\n");
+    let http = FakeOnce::new(response("text/event-stream", &stream));
+    let sent = send(&items, &cfg, &[], &http).await.expect("send");
+    assert_eq!(sent.status, "completed");
+    let call = http.only();
+    let body = body_json(&call);
+    assert_eq!(
+        body["messages"][1]["content"][0]["cache_control"],
+        json!({"type": "ephemeral"}),
+        "a breakpoint is placed where the earlier request ended"
+    );
+    assert!(
+        body["messages"][2]["content"][0].get("cache_control").is_none(),
+        "the final message keeps the automatic top-level breakpoint only"
+    );
+    assert_eq!(
+        *ends.lock().expect("ends"),
+        vec![2, 3],
+        "request_ends advances by len(messages) after a reply with a stop reason"
+    );
 }
 
 // --------------------------------------------------------------------------------------------------------------- //

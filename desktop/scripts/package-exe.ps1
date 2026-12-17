@@ -66,6 +66,9 @@ param(
     # 跳过 Rust 后端编译，直接用 target\release\freehand.exe（已手工构建过时用）。
     [switch]$SkipBackendBuild,
 
+    # 跳过发布门禁（fmt / clippy -D warnings / 全量测试）。默认必须通过才允许打包。
+    [switch]$SkipGates,
+
     # 用旧的 Python sidecar 当后端（M7 之前的做法）。默认不用；留这个开关只为对比两种后端。
     [switch]$LegacySidecar,
 
@@ -102,6 +105,27 @@ function Stop-Package([string]$Text, [int]$Code = 1) {
     Write-Host ''
     Write-Host "[失败] $Text" -ForegroundColor Red
     exit $Code
+}
+
+# --------------------------------------------------------------------------------------------------- #
+# 0. 发布门禁（默认硬前置）：fmt / clippy -D warnings / 全量测试。任何一项失败即停止打包，避免把未收尾的
+#    工作区（例如 0.1.5.42 的 fmt/clippy/test 三门齐红）打进安装包。已手工验证过时加 -SkipGates。
+if (-not $SkipGates) {
+    $gateVsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
+    if (-not (Test-Path -LiteralPath $gateVsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$gateVsDevCmd" 2 }
+    $gateCargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } else { 'E:\Agent\.cargo-home' }
+    $gateRepoRoot = Split-Path -Parent $Desktop
+    function Invoke-ReleaseGate([string]$Label, [string]$CargoArgs) {
+        Write-Step "发布门禁：$Label（cargo $CargoArgs）"
+        $gateLine = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo {3}' -f $gateVsDevCmd, $gateCargoHome, $gateRepoRoot, $CargoArgs
+        cmd /c $gateLine
+        if ($LASTEXITCODE -ne 0) {
+            Stop-Package "发布门禁失败：$Label（exit $LASTEXITCODE）。修复后重试；确已手工验证时加 -SkipGates。" 3
+        }
+    }
+    Invoke-ReleaseGate '格式' 'fmt --all -- --check'
+    Invoke-ReleaseGate 'clippy -D warnings' 'clippy --workspace --all-targets -- -D warnings'
+    Invoke-ReleaseGate '全量测试' 'test --workspace --no-fail-fast'
 }
 
 # --------------------------------------------------------------------------------------------------- #
