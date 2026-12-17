@@ -636,6 +636,46 @@ pub(crate) fn check_updates_for_menu() -> Value {
 /// release assets, and then the bytes must match the `sha256` the latest-release API reports for that asset (the
 /// digest GitHub computes on upload). Feeds without a digest still need the explicit environment switch. Local
 /// installers are checked by [`installer_path_allowed`].
+/// Download `url` to `path`, resuming and retrying until it finishes.
+///
+/// A single curl with `--max-time 600` turned a slow or stalled GitHub connection into a permanent "could not be
+/// downloaded": this machine reaches the release assets at ~100 KB/s with occasional stalls, so a 12.7 MB installer
+/// could neither finish inside 600 s nor survive a reset. Each attempt resumes from the partial file (`-C -`) and
+/// aborts after 20 s below 4 KB/s, so a stalled transfer restarts from where it stopped instead of hanging.
+fn download_installer(url: &str, path: &std::path::Path) -> Result<(), String> {
+    let mut last_error = String::new();
+    for attempt in 1..=40 {
+        let status = quiet_command("curl")
+            .args([
+                "-L",
+                "--fail",
+                "--silent",
+                "--show-error",
+                "--connect-timeout",
+                "10",
+                "--speed-limit",
+                "4096",
+                "--speed-time",
+                "20",
+                "-C",
+                "-",
+                "-o",
+            ])
+            .arg(path)
+            .arg(url)
+            .status();
+        match status {
+            Ok(status) if status.success() => return Ok(()),
+            Ok(status) => last_error = format!("curl exited with {status}"),
+            Err(error) => last_error = error.to_string(),
+        }
+        if attempt < 40 {
+            std::thread::sleep(std::time::Duration::from_secs(2));
+        }
+    }
+    Err(format!("the installer could not be downloaded ({last_error})"))
+}
+
 pub(crate) fn install_update_impl(url: String) -> Value {
     let explicit = std::env::var_os("FREEHAND_ALLOW_UNSIGNED_UPDATE").is_some();
     let remote = url.starts_with("http://") || url.starts_with("https://");
@@ -663,25 +703,10 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             })
             .collect();
         let path = std::env::temp_dir().join(format!("freehand-update-{}-{name}", std::process::id()));
-        let status = quiet_command("curl")
-            .args([
-                "-L",
-                "--fail",
-                "--silent",
-                "--show-error",
-                "--connect-timeout",
-                "10",
-                "--max-time",
-                "600",
-                "-o",
-            ])
-            .arg(&path)
-            .arg(&url)
-            .status();
-        match status {
-            Ok(status) if status.success() => path,
-            _ => return json!({"ok": false, "error": "the installer could not be downloaded"}),
+        if let Err(error) = download_installer(&url, &path) {
+            return json!({"ok": false, "error": error});
         }
+        path
     } else {
         let path = std::path::PathBuf::from(&url);
         if !installer_path_allowed_in(&path, &service_home(), &std::env::temp_dir()) {
