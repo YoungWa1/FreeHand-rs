@@ -1,5 +1,5 @@
 diff --git a/app.js b/app.js
-index 925061b..68499e8 100644
+index 925061b..7b10d09 100644
 --- a/app.js
 +++ b/app.js
 @@ -126,7 +126,7 @@ async function api(path, body) {
@@ -11,7 +11,15 @@ index 925061b..68499e8 100644
  const STALE = "This page is from a server that has since restarted. Open the address `freehand web` printed "
    + "(running it again prints it); what you typed is kept.";
  const at = (path) => `/api/sessions/${view.session}/${path}`;
-@@ -864,12 +864,11 @@ function toolDescription(args) {
+@@ -826,6 +826,7 @@ function paceFrame(now) {
+ }
+ 
+ function closeBlocks(now = false) {
++  view.thinking = null;
+   if (view.text) {
+     view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
+     closePaced(view.text, now);
+@@ -864,12 +865,11 @@ function toolDescription(args) {
    return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
  }
  
@@ -28,7 +36,7 @@ index 925061b..68499e8 100644
  }
  
  function addTool(name, args) {
-@@ -941,9 +940,12 @@ function foldRun(nodes, took, live = false) {
+@@ -941,9 +941,12 @@ function foldRun(nodes, took, live = false) {
    const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
    const work = lastOf(WORK);
    const answer = lastOf(".say:not(.think)");
@@ -44,7 +52,7 @@ index 925061b..68499e8 100644
    if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
    if (!box) {
      box = el("details", "turn");
-@@ -955,16 +957,29 @@ function foldRun(nodes, took, live = false) {
+@@ -955,16 +958,29 @@ function foldRun(nodes, took, live = false) {
    const first = nodes.find((n) => n !== box);
    if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
    else if (first && first !== box) first.before(box);
@@ -76,7 +84,7 @@ index 925061b..68499e8 100644
    }
    head.replaceChildren(label);
    const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
-@@ -1130,7 +1145,6 @@ function tick() {
+@@ -1130,7 +1146,6 @@ function tick() {
    const title = titles[titles.length - 1];
    if (title && title.dataset.label !== liveLabel()) {
      title.dataset.label = liveLabel();
@@ -84,7 +92,7 @@ index 925061b..68499e8 100644
      title.textContent = liveLabel();
    }
    const boxes = log.querySelectorAll(".turn.live > summary > .took");
-@@ -1594,7 +1608,7 @@ function contextLine(what, note, cls = "") {
+@@ -1594,7 +1609,7 @@ function contextLine(what, note, cls = "") {
    return line;
  }
  
@@ -93,7 +101,7 @@ index 925061b..68499e8 100644
  const atWork = (state) => Boolean(state && (state.busy || state.elsewhere));
  
  const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
-@@ -1635,7 +1649,7 @@ function showEvent(ev) {
+@@ -1635,7 +1650,7 @@ function showEvent(ev) {
    switch (ev.type) {
      case "deleted":                                   // in another tab or window
        if (view.deleting === view.session) break;
@@ -102,7 +110,32 @@ index 925061b..68499e8 100644
        clearSession();
        loadOverview().catch(() => {});
        break;
-@@ -1843,14 +1857,14 @@ function showEvent(ev) {
+@@ -1758,9 +1773,22 @@ function showEvent(ev) {
+       add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
+       break;
+     case "reasoning":
+-    case "thought":
+-      // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
++    case "thought": {
++      // Show the model's reasoning as a collapsible "Thinking" block (it used to be dropped here, so nothing appeared).
++      if (!ev.delta) break;
++      if (!view.thinking) {
++        const box = el("details", "note thinking");
++        box.open = true;
++        box.append(el("summary", "", (document.documentElement.lang === "zh-CN" ? "思考" : "Thinking")));
++        const body = el("div", "thinking-body");
++        box.append(body);
++        add(box);
++        view.thinking = { box, body, raw: "" };
++      }
++      view.thinking.raw += ev.delta;
++      view.thinking.body.textContent = view.thinking.raw;
+       break;
++    }
+     case "block_end":
+       // Providers can split one reply across text items, even inside a Markdown fence.
+       // Finish the pacing, but let the next text item resume the same Markdown source and node.
+@@ -1843,14 +1871,14 @@ function showEvent(ev) {
        add(el("div", "note")).append(filesChip(ev));
        if (!view.replaying) refreshChanged();
        break;
@@ -119,7 +152,7 @@ index 925061b..68499e8 100644
        refreshChanged();
        loadOverview().catch(() => {});
        if (ev.done) {
-@@ -1951,13 +1965,13 @@ function ended(id, title, body) {
+@@ -1951,13 +1979,13 @@ function ended(id, title, body) {
      return;
    }
    if (desktop && desktop.notify) {                    // the app's own card (desktop/notice.js), in the page's look
@@ -135,7 +168,7 @@ index 925061b..68499e8 100644
      note.onclick = () => {
        window.focus();
        if (desktop && desktop.focus) desktop.focus();
-@@ -2615,7 +2629,7 @@ function drawTitle() {
+@@ -2615,7 +2643,7 @@ function drawTitle() {
    // the open session by its live state: its row is only as fresh as the last overview
    const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
    const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
@@ -144,7 +177,7 @@ index 925061b..68499e8 100644
  }
  
  // The model and the effort of this session. Before there is one: those a session started here would get, or those
-@@ -2778,7 +2792,7 @@ function hint() {
+@@ -2778,7 +2806,7 @@ function hint() {
    const left = stopping ? "Stopping…"
      : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
        : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
@@ -153,7 +186,7 @@ index 925061b..68499e8 100644
        : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
    $("hint").replaceChildren(el("span", "", left));
  }
-@@ -3242,7 +3256,7 @@ const renameSession = guard(async (id, title) => {
+@@ -3242,7 +3270,7 @@ const renameSession = guard(async (id, title) => {
  
  const deleteSession = guard(async (id, title) => {
    const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
@@ -162,7 +195,7 @@ index 925061b..68499e8 100644
    if (!sure) return;
    view.deleting = id;                                 // its "deleted" event is this tab's own doing
    await api(`/api/sessions/${id}/delete`, {});
-@@ -3267,14 +3281,14 @@ function welcome(still = false) {
+@@ -3267,14 +3295,14 @@ function welcome(still = false) {
    for (const theme of ["light", "dark"]) {
      const logo = el("img", `on-${theme}`);
      logo.src = `logo-on-${theme}.svg`;
@@ -179,7 +212,7 @@ index 925061b..68499e8 100644
      // the services as Models offers them, each with its brand; one opens Models on adding it
      const setup = el("div", "setup");
      setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
-@@ -3298,7 +3312,7 @@ function welcome(still = false) {
+@@ -3298,7 +3326,7 @@ function welcome(still = false) {
        tile.addEventListener("click", () => connect(tab));
        tiles.append(tile);
      }
@@ -188,7 +221,7 @@ index 925061b..68499e8 100644
      box.append(setup);
      return box;
    }
-@@ -3658,7 +3672,7 @@ async function createSession() {
+@@ -3658,7 +3686,7 @@ async function createSession() {
      const folder = el("div", "trust-folder");
      folder.title = err.project;
      folder.append(icon("folder"), el("span", "", short(err.project)));
@@ -197,7 +230,7 @@ index 925061b..68499e8 100644
        + "Use a container for code you do not trust."));
      const trusted = await choose("Do you trust the files in this folder?", about, [
        { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
-@@ -5368,18 +5382,18 @@ const showContext = guard(async () => {
+@@ -5368,18 +5396,18 @@ const showContext = guard(async () => {
  const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
                ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
                ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
@@ -220,7 +253,7 @@ index 925061b..68499e8 100644
    trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
    about: ["About", ""],
  };
-@@ -5759,7 +5773,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -5759,7 +5787,7 @@ async function openSettings(tab = null, adding = null) {
          mark.src = "favicon.svg";
          mark.alt = "";
          const words = el("div");
@@ -229,7 +262,35 @@ index 925061b..68499e8 100644
                       el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
          hero.append(mark, words);
          pane.append(hero, el("h3", "", "Where things are"));
-@@ -6169,7 +6183,7 @@ const removeProject = guard(async (p) => {
+@@ -5870,7 +5898,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
+ // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
+ const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
+ 
+-$("composer").addEventListener("submit", (event) => { event.preventDefault(); send(); });
++function busySendChoice() {
++  const zh = document.documentElement.lang === "zh-CN";
++  return window.confirm(zh
++    ? "运行中发消息：确定 = 立即插入当前回复（steer）；取消 = 等当前回合结束再发（queue）"
++    : "Insert into the running reply now? OK = insert now (steer); Cancel = wait for this turn to finish (queue)") ? "steer" : "queue";
++}
++$("composer").addEventListener("submit", (event) => {
++  event.preventDefault();
++  send(view.state && view.state.busy ? busySendChoice() : "steer");
++});
+ input.addEventListener("input", () => {
+   if (view.settingInput) return;
+   window.freehandSuggestions?.editing();
+@@ -5905,7 +5942,8 @@ input.addEventListener("keydown", (event) => {
+     event.preventDefault();
+   } else if (event.key === "Enter" && !event.shiftKey) {
+     event.preventDefault();
+-    send(event.metaKey || event.ctrlKey ? "queue" : "steer");
++    const mod = event.metaKey || event.ctrlKey;
++    send(mod ? "queue" : view.state && view.state.busy ? busySendChoice() : "steer");
+   } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
+     const next = continueList(input.value, input.selectionStart);
+     if (!next) return;
+@@ -6169,7 +6207,7 @@ const removeProject = guard(async (p) => {
    const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
    if (p.path !== view.cwd) await loadOverview();
    else if (next) await openFolder(next.path);
@@ -412,30 +473,6 @@ index 5a17a3b..894dcf5 100644
    function update() {
      scheduled = false;
      for (const root of document.querySelectorAll(roots)) {
-diff --git a/index.html b/index.html
-index 3860cc3..001de0c 100644
---- a/index.html
-+++ b/index.html
-@@ -4,7 +4,7 @@
- <meta charset="utf-8">
- <meta name="viewport" content="width=device-width, initial-scale=1">
- <meta name="color-scheme" content="light dark">
--<title>Freehand</title>
-+<title>FreeHand-rs</title>
- <script src="/auth.js"></script>
- <link rel="icon" type="image/svg+xml" href="favicon.svg">
- <link rel="stylesheet" href="/app.css">
-@@ -21,8 +21,8 @@
-     <div class="drag"></div>
-     <div class="brand">
-       <span class="logo">
--        <img class="on-light" src="logo-on-light.svg" alt="Freehand">
--        <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
-+        <img class="on-light" src="logo-on-light.svg" alt="FreeHand-rs">
-+        <img class="on-dark" src="logo-on-dark.svg" alt="FreeHand-rs">
-       </span>
-       <span class="brand-tools">
-         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
 diff --git a/workbench.js b/workbench.js
 index 60c4f9d..5902a05 100644
 --- a/workbench.js
@@ -539,3 +576,27 @@ index 60c4f9d..5902a05 100644
        const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,
          value(data.config_ok ? tr("Valid", "有效") : tr("Invalid", "无效")));
        if (!data.config_ok) config.append(button(tr("Back up and reset…", "备份并重置…"), async () => {
+diff --git a/index.html b/index.html
+index 3860cc3..001de0c 100644
+--- a/index.html
++++ b/index.html
+@@ -4,7 +4,7 @@
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="color-scheme" content="light dark">
+-<title>Freehand</title>
++<title>FreeHand-rs</title>
+ <script src="/auth.js"></script>
+ <link rel="icon" type="image/svg+xml" href="favicon.svg">
+ <link rel="stylesheet" href="/app.css">
+@@ -21,8 +21,8 @@
+     <div class="drag"></div>
+     <div class="brand">
+       <span class="logo">
+-        <img class="on-light" src="logo-on-light.svg" alt="Freehand">
+-        <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
++        <img class="on-light" src="logo-on-light.svg" alt="FreeHand-rs">
++        <img class="on-dark" src="logo-on-dark.svg" alt="FreeHand-rs">
+       </span>
+       <span class="brand-tools">
+         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>

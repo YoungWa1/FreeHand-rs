@@ -826,6 +826,7 @@ function paceFrame(now) {
 }
 
 function closeBlocks(now = false) {
+  view.thinking = null;
   if (view.text) {
     view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
     closePaced(view.text, now);
@@ -1772,9 +1773,22 @@ function showEvent(ev) {
       add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
       break;
     case "reasoning":
-    case "thought":
-      // Work is described by tool titles; keep reasoning in session data, not in the conversation UI.
+    case "thought": {
+      // Show the model's reasoning as a collapsible "Thinking" block (it used to be dropped here, so nothing appeared).
+      if (!ev.delta) break;
+      if (!view.thinking) {
+        const box = el("details", "note thinking");
+        box.open = true;
+        box.append(el("summary", "", (document.documentElement.lang === "zh-CN" ? "思考" : "Thinking")));
+        const body = el("div", "thinking-body");
+        box.append(body);
+        add(box);
+        view.thinking = { box, body, raw: "" };
+      }
+      view.thinking.raw += ev.delta;
+      view.thinking.body.textContent = view.thinking.raw;
       break;
+    }
     case "block_end":
       // Providers can split one reply across text items, even inside a Markdown fence.
       // Finish the pacing, but let the next text item resume the same Markdown source and node.
@@ -5884,7 +5898,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
 
-$("composer").addEventListener("submit", (event) => { event.preventDefault(); send(); });
+function busySendChoice() {
+  const zh = document.documentElement.lang === "zh-CN";
+  return window.confirm(zh
+    ? "运行中发消息：确定 = 立即插入当前回复（steer）；取消 = 等当前回合结束再发（queue）"
+    : "Insert into the running reply now? OK = insert now (steer); Cancel = wait for this turn to finish (queue)") ? "steer" : "queue";
+}
+$("composer").addEventListener("submit", (event) => {
+  event.preventDefault();
+  send(view.state && view.state.busy ? busySendChoice() : "steer");
+});
 input.addEventListener("input", () => {
   if (view.settingInput) return;
   window.freehandSuggestions?.editing();
@@ -5919,7 +5942,8 @@ input.addEventListener("keydown", (event) => {
     event.preventDefault();
   } else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    send(event.metaKey || event.ctrlKey ? "queue" : "steer");
+    const mod = event.metaKey || event.ctrlKey;
+    send(mod ? "queue" : view.state && view.state.busy ? busySendChoice() : "steer");
   } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
     const next = continueList(input.value, input.selectionStart);
     if (!next) return;

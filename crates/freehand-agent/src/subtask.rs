@@ -192,6 +192,7 @@ pub async fn run(
     binary: &Path,
     parent_depth: u32,
     slot: usize,
+    progress: Option<std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>>,
 ) -> Result<String, String> {
     let _permit = semaphore
         .acquire()
@@ -212,20 +213,50 @@ pub async fn run(
         use std::os::unix::process::CommandExt;
         command.as_std_mut().process_group(0);
     }
-    let child = command
+    let mut child = command
         .spawn()
         .map_err(|error| format!("subtask could not start {}: {error}", binary.display()))?;
     let pid = child.id().unwrap_or(0);
-    let mut waited = Box::pin(child.wait_with_output());
+    // Stream the child's `-p --json` NDJSON lines into the parent observer so the page shows the sub-agent's
+    // text and tool calls while it runs, not only the final answer.
+    let mut out_pipe = child.stdout.take();
+    let mut err_pipe = child.stderr.take();
+    let reader_progress = progress.clone();
+    let stdout_task = tokio::spawn(async move {
+        use tokio::io::AsyncBufReadExt as _;
+        let mut collected = String::new();
+        if let Some(pipe) = out_pipe.take() {
+            let mut lines = tokio::io::BufReader::new(pipe).lines();
+            while let Ok(Some(line)) = lines.next_line().await {
+                if let Ok(event) = serde_json::from_str::<Value>(&line) {
+                    if let Some(callback) = &reader_progress {
+                        forward_progress(callback.as_ref(), &event);
+                    }
+                }
+                collected.push_str(&line);
+                collected.push('\n');
+            }
+        }
+        collected
+    });
+    let stderr_task = tokio::spawn(async move {
+        use tokio::io::AsyncReadExt as _;
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = err_pipe.take() {
+            let _ = pipe.read_to_end(&mut buf).await;
+        }
+        String::from_utf8_lossy(&buf).into_owned()
+    });
+    let mut waited = Box::pin(child.wait());
     let outcome = tokio::select! {
         result = &mut waited => Some(result),
         _ = tokio::time::sleep(timeout) => None,
         _ = cancel.cancelled() => None,
     };
     match outcome {
-        Some(Ok(output)) => {
-            let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
-            let stderr = String::from_utf8_lossy(&output.stderr).into_owned();
+        Some(Ok(_)) => {
+            let stdout = stdout_task.await.unwrap_or_default();
+            let stderr = stderr_task.await.unwrap_or_default();
             parse_outcome(&stdout, &stderr)
         }
         Some(Err(error)) => Err(format!("subtask failed to wait for its process: {error}")),
@@ -234,6 +265,8 @@ pub async fn run(
                 crate::bash::kill_tree(pid);
             }
             let _ = tokio::time::timeout(Duration::from_secs(2), &mut waited).await;
+            let _ = stdout_task.await;
+            let _ = stderr_task.await;
             if cancel.is_cancelled() {
                 Err("subtask cancelled".to_string())
             } else {
@@ -241,6 +274,20 @@ pub async fn run(
             }
         }
     }
+}
+
+/// Turn one child NDJSON event into progress for the parent observer.
+fn forward_progress(progress: &(dyn Fn(&str, Value) + Send + Sync), event: &Value) {
+    let kind = match event.get("type").and_then(Value::as_str) {
+        Some("text") | Some("reasoning") => "text",
+        Some("tool_start") => "tool_start",
+        Some("tool_end") => "tool_end",
+        _ => return,
+    };
+    progress(
+        "subtask",
+        json!({"kind": kind, "delta": event.get("delta").cloned().unwrap_or(Value::Null), "name": event.get("name").cloned().unwrap_or(Value::Null)}),
+    );
 }
 
 #[cfg(test)]

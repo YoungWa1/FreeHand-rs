@@ -676,26 +676,23 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
         }
         let queued_next = {
             let mut runtime = this.lock_runtime();
-            if let Some(first) = agent.take_pending().into_iter().next() {
-                // `control.history`: the pending parts are decoded back into images before the next turn, so the
-                // message reaches `submit` with real image bytes — the transcript (history `images`/`pictures`) then
-                // carries them like any other message image. Passing only the parts left history with `images: 0`.
-                let images: Vec<(String, Vec<u8>)> = {
-                    use base64::Engine as _;
-                    first
-                        .images
-                        .iter()
-                        .filter_map(|part| {
-                            let payload = freehand_core::tokens::image_payload(part);
-                            let data = payload.split_once(',').map(|(_, data)| data).unwrap_or(&payload);
-                            base64::engine::general_purpose::STANDARD
-                                .decode(data)
-                                .ok()
-                                .map(|bytes| ("image".to_string(), bytes))
-                        })
-                        .collect()
-                };
-                Some((first.text, images, "steer".to_string(), Vec::new()))
+            let mut pending = agent.take_pending();
+            if !pending.is_empty() {
+                // Every steered message becomes a turn, in order: the first starts now and the rest wait at the
+                // front of `deferred`, ahead of queue-mode messages. Previously only the first ran and the rest
+                // were dropped by `take_pending().into_iter().next()`.
+                let first = pending.remove(0);
+                for extra in pending.into_iter().rev() {
+                    runtime
+                        .deferred
+                        .insert(0, (extra.text, parts_to_images(&extra.images), "steer".to_string()));
+                }
+                Some((
+                    first.text,
+                    parts_to_images(&first.images),
+                    "steer".to_string(),
+                    Vec::new(),
+                ))
             } else if runtime.deferred.is_empty() {
                 None
             } else {
@@ -722,9 +719,28 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     finish_turn(&this, agent);
 }
 
+/// Decode input_image parts back into bytes for the next turn's submit and history (`control.history`).
+fn parts_to_images(parts: &[Value]) -> Vec<(String, Vec<u8>)> {
+    use base64::Engine as _;
+    parts
+        .iter()
+        .filter_map(|part| {
+            let payload = freehand_core::tokens::image_payload(part);
+            let data = payload.split_once(',').map(|(_, data)| data).unwrap_or(&payload);
+            base64::engine::general_purpose::STANDARD
+                .decode(data)
+                .ok()
+                .map(|bytes| ("image".to_string(), bytes))
+        })
+        .collect()
+}
+
 /// `work`'s `finally` (`control.Controller.follow_output.read`). The order is the source's: put the agent back, clear the flags, emit
 /// `returned` (read before the clear), then the interrupt receipt, then `idle`.
 pub fn finish_turn(this: &Arc<Controller>, agent: Agent) {
+    // A steered message that raced the end of the turn is cleared here and handed back with the deferred queue,
+    // instead of staying in the inbox to be delivered (duplicated) by the next user message.
+    let leftover = agent.take_pending();
     // `control.Controller.follow_output.read`: wait for the initial snapshot, then close its checkpoint with the turn's final tree. A
     // stopped turn (`control.Controller.follow_output.read`) only reports when the snapshot had already finished.
     let snapshot_commit = this.wait_snapshot(!agent.control.is_cancelled());
@@ -738,23 +754,37 @@ pub fn finish_turn(this: &Arc<Controller>, agent: Agent) {
         runtime.steer = None;
         runtime.busy = false;
         runtime.stopping = false;
-        let returned = if runtime.deferred.is_empty() {
-            None
-        } else {
-            Some(json!({
-                "type": "returned",
-                "texts": runtime.deferred.iter().map(|(text, _, _)| text.clone()).collect::<Vec<_>>(),
-                "images": runtime
-                    .deferred
-                    .iter()
-                    .flat_map(|(_, images, _)| images.iter())
-                    .map(|(name, data)| json!({
+        let mut texts: Vec<String> = runtime.deferred.iter().map(|(text, _, _)| text.clone()).collect();
+        let mut images: Vec<Value> = runtime
+            .deferred
+            .iter()
+            .flat_map(|(_, images, _)| images.iter())
+            .map(|(name, data)| {
+                json!({
+                    "name": name,
+                    "data": base64::engine::general_purpose::STANDARD.encode(data),
+                    "url": Value::Null,
+                })
+            })
+            .collect();
+        for message in leftover {
+            if !texts.contains(&message.text) {
+                texts.push(message.text);
+            }
+            for part in &message.images {
+                if let Some((name, data)) = parts_to_images(std::slice::from_ref(part)).into_iter().next() {
+                    images.push(json!({
                         "name": name,
                         "data": base64::engine::general_purpose::STANDARD.encode(data),
                         "url": Value::Null,
-                    }))
-                    .collect::<Vec<_>>(),
-            }))
+                    }));
+                }
+            }
+        }
+        let returned = if texts.is_empty() && images.is_empty() {
+            None
+        } else {
+            Some(json!({ "type": "returned", "texts": texts, "images": images }))
         };
         // `control.Controller.follow_output.read`: the clear happens after `returned` read what it needed.
         runtime.queued.clear();
@@ -1038,6 +1068,24 @@ pub fn observed_event(kind: &str, data: &Value) -> Option<Value> {
                 "ok": true,
                 "status": "",
             }))
+        }
+        // A subtask child's streamed activity becomes live output on the running subtask tool call.
+        "subtask" => {
+            let slot = data.get("slot").cloned().unwrap_or(Value::Null);
+            let inner = data.get("data").cloned().unwrap_or(Value::Null);
+            let line = match inner.get("kind").and_then(Value::as_str).unwrap_or("") {
+                "text" => inner.get("delta").and_then(Value::as_str).map(str::to_string),
+                "tool_start" => inner
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(|name| format!("→ {name}")),
+                "tool_end" => inner
+                    .get("name")
+                    .and_then(Value::as_str)
+                    .map(|name| format!("✓ {name}")),
+                _ => None,
+            };
+            line.map(|text| json!({ "type": "tool_output", "delta": format!("[subtask {slot}] {text}") }))
         }
         // `control.Controller.observe`: `{"type": "retry", **data}`.
         "retry" => {

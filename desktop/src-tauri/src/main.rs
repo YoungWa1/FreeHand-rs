@@ -677,6 +677,7 @@ fn download_installer(url: &str, path: &std::path::Path) -> Result<(), String> {
 }
 
 pub(crate) fn install_update_impl(url: String) -> Value {
+    shell_log(&format!("update: install requested for {url}"));
     let explicit = std::env::var_os("FREEHAND_ALLOW_UNSIGNED_UPDATE").is_some();
     let remote = url.starts_with("http://") || url.starts_with("https://");
     if !explicit && remote && !is_release_asset_url(&url) {
@@ -704,8 +705,10 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             .collect();
         let path = std::env::temp_dir().join(format!("freehand-update-{}-{name}", std::process::id()));
         if let Err(error) = download_installer(&url, &path) {
+            shell_log(&format!("update: download failed: {error}"));
             return json!({"ok": false, "error": error});
         }
+        shell_log("update: installer downloaded");
         path
     } else {
         let path = std::path::PathBuf::from(&url);
@@ -732,6 +735,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
                 Ok(actual) if actual.eq_ignore_ascii_case(&digest) => {}
                 _ => {
                     let _ = std::fs::remove_file(&installer);
+                    shell_log("update: downloaded installer failed the SHA-256 check; discarded");
                     return json!({
                         "ok": false,
                         "error": "The downloaded installer does not match the release's SHA-256; it was discarded and not run."
@@ -740,6 +744,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             },
             None if !explicit => {
                 let _ = std::fs::remove_file(&installer);
+                shell_log("update: release feed carried no SHA-256 digest; refusing to run the installer");
                 return json!({"ok": false, "error": "The release has no SHA-256 digest to verify; set FREEHAND_ALLOW_UNSIGNED_UPDATE=1 to install anyway."});
             }
             None => {}
@@ -752,9 +757,11 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             if let Ok(Some(status)) = child.try_wait() {
                 if !status.success() {
                     let _ = std::fs::remove_file(&installer);
+                    shell_log(&format!("update: installer exited immediately with {status}"));
                     return json!({"ok": false, "error": format!("the installer exited immediately with {status}")});
                 }
             }
+            shell_log("update: installer launched; exiting so it can replace the binaries");
             // The installer replaces this binary; leaving now lets it write the file.
             std::thread::spawn(move || {
                 std::thread::sleep(std::time::Duration::from_millis(300));
@@ -762,7 +769,10 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             });
             json!({"ok": true})
         }
-        Err(error) => json!({"ok": false, "error": format!("the installer could not start: {error}")}),
+        Err(error) => {
+            shell_log(&format!("update: installer could not start: {error}"));
+            json!({"ok": false, "error": format!("the installer could not start: {error}")})
+        }
     }
 }
 
@@ -911,11 +921,39 @@ async fn check_updates(window: tauri::WebviewWindow) -> Value {
         Err(_) => json!({"ok": false, "error": "Could not check for updates."}),
     }
 }
-guarded_command!(
-    install_update(url: String) -> Value,
-    refused_json(),
-    install_update_impl
-);
+/// Start the download + install on a worker thread and answer at once, so the page can say the installer is starting
+/// without the window freezing for the one-to-two-minute download. Failures are logged and shown in a dialog, the
+/// same way the menu's update path reports them; a second click while one is in flight is a no-op.
+#[tauri::command]
+async fn install_update(app: tauri::AppHandle, window: tauri::WebviewWindow, url: String) -> Value {
+    if !trusted_caller(&window) {
+        return refused_json();
+    }
+    static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    if INSTALLING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return json!({"ok": true});
+    }
+    std::thread::spawn(move || {
+        let outcome = install_update_impl(url);
+        let ok = outcome.get("ok").and_then(Value::as_bool) == Some(true);
+        if !ok {
+            INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
+            let error = outcome
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("The update could not be installed.")
+                .to_string();
+            shell_log(&format!("update: failed: {error}"));
+            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+            app.dialog()
+                .message(error)
+                .title("Check for Updates")
+                .kind(MessageDialogKind::Error)
+                .show(|_| {});
+        }
+    });
+    json!({"ok": true})
+}
 guarded_command!(
     save_ui_state(changes: Value) -> Value,
     refused_json(),

@@ -1040,3 +1040,54 @@ async fn the_turn_carries_the_system_prompt_as_a_string() {
         "the transcript path must be substituted: {text:?}"
     );
 }
+
+#[tokio::test]
+async fn every_steer_message_sent_while_busy_runs_in_order() {
+    let gate = Gate::closed();
+    let scripted = Scripted::gated(
+        vec![text_reply("first"), text_reply("second"), text_reply("third")],
+        Arc::clone(&gate),
+    );
+    let fixture = Fixture::new(Arc::clone(&scripted));
+    fixture.seed();
+    let app = fixture.app();
+
+    send(
+        &app,
+        signed_post(
+            &format!("/api/sessions/{SID}/message"),
+            &fixture.hub,
+            &json!({ "text": "one" }),
+        ),
+    )
+    .await;
+    fixture.model_call().await;
+
+    for text in ["two", "three"] {
+        let response = send(
+            &app,
+            signed_post(
+                &format!("/api/sessions/{SID}/message"),
+                &fixture.hub,
+                &json!({ "text": text, "mode": "steer" }),
+            ),
+        )
+        .await;
+        assert_eq!(json_of(response).await, json!({ "result": "queued" }));
+    }
+    gate.open();
+    fixture.idle().await;
+    let events = fixture.events();
+    assert_eq!(
+        count(&types_of(&events), "turn_end"),
+        3,
+        "all three messages run (the second steer used to be dropped): {:?}",
+        types_of(&events)
+    );
+    let texts: Vec<&str> = events
+        .iter()
+        .filter(|event| event["type"] == json!("user"))
+        .filter_map(|event| event["text"].as_str())
+        .collect();
+    assert_eq!(texts, vec!["one", "two", "three"]);
+}

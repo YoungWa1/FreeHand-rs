@@ -1029,6 +1029,14 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                     let cancel = cancel.clone();
                     let binary = binary.clone();
                     let semaphore = std::sync::Arc::clone(&semaphore);
+                    let observer = ctx.io.observer.clone();
+                    let slot = index + 1;
+                    let progress: Option<std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>> =
+                        observer.map(|observer| {
+                            std::sync::Arc::new(move |kind: &str, data: Value| {
+                                observer(kind, json!({"slot": slot, "data": data}));
+                            }) as std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>
+                        });
                     subtask_handles.0.insert(
                         index,
                         tokio::spawn(async move {
@@ -1042,6 +1050,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                                 &binary,
                                 depth,
                                 index + 1,
+                                progress,
                             )
                             .await
                         }),
