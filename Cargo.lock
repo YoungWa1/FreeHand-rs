@@ -1433,6 +1433,7 @@ dependencies = [
 name = "freehand-desktop-core"
 version = "0.1.5"
 dependencies = [
+ "ring",
  "serde_json",
  "url",
 ]

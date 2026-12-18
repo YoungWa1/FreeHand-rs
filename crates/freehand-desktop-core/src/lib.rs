@@ -12,6 +12,9 @@ use serde_json::{json, Value};
 /// The GitHub project whose latest release "Check for Updates" reads by default.
 pub const GITHUB_REPO: &str = "YoungWa1/FreeHand-rs";
 
+mod update_signature;
+pub use update_signature::*;
+
 /// Extensions the shell will hand to the OS as an installer.
 pub const INSTALLER_EXTENSIONS: [&str; 6] = ["exe", "msi", "dmg", "pkg", "deb", "appimage"];
 
@@ -147,13 +150,32 @@ pub fn feed_from_github_release(release: &Value) -> Option<Value> {
         return None;
     }
     let notes = release.get("body").and_then(Value::as_str).unwrap_or_default();
-    Some(json!({
+    // R2 (2026-12-18): the signed update manifest published beside the installer — `update-manifest.json` and its
+    // detached ed25519 signature `update-manifest.json.sig` (hex). The shell verifies the signature before it
+    // installs anything; a release without these assets stays an unsigned feed.
+    let asset_url = |wanted: &str| {
+        assets.iter().find_map(|asset| {
+            (name(&asset) == wanted)
+                .then(|| asset.get("browser_download_url").and_then(Value::as_str))
+                .flatten()
+                .filter(|url| !url.is_empty())
+                .map(str::to_string)
+        })
+    };
+    let mut feed = json!({
         "version": version,
         "url": url,
         "notes": notes,
         "sha256": sha256,
         "source": "github",
-    }))
+    });
+    if let Some(manifest) = asset_url(crate::update_signature::MANIFEST_ASSET) {
+        if let Some(signature) = asset_url(crate::update_signature::MANIFEST_SIG_ASSET) {
+            feed["manifest_url"] = json!(manifest);
+            feed["manifest_sig_url"] = json!(signature);
+        }
+    }
+    Some(feed)
 }
 
 /// Whether `url` is a download asset of this project's own GitHub releases.
@@ -241,6 +263,32 @@ pub fn rotate_log_if_big(path: &Path, max_bytes: u64) -> bool {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn a_release_with_a_signed_manifest_carries_its_urls() {
+        let base = "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.1.5.44";
+        let setup = format!("{base}/FreeHand_0.1.5.44_x64-setup.exe");
+        let manifest = format!("{base}/update-manifest.json");
+        let signature = format!("{base}/update-manifest.json.sig");
+        let release = json!({
+            "tag_name": "v0.1.5.44",
+            "assets": [
+                {"name": "FreeHand_0.1.5.44_x64-setup.exe", "browser_download_url": setup, "digest": "sha256:abc"},
+                {"name": "update-manifest.json", "browser_download_url": manifest},
+                {"name": "update-manifest.json.sig", "browser_download_url": signature},
+            ],
+        });
+        let feed = feed_from_github_release(&release).expect("feed");
+        assert_eq!(feed["manifest_url"], json!(manifest));
+        assert_eq!(feed["manifest_sig_url"], json!(signature));
+        // A release without the manifest assets stays an unsigned feed.
+        let plain = json!({
+            "tag_name": "v0.1.5.44",
+            "assets": [{"name": "FreeHand_0.1.5.44_x64-setup.exe", "browser_download_url": setup, "digest": "sha256:abc"}],
+        });
+        let feed = feed_from_github_release(&plain).expect("feed");
+        assert!(feed.get("manifest_url").is_none());
+    }
     use super::*;
 
     fn uri(text: &str) -> url::Url {

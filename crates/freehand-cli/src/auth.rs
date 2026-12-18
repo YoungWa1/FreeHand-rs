@@ -215,13 +215,20 @@ impl Store {
         };
         object.entry("active").or_insert(Value::Null);
         object.entry("accounts").or_insert_with(|| Value::Object(Map::new()));
+        // R3 (2026-12-18): unseal the credential fields for the caller (Windows DPAPI envelopes, legacy plain
+        // values pass through unchanged — `freehand_core::secrets`).
+        freehand_core::secrets::reveal_document(&mut data);
         Ok(data)
     }
 
     /// `Store.save`: `json.dumps(data, indent=1) + "\n"`, written atomically with `0600` (`auth.Store.save`).
     pub fn save(&self, data: &Value) -> Result<(), AuthError> {
         private_dir(&self.root)?;
-        let text = freehand_session::store::py_dumps_indent_ascii(data);
+        // R3: with `FREEHAND_ENCRYPT_AUTH=1` the secret fields are sealed before the document reaches the disk
+        // (`freehand_core::secrets`); by default the bytes stay the upstream plain contract (`docs/18` L-79).
+        let mut stored = data.clone();
+        freehand_core::secrets::protect_document_if_enabled(&mut stored);
+        let text = freehand_session::store::py_dumps_indent_ascii(&stored);
         self.write_private(&self.path(), &text)?;
         Ok(())
     }

@@ -53,6 +53,18 @@ jobs:
         # Recorded corpus hashes, held-out isolation and the anti-cheat static checks (no upstream / Rust build).
         run: python tools/parity_guard.py --strict
 
+  js:
+    # Front-end logic tests (R4 / docs/audit/Z 2026-12-18): i18n.js runs in a Node `vm` with a minimal DOM stub
+    # (tools/web-tests). No browser, no dependencies.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+      - name: front-end logic tests
+        run: node --test tools/web-tests/i18n.test.mjs
+
   deny:
     # `deny.toml` is the dependency policy (advisories, licences, duplicate crates); this job is what enforces it.
     runs-on: ubuntu-latest

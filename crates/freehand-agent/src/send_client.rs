@@ -744,12 +744,13 @@ fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
 fn saved_key(env: &str, auth_json: Option<&Path>) -> Option<String> {
     let text = std::fs::read_to_string(auth_json?).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
-    value
+    let raw = value
         .get("api_keys")?
         .get(env)?
         .as_str()
-        .filter(|key| !key.is_empty())
-        .map(str::to_string)
+        .filter(|key| !key.is_empty())?;
+    // R3: a DPAPI-sealed value is unsealed here; legacy plain values come back unchanged.
+    freehand_core::secrets::reveal(raw)
 }
 
 /// `auth.Store().api_keys()[api_key_env]` (`providers.Anthropic.api_key_env`), for the service this config names.
@@ -758,11 +759,12 @@ fn stored_key(cfg: &Value, provider: Provider, auth_json: Option<&Path>) -> Opti
     let bytes = std::fs::read(auth_json).ok()?;
     let root: Value = serde_json::from_slice(&bytes).ok()?;
     let env = freehand_providers::send::key_env(cfg, provider)?;
-    root.get("api_keys")
+    let raw = root
+        .get("api_keys")
         .and_then(|keys| keys.get(env))
         .and_then(Value::as_str)
-        .filter(|key| !key.is_empty())
-        .map(str::to_string)
+        .filter(|key| !key.is_empty())?;
+    freehand_core::secrets::reveal(raw)
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -862,12 +864,12 @@ fn api_key(env: &str, auth_json: &Path) -> Option<String> {
     }
     let saved = std::fs::read_to_string(auth_json).ok()?;
     let value: Value = serde_json::from_str(&saved).ok()?;
-    value
+    let raw = value
         .get("api_keys")?
         .get(env)?
         .as_str()
-        .filter(|key| !key.is_empty())
-        .map(str::to_string)
+        .filter(|key| !key.is_empty())?;
+    freehand_core::secrets::reveal(raw)
 }
 
 #[cfg(test)]

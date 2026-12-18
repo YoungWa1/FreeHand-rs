@@ -1,0 +1,19 @@
+{
+  "label": "0.1.5.44 windows debug 2000 messages",
+  "generated_at": "2026-12-18T00:19:58.275Z",
+  "binary": "C:/Users/Admin/AppData/Local/fh-target/debug/freehand.exe",
+  "messages": 2000,
+  "transcript_bytes": 419908,
+  "journal_bytes": 413890,
+  "response_bytes": 462954,
+  "status": 200,
+  "cold_ms": 375.67,
+  "warm_median_ms": 53.09,
+  "speedup_cold_to_warm": 7.08,
+  "samples_ms": [
+    375.67,
+    53.09,
+    54.4,
+    52.89
+  ]
+}

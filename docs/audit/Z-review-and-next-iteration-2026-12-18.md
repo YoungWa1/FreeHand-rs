@@ -210,6 +210,19 @@ ust-env\cargo-home`）。 |
 - 全量 `cargo test --workspace --no-fail-fast -j 2`：**124 个测试目标，1,881 通过 / 0 失败 / 0 忽略**（2026-12-18 实测；默认并行度下并行编译 124 个目标时曾遇 `os error 1455 页面文件太小`，降 `-j 2` 后通过）。
 - 文档：`docs/07` 第 258 条；README 测试函数 1,863；`docs/10` freehand-server 348。
 
-### 9.2 剩余（R2–R7 未开工）
+### 9.2 R2–R7（2026-12-18 后续全量修）
 
-R2 更新链签名、R3 凭据保护、R4 前端测试/去 patch、R5 数据层基准、R6 产品化、R7 测试盲区与 manual 自动化——按 §5 顺序待需求方“开始”后继续。
+| # | 状态 | 修复摘要 |
+|---|---|---|
+| R2 | 已修 | 更新链 ed25519 签名：`freehand-desktop-core::update_signature`（内嵌公钥 `UPDATE_PUBKEY_HEX`、`FREEHAND_UPDATE_PUBKEY` 覆盖、`verify_manifest`、`manifest_sha256`，3 单测）；`feed_from_github_release` 带出 `manifest_url`/`manifest_sig_url`（+1 单测）；桌面壳 `check_updates` 返回 `signed`、`install_update_impl` 验签清单并用其 SHA-256 校验安装器，无有效签名只提示不自动安装（`FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 显式放开）；`tools/release.ps1` 生成/签名/上传 `update-manifest.json(.sig)`（`FREEHAND_UPDATE_SIGN_KEY` 私钥 PEM，缺失告警不阻断）。 |
+| R3 | 已修 | `freehand-core::secrets`：Windows DPAPI 密封 `dpapi:v1:<b64>`（**默认关闭**以保持上游 `auth.json` 字节契约；`FREEHAND_ENCRYPT_AUTH=1` 保存时启用，读取始终兼容密封值与旧明文）、非 Windows 原样（3 单测）；接入 CLI `Store::load/save`、`chatgpt` 读写、agent `send_client` 三处 `api_keys`、server `auth_object`。 |
+| R4 | 部分 | `tools/web-tests/i18n.test.mjs`（Node `vm` + 最小 DOM stub 原样执行 `i18n.js`，4 测试）+ CI `js` job；**未做**：去 patch 流程（保留上游原文 + `patches/` + MANIFEST 门禁）。 |
+| R5 | 已修 | `benchmarks/long-session-2026-12-18.json`（2000 消息，debug cold 375.67 ms / warm 中位 53.09 ms / 7.08×）+ `docs/benchmarks.md` 长会话结果与结论：transcript 增量/会话索引暂不实施（先量后改）。 |
+| R6 | 部分 | `calltrace::{trace_limits, prune_traces, clear_traces}`（默认 14 天 / 512 MiB，env 可调，`Trace::new` 打开 `$FREEHAND_HOME/trace/<id>` 时自动清理；+2 测试）+ `freehand-rs --clear-trace`（+1 测试）；**未做**：Web 端 ChatGPT 登录、i18n key-based、`withGlobalTauri` 收窄。 |
+| R7 | 部分 | A-M0-02 机械化（R1 已做）；补 `--clear-trace` 参数测试；P0-BE（启动服务读 stdout/HTTP 头）等 manual 仍需运行服务/GUI，保留 manual 并写清理由。 |
+
+验证：`fmt` / `clippy -D warnings` / `cargo xtask check` / `cargo xtask acceptance --strict`（70/0/46/3 PASS）；README 测试函数 1,873；`docs/10` freehand-server 348。
+
+### 9.3 仍未做（下一轮）
+
+Web 端 ChatGPT 登录、i18n key-based（含 Rust 侧菜单/对话框文案）、`withGlobalTauri` 收窄、去 patch 流程、P0-BE 等 manual 的进一步自动化。

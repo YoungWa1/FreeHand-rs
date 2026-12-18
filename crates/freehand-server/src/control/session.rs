@@ -392,11 +392,15 @@ const RESPONSES_API_BASE: &str = "https://api.openai.com/v1";
 /// `runtime/auth.py`'s `Store`, cut to the two questions a service text asks: is there a ChatGPT sign-in, and is a
 /// key saved under this variable. `auth_json` is `$FREEHAND_HOME/auth.json`.
 pub fn auth_object(auth_json: &Path) -> Map<String, Value> {
-    fs::read_to_string(auth_json)
+    // R3 (2026-12-18): the credential fields are unsealed for the caller (`freehand_core::secrets`; legacy plain
+    // values pass through unchanged).
+    let mut value: Option<Value> = fs::read_to_string(auth_json)
         .ok()
-        .and_then(|text| serde_json::from_str::<Value>(&text).ok())
-        .and_then(|value| value.as_object().cloned())
-        .unwrap_or_default()
+        .and_then(|text| serde_json::from_str::<Value>(&text).ok());
+    if let Some(doc) = value.as_mut() {
+        freehand_core::secrets::reveal_document(doc);
+    }
+    value.and_then(|value| value.as_object().cloned()).unwrap_or_default()
 }
 
 /// `auth.Store.has_login`: a refresh token *and* the plan scope.

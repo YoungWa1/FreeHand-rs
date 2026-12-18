@@ -9,3 +9,4 @@ description = "Pure logic of the FreeHand desktop shell (no Tauri), testable on 
 serde_json.workspace = true
 # `navigation_allowed` takes the same `url::Url` Tauri re-exports as `tauri::Url`.
 url = "2"
+ring = "0.17"

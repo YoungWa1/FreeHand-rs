@@ -1,0 +1,107 @@
+// Front-end logic tests (R4 / docs/audit/Z 2026-12-18). `i18n.js` is a browser IIFE; this harness runs the real
+// file in a Node `vm` with a minimal DOM stub, so the translation table and the regex patterns are tested as they
+// ship. CI runs `node --test tools/web-tests/` (the `js` job).
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const i18nSource = readFileSync(
+  path.join(here, "..", "..", "crates", "freehand-server", "web", "i18n.js"),
+  "utf8",
+);
+
+// A DOM stub just rich enough for `update()`: one text node under one root, one element with a title attribute.
+function harness({ text = "Worked for 12.3s", excluded = false, attributes = {} } = {}) {
+  const attrs = new Map(Object.entries(attributes));
+  const textNode = {
+    nodeValue: text,
+    parentElement: excluded ? { closest: () => ({}) } : null,
+  };
+  const attrNode = {
+    closest: () => null,
+    getAttribute: (key) => (attrs.has(key) ? attrs.get(key) : null),
+    setAttribute: (key, value) => attrs.set(key, String(value)),
+    hasAttribute: (key) => attrs.has(key),
+    removeAttribute: (key) => attrs.delete(key),
+  };
+  const root = { querySelectorAll: () => [attrNode] };
+  const document = {
+    documentElement: { lang: "en" },
+    body: {},
+    querySelectorAll: (selector) => (selector.includes("#log .welcome") ? [root] : []),
+    createTreeWalker: () => {
+      let used = false;
+      return {
+        nextNode() {
+          if (used) return false;
+          used = true;
+          return true;
+        },
+        get currentNode() {
+          return textNode;
+        },
+      };
+    },
+  };
+  const window = {};
+  class MutationObserver {
+    observe() {}
+  }
+  const context = {
+    window,
+    document,
+    MutationObserver,
+    requestAnimationFrame: () => 0,
+    NodeFilter: { SHOW_TEXT: 4 },
+    console,
+  };
+  vm.runInNewContext(i18nSource, context, { filename: "i18n.js" });
+  return { window, document, attrs, textNode };
+}
+
+test("interface strings switch to Chinese and back", () => {
+  const { window, document, attrs, textNode } = harness({ attributes: { title: "Pin to the top" } });
+  assert.equal(typeof window.freehandLanguage, "function", "i18n.js installs window.freehandLanguage");
+  window.freehandLanguage("zh");
+  assert.equal(document.documentElement.lang, "zh-CN");
+  assert.equal(textNode.nodeValue, "已工作 12.3 秒");
+  assert.equal(attrs.get("title"), "置顶");
+  assert.equal(attrs.get("data-i18n-title"), "Pin to the top");
+  window.freehandLanguage("en");
+  assert.equal(document.documentElement.lang, "en");
+  assert.equal(textNode.nodeValue, "Worked for 12.3s");
+  assert.equal(attrs.get("title"), "Pin to the top");
+});
+
+test("pattern strings: clock, running step, exit code and step status", () => {
+  for (const [english, chinese] of [
+    ["running · 2.5s", "运行中 · 2.5 秒"],
+    ["running · 1m 5s", "运行中 · 1 分 5 秒"],
+    ["stopped", "已停止"],
+    ["killed after 3.2s", "已终止 · 3.2 秒"],
+    ["exit 1 · 0.2s", "退出码 1 · 0.2 秒"],
+    ["Worked for 1h 2m", "已工作 1 小时 2 分"],
+    ["3 commands", "3 条命令"],
+    ["2 failed", "2 条失败"],
+  ]) {
+    const { window, textNode } = harness({ text: english });
+    window.freehandLanguage("zh");
+    assert.equal(textNode.nodeValue, chinese, english);
+  }
+});
+
+test("conversation text and other excluded nodes are never translated", () => {
+  const { window, textNode } = harness({ text: "Worked for 12.3s", excluded: true });
+  window.freehandLanguage("zh");
+  assert.equal(textNode.nodeValue, "Worked for 12.3s", "a node under an excluded selector stays English");
+});
+
+test("text without a translation stays as it is", () => {
+  const { window, textNode } = harness({ text: "a model written sentence" });
+  window.freehandLanguage("zh");
+  assert.equal(textNode.nodeValue, "a model written sentence");
+});

@@ -121,6 +121,8 @@ pub fn read_document(auth_json: &Path) -> Result<Value, Error> {
     })?;
     object.entry("active").or_insert(Value::Null);
     object.entry("accounts").or_insert_with(|| Value::Object(Map::new()));
+    // R3 (2026-12-18): unseal the credential fields (Windows DPAPI envelopes; legacy plain values pass through).
+    freehand_core::secrets::reveal_document(&mut data);
     Ok(data)
 }
 
@@ -136,7 +138,11 @@ fn save_document(auth_json: &Path, data: &Value) -> Result<(), Error> {
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
-    let text = freehand_core::jsonpy::dumps_indent_ascii(data);
+    // R3: seal the credential fields on save only when `FREEHAND_ENCRYPT_AUTH=1`; the default keeps the
+    // upstream plain byte contract (`docs/18` L-79). Reading always accepts sealed values.
+    let mut stored = data.clone();
+    freehand_core::secrets::protect_document_if_enabled(&mut stored);
+    let text = freehand_core::jsonpy::dumps_indent_ascii(&stored);
     let name = auth_json
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())

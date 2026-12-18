@@ -17,6 +17,7 @@ pub mod paths;
 pub mod pricing;
 pub mod prompt;
 pub mod py;
+pub mod secrets;
 pub mod text;
 pub mod tokens;
 pub mod tools;
@@ -38,7 +39,7 @@ pub const PRODUCT_VERSION: &str = "0.1.5";
 /// The release version of this build: `PRODUCT_VERSION` plus the port's own build number. It is what the About panel
 /// shows and what "Check for Updates" compares against, so an installed 0.1.5.23 is not mistaken for older than the
 /// 0.1.5.23 release. `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this line for every package.
-pub const APP_VERSION: &str = "0.1.5.43";
+pub const APP_VERSION: &str = "0.1.5.44";
 
 #[cfg(test)]
 mod tests {

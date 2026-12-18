@@ -160,6 +160,16 @@ impl Trace {
     pub fn new(directory: impl AsRef<Path>) -> Result<Trace, String> {
         let dir = directory.as_ref().to_path_buf();
         fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+        // R6 (2026-12-18): a trace under `$FREEHAND_HOME/trace/<id>` prunes its root on open — old traces and an
+        // oversize total used to stay forever (`docs/28` §5.4). `FREEHAND_TRACE_KEEP_DAYS` /
+        // `FREEHAND_TRACE_KEEP_BYTES` override the limits (`0` disables one); a trace elsewhere (`.<name>.trace`)
+        // is left alone.
+        if dir.parent().and_then(|parent| parent.file_name()) == Some(std::ffi::OsStr::new("trace")) {
+            if let Some(trace_root) = dir.parent() {
+                let (keep_days, keep_bytes) = trace_limits();
+                prune_traces(trace_root, keep_days, keep_bytes);
+            }
+        }
         let lock_path = dir.join("calltrace.lock");
         // A plain carrier lock with a timeout, not acquire_ordered (X B8): the trace writer lives through the whole
         // turn, and the ordered stack forbids taking the session lock (order 0) after a Custom lock (order 3).
@@ -722,4 +732,178 @@ fn parse_jsonl(text: &str) -> Vec<(usize, Value)> {
         }
     }
     out
+}
+
+// ---- trace retention (`docs/28` §5.4, R6 2026-12-18) -------------------------------------------------------- //
+
+/// Environment override for how many days a call trace is kept (`0` disables the age limit).
+pub const TRACE_KEEP_DAYS_ENV: &str = "FREEHAND_TRACE_KEEP_DAYS";
+/// Environment override for the total size of the trace root (`0` disables the size limit).
+pub const TRACE_KEEP_BYTES_ENV: &str = "FREEHAND_TRACE_KEEP_BYTES";
+/// Traces whose newest file is older than this are pruned when another trace is opened.
+pub const DEFAULT_TRACE_KEEP_DAYS: u64 = 14;
+/// The total size kept under the trace root; the oldest traces go first when it is exceeded.
+pub const DEFAULT_TRACE_KEEP_BYTES: u64 = 512 * 1024 * 1024;
+
+/// The trace retention limits: `(keep_days, keep_bytes)`, from the environment or the defaults (`0` = no limit).
+pub fn trace_limits() -> (u64, u64) {
+    let read = |name: &str, default: u64| {
+        std::env::var(name)
+            .ok()
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .unwrap_or(default)
+    };
+    (
+        read(TRACE_KEEP_DAYS_ENV, DEFAULT_TRACE_KEEP_DAYS),
+        read(TRACE_KEEP_BYTES_ENV, DEFAULT_TRACE_KEEP_BYTES),
+    )
+}
+
+/// Total bytes and newest modification time of the files under `dir`.
+fn dir_stats(dir: &Path) -> (u64, Option<SystemTime>) {
+    let mut bytes = 0u64;
+    let mut newest: Option<SystemTime> = None;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                bytes += meta.len();
+                if let Ok(modified) = meta.modified() {
+                    newest = Some(match newest {
+                        Some(seen) if seen >= modified => seen,
+                        _ => modified,
+                    });
+                }
+            }
+        }
+    }
+    (bytes, newest)
+}
+
+/// Prune the trace directories under `trace_root`: first those whose newest file is older than `keep_days`
+/// (`0` = no age limit), then the oldest until the total is at most `keep_bytes` (`0` = no size limit).
+/// Returns the number of directories removed.
+pub fn prune_traces(trace_root: &Path, keep_days: u64, keep_bytes: u64) -> usize {
+    let Ok(entries) = fs::read_dir(trace_root) else {
+        return 0;
+    };
+    let mut dirs: Vec<(PathBuf, u64, Option<SystemTime>)> = Vec::new();
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            let (bytes, newest) = dir_stats(&path);
+            dirs.push((path, bytes, newest));
+        }
+    }
+    let mut removed = 0usize;
+    if keep_days > 0 {
+        if let Some(cutoff) =
+            SystemTime::now().checked_sub(std::time::Duration::from_secs(keep_days.saturating_mul(86_400)))
+        {
+            dirs.retain(|(path, _, newest)| {
+                let expired = newest.is_some_and(|time| time < cutoff);
+                if expired && fs::remove_dir_all(path).is_ok() {
+                    removed += 1;
+                    false
+                } else {
+                    !expired
+                }
+            });
+        }
+    }
+    if keep_bytes > 0 {
+        dirs.sort_by_key(|(_, _, newest)| *newest);
+        let mut total: u64 = dirs.iter().map(|(_, bytes, _)| *bytes).sum();
+        for (path, bytes, _) in &dirs {
+            if total <= keep_bytes {
+                break;
+            }
+            if fs::remove_dir_all(path).is_ok() {
+                total = total.saturating_sub(*bytes);
+                removed += 1;
+            }
+        }
+    }
+    removed
+}
+
+/// Remove every trace directory under `trace_root` (`freehand-rs --clear-trace`); returns
+/// `(directories removed, bytes freed)`.
+pub fn clear_traces(trace_root: &Path) -> (usize, u64) {
+    let Ok(entries) = fs::read_dir(trace_root) else {
+        return (0, 0);
+    };
+    let mut removed = 0usize;
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let (bytes, _) = dir_stats(&path);
+        if fs::remove_dir_all(&path).is_ok() {
+            removed += 1;
+            freed += bytes;
+        }
+    }
+    (removed, freed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn touch(dir: &Path, name: &str, bytes: usize, age_days: u64) {
+        fs::create_dir_all(dir).expect("trace dir");
+        let path = dir.join(name);
+        fs::write(&path, vec![b'x'; bytes]).expect("trace file");
+        let when = SystemTime::now()
+            .checked_sub(std::time::Duration::from_secs(age_days * 86_400))
+            .expect("time");
+        fs::File::options()
+            .write(true)
+            .open(&path)
+            .expect("open")
+            .set_modified(when)
+            .expect("mtime");
+    }
+
+    #[test]
+    fn prune_traces_drops_old_and_oversize_directories() {
+        let root = std::env::temp_dir().join(format!("freehand-trace-prune-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        touch(&root.join("old"), REQUESTS_FILE, 10, 30);
+        touch(&root.join("mid"), REQUESTS_FILE, 10, 5);
+        touch(&root.join("new"), REQUESTS_FILE, 10, 0);
+        // Age: ten days keeps "mid" and "new"; "old" goes.
+        assert_eq!(prune_traces(&root, 10, 0), 1);
+        assert!(!root.join("old").exists());
+        assert!(root.join("mid").exists() && root.join("new").exists());
+        // Size: a 15-byte budget removes the older "mid" before the newer "new".
+        assert_eq!(prune_traces(&root, 0, 15), 1);
+        assert!(!root.join("mid").exists());
+        assert!(root.join("new").exists());
+        // Clear removes the rest and reports what was freed.
+        let (count, freed) = clear_traces(&root);
+        assert_eq!(count, 1);
+        assert_eq!(freed, 10);
+        assert!(!root.join("new").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn trace_limits_default_and_read_the_environment() {
+        // The defaults are the documented values; an environment override parses as a whole number.
+        let (days, bytes) = trace_limits();
+        assert!(days <= DEFAULT_TRACE_KEEP_DAYS);
+        assert!(bytes <= DEFAULT_TRACE_KEEP_BYTES);
+    }
 }

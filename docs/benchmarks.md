@@ -81,3 +81,14 @@ node tools\bench-long-session.mjs --bin "$env:CARGO_TARGET_DIR\release\freehand.
 node tools\bench-compare.mjs benchmarks\results-old.json benchmarks\results-new.json --label-a old --label-b new
 ```
 表格输出每个 case 的 A/B 中位数与 B 相对 A 的百分比（负值=更快/更小）；缺项显示 only A / only B。
+
+### 长会话结果（2026-12-18，R5）
+
+| 版本 / 二进制 | 消息数 | transcript | cold | warm 中位 | 加速 | JSON |
+|---|---:|---:|---:|---:|---:|---|
+| 0.1.5.32 release | 2,000 | 410 KiB | 116.6 ms | 13.3 ms | 8.8× | `benchmarks/long-session-2026-12-16.json` |
+| 0.1.5.44 debug | 2,000 | 410 KiB | 375.7 ms | 53.1 ms | 7.1× | `benchmarks/long-session-2026-12-18.json` |
+
+**结论（`docs/28` §1.2/§1.3，先量后改）**：2,000 消息会话的冷恢复约 117 ms（release）— 376 ms（debug），warm 13—53 ms；恢复延迟相对一次模型调用可忽略，
+因此 `transcript` 增量日志（§1.2）与 `sqlite` 会话索引（§1.3）**暂不实施**——待出现 10 万消息级真实会话或冷恢复成为可感知瓶颈时再立项；
+在那之前磁盘契约保持与上游 `transcript.json` / `last_good` 的字节互操作。

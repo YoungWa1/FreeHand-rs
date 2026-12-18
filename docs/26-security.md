@@ -41,6 +41,8 @@
 
 - **保存位置**：`~/.freehand/auth.json`（ChatGPT 登录状态与保存的 API key）。会话、日志、trace 在 `~/.freehand/`
   下，均为**明文**，包含模型看到的一切（包括命令打印出的任何密钥）；它们的安全性靠目录/文件权限，不靠加密。
+- **凭据加密（2026-12-18，R3，默认关闭）**：`FREEHAND_ENCRYPT_AUTH=1` 时，Windows 上 `auth.json` 的密钥字段（`api_keys` 的值，账号的 `access_token`/`refresh_token`/`id_token`）在**保存时**用 **DPAPI**（当前用户范围）密封为 `dpapi:v1:<base64>`；读取**始终**同时接受密封值与旧明文（旧文件照常可用，开启后下次保存即迁移）；非 Windows 平台原样（0600 权限）。**默认关闭**是为了保持 `auth.json` 与上游/Python 运行时的字节契约（`docs/18` L-79）；开启后 Python 端读不了密封值，跨运行时共享同一 `auth.json` 时应保持关闭。实现：`freehand_core::secrets`。
+- **调用追踪保留期（2026-12-18，R6）**：`$FREEHAND_HOME/trace/<session>` 默认保留 14 天、总大小上限 512 MiB，每次打开新 trace 时自动清理（`FREEHAND_TRACE_KEEP_DAYS` / `FREEHAND_TRACE_KEEP_BYTES` 可调，`0` 关闭对应限制）；`freehand-rs --clear-trace` 一键清空 `$FREEHAND_HOME/trace`。追踪内容仍是明文（含完整请求/响应），这两项只限制留存，不加密。
 - **文件权限**：
   - Unix：`auth.json` 所在目录 0700、文件 0600，写入走临时文件 → `fsync` → `rename`；
   - Windows：用 `icacls` 移除继承，只授予当前用户、SYSTEM、Administrators（目录带 `(OI)(CI)` 继承），其它用户
@@ -108,8 +110,13 @@
      一个字节都不动；
   4. 替换采用两步 rename：先把当前可执行文件改名为 `.<name>.old-<pid>`，再把校验过的文件改名到位；第二步失败就
      改回去。旧镜像在进程退出后 best-effort 删除（Windows 运行中的旧镜像删不掉，留给下次清理）。
-- **信任边界**：清单与资产本身的真实性取决于你从哪里拿到这个清单（HTTPS 或受控的本地文件）。本仓库**没有内建
-  的签名验证**；需要签名发布链路时请使用带签名的发布物（桌面壳的签名 updater 同理）或自行校验清单。
+- **信任边界**：清单与资产本身的真实性取决于你从哪里拿到这个清单（HTTPS 或受控的本地文件）。这条
+  `FREEHAND_UPDATE_MANIFEST` 原生路径**没有内建的签名验证**。
+- **桌面壳更新链的 ed25519 签名（2026-12-18，R2）**：发布物在安装器旁附 `update-manifest.json`（版本 + 资产
+  SHA-256）与分离式签名 `update-manifest.json.sig`（hex）；桌面壳用内嵌公钥（`update_pubkey`，`FREEHAND_UPDATE_PUBKEY`
+  可覆盖，仅测试/本地 feed）验签清单，并用清单里的 SHA-256 校验下载的安装器。没有有效签名的更新**只提示、不自动安装**；
+  显式设 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 才放开（并用 Release API 的 digest，若有）。`tools/release.ps1` 在设置了
+  `FREEHAND_UPDATE_SIGN_KEY`（ed25519 私钥 PKCS#8 PEM）时签名并上传清单，私钥不入库。
 - 该原生路径不新增 CLI 选项（避免改变与上游 `--help` 对照的选项集），只由环境变量启用。
 
 ## 7. 网络与外部请求（无遥测）
@@ -127,7 +134,7 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
 ## 8. 已知边界与未实现项
 
 - **没有沙箱**：处理不可信代码请使用容器/虚拟机（例如 `docs/` 中记录的容器用法）；提示注入是本类工具的固有限制。
-- **不走签名的自动安装**：桌面端默认拒绝；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
+- **不走签名的自动安装**：桌面端默认拒绝（需通过 `update-manifest.json` 的 ed25519 签名，R2）；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
 - **Web 端 ChatGPT 登录未实现**（CLI 有）；TUI 的语法高亮是近似分词器（见 `docs/18` L-23）。
 - **持久认证 MCP / ACP 私有 MCP** 上游仅 POSIX，本移植同；Windows 上这两项不可用。
 - Windows 的 bash 工具依赖 Git Bash；选择 shell 的顺序为 `FREEHAND_BASH` → Git for Windows 安装目录 → `PATH`

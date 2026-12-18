@@ -29,6 +29,7 @@ enum Mode {
     Report,
     Routes,
     Serve,
+    ClearTrace,
     Help,
     Version,
 }
@@ -44,7 +45,10 @@ struct Invocation {
 
 fn set_mode(inv: &mut Invocation, mode: Mode) -> Result<(), String> {
     if inv.mode.is_some_and(|existing| existing != mode) {
-        return Err("choose one of --setup, --doctor, --report, --routes, --serve, --help, --version".to_string());
+        return Err(
+            "choose one of --setup, --doctor, --report, --routes, --serve, --clear-trace, --help, --version"
+                .to_string(),
+        );
     }
     inv.mode = Some(mode);
     Ok(())
@@ -62,6 +66,7 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
             "--doctor" => set_mode(&mut inv, Mode::Doctor)?,
             "--report" => set_mode(&mut inv, Mode::Report)?,
             "--routes" => set_mode(&mut inv, Mode::Routes)?,
+            "--clear-trace" => set_mode(&mut inv, Mode::ClearTrace)?,
             "--serve" => {
                 set_mode(&mut inv, Mode::Serve)?;
                 if let Some(value) = args.get(index) {
@@ -180,6 +185,49 @@ fn save_key(freehand: &Path, service: &str, env_name: &str, key: &str) -> Result
     }
 }
 
+/// Total bytes of the files under `dir` (for the `--clear-trace` receipt).
+fn dir_bytes(dir: &Path) -> u64 {
+    let mut total = 0u64;
+    let mut stack = vec![dir.to_path_buf()];
+    while let Some(current) = stack.pop() {
+        let Ok(entries) = std::fs::read_dir(&current) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let Ok(meta) = entry.metadata() else {
+                continue;
+            };
+            if meta.is_dir() {
+                stack.push(entry.path());
+            } else {
+                total += meta.len();
+            }
+        }
+    }
+    total
+}
+
+/// Remove every trace directory under `root` (`freehand-rs --clear-trace`); returns `(directories, bytes freed)`.
+fn clear_trace_dirs(root: &Path) -> (usize, u64) {
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return (0, 0);
+    };
+    let mut count = 0usize;
+    let mut freed = 0u64;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if !path.is_dir() {
+            continue;
+        }
+        let bytes = dir_bytes(&path);
+        if std::fs::remove_dir_all(&path).is_ok() {
+            count += 1;
+            freed += bytes;
+        }
+    }
+    (count, freed)
+}
+
 fn help(out: &mut dyn Write) {
     let _ = writeln!(
         out,
@@ -191,6 +239,7 @@ fn help(out: &mut dyn Write) {
          \x20 --setup          交互式向导：选提供商、填 API base/模型/密钥，保存密钥并写 extras.json\n\
          \x20 --doctor         本地自检：核心程序、auth.json、路由与密钥、审批门（不联网）\n\
          \x20 --routes         列出路由池及当前可用状态\n\
+         \x20 --clear-trace    清空 $FREEHAND_HOME/trace 下的全部调用追踪目录\n\
          \x20 --report         本地统计：各路由调用/成功/失败/今日预算\n\
            --serve [PORT]   本地只读状态页（默认 http://127.0.0.1:8787/，不联网、不暴露密钥）
 \n         \x20 --route NAME     本次强制使用指定路由\n\
@@ -281,6 +330,16 @@ fn main() -> std::process::ExitCode {
                     std::process::ExitCode::from(1)
                 }
             };
+        }
+        Mode::ClearTrace => {
+            let root = home.join("trace");
+            let (count, freed) = clear_trace_dirs(&root);
+            let _ = writeln!(
+                out,
+                "cleared {count} trace directories ({freed} bytes) under {}",
+                root.display()
+            );
+            return std::process::ExitCode::SUCCESS;
         }
         Mode::Run => {}
     }
@@ -454,5 +513,16 @@ mod tests {
         ] {
             assert!(text.contains(needle), "help misses {needle}: {text}");
         }
+    }
+
+    #[test]
+    fn clear_trace_is_a_mode_of_its_own() {
+        let inv = parse_args(&args(&["--clear-trace"])).unwrap();
+        assert_eq!(inv.mode, Some(Mode::ClearTrace));
+        assert!(inv.passthrough.is_empty());
+        assert!(
+            parse_args(&args(&["--clear-trace", "--doctor"])).is_err(),
+            "two modes at once are refused"
+        );
     }
 }

@@ -100,6 +100,27 @@ $utf8 = New-Object System.Text.UTF8Encoding $false
 $headerFile = Join-Path $tmp 'auth-header.txt'
 [System.IO.File]::WriteAllText($headerFile, "Authorization: Bearer $token", $utf8)
 
+# R2 (2026-12-18): the signed update manifest published beside the installer (`update-manifest.json` +
+# `update-manifest.json.sig`: a detached ed25519 signature over the manifest bytes, hex). The desktop shell verifies
+# the signature with its embedded public key before an automatic install. The private key never lives in the repo:
+# set `FREEHAND_UPDATE_SIGN_KEY` to a PKCS#8 ed25519 PEM and the signature is produced with Node's crypto.
+$manifestPath = Join-Path $tmp 'update-manifest.json'
+$manifestSigPath = Join-Path $tmp 'update-manifest.json.sig'
+$manifest = [ordered]@{ version = $Version; assets = @([ordered]@{ name = $exeName; sha256 = $exeSha }) }
+[System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), $utf8)
+$signKey = if ($env:FREEHAND_UPDATE_SIGN_KEY) { $env:FREEHAND_UPDATE_SIGN_KEY } else { '' }
+$signed = $false
+if ($signKey -and (Test-Path -LiteralPath $signKey)) {
+    $signScript = 'const c=require("crypto"),f=require("fs");const k=c.createPrivateKey(f.readFileSync(process.argv[2],"utf8"));const d=f.readFileSync(process.argv[3]);process.stdout.write(c.sign(null,d,k).toString("hex"));'
+    $sigHex = (& node -e $signScript $signKey $manifestPath | Out-String).Trim()
+    if ($LASTEXITCODE -ne 0 -or $sigHex.Length -ne 128) { throw "签名 update-manifest.json 失败（node exit $LASTEXITCODE, sig=$($sigHex.Length) hex）" }
+    [System.IO.File]::WriteAllText($manifestSigPath, $sigHex, $utf8)
+    $signed = $true
+    Write-Host "  update-manifest.json signed (ed25519, $($sigHex.Length) hex)" -ForegroundColor Green
+} else {
+    Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY（ed25519 私钥 PKCS#8 PEM）：本次发布不带签名清单，桌面壳只提示、不会自动安装更新。' -ForegroundColor Yellow
+}
+
 function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '') {
     $args = @('-s', '-X', $method, '-H', "@$headerFile", '-H', 'Accept: application/vnd.github+json')
     if ($uploadFile) {
@@ -123,6 +144,7 @@ $notes
 - ``$exeName`` — SHA256 ``$exeSha``
 - ``$zipName`` — SHA256 ``$zipSha``
 "@
+    if ($signed) { $body += "`n- ``update-manifest.json`` + ``update-manifest.json.sig`` — ed25519-signed SHA-256 manifest`n" }
     $payload = [ordered]@{
         tag_name         = "v$Version"
         target_commitish = 'main'
@@ -146,7 +168,11 @@ $notes
     }
     Write-Host "==> Release: $($release.html_url)" -ForegroundColor Green
 
-    foreach ($pair in @(@($exeName, $installer), @($zipName, $sourceZip))) {
+    $uploads = @(@($exeName, $installer), @($zipName, $sourceZip))
+    if ($signed) {
+        $uploads += @(@('update-manifest.json', $manifestPath), @('update-manifest.json.sig', $manifestSigPath))
+    }
+    foreach ($pair in $uploads) {
         $name, $file = $pair
         $uploaded = Invoke-Api 'POST' "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$name" '' $file
         $asset = $uploaded | ConvertFrom-Json
