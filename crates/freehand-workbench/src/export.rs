@@ -1914,9 +1914,12 @@ fn autolink(chars: &[char], index: usize) -> Option<(usize, String)> {
                 .chars()
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
         {
+            // The angle-bracket form is still a link. Run it through the same scheme allowlist as `[x](...)`, so
+            // `<javascript:...>` cannot bypass the check that protects ordinary Markdown links.
+            let url = safe_url(&body, false)?;
             return Some((
                 end + 1 - index,
-                format!("<a href=\"{}\">{}</a>", escape_html(&body), escape_html(&body)),
+                format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&body)),
             ));
         }
     }
@@ -2040,10 +2043,20 @@ fn safe_url(url: &str, image: bool) -> Option<String> {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
-    if ["http://", "https://", "mailto:", "file:"]
+    if ["http://", "https://", "mailto:"]
         .iter()
         .any(|scheme| lower.starts_with(scheme))
     {
+        return Some(trimmed.to_string());
+    }
+    if lower.starts_with("file:") {
+        // Local file references only: `file:/x` and `file:///C:/x`, never `file://host/share` or the UNC-shaped
+        // `file:////host/share`. Backslashes were rejected above.
+        let rest = &trimmed["file:".len()..];
+        let slashes = rest.chars().take_while(|ch| *ch == '/').count();
+        if slashes == 2 || slashes >= 4 {
+            return None;
+        }
         return Some(trimmed.to_string());
     }
     if image && lower.starts_with("data:image/") {

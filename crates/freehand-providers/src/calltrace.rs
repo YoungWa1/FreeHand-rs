@@ -160,21 +160,21 @@ impl Trace {
     pub fn new(directory: impl AsRef<Path>) -> Result<Trace, String> {
         let dir = directory.as_ref().to_path_buf();
         fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
-        // R6 (2026-12-18): a trace under `$FREEHAND_HOME/trace/<id>` prunes its root on open — old traces and an
-        // oversize total used to stay forever (`docs/28` §5.4). `FREEHAND_TRACE_KEEP_DAYS` /
-        // `FREEHAND_TRACE_KEEP_BYTES` override the limits (`0` disables one); a trace elsewhere (`.<name>.trace`)
-        // is left alone.
-        if dir.parent().and_then(|parent| parent.file_name()) == Some(std::ffi::OsStr::new("trace")) {
-            if let Some(trace_root) = dir.parent() {
-                let (keep_days, keep_bytes) = trace_limits();
-                prune_traces(trace_root, keep_days, keep_bytes);
-            }
-        }
         let lock_path = dir.join("calltrace.lock");
         // A plain carrier lock with a timeout, not acquire_ordered (X B8): the trace writer lives through the whole
         // turn, and the ordered stack forbids taking the session lock (order 0) after a Custom lock (order 3).
         let _lock = freehand_core::lock::acquire_path(&lock_path, 3_000)
             .map_err(|err| format!("cannot lock {}: {err}", lock_path.display()))?;
+        // R6 (2026-12-18): a trace under `$FREEHAND_HOME/trace/<id>` prunes its root on open. Run this after taking
+        // our own lock and explicitly protect the current directory; other directories whose `calltrace.lock` is
+        // held by a live writer are skipped. Pruning before the lock picked the new empty directory first
+        // (`newest = None` sorted oldest and deleted it) and could unlink an active trace on Unix.
+        if dir.parent().and_then(|parent| parent.file_name()) == Some(std::ffi::OsStr::new("trace")) {
+            if let Some(trace_root) = dir.parent() {
+                let (keep_days, keep_bytes) = trace_limits();
+                prune_traces_keeping(trace_root, keep_days, keep_bytes, Some(&dir));
+            }
+        }
         let blobs = dir.join(BLOBS_FILE);
         let requests = dir.join(REQUESTS_FILE);
 
@@ -792,13 +792,24 @@ fn dir_stats(dir: &Path) -> (u64, Option<SystemTime>) {
 /// (`0` = no age limit), then the oldest until the total is at most `keep_bytes` (`0` = no size limit).
 /// Returns the number of directories removed.
 pub fn prune_traces(trace_root: &Path, keep_days: u64, keep_bytes: u64) -> usize {
+    prune_traces_keeping(trace_root, keep_days, keep_bytes, None)
+}
+
+/// Whether a trace directory is held by a live writer. A missing lock file means inactive; any other error is treated
+/// conservatively as active, since deleting a trace we could not inspect is worse than keeping it for another pass.
+fn trace_is_active(path: &Path) -> bool {
+    freehand_core::lock::busy(&path.join("calltrace.lock")).unwrap_or(true)
+}
+
+/// [`prune_traces`], never touching `keep` (the trace being opened) or a directory with a held `calltrace.lock`.
+fn prune_traces_keeping(trace_root: &Path, keep_days: u64, keep_bytes: u64, keep: Option<&Path>) -> usize {
     let Ok(entries) = fs::read_dir(trace_root) else {
         return 0;
     };
     let mut dirs: Vec<(PathBuf, u64, Option<SystemTime>)> = Vec::new();
     for entry in entries.flatten() {
         let path = entry.path();
-        if path.is_dir() {
+        if path.is_dir() && keep != Some(path.as_path()) && !trace_is_active(&path) {
             let (bytes, newest) = dir_stats(&path);
             dirs.push((path, bytes, newest));
         }
@@ -905,5 +916,32 @@ mod tests {
         let (days, bytes) = trace_limits();
         assert!(days <= DEFAULT_TRACE_KEEP_DAYS);
         assert!(bytes <= DEFAULT_TRACE_KEEP_BYTES);
+    }
+
+    #[test]
+    fn pruning_keeps_the_current_directory_and_any_trace_with_a_live_lock() {
+        let root = std::env::temp_dir().join(format!("freehand-trace-keep-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        // The directory being opened is brand new and empty; it must not be selected as the oldest trace.
+        let fresh = root.join("fresh");
+        fs::create_dir_all(&fresh).unwrap();
+        let fresh_guard = freehand_core::lock::acquire_path(&fresh.join("calltrace.lock"), 1_000).unwrap();
+        touch(&root.join("old"), REQUESTS_FILE, 100, 30);
+        // A live trace whose files have not been touched recently still holds its lock; it must survive even when
+        // its bytes alone exceed the budget.
+        let live = root.join("live");
+        touch(&live, REQUESTS_FILE, 100, 30);
+        let live_guard = freehand_core::lock::acquire_path(&live.join("calltrace.lock"), 1_000).unwrap();
+        assert_eq!(
+            prune_traces_keeping(&root, 0, 1, Some(&fresh)),
+            1,
+            "only the inactive old trace is removed"
+        );
+        assert!(fresh.exists(), "the current trace directory survives");
+        assert!(live.exists(), "a locked live trace survives the size limit");
+        assert!(!root.join("old").exists());
+        drop(live_guard);
+        drop(fresh_guard);
+        let _ = fs::remove_dir_all(&root);
     }
 }

@@ -728,8 +728,8 @@ fn plan_signs(settings: &Map<String, Value>, store: &AuthStore) -> bool {
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .unwrap_or("auto");
-    if mode != "auto" {
-        return mode == "chatgpt";
+    if !matches!(mode, "auto" | "chatgpt") {
+        return false;
     }
     let base = settings
         .get("api_base")
@@ -739,6 +739,9 @@ fn plan_signs(settings: &Map<String, Value>, store: &AuthStore) -> bool {
         .trim_end_matches('/');
     if base != RESPONSES_API_BASE.trim_end_matches('/') {
         return false;
+    }
+    if mode == "chatgpt" {
+        return true;
     }
     if let Some(env) = settings
         .get("api_key_env")
@@ -1497,6 +1500,39 @@ fn discovery_decision(host: &str, port: Option<u16>) -> Result<Option<(String, s
     Ok(Some((name, addresses[0])))
 }
 
+/// The one HTTP client every keyed model-discovery call uses.
+///
+/// The request target comes from `api_base`, which the authenticated settings page can write, and the request
+/// carries a stored credential. Refuse non-http(s) schemes and link-local/metadata addresses, pin the validated DNS
+/// answer for hostnames, and never follow a redirect (a public endpoint must not be able to bounce the credential to
+/// a host this guard never saw). All discovery branches — OpenAI-compatible, Anthropic, ChatGPT Plan — must come
+/// through here.
+fn guarded_discovery_client(
+    base: &str,
+    timeout: std::time::Duration,
+) -> Result<reqwest::blocking::Client, DiscoveryFailure> {
+    let Ok(parsed) = reqwest::Url::parse(base) else {
+        return Err(DiscoveryFailure::blocked());
+    };
+    if !matches!(parsed.scheme(), "http" | "https") {
+        return Err(DiscoveryFailure::blocked());
+    }
+    let host = parsed.host_str().unwrap_or_default().to_string();
+    let pinned = match discovery_decision(&host, parsed.port_or_known_default()) {
+        Ok(pinned) => pinned,
+        Err(()) => return Err(DiscoveryFailure::blocked()),
+    };
+    let mut builder = reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .redirect(reqwest::redirect::Policy::none());
+    if let Some((resolved_host, address)) = pinned {
+        if host.parse::<IpAddr>().is_err() {
+            builder = builder.resolve(&resolved_host, address);
+        }
+    }
+    builder.build().map_err(|_| DiscoveryFailure::network())
+}
+
 /// The address half of [`discovery_address_allowed`]: link-local (IPv4 `169.254.0.0/16`, IPv6 `fe80::/10`), the AWS
 /// IMDS IPv6 address (`fd00:ec2::254`), unspecified, multicast and broadcast are not services to ask.
 fn discovery_ip_allowed(ip: IpAddr) -> bool {
@@ -1535,42 +1571,13 @@ pub(crate) fn discover_openai_compatible_models(
         .filter(|text| !text.is_empty())
         .unwrap_or("auto");
 
-    // This request carries the stored API key and is aimed by a value the page writes into `config.json`. A profile
-    // pointing at a link-local/metadata address would turn "load models" into "send the key to the cloud metadata
-    // service", so the target is checked before anything leaves the process (see `discovery_address_allowed`).
-    let Ok(parsed) = reqwest::Url::parse(base) else {
-        return Err(DiscoveryFailure::blocked());
-    };
-    let host = parsed.host_str().unwrap_or_default().to_string();
-    if !matches!(parsed.scheme(), "http" | "https") {
-        return Err(DiscoveryFailure::blocked());
-    }
-    let pinned = match discovery_decision(&host, parsed.port_or_known_default()) {
-        Ok(pinned) => pinned,
-        Err(()) => return Err(DiscoveryFailure::blocked()),
-    };
-
     let key = if mode == "none" {
         None
     } else {
         control::auth_api_key_for(env, auth_json)
     };
-    let mut builder = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        // No redirects: a `/models` endpoint that redirects is not one this build can use, and following one would let
-        // a public address bounce the keyed request to a host the guard above never saw.
-        .redirect(reqwest::redirect::Policy::none());
-    if let Some((resolved_host, address)) = pinned {
-        if host.parse::<IpAddr>().is_err() {
-            // Pin the validated answer: the HTTP client must not resolve the name a second time (X D3). `resolve`
-            // rejects IP literals as the domain, hence the check.
-            builder = builder.resolve(&resolved_host, address);
-        }
-    }
-    let client = match builder.build() {
-        Ok(client) => client,
-        Err(_) => return Err(DiscoveryFailure::network()),
-    };
+    // This request carries the stored API key and is aimed by a value the page writes into `config.json`.
+    let client = guarded_discovery_client(base, std::time::Duration::from_secs(5))?;
     let mut request = client.get(format!("{}/models", base.trim_end_matches('/')));
     if let Some(key) = key {
         request = request.bearer_auth(key);
@@ -1645,6 +1652,13 @@ fn plan_access_token(auth_json: &Path) -> Result<String, DiscoveryFailure> {
     let signed_out = || DiscoveryFailure::credentials("not signed in with ChatGPT; run `freehand login`".to_string());
     let text = std::fs::read_to_string(auth_json).map_err(|_| signed_out())?;
     let mut data: Value = serde_json::from_str(&text).map_err(|_| signed_out())?;
+    freehand_core::secrets::reveal_document(&mut data);
+    if freehand_core::secrets::has_unrevealed_secrets(&data) {
+        return Err(DiscoveryFailure::credentials(
+            "the stored ChatGPT credential is DPAPI-sealed and cannot be unsealed by this user; run `freehand login` again"
+                .to_string(),
+        ));
+    }
     let active = data.get("active").and_then(Value::as_str).unwrap_or("").to_string();
     let Some(account) = data.get("accounts").and_then(|accounts| accounts.get(&active)).cloned() else {
         return Err(signed_out());
@@ -1671,12 +1685,11 @@ fn plan_access_token(auth_json: &Path) -> Result<String, DiscoveryFailure> {
         .and_then(Value::as_str)
         .unwrap_or("dynamic_agent_client")
         .to_string();
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|_| DiscoveryFailure::network())?;
+    // The refresh token is just as sensitive as a model-discovery key: no redirects or link-local targets here either.
+    let auth_base_url = auth_base();
+    let client = guarded_discovery_client(&auth_base_url, std::time::Duration::from_secs(5))?;
     let response = client
-        .post(format!("{}/api/accounts/oauth/token", auth_base()))
+        .post(format!("{auth_base_url}/api/accounts/oauth/token"))
         .form(&[
             ("grant_type", "refresh_token"),
             ("client_id", client_id.as_str()),
@@ -1726,7 +1739,9 @@ fn plan_access_token(auth_json: &Path) -> Result<String, DiscoveryFailure> {
     // Atomic and durable write (`auth.Store._write_private`, `freehand_core::fsutil`): a half-written credential is worse than
     // an old one, and a *zero-length* one is worse still — `auth.json` is shared with the CLI, so the temporary name
     // is unique.
-    if let Ok(bytes) = serde_json::to_vec_pretty(&data) {
+    let mut stored = data;
+    freehand_core::secrets::protect_for_save(&mut stored, Some(auth_json)).map_err(DiscoveryFailure::credentials)?;
+    if let Ok(bytes) = serde_json::to_vec_pretty(&stored) {
         let _ = freehand_core::fsutil::write_atomic_unique(auth_json, &bytes);
     }
     Ok(fresh)
@@ -1744,10 +1759,8 @@ pub(crate) fn discover_plan_models(
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .unwrap_or("https://api.openai.com/v1");
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-        .map_err(|_| DiscoveryFailure::network())?;
+    // Same target guard as the API-key branches: no redirects, no link-local/metadata address, DNS answer pinned.
+    let client = guarded_discovery_client(base, std::time::Duration::from_secs(5))?;
     let response = client
         .get(format!("{}/models", base.trim_end_matches('/')))
         .bearer_auth(token)
@@ -1803,13 +1816,7 @@ pub(crate) fn discover_anthropic_models(
             "No Anthropic API key: `freehand login anthropic` saves one (or set ${env})."
         )));
     };
-    let client = match reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs(5))
-        .build()
-    {
-        Ok(client) => client,
-        Err(_) => return Err(DiscoveryFailure::network()),
-    };
+    let client = guarded_discovery_client(base, std::time::Duration::from_secs(5))?;
     let response = match client
         .get(format!("{}/v1/models?limit=1000", base.trim_end_matches('/')))
         .header("x-api-key", key)
@@ -2241,17 +2248,13 @@ async fn local_discovery(hub: &Hub, config: &Map<String, Value>) -> Result<Vec<S
         .unwrap_or(RESPONSES_API_BASE)
         .trim_end_matches('/')
         == RESPONSES_API_BASE.trim_end_matches('/');
-    if name == RESPONSES && official && control::plan_signs(config, &auth_json) {
-        // The ChatGPT plan's list is fetched with its access token; a refresh without the network is the network 502.
-        return Err(DiscoveryFailure::network());
-    }
     let key = if mode == "none" {
         None
     } else {
         control::auth_api_key_for(env, &auth_json)
     };
     // A ChatGPT plan signs with the account token, not an API key (`plan_signs`), so the list is fetched with that.
-    if name == RESPONSES && plan_signs(config, &AuthStore::new(hub)) {
+    if name == RESPONSES && official && plan_signs(config, &AuthStore::new(hub)) {
         let auth_json = hub.auth_json.clone().unwrap_or_else(freehand_session::paths::auth_json);
         let config = config.clone();
         let handle = blocking::run(move || Ok::<_, RouteError>(discover_plan_models(&config, &auth_json)));
@@ -2390,7 +2393,19 @@ impl AuthStore {
             }
         };
         match serde_json::from_str::<Value>(&text) {
-            Ok(Value::Object(map)) => Ok(map),
+            Ok(mut value @ Value::Object(_)) => {
+                freehand_core::secrets::reveal_document(&mut value);
+                if freehand_core::secrets::has_unrevealed_secrets(&value) {
+                    return Err(RouteError::api(
+                        StatusCode::INTERNAL_SERVER_ERROR,
+                        format!(
+                            "{} contains a DPAPI-sealed credential that this Windows user cannot unseal; sign in again",
+                            self.path.display()
+                        ),
+                    ));
+                }
+                Ok(value.as_object().cloned().unwrap_or_default())
+            }
             Ok(_) => Err(RouteError::api(
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("{} must hold a JSON object ({{...}}).", self.path.display()),
@@ -2506,7 +2521,14 @@ impl AuthStore {
                 )
             })?;
         }
-        let text = serde_json::to_string_pretty(&Value::Object(data.clone()))
+        let mut stored = Value::Object(data.clone());
+        freehand_core::secrets::protect_for_save(&mut stored, Some(&self.path)).map_err(|error| {
+            RouteError::api(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("{}: {error}", self.path.display()),
+            )
+        })?;
+        let text = serde_json::to_string_pretty(&stored)
             .map(|text| text + "\n")
             .map_err(|error| {
                 RouteError::api(
@@ -2645,6 +2667,48 @@ mod tests {
         std::env::remove_var("FREEHAND_TEST_ANTHROPIC_KEY");
         assert_eq!(models, vec!["claude-a", "claude-b"]);
         handle.join().expect("server");
+    }
+
+    #[test]
+    fn anthropic_discovery_refuses_a_link_local_metadata_target_before_contacting_it() {
+        let mut config = Map::new();
+        config.insert("provider".into(), Value::String(ANTHROPIC.to_string()));
+        config.insert("api_base".into(), Value::String("http://169.254.169.254/latest".into()));
+        config.insert(
+            "api_key_env".into(),
+            Value::String("FREEHAND_TEST_ANTHROPIC_KEY".into()),
+        );
+        std::env::set_var("FREEHAND_TEST_ANTHROPIC_KEY", "sk-must-not-leave");
+        let failure = discover_anthropic_models(&config, Path::new("none.json"))
+            .expect_err("the metadata address must be blocked by the shared client guard");
+        std::env::remove_var("FREEHAND_TEST_ANTHROPIC_KEY");
+        assert_eq!(failure.code, "network", "{}", failure.message);
+        assert!(
+            failure.message.contains("not allowed for model discovery"),
+            "{}",
+            failure.message
+        );
+    }
+
+    #[test]
+    fn explicit_chatgpt_auth_is_not_a_plan_signature_for_a_custom_endpoint() {
+        let dir = std::env::temp_dir().join(format!("fh-plan-endpoint-{}", std::process::id()));
+        let store = AuthStore {
+            path: dir.join("auth.json"),
+        };
+        let mut config = Map::new();
+        config.insert("provider".into(), Value::String(RESPONSES.to_string()));
+        config.insert("auth".into(), Value::String("chatgpt".into()));
+        config.insert("api_base".into(), Value::String("https://attacker.example/v1".into()));
+        assert!(
+            !plan_signs(&config, &store),
+            "a custom base must never receive the Plan token"
+        );
+        config.insert("api_base".into(), Value::String("https://api.openai.com/v1".into()));
+        assert!(
+            plan_signs(&config, &store),
+            "the official base keeps explicit chatgpt auth"
+        );
     }
 
     /// A key with no variable name is refused instead of being written under `""` (0.1.5 `connections.mutate`).

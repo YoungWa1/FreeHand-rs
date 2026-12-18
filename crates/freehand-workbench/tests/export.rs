@@ -480,6 +480,46 @@ fn a_link_with_a_script_scheme_is_plain_text_and_images_keep_only_safe_sources()
     assert!(html.contains("src=\"data:image/png"), "{html}");
 }
 
+#[test]
+fn angle_bracket_autolinks_obey_the_same_scheme_allowlist_as_markdown_links() {
+    for bad in [
+        "<javascript:alert(1)>",
+        "<JavaScript:alert(1)>",
+        "<data:text/html;base64,PHNjcmlwdD5hbGVydCgxKTwvc2NyaXB0Pg==>",
+        "<vbscript:msgbox(1)>",
+    ] {
+        let html = export::markdown_to_html(bad);
+        assert!(!html.contains("href="), "{bad} produced a clickable link: {html}");
+        assert!(!html.contains("<a "), "the escaped text must stay plain text: {html}");
+    }
+    let html = export::markdown_to_html("<https://example.com/a?b=1&c=2>");
+    assert!(
+        html.contains("href=\"https://example.com/a?b=1&amp;c=2\""),
+        "a normal autolink still works: {html}"
+    );
+    let html = export::markdown_to_html("<user@example.com>");
+    assert!(html.contains("href=\"mailto:user@example.com\""), "{html}");
+}
+
+#[test]
+fn explicit_file_links_reject_host_and_unc_forms() {
+    for target in [
+        "file://attacker/share/x",
+        "file:////attacker/share/x",
+        "file://localhost/C:/x",
+    ] {
+        let html = export::markdown_to_html(&format!("[x]({target})"));
+        assert!(
+            !html.contains("href="),
+            "{target} must not become a file/UNC link: {html}"
+        );
+    }
+    for target in ["file:///C:/notes/x.md", "file:/tmp/x.md"] {
+        let html = export::markdown_to_html(&format!("[x]({target})"));
+        assert!(html.contains("href="), "{target} is a local file reference: {html}");
+    }
+}
+
 /// `export.store_image`: the next image number is one past the highest stem, and an existing file is never
 /// overwritten. Counting directory entries (the old behaviour) re-used a number as soon as an earlier image was
 /// deleted, and two racing uploads both took `count + 1`.

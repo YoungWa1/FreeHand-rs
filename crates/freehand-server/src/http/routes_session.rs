@@ -78,13 +78,15 @@ pub(crate) async fn g_session(
     // `control.history` reads the transcript files; the state is taken first so the order of the two reads is the
     // source's, and only the file read moves to the blocking pool.
     let state = controller.state();
-    let dir = controller.dir().to_path_buf();
-    let history = blocking::run(move || Ok::<_, RouteError>(control::history(&dir))).await?;
+    let snapshot_controller = Arc::clone(&controller);
+    let (seq, history) =
+        blocking::run(move || Ok::<_, RouteError>(snapshot_controller.snapshot_cursor_and_history())).await?;
     Ok(reply::json(
         StatusCode::OK,
         json!({
             "state": state,
             "history": history,
+            "seq": seq,
             "asset_ticket": hub.issue_ticket(&format!("/api/sessions/{sid}/"), ""),
             "asset_ticket_expires_in": hub.config.ticket_ttl,
         }),

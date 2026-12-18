@@ -1331,6 +1331,23 @@ fn google_services() -> Vec<KeyService> {
 
 /// `plan_signs(cfg)` (`auth.Store.set_api_key`): a ChatGPT plan signs the requests instead of an API key.
 fn plan_signs(cfg: &Map<String, Value>) -> bool {
+    let provider = config_str(cfg, "provider");
+    if !provider.is_empty() && provider != freehand_providers::RESPONSES {
+        return false;
+    }
+    let base = config_str(cfg, "api_base");
+    let base = if base.is_empty() {
+        freehand_providers::provider::Provider::Responses.api_base().to_string()
+    } else {
+        base
+    };
+    if base.trim_end_matches('/')
+        != freehand_providers::provider::Provider::Responses
+            .api_base()
+            .trim_end_matches('/')
+    {
+        return false;
+    }
     let auth = config_str(cfg, "auth");
     if auth == "api_key" {
         return false;

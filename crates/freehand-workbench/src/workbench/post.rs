@@ -433,12 +433,19 @@ fn endpoint_key<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value
 
 fn auth_file(home: &Path) -> Result<Map<String, Value>, ActionError> {
     let path = home.join("auth.json");
-    let value = match std::fs::read_to_string(&path) {
+    let mut value = match std::fs::read_to_string(&path) {
         Ok(text) => serde_json::from_str::<Value>(&text)
             .map_err(|error| ActionError::unexpected(format!("{}: {error}", path.display())))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Object(Map::new()),
         Err(error) => return Err(ActionError::unexpected(format!("{}: {error}", path.display()))),
     };
+    freehand_core::secrets::reveal_document(&mut value);
+    if freehand_core::secrets::has_unrevealed_secrets(&value) {
+        return Err(ActionError::unexpected(format!(
+            "{} contains a DPAPI-sealed credential that this Windows user cannot unseal; sign in again",
+            path.display()
+        )));
+    }
     let mut data = match value {
         Value::Object(map) => map,
         other => {
@@ -473,10 +480,10 @@ fn set_api_key(home: &Path, name: &str, value: Option<&str>) -> Result<(), Actio
         }
     }
     data.insert("api_keys".to_string(), Value::Object(keys));
-    write_private(
-        &home.join("auth.json"),
-        &freehand_session::store::py_dumps_indent_ascii(&Value::Object(data)),
-    )
+    let path = home.join("auth.json");
+    let mut stored = Value::Object(data);
+    freehand_core::secrets::protect_for_save(&mut stored, Some(&path)).map_err(ActionError::unexpected)?;
+    write_private(&path, &freehand_session::store::py_dumps_indent_ascii(&stored))
 }
 
 /// `session._settings_lock`: `config.lock` serialises the read-modify-write.
@@ -531,6 +538,7 @@ fn advanced<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Ac
             settings.insert(key.clone(), value.clone());
         }
     }
+    validate_chatgpt_endpoint(&settings)?;
     sync_connection(&mut settings);
     write_settings(&home, &settings).map_err(unexpected_io)?;
     Ok(json!({"ok": true}))
@@ -690,6 +698,38 @@ fn validate_advanced(values: &Map<String, Value>) -> Result<(), ActionError> {
                 }
             }
         }
+    }
+    Ok(())
+}
+
+/// A ChatGPT plan token is only ever sent to OpenAI's own Responses endpoint. The advanced form writes `provider`,
+/// `auth` and `api_base` independently, so validating each field in isolation is not enough: the combination must be
+/// checked after the merge (before it is persisted into settings and copied into new sessions).
+fn validate_chatgpt_endpoint(settings: &Map<String, Value>) -> Result<(), ActionError> {
+    const OFFICIAL: &str = "https://api.openai.com/v1";
+    let provider = settings
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("openai-responses");
+    let auth = settings
+        .get("auth")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or("auto");
+    if provider != "openai-responses" || auth != "chatgpt" {
+        return Ok(());
+    }
+    let base = settings
+        .get("api_base")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+        .unwrap_or(OFFICIAL)
+        .trim_end_matches('/');
+    if base != OFFICIAL.trim_end_matches('/') {
+        return Err(py_bad(
+            "ChatGPT sign-in (auth \"chatgpt\") can only use https://api.openai.com/v1; choose another auth mode for a custom endpoint.",
+        ));
     }
     Ok(())
 }

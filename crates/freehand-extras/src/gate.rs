@@ -54,12 +54,19 @@ pub fn danger(command: &str, extra: &[String]) -> Option<String> {
     // Matching runs on the raw text and on a whitespace-collapsed copy (X F11): `rm  -rf` with a double space or a
     // tab used to slip through.
     let spaced = lower.split_whitespace().collect::<Vec<_>>().join(" ");
+    // `--force-with-lease` is the safe force-push; it is not the `--force` this rule means. The exemption is decided
+    // per shell segment and only for a lease-only `git push` (see `neutralise_lease_only_pushes`): an unrelated
+    // substring in a comment or in `; echo --force-with-lease` must not disable the rule for a real `--force`.
+    let force_rules_text = neutralise_lease_only_pushes(&strip_shell_comments(&lower));
+    let force_rules_spaced = force_rules_text.split_whitespace().collect::<Vec<_>>().join(" ");
     for (pattern, reason) in RULES {
-        // `--force-with-lease` is the safe force-push; it is not the `--force` this rule means.
-        if matches!(*pattern, "git push --force" | "git push -f") && lower.contains("--force-with-lease") {
-            continue;
-        }
-        if lower.contains(pattern) || spaced.contains(pattern) {
+        let force_rule = matches!(*pattern, "git push --force" | "git push -f");
+        let hit = if force_rule {
+            force_rules_text.contains(pattern) || force_rules_spaced.contains(pattern)
+        } else {
+            lower.contains(pattern) || spaced.contains(pattern)
+        };
+        if hit {
             return Some((*reason).to_string());
         }
     }
@@ -69,6 +76,105 @@ pub fn danger(command: &str, extra: &[String]) -> Option<String> {
         }
     }
     None
+}
+
+/// Drop shell comments before deciding whether a force-push rule applies (X F11 follow-up): a `#` at the start of
+/// the command or after whitespace starts a comment to end of line, so `git push --force # --force-with-lease` keeps
+/// its force. Other rules still inspect the original text.
+fn strip_shell_comments(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut comment = false;
+    let mut previous_is_space = true;
+    for ch in text.chars() {
+        if ch == '\n' {
+            comment = false;
+            out.push('\n');
+            previous_is_space = true;
+            continue;
+        }
+        if comment {
+            out.push(' ');
+            continue;
+        }
+        if ch == '#' && previous_is_space {
+            comment = true;
+            out.push(' ');
+            continue;
+        }
+        out.push(ch);
+        previous_is_space = ch.is_whitespace();
+    }
+    out
+}
+
+/// Whether one shell segment is a `git push` whose only force option is `--force-with-lease[...]`.
+///
+/// This is deliberately syntactic and conservative: quoting, variable expansion and scripts can still hide a
+/// destructive command (the gate is a seat belt, not a sandbox). What matters here is that unrelated words cannot
+/// switch the exemption on for a segment that also carries `--force` or `-f`.
+fn segment_is_lease_only_push(segment: &str) -> bool {
+    let tokens: Vec<&str> = segment.split_whitespace().collect();
+    let Some(git_at) = tokens.iter().position(|token| {
+        token == &"git" || token.ends_with("/git") || token.ends_with("\\git.exe") || token == &"git.exe"
+    }) else {
+        return false;
+    };
+    let Some(push_offset) = tokens[git_at + 1..].iter().position(|token| *token == "push") else {
+        return false;
+    };
+    let mut lease = false;
+    let mut force = false;
+    for token in &tokens[git_at + 1 + push_offset + 1..] {
+        if *token == "--" {
+            break;
+        }
+        if *token == "--force-with-lease" || token.starts_with("--force-with-lease=") {
+            lease = true;
+        } else if *token == "--force"
+            || token.starts_with("--force=")
+            || (token.starts_with('-') && !token.starts_with("--") && token[1..].contains('f'))
+        {
+            force = true;
+        }
+    }
+    lease && !force
+}
+
+/// Replace `--force-with-lease` only in segments that are lease-only pushes, so the force substring rule still sees
+/// every real `--force`/`-f` (including one that also carries a lease option).
+fn neutralise_lease_only_pushes(text: &str) -> String {
+    let mut normalised = text.replace("&&", ";").replace("||", ";");
+    normalised = normalised.replace('|', ";");
+    let mut segments = Vec::new();
+    for segment in normalised.split(';') {
+        if segment_is_lease_only_push(segment) {
+            let tokens: Vec<&str> = segment
+                .split_whitespace()
+                .map(|token| {
+                    if token == "--force-with-lease" || token.starts_with("--force-with-lease=") {
+                        "--lease-only"
+                    } else {
+                        token
+                    }
+                })
+                .collect();
+            segments.push(tokens.join(" "));
+        } else {
+            segments.push(segment.split_whitespace().collect::<Vec<_>>().join(" "));
+        }
+    }
+    segments.join(" ; ")
+}
+
+/// Modes the gate understands. Any other value is a configuration error and must fail closed rather than silently
+/// running without the gate.
+pub fn mode_is_known(mode: &str) -> bool {
+    matches!(mode, "deny" | "ask" | "yolo" | "off")
+}
+
+/// Whether this approval configuration installs the gate (`deny` and `ask` both do; `yolo`/`off` do not).
+pub fn enforces(approval: &Approval) -> bool {
+    approval.enabled && matches!(approval.mode.as_str(), "deny" | "ask")
 }
 
 /// `Some(reason)` when this command must be refused under `approval`; `yolo` is the `--yolo` override for one run.
@@ -124,12 +230,29 @@ fn ask_on_terminal(command: &str, reason: &str) -> bool {
     let Some((input, mut output)) = open_tty() else {
         return false;
     };
+    // The decision applies to the whole command, so the person must be able to read the whole command. A command too
+    // large to show is refused rather than truncated (a short harmless first line must never hide a later payload).
+    const ASK_MAX_CHARS: usize = 16_000;
+    const ASK_MAX_LINES: usize = 200;
+    let lines = command.lines().count().max(1);
+    if command.chars().count() > ASK_MAX_CHARS || lines > ASK_MAX_LINES {
+        let _ = writeln!(
+            output,
+            "\n[freehand-rs gate] dangerous command ({reason}) is too long to show in full ({} lines, {} characters).\n\
+             Refusing without prompting: split the command into smaller steps, or rerun with `freehand-rs --yolo ...` \
+             if the whole command is intended.",
+            lines,
+            command.chars().count()
+        );
+        let _ = output.flush();
+        return false;
+    }
     let _ = write!(
         output,
         "
 [freehand-rs gate] dangerous command ({reason}): {}
 Allow this command? [y/N] (60 s without an answer = no): ",
-        first_line(command)
+        command
     );
     let _ = output.flush();
     let (tx, rx) = mpsc::channel();
@@ -265,6 +388,43 @@ mod tests {
         assert!(danger("cargo test -p freehand-core", &[]).is_none());
         assert!(danger("ls -la && cat README.md", &[]).is_none());
         assert!(danger("rm notes.txt", &[]).is_none());
+    }
+
+    #[test]
+    fn only_a_real_lease_only_force_push_is_exempt() {
+        assert!(danger("git push --force-with-lease origin main", &[]).is_none());
+        assert!(danger("git push --force-with-lease=main:abc origin main", &[]).is_none());
+        // An unrelated word in a comment or another command must not switch the exemption on.
+        let commented = "git push --force origin main # --force-with-lease";
+        assert!(danger(commented, &[]).is_some(), "{commented}");
+        let echoed = "git push --force origin main ; echo --force-with-lease";
+        assert!(danger(echoed, &[]).is_some(), "{echoed}");
+        let both = "git push -f --force-with-lease origin main";
+        assert!(danger(both, &[]).is_some(), "{both}");
+        let long_and_short = "git push --force --force-with-lease origin main";
+        assert!(danger(long_and_short, &[]).is_some(), "{long_and_short}");
+        let second = "git push --force-with-lease origin main && git push --force origin main";
+        assert!(danger(second, &[]).is_some(), "{second}");
+    }
+
+    #[test]
+    fn the_gate_modes_are_explicit_and_ask_is_enforced() {
+        assert!(mode_is_known("deny") && mode_is_known("ask") && mode_is_known("yolo") && mode_is_known("off"));
+        assert!(!mode_is_known("askk"));
+        let mut approval = Approval::default();
+        assert!(!enforces(&approval), "disabled by default");
+        approval.enabled = true;
+        approval.mode = "ask".into();
+        assert!(enforces(&approval), "ask installs the gate");
+        approval.mode = "deny".into();
+        assert!(enforces(&approval));
+        approval.mode = "yolo".into();
+        assert!(!enforces(&approval));
+        approval.mode = "unknown".into();
+        assert!(
+            !enforces(&approval),
+            "unknown modes never silently install a permissive gate"
+        );
     }
 
     #[test]

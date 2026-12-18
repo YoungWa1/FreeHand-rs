@@ -135,7 +135,14 @@ pub fn doctor(home: &Path, freehand: &Path, out: &mut dyn Write) -> bool {
             ok = false;
         }
     }
-    if extras.approval.enabled && extras.approval.mode != "off" {
+    if extras.approval.enabled && !gate::mode_is_known(&extras.approval.mode) {
+        let _ = writeln!(
+            out,
+            "  [x] 审批门模式 {} 无效（应为 deny、ask、yolo 或 off）",
+            extras.approval.mode
+        );
+        ok = false;
+    } else if gate::enforces(&extras.approval) {
         match gate::resolve_real_bash() {
             Some(real) => {
                 let _ = writeln!(
@@ -150,6 +157,8 @@ pub fn doctor(home: &Path, freehand: &Path, out: &mut dyn Write) -> bool {
                 ok = false;
             }
         }
+    } else if extras.approval.enabled && extras.approval.mode == "yolo" {
+        let _ = writeln!(out, "  审批门：已配置但被 yolo 模式绕过（不拒绝危险命令）");
     } else {
         let _ = writeln!(out, "  审批门：未启用（默认与上游行为一致）");
     }

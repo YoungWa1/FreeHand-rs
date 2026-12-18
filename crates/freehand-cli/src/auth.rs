@@ -218,6 +218,12 @@ impl Store {
         // R3 (2026-12-18): unseal the credential fields for the caller (Windows DPAPI envelopes, legacy plain
         // values pass through unchanged — `freehand_core::secrets`).
         freehand_core::secrets::reveal_document(&mut data);
+        if freehand_core::secrets::has_unrevealed_secrets(&data) {
+            return Err(AuthError::new(format!(
+                "{} contains a DPAPI-sealed credential that this Windows user cannot unseal (it belongs to another user or is corrupt). Sign in again or restore the file from a backup.",
+                path.display()
+            )));
+        }
         Ok(data)
     }
 
@@ -227,7 +233,7 @@ impl Store {
         // R3: with `FREEHAND_ENCRYPT_AUTH=1` the secret fields are sealed before the document reaches the disk
         // (`freehand_core::secrets`); by default the bytes stay the upstream plain contract (`docs/18` L-79).
         let mut stored = data.clone();
-        freehand_core::secrets::protect_document_if_enabled(&mut stored);
+        freehand_core::secrets::protect_for_save(&mut stored, Some(&self.path())).map_err(AuthError::new)?;
         let text = freehand_session::store::py_dumps_indent_ascii(&stored);
         self.write_private(&self.path(), &text)?;
         Ok(())

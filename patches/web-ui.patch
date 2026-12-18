@@ -1,8 +1,8 @@
 diff --git a/app.js b/app.js
-index 925061b..2965b71 100644
+index 925061b..1c7fa32 100644
 --- a/app.js
 +++ b/app.js
-@@ -126,7 +126,7 @@ async function api(path, body) {
+@@ -126,11 +126,12 @@ async function api(path, body) {
    }
    return readResponse(response);
  }
@@ -11,7 +11,12 @@ index 925061b..2965b71 100644
  const STALE = "This page is from a server that has since restarted. Open the address `freehand web` printed "
    + "(running it again prints it); what you typed is kept.";
  const at = (path) => `/api/sessions/${view.session}/${path}`;
-@@ -716,14 +716,33 @@ function followScroll() {
+ const withTicket = (path, ticket) => `${path}${path.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticket)}`;
++const eventsPath = (id, seq, ticket) => { const after = seq != null && Number.isFinite(Number(seq)) ? `after=${encodeURIComponent(Number(seq))}` : ""; return withTicket(`/api/sessions/${id}/events${after ? `?${after}` : ""}`, ticket); };
+ const authURL = (path) => {
+   if (!view.assetTicket) throw new Error("This conversation has no asset ticket; reopen it.");
+   return withTicket(path, view.assetTicket);
+@@ -716,14 +717,33 @@ function followScroll() {
    syncLatest();
  }
  
@@ -49,7 +54,7 @@ index 925061b..2965b71 100644
    if (stick) toBottom(); else syncLatest();
    return node;
  }
-@@ -826,6 +845,7 @@ function paceFrame(now) {
+@@ -826,6 +846,7 @@ function paceFrame(now) {
  }
  
  function closeBlocks(now = false) {
@@ -57,7 +62,7 @@ index 925061b..2965b71 100644
    if (view.text) {
      view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
      closePaced(view.text, now);
-@@ -864,12 +884,11 @@ function toolDescription(args) {
+@@ -864,12 +885,11 @@ function toolDescription(args) {
    return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
  }
  
@@ -74,7 +79,7 @@ index 925061b..2965b71 100644
  }
  
  function addTool(name, args) {
-@@ -941,9 +960,12 @@ function foldRun(nodes, took, live = false) {
+@@ -941,9 +961,12 @@ function foldRun(nodes, took, live = false) {
    const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
    const work = lastOf(WORK);
    const answer = lastOf(".say:not(.think)");
@@ -90,7 +95,7 @@ index 925061b..2965b71 100644
    if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
    if (!box) {
      box = el("details", "turn");
-@@ -955,16 +977,29 @@ function foldRun(nodes, took, live = false) {
+@@ -955,16 +978,29 @@ function foldRun(nodes, took, live = false) {
    const first = nodes.find((n) => n !== box);
    if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
    else if (first && first !== box) first.before(box);
@@ -122,7 +127,7 @@ index 925061b..2965b71 100644
    }
    head.replaceChildren(label);
    const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
-@@ -1130,7 +1165,6 @@ function tick() {
+@@ -1130,7 +1166,6 @@ function tick() {
    const title = titles[titles.length - 1];
    if (title && title.dataset.label !== liveLabel()) {
      title.dataset.label = liveLabel();
@@ -130,7 +135,7 @@ index 925061b..2965b71 100644
      title.textContent = liveLabel();
    }
    const boxes = log.querySelectorAll(".turn.live > summary > .took");
-@@ -1594,7 +1628,7 @@ function contextLine(what, note, cls = "") {
+@@ -1594,7 +1629,7 @@ function contextLine(what, note, cls = "") {
    return line;
  }
  
@@ -139,7 +144,7 @@ index 925061b..2965b71 100644
  const atWork = (state) => Boolean(state && (state.busy || state.elsewhere));
  
  const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
-@@ -1635,7 +1669,7 @@ function showEvent(ev) {
+@@ -1635,7 +1670,7 @@ function showEvent(ev) {
    switch (ev.type) {
      case "deleted":                                   // in another tab or window
        if (view.deleting === view.session) break;
@@ -148,7 +153,7 @@ index 925061b..2965b71 100644
        clearSession();
        loadOverview().catch(() => {});
        break;
-@@ -1739,9 +1773,14 @@ function showEvent(ev) {
+@@ -1739,9 +1774,14 @@ function showEvent(ev) {
        // the message is on disk by now (the request is being made), so the sidebar can list and order it
        if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
        closeBlocks();
@@ -163,7 +168,7 @@ index 925061b..2965b71 100644
        if (!view.text) {
          endGroup();
          const node = add(el("div", "say"));
-@@ -1758,10 +1797,27 @@ function showEvent(ev) {
+@@ -1758,10 +1798,27 @@ function showEvent(ev) {
        add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
        break;
      case "reasoning":
@@ -193,7 +198,7 @@ index 925061b..2965b71 100644
        // Providers can split one reply across text items, even inside a Markdown fence.
        // Finish the pacing, but let the next text item resume the same Markdown source and node.
        if (view.text) {
-@@ -1843,14 +1899,14 @@ function showEvent(ev) {
+@@ -1843,14 +1900,14 @@ function showEvent(ev) {
        add(el("div", "note")).append(filesChip(ev));
        if (!view.replaying) refreshChanged();
        break;
@@ -210,7 +215,7 @@ index 925061b..2965b71 100644
        refreshChanged();
        loadOverview().catch(() => {});
        if (ev.done) {
-@@ -1951,13 +2007,13 @@ function ended(id, title, body) {
+@@ -1951,13 +2008,13 @@ function ended(id, title, body) {
      return;
    }
    if (desktop && desktop.notify) {                    // the app's own card (desktop/notice.js), in the page's look
@@ -226,7 +231,7 @@ index 925061b..2965b71 100644
      note.onclick = () => {
        window.focus();
        if (desktop && desktop.focus) desktop.focus();
-@@ -2615,7 +2671,7 @@ function drawTitle() {
+@@ -2615,7 +2672,7 @@ function drawTitle() {
    // the open session by its live state: its row is only as fresh as the last overview
    const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
    const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
@@ -235,7 +240,7 @@ index 925061b..2965b71 100644
  }
  
  // The model and the effort of this session. Before there is one: those a session started here would get, or those
-@@ -2778,7 +2834,7 @@ function hint() {
+@@ -2778,7 +2835,7 @@ function hint() {
    const left = stopping ? "Stopping…"
      : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
        : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
@@ -244,7 +249,7 @@ index 925061b..2965b71 100644
        : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
    $("hint").replaceChildren(el("span", "", left));
  }
-@@ -3242,7 +3298,7 @@ const renameSession = guard(async (id, title) => {
+@@ -3242,7 +3299,7 @@ const renameSession = guard(async (id, title) => {
  
  const deleteSession = guard(async (id, title) => {
    const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
@@ -253,7 +258,7 @@ index 925061b..2965b71 100644
    if (!sure) return;
    view.deleting = id;                                 // its "deleted" event is this tab's own doing
    await api(`/api/sessions/${id}/delete`, {});
-@@ -3267,14 +3323,14 @@ function welcome(still = false) {
+@@ -3267,14 +3324,14 @@ function welcome(still = false) {
    for (const theme of ["light", "dark"]) {
      const logo = el("img", `on-${theme}`);
      logo.src = `logo-on-${theme}.svg`;
@@ -270,7 +275,7 @@ index 925061b..2965b71 100644
      // the services as Models offers them, each with its brand; one opens Models on adding it
      const setup = el("div", "setup");
      setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
-@@ -3298,7 +3354,7 @@ function welcome(still = false) {
+@@ -3298,7 +3355,7 @@ function welcome(still = false) {
        tile.addEventListener("click", () => connect(tab));
        tiles.append(tile);
      }
@@ -279,7 +284,64 @@ index 925061b..2965b71 100644
      box.append(setup);
      return box;
    }
-@@ -3658,7 +3714,7 @@ async function createSession() {
+@@ -3581,7 +3638,10 @@ async function openSession(id, carry = false) {
+   if (!current()) return false;
+   refreshChanged();
+   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
+-    const stream = new EventSource(authURL(`/api/sessions/${id}/events`));
++    // Start after the history snapshot's emit cursor. Anything emitted while the page was loading the overview or
++    // connecting is replayed by the server instead of falling into the gap between GET and EventSource.
++    const hadCursor = data.seq != null && Number.isFinite(Number(data.seq));
++    const stream = new EventSource(eventsPath(id, data.seq, view.assetTicket));
+     view.stream = stream;
+     const ready = () => {
+       if (sessionReady === ready) sessionReady = null;
+@@ -3597,13 +3657,15 @@ async function openSession(id, carry = false) {
+       }
+       const ev = JSON.parse(message.data);
+       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
+-      if (ev.type === "hello" && greeted) {
+-        if (ev.resumed) {                             // server replayed missed events via Last-Event-ID
++      if (ev.type === "hello" && (greeted || hadCursor)) {
++        if (ev.resumed) {                             // server replayed events after the snapshot / Last-Event-ID
+           show(ev);
+           ready();
+           return;
+         }
+-        guard(openSession)(id);                       // gap exceeded buffer: reload history cleanly
++        // Gap exceeded the replay window (or this first connection had no usable cursor): reload history cleanly.
++        ready();
++        guard(openSession)(id);
+         return;
+       }
+       if (ev.type === "hello") greeted = true;
+@@ -3611,12 +3673,21 @@ async function openSession(id, carry = false) {
+       ready();
+     };
+     stream.onerror = () => {
+-      if (greeted && current() && view.stream === stream && typeof notice === "function") {
+-        view.reconnecting = true;
+-        notice("Connection interrupted — reconnecting…");
++      if (current() && view.stream === stream) {
++        if (greeted && typeof notice === "function") {
++          view.reconnecting = true;
++          notice("Connection interrupted — reconnecting…");
++        }
+         // The browser gives up when the server refuses (it restarted with a new address) and keeps trying while it
+         // is gone: either way, ask the server, and say what the person can do, or pick up again once it is back.
+-        if (stream.readyState === EventSource.CLOSED) watchServer(id, stream);
++        // This also covers a first connection that closes before `hello`; it must not silently lose live updates.
++        if (stream.readyState === EventSource.CLOSED) {
++          if (typeof notice === "function") {
++            view.reconnecting = true;
++            notice("Connection interrupted — reconnecting…");
++          }
++          watchServer(id, stream);
++        }
+       }
+       ready();
+     };
+@@ -3658,7 +3729,7 @@ async function createSession() {
      const folder = el("div", "trust-folder");
      folder.title = err.project;
      folder.append(icon("folder"), el("span", "", short(err.project)));
@@ -288,7 +350,58 @@ index 925061b..2965b71 100644
        + "Use a container for code you do not trust."));
      const trusted = await choose("Do you trust the files in this folder?", about, [
        { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
-@@ -5368,18 +5424,18 @@ const showContext = guard(async () => {
+@@ -4138,7 +4209,30 @@ async function send(mode = "steer") {
+   view.sending = true;
+   view.sentAt = Date.now();
+   const images = view.images, files = view.files;
+-  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
++  let sentKey = draftKey();
++  // A failed request must return its message without overwriting anything typed or attached meanwhile, and without
++  // leaking it into another conversation's composer. Same conversation: prepend to the new input. Other conversation:
++  // restore into that conversation's own saved draft.
++  const giveBack = () => {
++    if (draftKey() === sentKey) {
++      const typed = input.value;
++      input.value = text + (typed ? (text ? "\n\n" : "") + typed : "");
++      view.images = [...images, ...view.images];
++      view.files = [...files, ...view.files];
++      keepDraft();
++      drawThumbs();
++      grow();
++      return false;
++    }
++    const existing = drafts[sentKey] || "";
++    drafts[sentKey] = text + (existing ? (text ? "\n\n" : "") + existing : "");
++    draftImages[sentKey] = [...images, ...(draftImages[sentKey] || [])];
++    draftFiles[sentKey] = [...files, ...(draftFiles[sentKey] || [])];
++    draftsTouched.add(sentKey);
++    saveDrafts();
++    if (view.session && view.overview) drawSessions();
++    return true;
++  };
+   input.value = "";
+   view.images = [];
+   view.files = [];
+@@ -4146,6 +4240,7 @@ async function send(mode = "steer") {
+   grow();
+   try {
+     if (!(await ensureSession())) { giveBack(); return; }
++    sentKey = draftKey();
+     log.querySelector(".welcome")?.remove();
+     view.sentPics = images.length ? images.map((i) => i.url) : null;
+     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
+@@ -4170,8 +4265,8 @@ async function send(mode = "steer") {
+     }
+   } catch (err) {
+     view.sentPics = null;
+-    giveBack();
+-    notice(err.message);
++    const keptElsewhere = giveBack();
++    notice(err.message + (keptElsewhere ? " The unsent message was kept in its original conversation's draft." : ""));
+     if (/freehand login/.test(err.message)) connect("chatgpt");
+   } finally {
+     view.sending = false;
+@@ -5368,18 +5463,18 @@ const showContext = guard(async () => {
  const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
                ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
                ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
@@ -311,7 +424,7 @@ index 925061b..2965b71 100644
    trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
    about: ["About", ""],
  };
-@@ -5759,7 +5815,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -5759,7 +5854,7 @@ async function openSettings(tab = null, adding = null) {
          mark.src = "favicon.svg";
          mark.alt = "";
          const words = el("div");
@@ -320,7 +433,7 @@ index 925061b..2965b71 100644
                       el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
          hero.append(mark, words);
          pane.append(hero, el("h3", "", "Where things are"));
-@@ -5870,7 +5926,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
+@@ -5870,7 +5965,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
  // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
  const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
  
@@ -338,7 +451,7 @@ index 925061b..2965b71 100644
  input.addEventListener("input", () => {
    if (view.settingInput) return;
    window.freehandSuggestions?.editing();
-@@ -5905,7 +5970,8 @@ input.addEventListener("keydown", (event) => {
+@@ -5905,7 +6009,8 @@ input.addEventListener("keydown", (event) => {
      event.preventDefault();
    } else if (event.key === "Enter" && !event.shiftKey) {
      event.preventDefault();
@@ -348,7 +461,7 @@ index 925061b..2965b71 100644
    } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
      const next = continueList(input.value, input.selectionStart);
      if (!next) return;
-@@ -6169,7 +6235,7 @@ const removeProject = guard(async (p) => {
+@@ -6169,7 +6274,7 @@ const removeProject = guard(async (p) => {
    const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
    if (p.path !== view.cwd) await loadOverview();
    else if (next) await openFolder(next.path);

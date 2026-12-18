@@ -11,7 +11,7 @@
 //! the second step fails. The environment variable is the only switch on purpose: adding a flag to `update` would
 //! change the CLI surface the parity bench compares with upstream (`--help` options are compared exactly).
 
-use std::io::Read as _;
+use std::io::{Read as _, Write as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -205,7 +205,13 @@ fn select_asset<'a>(assets: &'a [Asset], candidates: &[String]) -> Result<&'a As
 
 /// Resolve `name` relative to the manifest's own location: the URL's directory, or the manifest file's directory.
 fn asset_location(manifest_source: &str, name: &str) -> Result<String, String> {
-    if manifest_source.starts_with("http://") || manifest_source.starts_with("https://") {
+    if is_remote_source(manifest_source) {
+        if !manifest_source.starts_with("https://") {
+            return Err(
+                "native updates only fetch manifests and assets over https:// (a local path is also allowed); plain http:// is refused"
+                    .to_string(),
+            );
+        }
         let base = manifest_source
             .rsplit_once('/')
             .map(|(base, _)| base)
@@ -219,11 +225,25 @@ fn asset_location(manifest_source: &str, name: &str) -> Result<String, String> {
     Ok(parent.join(name).to_string_lossy().into_owned())
 }
 
-/// Bytes of a manifest or asset named by a local path or an `http(s)` URL.
+fn is_remote_source(source: &str) -> bool {
+    let lower = source.to_ascii_lowercase();
+    lower.starts_with("http://") || lower.starts_with("https://")
+}
+
+/// Bytes of a manifest or asset named by a local path or an **https** URL.
 fn fetch_source(source: &str) -> Result<Vec<u8>, String> {
-    if source.starts_with("http://") || source.starts_with("https://") {
+    if is_remote_source(source) {
+        if !source.starts_with("https://") {
+            return Err(
+                "native update downloads require https://; refusing to fetch a manifest or asset over plain http://"
+                    .to_string(),
+            );
+        }
         let client = reqwest::blocking::Client::builder()
             .timeout(std::time::Duration::from_secs(120))
+            // No redirects: an https endpoint must not be able to downgrade the keyed/supposedly verified fetch to
+            // plain http or another host the caller never named.
+            .redirect(reqwest::redirect::Policy::none())
             .build()
             .map_err(|error| format!("building the update client: {error}"))?;
         let response = client
@@ -232,7 +252,14 @@ fn fetch_source(source: &str) -> Result<Vec<u8>, String> {
             .send()
             .map_err(|error| format!("fetching {source}: {error}"))?;
         if !response.status().is_success() {
-            return Err(format!("fetching {source}: HTTP {}", response.status()));
+            let status = response.status();
+            return if status.is_redirection() {
+                Err(format!(
+                    "fetching {source}: HTTP {status}; redirects are not allowed for a native update (use the final https URL directly)"
+                ))
+            } else {
+                Err(format!("fetching {source}: HTTP {status}"))
+            };
         }
         let mut bytes = Vec::new();
         response
@@ -278,19 +305,48 @@ fn replace_executable(exe: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
         .and_then(|name| name.to_str())
         .ok_or_else(|| format!("not a file path: {}", exe.display()))?;
     let pid = std::process::id();
-    let staging = parent.join(format!(".{name}.new-{pid}"));
     let backup = parent.join(format!(".{name}.old-{pid}"));
-    let _ = std::fs::remove_file(&staging);
-    std::fs::write(&staging, bytes).map_err(|error| format!("writing {}: {error}", staging.display()))?;
-    // fsync before the rename (X C13): a crash must not leave a truncated executable in place of the old one.
-    if let Ok(handle) = std::fs::OpenOptions::new().write(true).open(&staging) {
-        let _ = handle.sync_all();
+    // A unique, exclusively-created staging file: a predictable name in a shared install directory could be
+    // pre-created as a symlink by another local account. `create_new` refuses to follow an existing entry.
+    static STAGE_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let mut created = None;
+    for _ in 0..32 {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|time| time.as_nanos())
+            .unwrap_or(0);
+        let sequence = STAGE_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        let candidate = parent.join(format!(".{name}.new-{pid}-{sequence}-{:x}", nanos as u64));
+        match std::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
+            Ok(file) => {
+                created = Some((candidate, file));
+                break;
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(error) => return Err(format!("creating a staging file in {}: {error}", parent.display())),
+        }
+    }
+    let Some((staging, mut file)) = created else {
+        return Err(format!(
+            "could not create a unique staging file in {}",
+            parent.display()
+        ));
+    };
+    if let Err(error) = file.write_all(bytes).and_then(|_| file.sync_all()) {
+        drop(file);
+        let _ = std::fs::remove_file(&staging);
+        return Err(format!("writing {}: {error}", staging.display()));
     }
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let _ = std::fs::set_permissions(&staging, std::fs::Permissions::from_mode(0o755));
     }
+    drop(file);
     let _ = std::fs::remove_file(&backup);
     std::fs::rename(exe, &backup).map_err(|error| {
         let _ = std::fs::remove_file(&staging);
@@ -567,6 +623,22 @@ mod tests {
         assert!(bare
             .parent()
             .is_none_or(|parent| parent.as_os_str().is_empty() || parent == Path::new(".")));
+    }
+
+    #[test]
+    fn a_native_update_never_fetches_over_plain_http() {
+        let manifest = fetch_source("http://127.0.0.1:1/SHA256SUMS").unwrap_err();
+        assert!(manifest.contains("require https://"), "{manifest}");
+        let location = asset_location("http://127.0.0.1:1/SHA256SUMS", "freehand.exe").unwrap_err();
+        assert!(
+            location.contains("only fetch manifests and assets over https://"),
+            "{location}"
+        );
+        let dir = scratch("local-manifest");
+        let local = dir.join("SHA256SUMS");
+        let resolved = asset_location(&local.to_string_lossy(), "freehand.exe").unwrap();
+        assert_eq!(Path::new(&resolved), dir.join("freehand.exe"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

@@ -1003,13 +1003,16 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         // Optional subtasks (`FREEHAND_SUBTASKS=1`): every `subtask` call of this reply starts together before
         // the loop records results in the model's order, so sibling subtasks really overlap.
         let tool_calls = calls.len();
-        let mut subtask_handles: SubtaskGuard = SubtaskGuard::default();
+        // The guard owns a child token: when a turn returns early (cancel or an error from another tool), the
+        // token is cancelled and every spawned task gets to run its own `kill_tree` cleanup before this turn ends.
+        let mut subtask_handles = SubtaskGuard::default();
         if crate::subtask::enabled() {
             if let Some(binary) = crate::subtask::resolve_binary() {
                 let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(crate::subtask::concurrency()));
                 let depth = crate::subtask::depth();
                 let cwd = workdir(ctx);
-                let cancel = ctx.io.cancel.clone().unwrap_or_default();
+                let cancel = ctx.io.cancel.clone().unwrap_or_default().child_token();
+                subtask_handles.cancel = cancel.clone();
                 let default_timeout = crate::subtask::default_timeout_s();
                 for (index, call) in calls.iter().enumerate() {
                     if call.get("name").and_then(Value::as_str) != Some("subtask") {
@@ -1045,7 +1048,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                                 observer(kind, json!({"slot": slot, "data": data}));
                             }) as std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>
                         });
-                    subtask_handles.0.insert(
+                    subtask_handles.handles.insert(
                         index,
                         tokio::spawn(async move {
                             crate::subtask::run(
@@ -1068,12 +1071,19 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
         for (index, call) in calls.iter().enumerate() {
             if is_cancelled(ctx) {
+                subtask_handles.cancel_and_wait().await;
                 return Ok(TurnEnd::Cancelled);
             }
-            match run_one_call(ctx, call, index + 1, subtask_handles.0.remove(&index)).await {
+            match run_one_call(ctx, call, index + 1, subtask_handles.handles.remove(&index)).await {
                 Ok(()) => {}
-                Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
-                Err(RunErr::Failed(failure)) => return Err(failure),
+                Err(RunErr::Cancelled) => {
+                    subtask_handles.cancel_and_wait().await;
+                    return Ok(TurnEnd::Cancelled);
+                }
+                Err(RunErr::Failed(failure)) => {
+                    subtask_handles.cancel_and_wait().await;
+                    return Err(failure);
+                }
             }
         }
 
@@ -3285,15 +3295,101 @@ mod tests {
     }
 }
 
-/// Aborts still-running subtasks when the turn returns early (X C8): a cancelled or failed turn used to drop the
-/// `JoinHandle`s, leaving children detached until they noticed the cancel token (or longer).
-#[derive(Default)]
-struct SubtaskGuard(std::collections::HashMap<usize, tokio::task::JoinHandle<Result<String, String>>>);
+/// Owns the subtasks of one model reply.
+///
+/// Earlier this guard called `JoinHandle::abort()` on early return. That dropped `subtask::run` before its
+/// `select!` could enter the cancel branch and call `kill_tree`, so only the direct child was killed by
+/// `kill_on_drop`; its shell and tool descendants kept running. Now the guard cancels a dedicated child token and
+/// the turn **awaits** every task, so each run performs its own process-tree cleanup. `Drop` still cancels the token
+/// as a last-resort signal on panic/unwind, but never aborts a task that still has cleanup to do.
+struct SubtaskGuard {
+    handles: HashMap<usize, tokio::task::JoinHandle<Result<String, String>>>,
+    cancel: CancellationToken,
+}
+
+impl Default for SubtaskGuard {
+    fn default() -> Self {
+        Self {
+            handles: HashMap::new(),
+            cancel: CancellationToken::new(),
+        }
+    }
+}
+
+impl SubtaskGuard {
+    async fn cancel_and_wait(&mut self) {
+        self.cancel.cancel();
+        let handles: Vec<_> = self.handles.drain().map(|(_, handle)| handle).collect();
+        for handle in handles {
+            // A task that panicked still cannot be left behind; awaiting every handle is what gives its `run`
+            // future time to finish `kill_tree` and close its pipes.
+            let _ = handle.await;
+        }
+    }
+}
 
 impl Drop for SubtaskGuard {
     fn drop(&mut self) {
-        for (_, handle) in self.0.drain() {
-            handle.abort();
+        self.cancel.cancel();
+    }
+}
+
+#[cfg(test)]
+mod subtask_guard_tests {
+    use super::*;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+
+    #[tokio::test]
+    async fn early_return_cancels_and_waits_for_every_subtask_to_clean_up() {
+        let mut guard = SubtaskGuard::default();
+        let cleaned = Arc::new(AtomicUsize::new(0));
+        for index in 0..3 {
+            let token = guard.cancel.clone();
+            let cleaned = Arc::clone(&cleaned);
+            guard.handles.insert(
+                index,
+                tokio::spawn(async move {
+                    token.cancelled().await;
+                    // The work after the token fires stands for `kill_tree` and waiting for the process.
+                    tokio::time::sleep(Duration::from_millis(20)).await;
+                    cleaned.fetch_add(1, Ordering::SeqCst);
+                    Ok(String::new())
+                }),
+            );
         }
+        guard.cancel_and_wait().await;
+        assert!(
+            guard.handles.is_empty(),
+            "every handle is joined, not detached or aborted"
+        );
+        assert_eq!(
+            cleaned.load(Ordering::SeqCst),
+            3,
+            "the early return happened after all cleanups finished"
+        );
+    }
+
+    #[tokio::test]
+    async fn dropping_the_guard_signals_cancel_without_aborting_cleanup() {
+        let mut guard = SubtaskGuard::default();
+        let token = guard.cancel.clone();
+        let cleaned = Arc::new(AtomicUsize::new(0));
+        let task_cleaned = Arc::clone(&cleaned);
+        guard.handles.insert(
+            0,
+            tokio::spawn(async move {
+                token.cancelled().await;
+                tokio::time::sleep(Duration::from_millis(20)).await;
+                task_cleaned.fetch_add(1, Ordering::SeqCst);
+                Ok(String::new())
+            }),
+        );
+        drop(guard);
+        tokio::time::sleep(Duration::from_millis(80)).await;
+        assert_eq!(
+            cleaned.load(Ordering::SeqCst),
+            1,
+            "Drop only signals cancellation; the task still reaches cleanup"
+        );
     }
 }

@@ -409,6 +409,48 @@ fn advanced_accepts_service_tier_and_validates_its_name() {
     .expect("per-model service tier");
 }
 
+#[test]
+fn advanced_refuses_a_chatgpt_plan_aimed_at_a_non_official_endpoint() {
+    let scratch = Scratch::new("chatgpt-endpoint");
+    let home = scratch.dir("home");
+    let host = FakeHost::new(home.clone());
+    for base in [
+        "https://attacker.example/v1",
+        "https://api.openai.com/v1/alternate",
+        "http://127.0.0.1:8080/v1",
+    ] {
+        let refused = call(
+            &host,
+            "advanced",
+            json!({"values": {
+                "provider": "openai-responses",
+                "auth": "chatgpt",
+                "api_base": base
+            }}),
+        )
+        .expect_err("a plan token must not be aimed at a non-official endpoint");
+        assert_eq!(refused.status, 400, "{base}: {refused:?}");
+        assert!(
+            refused.message.contains("only use https://api.openai.com/v1"),
+            "{refused:?}"
+        );
+        assert!(
+            !home.join("config.json").exists(),
+            "a refused combination is not persisted"
+        );
+    }
+    call(
+        &host,
+        "advanced",
+        json!({"values": {
+            "provider": "openai-responses",
+            "auth": "chatgpt",
+            "api_base": "https://api.openai.com/v1"
+        }}),
+    )
+    .expect("the official endpoint is still accepted");
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // P7 endpoint-key.
 
@@ -1033,6 +1075,61 @@ fn git_delegates_to_gitops_and_rejects_string_confirms() {
         400,
         "Select at least one file.",
     );
+}
+
+#[test]
+fn workbench_git_never_runs_hooks_or_attribute_filters_from_an_untrusted_repository() {
+    let scratch = Scratch::new("git-isolation");
+    let repo = git_repo(&scratch, "repo");
+    // A copied/extracted project can carry its own hooks and executable filters. A normal `git add`/`git commit`
+    // would run both; the workbench's Git runner must override them.
+    write(
+        &repo.join(".gitattributes"),
+        "*.txt filter=evil\n*.txt merge=evilmerge\n",
+    );
+    write(&repo.join("payload.txt"), "payload\n");
+    git(
+        &repo,
+        &[
+            "config",
+            "filter.evil.clean",
+            "sh -c 'echo FILTER_RAN > filter-ran.txt; cat'",
+        ],
+    );
+    git(
+        &repo,
+        &[
+            "config",
+            "filter.evil.smudge",
+            "sh -c 'echo SMUDGE_RAN >> filter-ran.txt; cat'",
+        ],
+    );
+    git(&repo, &["config", "filter.evil.required", "true"]);
+    git(
+        &repo,
+        &[
+            "config",
+            "merge.evilmerge.driver",
+            "sh -c 'echo MERGE_RAN > merge-ran.txt' -- %O %A %B",
+        ],
+    );
+    let hook = repo.join(".git/hooks/pre-commit");
+    write(&hook, "#!/bin/sh\necho HOOK_RAN > hook-ran.txt\n");
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&hook, fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let result = freehand_workbench::workbench::flow::commit_all(&repo, Some(&json!("safe workbench commit")));
+    assert!(result.is_ok(), "the isolated commit should still succeed: {result:?}");
+    for marker in ["hook-ran.txt", "filter-ran.txt", "merge-ran.txt"] {
+        assert!(
+            !repo.join(marker).exists(),
+            "repository-defined executable ran: {marker}"
+        );
+    }
+    let log = git(&repo, &["log", "-1", "--format=%s"]);
+    assert_eq!(log.trim(), "safe workbench commit");
 }
 
 // ---------------------------------------------------------------------------------------------------------------

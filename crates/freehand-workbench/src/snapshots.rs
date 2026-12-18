@@ -431,13 +431,7 @@ impl Store {
         for change in &changes {
             let target = self.workdir.join(&change.path);
             if change.status == "A" {
-                match fs::symlink_metadata(&target) {
-                    Ok(meta) if meta.is_dir() => fs::remove_dir_all(&target)?,
-                    // A directory symlink is removed with remove_dir (X E19); remove_file fails on Windows.
-                    Ok(meta) if meta.file_type().is_symlink() && target.is_dir() => fs::remove_dir(&target)?,
-                    Ok(_) => fs::remove_file(&target)?,
-                    Err(_) => {}
-                }
+                remove_added_path(&target)?;
                 // Prune the empty parents the added file leaves behind (`snapshots.Snapshots.restore`).
                 let mut parent = target.parent();
                 while let Some(dir) = parent {
@@ -1097,6 +1091,30 @@ impl Store {
     }
 }
 
+/// Remove a path a turn added, without following a symlink to its target.
+///
+/// On Unix a symlink (even one pointing at a directory) is unlinked with `remove_file`; `remove_dir` would call
+/// `rmdir` on the link and fail with `ENOTDIR`. On Windows a directory symlink/junction must use `remove_dir`, which
+/// removes the reparse point itself. The old restore path checked `target.is_dir()` (which follows the link) and used
+/// `remove_dir` on every platform, leaving Unix undo half-applied.
+fn remove_added_path(target: &Path) -> Result<(), std::io::Error> {
+    match fs::symlink_metadata(target) {
+        Ok(meta) if meta.file_type().is_symlink() => {
+            #[cfg(windows)]
+            {
+                if target.is_dir() {
+                    return fs::remove_dir(target);
+                }
+            }
+            fs::remove_file(target)
+        }
+        Ok(meta) if meta.is_dir() => fs::remove_dir_all(target),
+        Ok(_) => fs::remove_file(target),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
 /// The two halves of the snapshot lock, held together for the length of one repository operation.
 struct Guard<'a> {
     _process: MutexGuard<'a, ()>,
@@ -1621,4 +1639,24 @@ fn number(value: f64) -> Value {
     serde_json::Number::from_f64(value)
         .map(Value::Number)
         .unwrap_or(Value::Null)
+}
+
+#[cfg(all(test, unix))]
+mod added_symlink_tests {
+    use super::*;
+
+    #[test]
+    fn removing_an_added_symlink_to_a_directory_unlinks_the_link_not_the_target() {
+        let root = std::env::temp_dir().join(format!("fh-snapshot-symlink-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let target = root.join("real-dir");
+        fs::create_dir_all(&target).unwrap();
+        fs::write(target.join("keep.txt"), "important").unwrap();
+        let link = root.join("link-to-dir");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        remove_added_path(&link).expect("unlink the directory symlink, not rmdir it");
+        assert!(fs::symlink_metadata(&link).is_err(), "the link is gone");
+        assert_eq!(fs::read_to_string(target.join("keep.txt")).unwrap(), "important");
+        let _ = fs::remove_dir_all(&root);
+    }
 }

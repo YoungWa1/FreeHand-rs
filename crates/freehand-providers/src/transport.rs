@@ -519,15 +519,18 @@ async fn open(
                 // `agent.Agent.start`: an address on this machine that refuses is tried three times, then
                 // answered with the sentence that says what to start. Waiting forever cannot start a server.
                 let refused_here = local_address && err.body().starts_with("the connection was refused");
-                if refused_here && attempt >= LOCAL_REFUSED_TRIES - 1 {
-                    // A marker, not an English substring: the retry layer must not depend on the transport's wording.
-                    return Err(
-                        ModelError::new(0, local_refused_message(url)).with_code(Some(LOCAL_REFUSED_CODE.to_string()))
-                    );
-                }
-                // A connection that never produced a status is retried too (`agent.Agent._send_once`); upstream
-                // spends its request retries on it as well, which is why it shares this loop.
-                if attempt >= policy.max_retries {
+                if refused_here {
+                    if attempt >= LOCAL_REFUSED_TRIES - 1 {
+                        // A marker, not an English substring: the retry layer must not depend on the transport's wording.
+                        return Err(ModelError::new(0, local_refused_message(url))
+                            .with_code(Some(LOCAL_REFUSED_CODE.to_string())));
+                    }
+                    // The local-refused budget is independent of `max_retries`: the production `ReqwestHttp` passes
+                    // `max_retries: 0` (the call layer owns retries), and a refused local address must still get its
+                    // three attempts and the dedicated final marker before the unbounded connection layer sees it.
+                } else if attempt >= policy.max_retries {
+                    // A connection that never produced a status is retried too (`agent.Agent._send_once`); upstream
+                    // spends its request retries on it as well, which is why it shares this loop.
                     return Err(err);
                 }
                 let wait = policy.wait(attempt, None);
@@ -714,11 +717,26 @@ fn connection_message(err: &reqwest::Error) -> String {
         return "the service did not answer in time".to_string();
     }
     let text = err.to_string();
-    let lower = text.to_lowercase();
+    // reqwest's Display is only the outer context (`error sending request for url (...)`); the operating-system
+    // reason (`Connection refused`, `actively refused`, WSAECONNREFUSED) is in the `source()` chain. Inspecting
+    // the whole chain is what lets the production client reach the local `local_refused` marker at all.
+    let mut lower = text.to_lowercase();
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        lower.push(' ');
+        lower.push_str(&cause.to_string().to_lowercase());
+        source = cause.source();
+    }
+    let refused = lower.contains("connection refused")
+        || lower.contains("actively refused")
+        || lower.contains("wsaeconnrefused")
+        || lower.contains("os error 10061")
+        || lower.contains("os error 111")
+        || lower.contains("econnrefused");
+    if refused {
+        return "the connection was refused (is the service running at that address?)".to_string();
+    }
     if err.is_connect() {
-        if lower.contains("connection refused") {
-            return "the connection was refused (is the service running at that address?)".to_string();
-        }
         if lower.contains("dns")
             || lower.contains("failed to lookup address")
             || lower.contains("name or service not known")
@@ -882,5 +900,30 @@ mod tests {
              machine: start the server there (a gateway such as LiteLLM, or Ollama), or point api_base at the \
              right port. Not retried for longer, because waiting does not start a server"
         );
+    }
+
+    /// Regression: the production client passes `max_retries: 0`. The local-refused rule must still get its three
+    /// attempts and return the dedicated marker (otherwise the turn's connection layer retries forever).
+    #[tokio::test]
+    async fn production_reqwest_turns_a_refused_loopback_port_into_the_local_refused_marker() {
+        use crate::send::{HttpOnce, ReqwestHttp};
+
+        let url = "http://127.0.0.1:1/v1/chat/completions";
+        assert!(local_refused_address(url));
+        let http = ReqwestHttp::new(serde_json::json!({}));
+        let error = http
+            .post(url, vec![], b"{}".to_vec())
+            .await
+            .expect_err("nothing listens on the discard port");
+        assert_eq!(error.status(), 0);
+        assert_eq!(
+            error.code(),
+            Some(LOCAL_REFUSED_CODE),
+            "the real reqwest source chain must be recognised as a refusal, got body {:?}",
+            error.body()
+        );
+        let message = error.display_message();
+        assert!(message.contains("nothing is listening at 127.0.0.1:1"), "{message}");
+        assert!(message.contains("Not retried for longer"), "{message}");
     }
 }

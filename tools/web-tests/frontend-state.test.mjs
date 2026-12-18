@@ -1,0 +1,45 @@
+// Regression guards for the 2026-12-18 frontend fixes: the initial EventSource carries the history snapshot cursor,
+// and a failed send restores into its own conversation without overwriting newer input.
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import vm from "node:vm";
+import { fileURLToPath } from "node:url";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const source = readFileSync(path.join(here, "..", "..", "crates", "freehand-server", "web", "app.js"), "utf8");
+
+function arrowLine(name) {
+  const line = source.split("\n").find((text) => text.startsWith(`const ${name} = `));
+  assert.ok(line, `app.js must define ${name}`);
+  return line;
+}
+
+test("the first event stream carries the snapshot sequence and keeps the asset ticket", () => {
+  const sandbox = {};
+  vm.runInNewContext(
+    `${arrowLine("withTicket")}\n${arrowLine("eventsPath")}\nresult = [eventsPath("s-1", 42, "t/+"), eventsPath("s-1", null, "t"), eventsPath("s-1", undefined, "t")];`,
+    sandbox,
+  );
+  assert.equal(sandbox.result[0], "/api/sessions/s-1/events?after=42&ticket=t%2F%2B");
+  assert.equal(sandbox.result[1], "/api/sessions/s-1/events?ticket=t");
+  assert.equal(sandbox.result[2], "/api/sessions/s-1/events?ticket=t");
+  assert.ok(
+    source.includes("new EventSource(eventsPath(id, data.seq, view.assetTicket))"),
+    "openSession uses the cursor-bearing event path",
+  );
+  assert.ok(source.includes("ev.type === \"hello\" && (greeted || hadCursor)"), "an expired initial cursor reloads history");
+});
+
+test("a failed send restores by conversation and never assigns over newer input", () => {
+  const start = source.indexOf("const giveBack = () => {");
+  const end = source.indexOf("input.value = \"\";", start);
+  assert.ok(start > 0 && end > start, "giveBack block is present");
+  const block = source.slice(start, end);
+  assert.ok(block.includes("if (draftKey() === sentKey)"), "same-conversation failures check the current draft key");
+  assert.ok(block.includes("input.value = text + (typed ?"), "newer typed text is kept after the unsent text");
+  assert.ok(block.includes("drafts[sentKey]"), "failures after switching conversations return to the sender's draft");
+  assert.ok(!block.includes("input.value = text; view.images = images; view.files = files;"), "the old overwriting restore is gone");
+  assert.ok(source.includes("kept in its original conversation's draft"), "the user is told where a moved draft went");
+});

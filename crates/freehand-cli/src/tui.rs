@@ -326,6 +326,19 @@ fn draw(app: &mut App) -> Result<(), String> {
         }
     }
     buffer.push_str("\x1b[J");
+    // The terminal entered the alternate screen with the hardware cursor hidden (`?25l`). The composer draws no
+    // fake caret, so place the real cursor explicitly after every frame and show it; hide it again when a modal
+    // picker owns the keyboard and there is no input caret.
+    match app.input_cursor {
+        Some((row, col)) => {
+            buffer.push_str(&format!(
+                "\x1b[{};{}H\x1b[?25h",
+                row.min(height.saturating_sub(1)) + 1,
+                col.min(width.saturating_sub(1)) + 1
+            ));
+        }
+        None => buffer.push_str("\x1b[?25l"),
+    }
     let mut out = io::stdout().lock();
     out.write_all(buffer.as_bytes())
         .map_err(|err| format!("drawing: {err}"))?;

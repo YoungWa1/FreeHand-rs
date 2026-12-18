@@ -580,6 +580,62 @@ async fn a_socket_reply_is_written_to_the_call_trace() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A service failure inside the socket stream keeps its structured `code`, raw body and retry-after all the way to
+/// the call layer. Rebuilding it from `failure.message` used to erase the code and make `insufficient_quota` look
+/// retryable.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_terminal_socket_stream_failure_keeps_its_code_and_raw_body() {
+    let failure_body = json!({
+        "type": "response.failed",
+        "response": {
+            "status": "failed",
+            "error": {"code": "insufficient_quota", "message": "the plan is spent", "retry_after_ms": 2500}
+        }
+    });
+    let (port, server) = serve(None, vec![text(failure_body), Step::Silence]).await;
+    let cfg = SendConfig {
+        provider: Provider::Responses,
+        api_base: format!("http://127.0.0.1:{port}/v1"),
+        model: Some("gpt-6.1-sol".to_string()),
+        session_id: Some("0123456789abcdef0123456789abcdef".to_string()),
+        config: json!({"mid_turn_steering": "on", "prompt_cache_key": false}),
+        ..SendConfig::default()
+    };
+    let items = vec![json!({"type": "message", "role": "user",
+                             "content": [{"type": "input_text", "text": "hello"}]})];
+    let error = send_with_steer(
+        &items,
+        &cfg,
+        &[],
+        &ReqwestHttp::new(json!({})),
+        None,
+        &mut TransportState::new(),
+        &SteerQueue::new(),
+        None,
+    )
+    .await
+    .expect_err("the service refused the response");
+    assert_eq!(error.status(), 200);
+    assert_eq!(
+        error.code(),
+        Some("insufficient_quota"),
+        "code: {:?}, body: {:?}",
+        error.code(),
+        error.body()
+    );
+    assert!(
+        error.body().contains("\"insufficient_quota\""),
+        "raw body: {:?}",
+        error.body()
+    );
+    assert_eq!(error.retry_after(), Some(2.5));
+    assert!(
+        !freehand_providers::retry::stream_failure_parts_retryable(error.code(), error.retry_after()),
+        "insufficient_quota is terminal even though it arrived in a 200 stream"
+    );
+    let _ = timeout(Duration::from_secs(5), server).await;
+}
+
 /// `_StallWatch` on the socket (`providers._StallWatch`): a peer that sends nothing at all is cut at the limit and
 /// reported as a stall, not left hanging until the person stops the turn.
 #[tokio::test(flavor = "multi_thread")]

@@ -395,6 +395,25 @@ fn stop_server() -> Result<i32, String> {
         println!("No background server is running.");
         return Ok(0);
     }
+    // A PID in a stale `web.json` may have been reused by an unrelated process. Never signal it on the strength of
+    // that file alone: the authenticated ping must prove it is this FreeHand server (same pid/build/version) before
+    // shutdown or a forced tree kill is allowed.
+    let Some(hello) = ping(&state) else {
+        remove_state_if_pid(&home, state.pid);
+        println!("No background server is running (removed a stale web.json).");
+        return Ok(0);
+    };
+    let same_server = hello.get("pid").and_then(Value::as_u64) == Some(u64::from(state.pid))
+        && hello.get("build").and_then(Value::as_str) == Some(state.build.as_str())
+        && hello.get("version").and_then(Value::as_str) == Some(state.version.as_str());
+    if !same_server {
+        remove_state_if_pid(&home, state.pid);
+        println!(
+            "No background server is running (removed a stale web.json; pid {} belongs to another process).",
+            state.pid
+        );
+        return Ok(0);
+    }
     let _ = shutdown(&state);
     let mut gone = wait_until_down(state.pid, Duration::from_secs(5));
     if !gone {

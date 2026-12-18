@@ -21,20 +21,30 @@ const TOKEN_FIELDS: [&str; 3] = ["access_token", "refresh_token", "id_token"];
 /// elsewhere (or if sealing fails) the value is stored as it is. An empty value or one already sealed is returned
 /// unchanged.
 pub fn protect(value: &str) -> String {
+    protect_checked(value).unwrap_or_else(|_| value.to_string())
+}
+
+/// Seal one value, reporting a DPAPI failure instead of silently returning plaintext. A save path that promises
+/// encryption uses this stricter form so a failed seal can never be mistaken for a successfully protected file.
+pub fn protect_checked(value: &str) -> Result<String, String> {
     if value.is_empty() || value.starts_with(DPAPI_PREFIX) {
-        return value.to_string();
+        return Ok(value.to_string());
     }
     #[cfg(windows)]
     {
         if let Some(blob) = dpapi::protect(value.as_bytes()) {
             use base64::Engine as _;
-            return format!(
+            return Ok(format!(
                 "{DPAPI_PREFIX}{}",
                 base64::engine::general_purpose::STANDARD.encode(blob)
-            );
+            ));
         }
+        Err("Windows DPAPI could not seal a credential value; auth.json was not written".to_string())
     }
-    value.to_string()
+    #[cfg(not(windows))]
+    {
+        Ok(value.to_string())
+    }
 }
 
 /// Read a stored value: a `dpapi:v1:` envelope is unsealed; anything else is legacy plain text and comes back
@@ -68,6 +78,67 @@ pub fn protect_document(document: &mut Value) -> bool {
     transform_secrets(document, protect)
 }
 
+/// Seal the secret fields and turn any DPAPI failure into an error. Non-Windows has no envelope and is a no-op.
+pub fn protect_document_strict(document: &mut Value) -> Result<bool, String> {
+    #[cfg(windows)]
+    {
+        try_transform_secrets(document, protect_checked)
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = document;
+        Ok(false)
+    }
+}
+
+/// Whether a document still contains a `dpapi:v1:` value after an attempted unseal. Such a value belongs to another
+/// Windows user or is corrupt; callers must report it instead of forwarding the envelope as a bearer token/API key.
+pub fn has_unrevealed_secrets(document: &Value) -> bool {
+    let Some(root) = document.as_object() else {
+        return false;
+    };
+    if let Some(Value::Object(keys)) = root.get("api_keys") {
+        if keys
+            .values()
+            .any(|value| value.as_str().is_some_and(|text| text.starts_with(DPAPI_PREFIX)))
+        {
+            return true;
+        }
+    }
+    if let Some(Value::Object(accounts)) = root.get("accounts") {
+        for account in accounts.values() {
+            let Some(map) = account.as_object() else { continue };
+            if TOKEN_FIELDS.iter().any(|field| {
+                map.get(*field)
+                    .and_then(Value::as_str)
+                    .is_some_and(|text| text.starts_with(DPAPI_PREFIX))
+            }) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// Whether an existing auth file already carries a sealed value. Saving a document loaded from it must keep the
+/// envelope even if this later process was not started with `FREEHAND_ENCRYPT_AUTH=1`; otherwise a refresh/unrelated
+/// save would silently downgrade the file to plaintext.
+pub fn file_has_sealed_values(path: &std::path::Path) -> bool {
+    std::fs::read_to_string(path)
+        .map(|text| text.contains(DPAPI_PREFIX))
+        .unwrap_or(false)
+}
+
+/// The save-path policy shared by every auth.json writer: seal when explicitly enabled, or when the file being
+/// replaced is already sealed. With neither condition the legacy plaintext bytes are preserved.
+pub fn protect_for_save(document: &mut Value, existing: Option<&std::path::Path>) -> Result<bool, String> {
+    let already_sealed = existing.is_some_and(file_has_sealed_values);
+    if !sealing_enabled() && !already_sealed {
+        return Ok(false);
+    }
+    protect_document_strict(document)
+}
+
 /// Whether saving seals the secret fields: `FREEHAND_ENCRYPT_AUTH=1` (or `true`/`dpapi`). Off by default, so
 /// `auth.json` keeps the upstream byte contract with the Python runtime (`docs/18` L-79); reading always accepts
 /// sealed values, whichever way the file was written.
@@ -92,15 +163,22 @@ pub fn protect_document_if_enabled(document: &mut Value) -> bool {
 }
 
 fn transform_secrets(document: &mut Value, transform: impl Fn(&str) -> String) -> bool {
+    try_transform_secrets(document, |value| {
+        Ok::<String, std::convert::Infallible>(transform(value))
+    })
+    .unwrap_or(false)
+}
+
+fn try_transform_secrets<E>(document: &mut Value, transform: impl Fn(&str) -> Result<String, E>) -> Result<bool, E> {
     let Some(root) = document.as_object_mut() else {
-        return false;
+        return Ok(false);
     };
     let mut changed = false;
     if let Some(Value::Object(keys)) = root.get_mut("api_keys") {
         for value in keys.values_mut() {
             if let Some(text) = value.as_str() {
-                let next = transform(text);
-                if next != text {
+                let next = transform(text)?;
+                if next != *text {
                     *value = Value::String(next);
                     changed = true;
                 }
@@ -116,7 +194,7 @@ fn transform_secrets(document: &mut Value, transform: impl Fn(&str) -> String) -
                 let Some(Value::String(text)) = map.get(field).cloned() else {
                     continue;
                 };
-                let next = transform(&text);
+                let next = transform(&text)?;
                 if next != text {
                     map.insert(field.to_string(), Value::String(next));
                     changed = true;
@@ -124,7 +202,7 @@ fn transform_secrets(document: &mut Value, transform: impl Fn(&str) -> String) -
             }
         }
     }
-    changed
+    Ok(changed)
 }
 
 #[cfg(windows)]
@@ -304,5 +382,44 @@ mod tests {
         assert_eq!(doc["api_keys"]["K"], json!("dpapi:v1:AAAA"));
         assert_eq!(reveal("dpapi:v1:not-base64!!"), None);
         assert_eq!(reveal("dpapi:v1:"), None);
+        assert!(
+            has_unrevealed_secrets(&doc),
+            "callers can refuse instead of sending the envelope as a key"
+        );
+        let mut ok = json!({"api_keys": {"K": "plain"}});
+        reveal_document(&mut ok);
+        assert!(!has_unrevealed_secrets(&ok));
+    }
+
+    #[test]
+    fn a_save_over_an_existing_sealed_file_keeps_the_envelope_even_without_the_environment_flag() {
+        let dir = std::env::temp_dir().join(format!("fh-secrets-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("auth.json");
+        std::fs::write(&path, r#"{"api_keys":{"OLD":"dpapi:v1:AAAA"}}"#).unwrap();
+        assert!(file_has_sealed_values(&path));
+        let mut doc = json!({"api_keys": {"OLD": "already-plain-after-load", "NEW": "sk-new"}});
+        assert!(
+            !sealing_enabled(),
+            "this test must not depend on an environment override"
+        );
+        let changed = protect_for_save(&mut doc, Some(&path)).unwrap();
+        #[cfg(windows)]
+        {
+            assert!(changed);
+            assert!(doc["api_keys"]["NEW"].as_str().unwrap().starts_with(DPAPI_PREFIX));
+            assert!(doc["api_keys"]["OLD"].as_str().unwrap().starts_with(DPAPI_PREFIX));
+            assert_eq!(
+                reveal(doc["api_keys"]["NEW"].as_str().unwrap()).as_deref(),
+                Some("sk-new")
+            );
+        }
+        #[cfg(not(windows))]
+        {
+            assert!(!changed, "there is no DPAPI envelope off Windows");
+            assert_eq!(doc["api_keys"]["NEW"], json!("sk-new"));
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

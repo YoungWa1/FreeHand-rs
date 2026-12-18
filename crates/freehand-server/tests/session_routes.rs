@@ -386,7 +386,11 @@ async fn session_returns_state_and_history() {
     let body = json_of(response).await;
     assert_eq!(
         keys(&body),
-        set(&["state", "history", "asset_ticket", "asset_ticket_expires_in"])
+        set(&["state", "history", "seq", "asset_ticket", "asset_ticket_expires_in"])
+    );
+    assert!(
+        body["seq"].is_u64(),
+        "the initial event-stream cursor is a sequence number"
     );
 
     let state = &body["state"];

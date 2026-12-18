@@ -207,6 +207,14 @@ pub struct App {
     pub images: Vec<Image>,
     /// Large pastes collapsed to `[Pasted text #n +m lines]` until the message is sent (`ui.Interactive.select`).
     pub pastes: std::collections::BTreeMap<usize, String>,
+    /// Monotonic id for a collapsed paste. Removing an older token must not make the next paste reuse its id while a
+    /// different token with that id is still in the input: `BTreeMap::insert` would overwrite its body.
+    next_paste_id: usize,
+    /// Top visible visual row of the wrapped input (0-based). `frame` scrolls it to keep the caret visible.
+    input_scroll: usize,
+    /// Absolute screen cell (row, col) of the input caret after the last `frame`, when the composer is active.
+    /// The CLI driver places the real terminal cursor here and makes it visible again after entering full screen.
+    pub input_cursor: Option<(usize, usize)>,
     /// Input edits for Ctrl-_ / Ctrl-Y (`prompt_toolkit`'s undo/redo): (text, cursor).
     undo: Vec<(String, usize)>,
     redo: Vec<(String, usize)>,
@@ -290,6 +298,9 @@ impl App {
             asking: None,
             images: Vec::new(),
             pastes: std::collections::BTreeMap::new(),
+            next_paste_id: 1,
+            input_scroll: 0,
+            input_cursor: None,
             undo: Vec::new(),
             input_anchor: None,
             retry: None,
@@ -509,7 +520,8 @@ impl App {
             Action::Paste(text) => {
                 let lines = text.trim_end_matches(char::from(10)).matches(char::from(10)).count() + 1;
                 if text.chars().count() > 1500 || lines > 20 {
-                    let n = self.pastes.len() + 1;
+                    let n = self.next_paste_id;
+                    self.next_paste_id = self.next_paste_id.saturating_add(1);
                     self.pastes.insert(n, text);
                     self.insert(&format!("[Pasted text #{n} +{lines} lines] "));
                 } else {
@@ -1481,16 +1493,51 @@ impl App {
         };
         let question = self.question_lines();
         let mut typed = Vec::new();
+        let mut input_cursor_at: Option<(usize, usize)> = None;
+        self.input_cursor = None;
         if !asking && input::accepts_keys(self.mode) {
             let selection = self
                 .input_anchor
                 .map(|anchor| (anchor.min(self.cursor), anchor.max(self.cursor)));
-            let mut offset = 0usize;
-            for (index, line) in self.input.split('\n').enumerate() {
-                let mark = if index == 0 { " › " } else { "   " };
-                typed.push(format!("{mark}{}", input_selection(line, offset, selection)));
-                offset += line.chars().count() + 1;
+            // Wrap by display cells (wide CJK/emoji count as two), keep a bounded input viewport, and scroll it so
+            // the caret is always on screen. The old code emitted one unbounded row per logical line and `fit_cells`
+            // cut everything past the terminal width, so the tail of a long message was invisible while editing.
+            const MARK_WIDTH: usize = 3; // " › " / "   "
+            let available = width.saturating_sub(MARK_WIDTH).max(1);
+            let rows = wrap_input_rows(&self.input, available);
+            let cursor = self.cursor.min(self.char_len());
+            let cursor_row = rows
+                .iter()
+                .enumerate()
+                .find(|(index, (_, end, _))| {
+                    cursor < *end || (cursor == *end && rows.get(index + 1).is_none_or(|(_, start, _)| *start != *end))
+                })
+                .map(|(index, _)| index)
+                .unwrap_or(rows.len().saturating_sub(1));
+            let max_rows = self.layout.height.saturating_sub(1).clamp(1, 8);
+            let visible_count = rows.len().min(max_rows).max(1);
+            let max_scroll = rows.len().saturating_sub(visible_count);
+            if cursor_row < self.input_scroll {
+                self.input_scroll = cursor_row;
+            } else if cursor_row >= self.input_scroll + visible_count {
+                self.input_scroll = cursor_row + 1 - visible_count;
             }
+            self.input_scroll = self.input_scroll.min(max_scroll);
+            let top = self.input_scroll.min(max_scroll);
+            for (index, (text, start, _)) in rows.iter().enumerate().skip(top).take(visible_count) {
+                let mark = if index == 0 { " › " } else { "   " };
+                typed.push(format!("{mark}{}", input_selection(text, *start, selection)));
+            }
+            let cursor_text: String = self
+                .input
+                .chars()
+                .skip(rows[cursor_row].1)
+                .take(cursor.saturating_sub(rows[cursor_row].1))
+                .collect();
+            let cursor_col = MARK_WIDTH + cursor_text.chars().map(crate::log::cell_width).sum::<usize>();
+            input_cursor_at = Some((cursor_row.saturating_sub(top), cursor_col.min(width.saturating_sub(1))));
+        } else {
+            self.input_scroll = 0;
         }
         if !asking && input::accepts_keys(self.mode) && self.input.is_empty() {
             // `tui.InputArea._layout.placeholder`: the empty input says what /, @ and ! do.
@@ -1501,6 +1548,13 @@ impl App {
         let log_height = self.layout.height.saturating_sub(chrome);
         let view = self.log.view(log_height);
         let mut lines = self.painted_lines(view);
+        if let Some((typed_row, col)) = input_cursor_at {
+            // The input is drawn after the log, menu, help panel and before modal questions/footer.
+            let row = lines.len() + menu.len() + help.len() + typed_row;
+            if row < self.layout.height {
+                self.input_cursor = Some((row, col));
+            }
+        }
         if let Some((first, last)) = self.selection.and_then(|selection| selection.ordered()) {
             // A selection can outlive the lines it was made on: resizing to one row empties the viewport without
             // clearing the selection, and `0..=0` would then index `lines[0]` of an empty frame.
@@ -1909,6 +1963,43 @@ fn input_selection(line: &str, offset: usize, selection: Option<(usize, usize)>)
     format!("{before}\u{1b}[7m{middle}\u{1b}[0m{after}")
 }
 
+/// Split `input` into visual rows of at most `available` display cells. Each row is `(text, global_start,
+/// global_end)`, with character offsets into the whole input (newlines count as one character). Empty logical lines
+/// still occupy a row so a caret on a blank line has somewhere visible to sit.
+fn wrap_input_rows(input: &str, available: usize) -> Vec<(String, usize, usize)> {
+    let available = available.max(1);
+    let mut rows = Vec::new();
+    let mut offset = 0usize;
+    for line in input.split('\n') {
+        let chars: Vec<char> = line.chars().collect();
+        if chars.is_empty() {
+            rows.push((String::new(), offset, offset));
+        } else {
+            let mut current = String::new();
+            let mut start = 0usize;
+            let mut used = 0usize;
+            for (index, ch) in chars.iter().enumerate() {
+                let cell = crate::log::cell_width(*ch);
+                if !current.is_empty() && used.saturating_add(cell) > available {
+                    rows.push((std::mem::take(&mut current), offset + start, offset + index));
+                    start = index;
+                    used = 0;
+                }
+                current.push(*ch);
+                used = used.saturating_add(cell);
+            }
+            if !current.is_empty() {
+                rows.push((current, offset + start, offset + chars.len()));
+            }
+        }
+        offset += chars.len() + 1;
+    }
+    if rows.is_empty() {
+        rows.push((String::new(), 0, 0));
+    }
+    rows
+}
+
 #[cfg(test)]
 mod input_selection_tests {
     use super::input_selection;
@@ -1919,6 +2010,63 @@ mod input_selection_tests {
         // A selection that only covers another line leaves this one alone.
         assert_eq!(input_selection("abc", 0, Some((5, 7))), "abc");
         assert_eq!(input_selection("abc", 0, None), "abc");
+    }
+}
+
+#[cfg(test)]
+mod paste_placeholder_tests {
+    use super::*;
+
+    fn big(label: &str) -> String {
+        format!("{label}:{}", "x".repeat(1600))
+    }
+
+    #[test]
+    fn deleting_an_earlier_paste_never_reuses_an_id_that_is_still_in_the_input() {
+        let mut app = App::new(100, 30);
+        let first = big("first");
+        let second = big("second");
+        let third = big("third");
+        app.key(Action::Paste(first));
+        app.key(Action::Paste(second.clone()));
+        assert_eq!(app.pastes.len(), 2);
+        // Backspace just after token #1 removes only it; token #2 still owns id 2 while `pastes.len()` becomes 1.
+        app.cursor = app.input.find(']').unwrap() + 1;
+        app.key(Action::DeletePlaceholder { before: true });
+        assert_eq!(app.pastes.len(), 1);
+        assert_eq!(app.pastes.get(&2).map(String::as_str), Some(second.as_str()));
+        app.cursor = app.input.chars().count();
+        app.key(Action::Paste(third.clone()));
+        assert_eq!(
+            app.pastes.get(&2).map(String::as_str),
+            Some(second.as_str()),
+            "token #2 keeps its own body"
+        );
+        assert_eq!(app.pastes.get(&3).map(String::as_str), Some(third.as_str()));
+        assert_eq!(
+            expand_pastes(&app.input, &app.pastes),
+            format!(" {second} {third} "),
+            "the existing #2 token expands to the old body, not the new paste"
+        );
+    }
+
+    #[test]
+    fn deleting_inside_a_paste_token_removes_the_whole_placeholder_and_never_leaves_broken_text() {
+        let mut app = App::new(100, 30);
+        app.key(Action::Paste(big("payload")));
+        app.cursor = app.input.find(']').unwrap();
+        assert!(app.cursor > 0);
+        // Drive the real key table with this interface's context: Delete inside a placeholder must map to
+        // DeletePlaceholder, not to the ordinary single-character Delete.
+        let action = input::action_for_ctx(&input::Key::parse("delete"), &app.context()).expect("Delete is bound");
+        assert_eq!(action, Action::DeletePlaceholder { before: false });
+        app.key(action);
+        assert!(
+            app.input.trim().is_empty(),
+            "the whole token is removed (only the separator space after it remains), got {:?}",
+            app.input
+        );
+        assert!(app.pastes.is_empty());
     }
 }
 
@@ -1939,6 +2087,47 @@ mod viewport_tests {
         });
         let frame = app.frame();
         assert!(!frame.is_empty(), "the frame still draws its footer");
+    }
+
+    #[test]
+    fn a_long_input_wraps_by_display_cells_and_reports_the_hardware_cursor() {
+        let mut app = App::new(20, 10);
+        app.input = "abcdefghijklmnopqrstuvwxyz".to_string();
+        app.cursor = 26;
+        let frame = app.frame();
+        let (row, col) = app.input_cursor.expect("the composer has a visible cursor");
+        assert!(row < frame.len(), "cursor row {row} inside the frame");
+        assert!(
+            frame[row].contains("rstuvwxyz"),
+            "the tail is visible on the cursor row: {:?}",
+            frame[row]
+        );
+        assert_eq!(col, 3 + 9, "prefix 3 cells + nine chars after the wrap");
+        assert!(
+            frame.iter().any(|line| line.contains(" › abcdefghijklmnopq")),
+            "the first 17 cells stay on the first row: {frame:?}"
+        );
+    }
+
+    #[test]
+    fn a_multiline_input_scrolls_to_keep_the_caret_and_tail_visible() {
+        let mut app = App::new(20, 5);
+        app.input = (0..10).map(|i| format!("line{i}")).collect::<Vec<_>>().join("\n");
+        app.cursor = app.input.chars().count();
+        let frame = app.frame();
+        let (row, _) = app.input_cursor.expect("cursor visible at the end");
+        assert!(frame[row].contains("line9"), "tail line visible: {frame:?}");
+        assert_eq!(app.input_scroll, 6, "ten rows with four visible starts at 6");
+        assert!(
+            frame.iter().all(|line| !line.contains("line0")),
+            "old rows scrolled away: {frame:?}"
+        );
+        // Moving the caret to the start scrolls back up.
+        app.cursor = 0;
+        let first = app.frame();
+        let (row, _) = app.input_cursor.expect("cursor visible at the start");
+        assert!(first[row].contains(" › line0"), "start line visible: {first:?}");
+        assert_eq!(app.input_scroll, 0);
     }
 }
 

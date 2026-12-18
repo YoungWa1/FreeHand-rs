@@ -131,6 +131,7 @@ const STALE = "This page is from a server that has since restarted. Open the add
   + "(running it again prints it); what you typed is kept.";
 const at = (path) => `/api/sessions/${view.session}/${path}`;
 const withTicket = (path, ticket) => `${path}${path.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticket)}`;
+const eventsPath = (id, seq, ticket) => { const after = seq != null && Number.isFinite(Number(seq)) ? `after=${encodeURIComponent(Number(seq))}` : ""; return withTicket(`/api/sessions/${id}/events${after ? `?${after}` : ""}`, ticket); };
 const authURL = (path) => {
   if (!view.assetTicket) throw new Error("This conversation has no asset ticket; reopen it.");
   return withTicket(path, view.assetTicket);
@@ -3637,7 +3638,10 @@ async function openSession(id, carry = false) {
   if (!current()) return false;
   refreshChanged();
   await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
-    const stream = new EventSource(authURL(`/api/sessions/${id}/events`));
+    // Start after the history snapshot's emit cursor. Anything emitted while the page was loading the overview or
+    // connecting is replayed by the server instead of falling into the gap between GET and EventSource.
+    const hadCursor = data.seq != null && Number.isFinite(Number(data.seq));
+    const stream = new EventSource(eventsPath(id, data.seq, view.assetTicket));
     view.stream = stream;
     const ready = () => {
       if (sessionReady === ready) sessionReady = null;
@@ -3653,13 +3657,15 @@ async function openSession(id, carry = false) {
       }
       const ev = JSON.parse(message.data);
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
-      if (ev.type === "hello" && greeted) {
-        if (ev.resumed) {                             // server replayed missed events via Last-Event-ID
+      if (ev.type === "hello" && (greeted || hadCursor)) {
+        if (ev.resumed) {                             // server replayed events after the snapshot / Last-Event-ID
           show(ev);
           ready();
           return;
         }
-        guard(openSession)(id);                       // gap exceeded buffer: reload history cleanly
+        // Gap exceeded the replay window (or this first connection had no usable cursor): reload history cleanly.
+        ready();
+        guard(openSession)(id);
         return;
       }
       if (ev.type === "hello") greeted = true;
@@ -3667,12 +3673,21 @@ async function openSession(id, carry = false) {
       ready();
     };
     stream.onerror = () => {
-      if (greeted && current() && view.stream === stream && typeof notice === "function") {
-        view.reconnecting = true;
-        notice("Connection interrupted — reconnecting…");
+      if (current() && view.stream === stream) {
+        if (greeted && typeof notice === "function") {
+          view.reconnecting = true;
+          notice("Connection interrupted — reconnecting…");
+        }
         // The browser gives up when the server refuses (it restarted with a new address) and keeps trying while it
         // is gone: either way, ask the server, and say what the person can do, or pick up again once it is back.
-        if (stream.readyState === EventSource.CLOSED) watchServer(id, stream);
+        // This also covers a first connection that closes before `hello`; it must not silently lose live updates.
+        if (stream.readyState === EventSource.CLOSED) {
+          if (typeof notice === "function") {
+            view.reconnecting = true;
+            notice("Connection interrupted — reconnecting…");
+          }
+          watchServer(id, stream);
+        }
       }
       ready();
     };
@@ -4194,7 +4209,30 @@ async function send(mode = "steer") {
   view.sending = true;
   view.sentAt = Date.now();
   const images = view.images, files = view.files;
-  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
+  let sentKey = draftKey();
+  // A failed request must return its message without overwriting anything typed or attached meanwhile, and without
+  // leaking it into another conversation's composer. Same conversation: prepend to the new input. Other conversation:
+  // restore into that conversation's own saved draft.
+  const giveBack = () => {
+    if (draftKey() === sentKey) {
+      const typed = input.value;
+      input.value = text + (typed ? (text ? "\n\n" : "") + typed : "");
+      view.images = [...images, ...view.images];
+      view.files = [...files, ...view.files];
+      keepDraft();
+      drawThumbs();
+      grow();
+      return false;
+    }
+    const existing = drafts[sentKey] || "";
+    drafts[sentKey] = text + (existing ? (text ? "\n\n" : "") + existing : "");
+    draftImages[sentKey] = [...images, ...(draftImages[sentKey] || [])];
+    draftFiles[sentKey] = [...files, ...(draftFiles[sentKey] || [])];
+    draftsTouched.add(sentKey);
+    saveDrafts();
+    if (view.session && view.overview) drawSessions();
+    return true;
+  };
   input.value = "";
   view.images = [];
   view.files = [];
@@ -4202,6 +4240,7 @@ async function send(mode = "steer") {
   grow();
   try {
     if (!(await ensureSession())) { giveBack(); return; }
+    sentKey = draftKey();
     log.querySelector(".welcome")?.remove();
     view.sentPics = images.length ? images.map((i) => i.url) : null;
     const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
@@ -4226,8 +4265,8 @@ async function send(mode = "steer") {
     }
   } catch (err) {
     view.sentPics = null;
-    giveBack();
-    notice(err.message);
+    const keptElsewhere = giveBack();
+    notice(err.message + (keptElsewhere ? " The unsent message was kept in its original conversation's draft." : ""));
     if (/freehand login/.test(err.message)) connect("chatgpt");
   } finally {
     view.sending = false;

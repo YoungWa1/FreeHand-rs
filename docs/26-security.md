@@ -25,6 +25,11 @@
     直接不加载，并提示先运行一次交互式 `freehand` 确认）；
   - 打开/列出文件夹不会执行仓库里的任何东西：`@` 提及与快照用的 `git` 调用带 `core.fsmonitor=false`，不会让
     仓库的 `.git/config` 指定命令；
+  - 工作台的 Git 面板同样不信任仓库配置：所有 Git 调用用最高优先级的环境配置覆盖 `core.hooksPath`（指向不可作为
+    目录的可执行文件路径）、清空 `credential.helper`、禁用 `protocol.ext.allow`、关闭 commit/tag 签名，并把仓库
+    自定义的 filter clean/smudge/process、merge driver 置为不做事的失败命令且 `required=false`；工作台的提交也不
+    运行 `pre-commit`/`post-commit` hooks。仓库自定义的 `core.sshCommand`、`gpg.program` 不会被执行；需要标准
+    SSH 认证时使用系统默认 `ssh`。这防止“点 Commit/Merge 就运行仓库自带命令”，不改变用户全局 Git 配置。
   - 但模型仍然会读取它要求的文件与命令输出，恶意文件或网页内容可以尝试提示注入（prompt injection）。在没有
     沙箱的前提下，被策反的模型能做的事与一条命令能做的事相同。
 - **MCP 服务器由你配置。** 来自你的 `config.json`（或 `freehand mcp add`），绝不从仓库读取；MCP 工具调用与普通
@@ -41,8 +46,8 @@
 
 - **保存位置**：`~/.freehand/auth.json`（ChatGPT 登录状态与保存的 API key）。会话、日志、trace 在 `~/.freehand/`
   下，均为**明文**，包含模型看到的一切（包括命令打印出的任何密钥）；它们的安全性靠目录/文件权限，不靠加密。
-- **凭据加密（2026-12-18，R3，默认关闭）**：`FREEHAND_ENCRYPT_AUTH=1` 时，Windows 上 `auth.json` 的密钥字段（`api_keys` 的值，账号的 `access_token`/`refresh_token`/`id_token`）在**保存时**用 **DPAPI**（当前用户范围）密封为 `dpapi:v1:<base64>`；读取**始终**同时接受密封值与旧明文（旧文件照常可用，开启后下次保存即迁移）；非 Windows 平台原样（0600 权限）。**默认关闭**是为了保持 `auth.json` 与上游/Python 运行时的字节契约（`docs/18` L-79）；开启后 Python 端读不了密封值，跨运行时共享同一 `auth.json` 时应保持关闭。实现：`freehand_core::secrets`。
-- **调用追踪保留期（2026-12-18，R6）**：`$FREEHAND_HOME/trace/<session>` 默认保留 14 天、总大小上限 512 MiB，每次打开新 trace 时自动清理（`FREEHAND_TRACE_KEEP_DAYS` / `FREEHAND_TRACE_KEEP_BYTES` 可调，`0` 关闭对应限制）；`freehand-rs --clear-trace` 一键清空 `$FREEHAND_HOME/trace`。追踪内容仍是明文（含完整请求/响应），这两项只限制留存，不加密。
+- **凭据加密（2026-12-18，R3，默认关闭）**：`FREEHAND_ENCRYPT_AUTH=1` 时，Windows 上 `auth.json` 的密钥字段（`api_keys` 的值，账号的 `access_token`/`refresh_token`/`id_token`）在**保存时**用 **DPAPI**（当前用户范围）密封为 `dpapi:v1:<base64>`；读取**始终**同时接受密封值与旧明文（旧文件照常可用，开启后下次保存即迁移）；非 Windows 平台原样（0600 权限）。**默认关闭**是为了保持 `auth.json` 与上游/Python 运行时的字节契约（`docs/18` L-79）；开启后 Python 端读不了密封值，跨运行时共享同一 `auth.json` 时应保持关闭。**所有保存入口统一接入**（CLI `Store`、ChatGPT token 刷新、Web `AuthStore`、工作台 `set_api_key`）：设置 `FREEHAND_ENCRYPT_AUTH=1` 或目标文件已是封套时，新写入的凭据都密封；后续进程即使没带环境变量也不会把已密封文件降级成明文。DPAPI 失败会拒绝写入，而不是静默退回明文；无法解封的封套不会被当作 token/key 发送。实现：`freehand_core::secrets`。
+- **调用追踪保留期（2026-12-18，R6）**：`$FREEHAND_HOME/trace/<session>` 默认保留 14 天、总大小上限 512 MiB，每次打开新 trace 时自动清理（`FREEHAND_TRACE_KEEP_DAYS` / `FREEHAND_TRACE_KEEP_BYTES` 可调，`0` 关闭对应限制）；`freehand-rs --clear-trace` 一键清空 `$FREEHAND_HOME/trace`。清理在取得目标锁之后进行，永不删除当前 trace；仍持有 `calltrace.lock` 的活跃 trace 不参与淘汰。追踪内容仍是明文（含完整请求/响应），这两项只限制留存，不加密。
 - **文件权限**：
   - Unix：`auth.json` 所在目录 0700、文件 0600，写入走临时文件 → `fsync` → `rename`；
   - Windows：用 `icacls` 移除继承，只授予当前用户、SYSTEM、Administrators（目录带 `(OI)(CI)` 继承），其它用户
@@ -72,6 +77,9 @@
   预览源按连接起线程并限制并发（32），超限回 503。
 - **页面渲染**：Markdown 先整体转义再加少量标签；链接只接受 `http(s)`，本地路径是经服务端校验的按钮；页面 CSP 为
   `default-src 'self'`、`frame-ancestors 'none'`。
+- **会话首连不留空洞（2026-12-18）**：`GET /api/sessions/<sid>` 的 `history` 与 `seq` 在同一 emit 边界取得；页面用 `EventSource?after=seq` 接流，快照之后产生的事件由服务端回放。重连沿用 `Last-Event-ID`，超出回放窗口则重新加载历史；首连在 `hello` 前失败也会进入重连监控。
+- **模型发现的出站边界（2026-12-18）**：所有带凭据的模型发现（OpenAI-compatible、Anthropic、ChatGPT Plan）共用同一个客户端构造：只允许 `http(s)`，拒绝链路本地/云元数据等目标，解析结果固定（防 DNS rebinding），且不跟随任何重定向。ChatGPT Plan token 只对官方 `https://api.openai.com/v1` 生效；`auth:"chatgpt"` 配非官方 `api_base` 会在高级设置校验时拒绝。
+- **导出 HTML**：会话文本的 Markdown 普通链接和 `<…>` 自动链接都经过同一 scheme 白名单（`http/https/mailto/本地 file:`）；`javascript:`、`data:text/html` 等不会成为可点击链接，`file://host/...` 与 UNC 形态被拒绝。
 
 ## 5. 桌面壳（Tauri）
 
@@ -80,7 +88,7 @@
 - **IPC 调用方守卫**：Tauri capability 因端口动态而把远程授权写到 `http://127.0.0.1:*`；真正的收窄在每个命令的
   运行时检查里（`trusted_caller`）：窗口标签必须是 `main`，其当前 URL 必须是本次服务端口上的 `http://127.0.0.1`
   或 `http://localhost`，否则一律返回拒绝，不执行命令。页面面向的命令保持原对外名（`pick_folder`、`check_updates` 等），内部实现为 `*_impl`，包装由
-  `guarded_command!` 生成；菜单直接调用的内部函数不经过桥，不受影响。
+  `guarded_command!` 生成；菜单直接调用的内部函数不经过桥，不受影响。唯一例外是 `focus`：壳自有的非聚焦通知卡（标签 `notice`，只加载内置 `notice.html`）点击时可用它唤起主窗口；其它窗口/标签仍被拒绝。
 - **页面 CSP**：`tauri.conf.json` 的 `csp` 不再是 `null`，而是与 Web 服务同级的严格策略（`default-src 'self'`、
   外链图片仅 Google favicon、frame 仅本机回环的 HTML 预览、`connect-src 'self' ipc: http://ipc.localhost`）。
 - 暴露给页面的能力是白名单（dialog、通知、文件夹选择、重启服务、更新检查、UI 状态等）；`file_thumbnail` 只做
@@ -105,7 +113,7 @@
 
 - 默认行为与上游一致：有 `uv-receipt.toml`/`pipx_metadata.json` 时调用对应安装器升级；从源码 checkout 运行则提示
   `git pull`；否则回退 `python -m pip install --upgrade --force-reinstall …`。
-- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**：
+- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**。远端只接受 HTTPS，`http://` 直接拒绝；下载客户端不跟随任何重定向（包括 HTTPS→HTTP 降级），临时文件使用 `create_new` 唯一命名并在 rename 前 `fsync`：
   1. 读取 `sha256sum` 格式清单（`<64 位十六进制>  <资产文件名>`，支持 `#` 注释与二进制模式的 `*` 前缀；格式不对
      立即报错并指出行号）；
   2. 按当前平台选择资产名（优先 `freehand-<target-triple>[.exe]`，回退 `freehand[.exe]`），没有匹配项则报错并列出
@@ -140,7 +148,7 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
 - **没有沙箱**：处理不可信代码请使用容器/虚拟机（例如 `docs/` 中记录的容器用法）；提示注入是本类工具的固有限制。
 - **不走签名的自动安装**：桌面端默认拒绝（需通过 `update-manifest.json` 的 ed25519 签名，R2）；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
 - **Web 端 ChatGPT 登录未实现**（CLI 有）；TUI 的语法高亮是近似分词器（见 `docs/18` L-23）。
-- **持久认证 MCP / ACP 私有 MCP** 上游仅 POSIX，本移植同；Windows 上这两项不可用。
+  - **持久认证 MCP / ACP 私有 MCP** 上游仅 POSIX；本移植已提供跨平台 Rust 实现（见 README 已知边界）。
 - Windows 的 bash 工具依赖 Git Bash；选择 shell 的顺序为 `FREEHAND_BASH` → Git for Windows 安装目录 → `PATH`
   （缺 Bash 时 Linux 回退 `sh`），与上游一致的搜索规则。
 
@@ -164,7 +172,7 @@ $py = $env:FREEHAND_TEST_PYTHON
 - **审批门**（`approval.enabled=true, mode="deny"`）：通过 `FREEHAND_BASH` 钩子把 bash 工具的每次 `-lc` 调用交给 `freehand-rs`，对内置子串规则（`rm -rf`、`mkfs`、`dd if=`、`git push --force`、`Remove-Item -Recurse`、`reg delete`、`shutdown` 等）与自定义 `extra_patterns` 命中时**拒绝执行**（退出 126，输出说明）；`--yolo`（或 `FREEHAND_EXTRAS_YOLO=1`、`mode:"yolo"/"off"`）对本次/配置放行。它**不提问**（bash 工具 stdin 为空）。这是“安全带”而非沙箱：可通过变量、编码、脚本绕过；处理不可信代码请用容器/虚拟机。
 - **路由池 + 请求级故障转移**（`routes[]`）：优先级 / 成功率降级（≥5 次且 <40%）/ 冷却 / 每日预算；`freehand-rs` 启动时设 `FREEHAND_EXTRAS_ROUTING` 让核心 `freehand-agent::failover` 按**每次模型请求**分类：401/402/403/404 与额度/认证码立即冷却并同一调用内换路由，429/5xx/连接交给 turn 重试且连续 2 次失败后冷却换路由，400/413/415/422 与上下文/内容码原样交回核心恢复分支（stream 层失败不换路）；每次尝试计日预算、状态只存 `extras-state.json`，不联网、不上报。只混用同一 transcript API 的路由，Copilot 不参与；显式 `--provider/--api-base/--api-key-env/--model` 时不用池；网络/路由失败可重放同一请求（在工具执行前的请求层），不会整任务重跑。
 - **密钥**：`--setup` 通过既有 `freehand login <service> --key-env <NAME>` 保存到 `auth.json`（沿用 0600/ACL）；`extras.json` 只存**环境变量名**，不存密钥。
-- **审批门模式**：默认 `deny`（直接拒绝，不提问）；`mode:"ask"` 在真实控制终端提示 y/N（60 秒无应答/没有终端一律拒绝）；`yolo` 或 `--yolo`/`FREEHAND_EXTRAS_YOLO=1` 放行本次。`--setup` 新增的免费渠道预设只写 `extras.json` 的路由/日预算与 `auth.json` 的密钥（经 `freehand login`），不保存明文密钥到 extras。`--report` 只读本地 `extras-state.json` 与 `sessions/*/.state/meta.json` 聚合，不联网、不上报。
+- **审批门模式**：默认 `deny`（直接拒绝，不提问）；`mode:"ask"` 与 `deny` 一样会安装门，命中规则时在真实控制终端**完整显示整条命令**并提示 y/N（60 秒无应答/没有终端一律拒绝；过长无法完整显示的脚本直接拒绝，不截断展示）。`yolo` 或 `--yolo`/`FREEHAND_EXTRAS_YOLO=1` 放行本次；未知 mode 或启用门却找不到真实 shell 时启动失败（fail closed）。`mode:"ask"` 的放行只认一次明确 `y`，不记忆、不批量授权。`--force-with-lease` 的豁免只对“本次 git push 仅带 lease 选项、没有 `--force`/`-f`”成立；注释或另一条命令里出现该字符串不会关闭保护。`--setup` 新增的免费渠道预设只写 `extras.json` 的路由/日预算与 `auth.json` 的密钥（经 `freehand login`），不保存明文密钥到 extras。`--report` 只读本地 `extras-state.json` 与 `sessions/*/.state/meta.json` 聚合，不联网、不上报。
 
 ### 10.1 `--serve` 只读状态页与 `subtask` 并行子任务（2026-12-16）
 

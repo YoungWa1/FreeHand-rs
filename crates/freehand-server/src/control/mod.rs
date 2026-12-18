@@ -382,6 +382,10 @@ pub struct Controller {
     /// The last turn's snapshot gate and the commit it recorded: `_wait_snapshot` (`control.Controller`) uses the
     /// first, and `finish_turn` reads the second for `report_changes`.
     snapshot: Mutex<Option<(Arc<ToolsGate>, Arc<Mutex<Option<String>>>)>>,
+    /// Serialises a persisted history read against `emit`. The initial page load returns `{seq, history}` and then
+    /// opens SSE with `after=seq`; without one lock for both halves, an event landing between the history read and
+    /// the seq read is either skipped by the cursor or replayed on top of a history that already contains it.
+    snapshot_order: Mutex<()>,
 }
 
 impl std::fmt::Debug for Controller {
@@ -457,6 +461,7 @@ impl Controller {
             suggestion_turn,
             tools_gate_factory: Mutex::new(None),
             snapshot: Mutex::new(None),
+            snapshot_order: Mutex::new(()),
             journal_seen: std::sync::atomic::AtomicU64::new(0),
             elsewhere: std::sync::atomic::AtomicBool::new(false),
         };
@@ -485,6 +490,7 @@ impl Controller {
             suggestion_turn: Mutex::new(None),
             tools_gate_factory: Mutex::new(None),
             snapshot: Mutex::new(None),
+            snapshot_order: Mutex::new(()),
             journal_seen: std::sync::atomic::AtomicU64::new(0),
             elsewhere: std::sync::atomic::AtomicBool::new(false),
         }
@@ -510,6 +516,7 @@ impl Controller {
             suggestion_turn: Mutex::new(None),
             tools_gate_factory: Mutex::new(None),
             snapshot: Mutex::new(None),
+            snapshot_order: Mutex::new(()),
             journal_seen: std::sync::atomic::AtomicU64::new(0),
             elsewhere: std::sync::atomic::AtomicBool::new(false),
         }
@@ -627,6 +634,8 @@ impl Controller {
     /// (`control.Controller.__init__`). That marker is written first and its failure is swallowed: an optional file must not
     /// make an otherwise completed turn fail.
     pub fn emit(&self, event: Value) -> u64 {
+        // Same lock as `snapshot_cursor_and_history`: a page loading history observes a cut between whole events.
+        let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
         if event.get("type").and_then(Value::as_str) == Some("turn_end") && self.on_disk {
             let status = event.get("status").cloned().unwrap_or(Value::Null);
             let replied = matches!(status.as_str(), Some("replied") | Some("done"));
@@ -800,6 +809,17 @@ impl Controller {
 
     pub fn seq(&self) -> u64 {
         self.log.seq()
+    }
+
+    /// The cursor and persisted history at one emit boundary. The caller returns both in `GET /api/sessions/{sid}`;
+    /// the page opens `EventSource?after=seq`, so anything emitted after this point is replayed from the event log.
+    /// Only file reads happen here (no runtime lock), so `emit` may safely call into control code while holding its
+    /// own runtime lock without creating a lock-order cycle.
+    pub fn snapshot_cursor_and_history(&self) -> (u64, Value) {
+        let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
+        let seq = self.log.seq();
+        let history = crate::control::history(&self.dir);
+        (seq, history)
     }
 
     pub fn subscribe(&self, after: Option<u64>) -> crate::sse::Subscription {

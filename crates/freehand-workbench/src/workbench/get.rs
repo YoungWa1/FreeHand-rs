@@ -290,8 +290,8 @@ fn plan_signs(home: &Path, config: &Map<String, Value>) -> bool {
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .unwrap_or("auto");
-    if mode != "auto" {
-        return mode == "chatgpt";
+    if !matches!(mode, "auto" | "chatgpt") {
+        return false;
     }
     let base = config
         .get("api_base")
@@ -301,6 +301,9 @@ fn plan_signs(home: &Path, config: &Map<String, Value>) -> bool {
         .trim_end_matches('/');
     if base != "https://api.openai.com/v1" {
         return false;
+    }
+    if mode == "chatgpt" {
+        return true;
     }
     if let Some(env) = config
         .get("api_key_env")

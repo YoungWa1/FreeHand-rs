@@ -406,6 +406,9 @@ pub fn auth_object(auth_json: &Path) -> Map<String, Value> {
 /// `auth.Store.has_login`: a refresh token *and* the plan scope.
 pub fn auth_has_login(auth_json: &Path) -> bool {
     let data = auth_object(auth_json);
+    if freehand_core::secrets::has_unrevealed_secrets(&Value::Object(data.clone())) {
+        return false;
+    }
     let Some(subject) = data.get("active").and_then(Value::as_str) else {
         return false;
     };
@@ -433,7 +436,7 @@ pub fn auth_api_key(env: &str, auth_json: &Path) -> Option<String> {
             .and_then(Value::as_object)
             .and_then(|keys| keys.get(env))
             .and_then(Value::as_str)
-            .filter(|key| !key.is_empty())
+            .filter(|key| !key.is_empty() && !key.starts_with(freehand_core::secrets::DPAPI_PREFIX))
             .map(str::to_string),
     }
 }
@@ -453,8 +456,8 @@ pub fn plan_signs(config: &Map<String, Value>, auth_json: &Path) -> bool {
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .unwrap_or("auto");
-    if mode != "auto" {
-        return mode == "chatgpt";
+    if !matches!(mode, "auto" | "chatgpt") {
+        return false;
     }
     let base = config
         .get("api_base")
@@ -464,6 +467,9 @@ pub fn plan_signs(config: &Map<String, Value>, auth_json: &Path) -> bool {
         .trim_end_matches('/');
     if base != RESPONSES_API_BASE.trim_end_matches('/') {
         return false;
+    }
+    if mode == "chatgpt" {
+        return true;
     }
     if let Some(env) = config
         .get("api_key_env")

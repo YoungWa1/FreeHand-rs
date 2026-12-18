@@ -351,6 +351,13 @@ fn main() -> std::process::ExitCode {
             return std::process::ExitCode::from(2);
         }
     };
+    if !gate::mode_is_known(&extras.approval.mode) {
+        eprintln!(
+            "freehand-rs: unknown approval.mode `{}` in extras.json (expected deny, ask, yolo or off); refusing to start without a known gate mode",
+            extras.approval.mode
+        );
+        return std::process::ExitCode::from(2);
+    }
     let now = now_secs();
     let state = config::load_state(&home);
     let route = match router::pick(&extras, &state, inv.route.as_deref(), now) {
@@ -402,12 +409,18 @@ fn main() -> std::process::ExitCode {
     if inv.yolo {
         command.env("FREEHAND_EXTRAS_YOLO", "1");
     }
-    if extras.approval.enabled && extras.approval.mode == "deny" && !yolo {
+    if gate::enforces(&extras.approval) && !yolo {
         match gate::resolve_real_bash() {
             Some(real) => {
                 command.env("FREEHAND_BASH", here()).env("FREEHAND_REAL_BASH", real);
             }
-            None => eprintln!("freehand-rs: approval gate is enabled but no real shell was found; running without it"),
+            None => {
+                eprintln!(
+                    "freehand-rs: approval gate is enabled (mode {}) but no real shell was found (FREEHAND_REAL_BASH); refusing to run without the gate",
+                    extras.approval.mode
+                );
+                return std::process::ExitCode::from(127);
+            }
         }
     }
     let status = match command.status() {

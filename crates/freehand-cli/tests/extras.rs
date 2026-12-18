@@ -680,6 +680,8 @@ fn persistent_server_restarts_after_crashing_during_a_call() {
     let second = sandbox.run(&["mcp", "call", "crashy", "ping_pid", "{}", "--timeout", "10"]);
     let (pid_again, n2) = pid_and_count(&stdout(&second));
     assert_eq!((pid_again, n2), (pid1, 2), "the same child served both calls");
+    let (_, daemon1) = persistent_state_file(&sandbox).expect("daemon state");
+    let mut guard = DaemonGuard::new(daemon1 as u32, pid1);
 
     let crash = sandbox.run(&["mcp", "call", "crashy", "crash", "{}", "--timeout", "10"]);
     assert_eq!(crash.status.code(), Some(1));
@@ -690,6 +692,7 @@ fn persistent_server_restarts_after_crashing_during_a_call() {
     let (pid2, n3) = pid_and_count(&stdout(&third));
     assert_ne!(pid2, pid1, "the crashed server was not replaced");
     assert_eq!(n3, 1, "a new child starts its own counter");
+    guard.child = pid2;
 }
 
 #[test]
@@ -699,6 +702,8 @@ fn normal_tool_error_keeps_the_persistent_server_alive() {
     let first = sandbox.run(&["mcp", "call", "crashy", "ping_pid", "{}", "--timeout", "10"]);
     let (pid1, n1) = pid_and_count(&stdout(&first));
     assert_eq!(n1, 1);
+    let (_, daemon1) = persistent_state_file(&sandbox).expect("daemon state");
+    let _guard = DaemonGuard::new(daemon1 as u32, pid1);
     let error = sandbox.run(&["mcp", "call", "crashy", "no_such_tool", "{}", "--timeout", "10"]);
     assert_eq!(error.status.code(), Some(1));
     assert!(
@@ -723,6 +728,29 @@ fn kill_pid(pid: u32) {
     #[cfg(not(windows))]
     {
         let _ = Command::new("kill").args(["-KILL", &pid.to_string()]).status();
+    }
+}
+
+/// Stops both halves of a persistent MCP pair when a test leaves scope, including on an assertion panic. Killing the
+/// daemon alone used to leave three `freehand mcp _daemon` processes behind after the full suite.
+struct DaemonGuard {
+    daemon: u32,
+    child: u32,
+}
+
+impl DaemonGuard {
+    fn new(daemon: u32, child: u32) -> Self {
+        Self { daemon, child }
+    }
+}
+
+impl Drop for DaemonGuard {
+    fn drop(&mut self) {
+        kill_pid(self.child);
+        // Give the supervisor its idle-exit path a moment, then make sure the daemon itself is gone even if it is
+        // still inside its grace period.
+        std::thread::sleep(std::time::Duration::from_millis(150));
+        kill_pid(self.daemon);
     }
 }
 
@@ -752,6 +780,8 @@ fn persistent_server_restarts_after_child_exits_while_idle() {
     let (pid2, n2) = pid_and_count(&stdout(&second));
     assert_ne!(pid2, pid1, "the idle-killed child was not replaced");
     assert_eq!(n2, 1);
+    let (_, daemon) = persistent_state_file(&sandbox).expect("daemon state");
+    let _guard = DaemonGuard::new(daemon as u32, pid2);
 }
 
 #[test]

@@ -715,8 +715,8 @@ fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
         return false;
     }
     let mode = cfg.get("auth").and_then(Value::as_str).unwrap_or("auto");
-    if mode != "auto" {
-        return mode == "chatgpt";
+    if !matches!(mode, "auto" | "chatgpt") {
+        return false;
     }
     let base = cfg
         .get("api_base")
@@ -726,6 +726,9 @@ fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
     let own = Provider::Responses.api_base();
     if base.trim_end_matches('/') != own.trim_end_matches('/') {
         return false;
+    }
+    if mode == "chatgpt" {
+        return true;
     }
     let env = cfg
         .get("api_key_env")
@@ -922,6 +925,14 @@ mod tests {
         named.insert("api_key_env".into(), json!("MY_KEY"));
         std::fs::write(&auth, json!({"active":"acct","accounts":{"acct":{"refresh_token":"r","plan_usage":true}},"api_keys":{"MY_KEY":"k"}}).to_string()).unwrap();
         assert!(!plan_signs(&Value::Object(named), Some(&auth)));
+        // Explicit chatgpt auth does not override the endpoint rule: only OpenAI's official address gets the token.
+        let mut custom = cfg.as_object().unwrap().clone();
+        custom.insert("auth".into(), json!("chatgpt"));
+        custom.insert("api_base".into(), json!("https://attacker.example/v1"));
+        assert!(!plan_signs(&Value::Object(custom), Some(&auth)));
+        let mut official = cfg.as_object().unwrap().clone();
+        official.insert("auth".into(), json!("chatgpt"));
+        assert!(plan_signs(&Value::Object(official), Some(&auth)));
         let _ = std::fs::remove_dir_all(dir);
     }
 }

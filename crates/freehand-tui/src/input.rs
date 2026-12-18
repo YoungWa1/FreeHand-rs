@@ -527,42 +527,41 @@ pub fn bracketed_paste(data: &str, ctx: &Context<'_>) -> Action {
 pub fn placeholder_at(text: &str, cursor: usize, before: bool) -> Option<(usize, usize)> {
     let chars: Vec<char> = text.chars().collect();
     let cursor = cursor.min(chars.len());
-    let (from, to) = if before { (0, cursor) } else { (cursor, chars.len()) };
-    let mut start = None;
-    let mut end = None;
+    fn token_end(chars: &[char], start: usize) -> Option<usize> {
+        if chars.get(start) != Some(&'[') {
+            return None;
+        }
+        let close = chars[start + 1..].iter().position(|ch| *ch == ']')? + start + 1;
+        let end = close + 1;
+        let token: String = chars[start..end].iter().collect();
+        let valid = token.starts_with("[Image #") && token.ends_with(']')
+            || token.starts_with("[Pasted text #") && token.ends_with(" lines]");
+        valid.then_some(end)
+    }
     if before {
-        for at in (from..to).rev() {
-            if chars[at] == ']' {
-                end = Some(at + 1);
-            } else if chars[at] == '[' {
-                start = Some(at);
-                break;
+        // Backspace at/inside a placeholder removes the whole token. If the cursor sits just after the token this
+        // still finds its opening bracket; if it is after ordinary text, the cursor is past `end` and this returns
+        // None so the key edits that text normally.
+        let start = chars[..cursor].iter().rposition(|ch| *ch == '[')?;
+        let end = token_end(&chars, start)?;
+        return (start < cursor && cursor <= end).then_some((start, end));
+    }
+    // Delete: a token that started before the cursor and still contains it (cursor inside the token, including just
+    // before its closing bracket), or a token that begins exactly at the cursor. Previously the forward-only scan
+    // missed the opening `[` when the cursor was inside, so Delete removed a single bracket and corrupted the token.
+    if cursor > 0 {
+        if let Some(start) = chars[..cursor].iter().rposition(|ch| *ch == '[') {
+            if let Some(end) = token_end(&chars, start) {
+                if cursor < end {
+                    return Some((start, end));
+                }
             }
         }
-    } else {
-        for (at, ch) in chars.iter().enumerate().take(to).skip(from) {
-            if *ch == '[' {
-                start = Some(at);
-            } else if *ch == ']' {
-                end = Some(at + 1);
-                break;
-            }
-        }
     }
-    // A cursor *inside* a token selects that token whichever direction the key came from.
-    if let (Some(left), Some(right)) = (start, end) {
-        if left < cursor && cursor < right {
-            return Some((left, right));
-        }
-    }
-    let (start, end) = (start?, end?);
-    if end > chars.len() || start >= end {
-        return None;
-    }
-    let token: String = chars[start..end].iter().collect();
-    let valid = token.starts_with("[Image #") && token.ends_with(']')
-        || token.starts_with("[Pasted text #") && token.ends_with(" lines]");
-    valid.then_some((start, end))
+    let rel = chars[cursor..].iter().position(|ch| *ch == '[')?;
+    let start = cursor + rel;
+    let end = token_end(&chars, start)?;
+    (cursor < end).then_some((start, end))
 }
 
 /// The action a key press means on the default (idle, full-screen, empty) input.
@@ -974,5 +973,35 @@ mod tests {
         assert_eq!(detect_mode(false, true, true), Mode::FullScreen);
         assert!(accepts_keys(Mode::FullScreen));
         assert!(!accepts_keys(Mode::Pipe));
+    }
+
+    #[test]
+    fn delete_and_backspace_treat_a_placeholder_atomically_from_every_inside_position() {
+        let token = "[Pasted text #1 +3 lines]";
+        let text = format!("{token} tail");
+        // Delete at the opening bracket, at every internal boundary up to just before `]`, removes the whole token.
+        for cursor in 0..token.chars().count() {
+            assert_eq!(
+                placeholder_at(&text, cursor, false),
+                Some((0, token.chars().count())),
+                "Delete at {cursor} must select the whole placeholder"
+            );
+        }
+        // Backspace after the token or inside it removes it whole; Backspace at its start edits the previous text.
+        for cursor in 1..=token.chars().count() {
+            assert_eq!(
+                placeholder_at(&text, cursor, true),
+                Some((0, token.chars().count())),
+                "Backspace at {cursor} must select the whole placeholder"
+            );
+        }
+        assert_eq!(placeholder_at(&text, 0, true), None);
+        // Once the cursor is beyond the closing bracket, Delete edits the following text normally.
+        let after = token.chars().count() + 1;
+        assert_eq!(placeholder_at(&text, after, false), None);
+        assert_eq!(placeholder_at(&text, after, true), None);
+        // Text that only looks like an opening bracket is not a placeholder.
+        assert_eq!(placeholder_at("[note] tail", 2, false), None);
+        assert_eq!(placeholder_at(&format!("{token} tail"), after, true), None);
     }
 }

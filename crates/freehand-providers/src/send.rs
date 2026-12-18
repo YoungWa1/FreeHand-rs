@@ -714,7 +714,10 @@ async fn send_with_steer_inner(
             match error {
                 crate::ws::SocketError::Status(error) => Err(error),
                 crate::ws::SocketError::Failure(failure) => {
-                    Err(ModelError::new(200, failure.message).with_retry_after(failure.retry_after))
+                    // `failure` already carries the service code, the raw body and any retry-after. Rebuilding a
+                    // `ModelError` from its rendered `message` lost the code (the text is not JSON) and made every
+                    // terminal code look retryable at the stream layer.
+                    Err(ModelError::from_stream_failure(&failure))
                 }
                 crate::ws::SocketError::Stream(error) => Err(ModelError::new(200, error.to_string())),
                 crate::ws::SocketError::Cancelled => Err(ModelError::cancelled()),

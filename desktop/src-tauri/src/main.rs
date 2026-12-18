@@ -921,6 +921,13 @@ fn refused_json() -> Value {
     json!({"ok": false, "error": "This request did not come from the FreeHand-rs page."})
 }
 
+/// `focus` is the one command the shell-owned notice card may invoke: the card is non-focusable by design and raises
+/// the main window when clicked. A remote page never carries the `notice` label, and every other command remains
+/// limited to a trusted main-window caller.
+fn focus_caller_allowed(label: &str, main_trusted: bool) -> bool {
+    label == "notice" || (label == "main" && main_trusted)
+}
+
 /// Wrap an inner command with the caller check, so the page-facing name is always guarded.
 macro_rules! guarded_command {
     ($name:ident($($arg:ident : $ty:ty),*) -> $ret:ty, $refuse:expr, $inner:ident) => {
@@ -1021,7 +1028,15 @@ guarded_command!(
 guarded_command!(last_folder() -> Option<String>, None, last_folder_impl);
 guarded_command!(unit remember_folder(folder: Option<String>), remember_folder_impl);
 guarded_command!(unit attention(app: AppHandle), attention_impl);
-guarded_command!(unit focus(app: AppHandle), focus_impl);
+/// The notice card is deliberately non-focusable and asks the shell to raise the main window when clicked. It is a
+/// shell-owned window (label `notice`, only ever loaded from the bundled `notice.html`), so `focus` alone accepts it
+/// in addition to the main service page; every other guarded command still requires `trusted_caller` (`main`).
+#[tauri::command]
+fn focus(window: tauri::WebviewWindow, app: AppHandle) {
+    if focus_caller_allowed(window.label(), trusted_caller(&window)) {
+        focus_impl(app);
+    }
+}
 guarded_command!(async notify(app: AppHandle, title: String, body: String, id: String, look: Value) -> Value, refused_json(), notify_impl);
 guarded_command!(
     file_thumbnail(path: String) -> String,
@@ -1251,6 +1266,23 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_notice_window_may_only_raise_the_main_window_through_the_focus_allowlist() {
+        assert!(
+            focus_caller_allowed("notice", false),
+            "the bundled notice card can ask for focus"
+        );
+        assert!(focus_caller_allowed("main", true));
+        assert!(
+            !focus_caller_allowed("main", false),
+            "a main window on another origin stays refused"
+        );
+        assert!(
+            !focus_caller_allowed("other", true),
+            "another label cannot inherit the notice exception"
+        );
+    }
 
     #[test]
     fn every_command_the_shim_invokes_is_registered_under_the_same_name() {

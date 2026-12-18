@@ -562,3 +562,47 @@ fn a_stale_state_file_is_replaced() {
     assert_ne!(state["token"], "stale-token");
     wait_for_ping(state["url"].as_str().unwrap());
 }
+
+#[test]
+fn stop_never_kills_a_reused_pid_from_a_stale_web_json() {
+    let sandbox = Sandbox::new("stop-reused-pid");
+    // An unrelated live process. On a stale state file the old --stop path would eventually taskkill/kill this PID.
+    let mut unrelated = if cfg!(windows) {
+        Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start an unrelated ping process")
+    } else {
+        Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start an unrelated sleep process")
+    };
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    drop(listener);
+    let stale = serde_json::json!({
+        "url": format!("http://127.0.0.1:{port}/?token=stale-token"),
+        "token": "stale-token",
+        "pid": unrelated.id(),
+        "build": "an-old-build",
+        "version": "0.0.0",
+        "started": 0.0,
+    });
+    std::fs::write(sandbox.state_path(), serde_json::to_vec(&stale).unwrap()).unwrap();
+    let stopped = sandbox.run(&["web", "--stop"]);
+    assert!(stopped.status.success(), "{}", String::from_utf8_lossy(&stopped.stderr));
+    let stdout = String::from_utf8_lossy(&stopped.stdout);
+    assert!(stdout.contains("No background server is running"), "{stdout}");
+    assert!(!sandbox.state_path().exists(), "the stale state file is removed");
+    assert!(
+        unrelated.try_wait().unwrap().is_none(),
+        "the unrelated process with the reused PID must still be alive"
+    );
+    let _ = unrelated.kill();
+    let _ = unrelated.wait();
+}

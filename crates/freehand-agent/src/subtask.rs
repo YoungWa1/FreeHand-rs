@@ -194,10 +194,12 @@ pub async fn run(
     slot: usize,
     progress: Option<std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>>,
 ) -> Result<String, String> {
-    let _permit = semaphore
-        .acquire()
-        .await
-        .map_err(|_| "subtask concurrency gate closed".to_string())?;
+    // Waiting for a slot is cancellable too: before this select a cancelled turn kept a queued subtask asleep on
+    // `acquire()` until an earlier sibling finished or timed out.
+    let _permit = tokio::select! {
+        permit = semaphore.acquire() => permit.map_err(|_| "subtask concurrency gate closed".to_string())?,
+        _ = cancel.cancelled() => return Err("subtask cancelled".to_string()),
+    };
     let args = child_args(cfg, task);
     let mut command = tokio::process::Command::new(binary);
     command
@@ -265,8 +267,23 @@ pub async fn run(
                 crate::bash::kill_tree(pid);
             }
             let _ = tokio::time::timeout(Duration::from_secs(2), &mut waited).await;
-            let _ = stdout_task.await;
-            let _ = stderr_task.await;
+            // `kill_tree` is expected to close every writer. If a descendant escaped (wrong platform, permission
+            // failure, a new session/process group), waiting forever on the inherited pipe would make Stop hang.
+            // Bound the reader joins and detach them rather than blocking the parent turn indefinitely.
+            let mut stdout_task = stdout_task;
+            let mut stderr_task = stderr_task;
+            if tokio::time::timeout(Duration::from_secs(2), &mut stdout_task)
+                .await
+                .is_err()
+            {
+                stdout_task.abort();
+            }
+            if tokio::time::timeout(Duration::from_secs(2), &mut stderr_task)
+                .await
+                .is_err()
+            {
+                stderr_task.abort();
+            }
             if cancel.is_cancelled() {
                 Err("subtask cancelled".to_string())
             } else {
