@@ -111,7 +111,10 @@ $manifest = [ordered]@{ version = $Version; assets = @([ordered]@{ name = $exeNa
 $signKey = if ($env:FREEHAND_UPDATE_SIGN_KEY) { $env:FREEHAND_UPDATE_SIGN_KEY } else { '' }
 $signed = $false
 if ($signKey -and (Test-Path -LiteralPath $signKey)) {
-    $signScript = 'const c=require("crypto"),f=require("fs");const k=c.createPrivateKey(f.readFileSync(process.argv[2],"utf8"));const d=f.readFileSync(process.argv[3]);process.stdout.write(c.sign(null,d,k).toString("hex"));'
+    # `node -e <script> <arg1> <arg2>` exposes the user arguments at argv[1]/argv[2] (argv[0] is the node binary;
+    # there is no script filename). Reading argv[2]/argv[3] tried to parse the manifest as a private key and made
+    # every signed release fail with ERR_OSSL_UNSUPPORTED before the GitHub API was called.
+    $signScript = 'const c=require("crypto"),f=require("fs");const k=c.createPrivateKey(f.readFileSync(process.argv[1],"utf8"));const d=f.readFileSync(process.argv[2]);process.stdout.write(c.sign(null,d,k).toString("hex"));'
     $sigHex = (& node -e $signScript $signKey $manifestPath | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $sigHex.Length -ne 128) { throw "签名 update-manifest.json 失败（node exit $LASTEXITCODE, sig=$($sigHex.Length) hex）" }
     [System.IO.File]::WriteAllText($manifestSigPath, $sigHex, $utf8)
