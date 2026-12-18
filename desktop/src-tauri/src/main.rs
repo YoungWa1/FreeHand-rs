@@ -692,12 +692,14 @@ fn download_installer_with(
                 "20",
                 "-C",
                 "-",
+                "-w",
+                "%{http_code}",
                 "-o",
             ])
             .arg(path)
             .arg(url)
             .stdin(Stdio::null())
-            .stdout(Stdio::null())
+            .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
         {
@@ -738,6 +740,11 @@ fn download_installer_with(
                 return Ok(());
             }
             if grew_at.elapsed() >= stall_after {
+                // curl may have finished (or failed, e.g. with HTTP 416) during this poll interval: judge it by
+                // its exit status rather than reporting a stall.
+                if matches!(child.try_wait(), Ok(Some(_))) {
+                    break;
+                }
                 stalled = true;
                 let _ = child.kill();
                 break;
@@ -751,6 +758,28 @@ fn download_installer_with(
         let size = current_len();
         if expected_size.is_some_and(|total| total > 0 && size >= total) {
             return Ok(());
+        }
+        // `curl -C -` exits 0 when the server answers HTTP 416 ("already complete"): with only a truncated partial
+        // file that is a false success which would otherwise repeat on every retry with the same bytes. The
+        // `--write-out` status tells 416 apart from a real 200/206 without depending on the feed carrying a size.
+        let http_status: String = output
+            .as_ref()
+            .map(|out| String::from_utf8_lossy(&out.stdout).trim().to_string())
+            .unwrap_or_default();
+        let resume_refused = http_status == "416"
+            || output.as_ref().ok().is_some_and(|out| {
+                out.status.code() == Some(33) || {
+                    let lower = stderr.to_ascii_lowercase();
+                    lower.contains("416") || lower.contains("byte ranges")
+                }
+            });
+        if resume_refused {
+            let _ = std::fs::remove_file(path);
+            last_error = "the server refused to resume the download; restarting from the beginning".to_string();
+            if attempt < 40 {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+            }
+            continue;
         }
         let status = output.as_ref().ok().map(|out| out.status);
         if let Some(error) = wait_error {
@@ -1506,5 +1535,52 @@ mod tests {
                 "capability default.json does not list `{identifier}` (permission for `{name}`)"
             );
         }
+    }
+
+    #[test]
+    fn a_refused_resume_restarts_the_download_from_zero_instead_of_looping_on_http_416() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
+        let addr = listener.local_addr().expect("address");
+        let server = std::thread::spawn(move || {
+            let mut saw_range = false;
+            let mut served_full = false;
+            for _ in 0..8 {
+                let Ok((mut socket, _)) = listener.accept() else { break };
+                let mut buffer = [0u8; 4096];
+                let read = socket.read(&mut buffer).unwrap_or(0);
+                let head = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
+                if head.contains("range:") {
+                    saw_range = true;
+                    let _ = socket.write_all(
+                        b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                } else {
+                    served_full = true;
+                    let _ = socket
+                        .write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 10\r\nConnection: close\r\n\r\n0123456789");
+                }
+                let _ = socket.flush();
+                if served_full {
+                    break;
+                }
+            }
+            (saw_range, served_full)
+        });
+        let path = std::env::temp_dir().join(format!("freehand-416-{}.bin", std::process::id()));
+        // A partial file from an earlier attempt, and a feed that carries no size.
+        std::fs::write(&path, b"01234").unwrap();
+        let result = download_installer_with(
+            &format!("http://{addr}/FreeHand-setup.exe"),
+            &path,
+            None,
+            std::time::Duration::from_secs(2),
+        );
+        assert!(result.is_ok(), "the 416 must restart the download: {result:?}");
+        assert_eq!(std::fs::read(&path).expect("downloaded file"), b"0123456789");
+        let (saw_range, served_full) = server.join().expect("server thread");
+        assert!(saw_range, "the first attempt must try to resume the partial file");
+        assert!(served_full, "after the refused resume the download restarts from zero");
+        let _ = std::fs::remove_file(&path);
     }
 }

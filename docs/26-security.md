@@ -30,6 +30,9 @@
     自定义的 filter clean/smudge/process、merge driver 置为不做事的失败命令且 `required=false`；工作台的提交也不
     运行 `pre-commit`/`post-commit` hooks。仓库自定义的 `core.sshCommand`、`gpg.program` 不会被执行；需要标准
     SSH 认证时使用系统默认 `ssh`。这防止“点 Commit/Merge 就运行仓库自带命令”，不改变用户全局 Git 配置。
+    覆盖范围是工作台实际执行的 Git 动作（status/log/remote/branch/stash list/commit/push/merge/switch/worktree/fetch/pull）；
+    工作台当前不调用 `git diff` 与 `git submodule`，所以 `diff.*.textconv`、`diff.external`、`submodule.*.update`
+    不在覆盖内；将来增加这类动作时要同步扩展 `workbench/mod.rs::git_isolation_env` 的覆盖列表。
   - 但模型仍然会读取它要求的文件与命令输出，恶意文件或网页内容可以尝试提示注入（prompt injection）。在没有
     沙箱的前提下，被策反的模型能做的事与一条命令能做的事相同。
 - **MCP 服务器由你配置。** 来自你的 `config.json`（或 `freehand mcp add`），绝不从仓库读取；MCP 工具调用与普通
@@ -78,7 +81,7 @@
 - **页面渲染**：Markdown 先整体转义再加少量标签；链接只接受 `http(s)`，本地路径是经服务端校验的按钮；页面 CSP 为
   `default-src 'self'`、`frame-ancestors 'none'`。
 - **会话首连不留空洞（2026-12-18）**：`GET /api/sessions/<sid>` 的 `history` 与 `seq` 在同一 emit 边界取得；页面用 `EventSource?after=seq` 接流，快照之后产生的事件由服务端回放。重连沿用 `Last-Event-ID`，超出回放窗口则重新加载历史；首连在 `hello` 前失败也会进入重连监控。
-- **模型发现的出站边界（2026-12-18）**：所有带凭据的模型发现（OpenAI-compatible、Anthropic、ChatGPT Plan）共用同一个客户端构造：只允许 `http(s)`，拒绝链路本地/云元数据等目标，解析结果固定（防 DNS rebinding），且不跟随任何重定向。ChatGPT Plan token 只对官方 `https://api.openai.com/v1` 生效；`auth:"chatgpt"` 配非官方 `api_base` 会在高级设置校验时拒绝。
+- **模型发现的出站边界（2026-12-18）**：所有带凭据的模型发现（OpenAI-compatible、Anthropic、ChatGPT Plan）共用同一个客户端构造：只允许 `http(s)`，拒绝链路本地/云元数据等目标，解析结果固定（防 DNS rebinding），且不跟随任何重定向。ChatGPT Plan token 只对官方 `https://api.openai.com/v1` 生效；`auth:"chatgpt"` 配非官方 `api_base` 会在高级设置校验时拒绝。自定义的公网 `api_base`（你自己的网关）仍会收到你为它保存的 Anthropic / OpenAI-compatible key——这是自定义网关功能本身；上述边界只保证凭据不会被发往回环/保留网段、链路本地/元数据地址或重定向目标。
 - **导出 HTML**：会话文本的 Markdown 普通链接和 `<…>` 自动链接都经过同一 scheme 白名单（`http/https/mailto/本地 file:`）；`javascript:`、`data:text/html` 等不会成为可点击链接，`file://host/...` 与 UNC 形态被拒绝。
 
 ## 5. 桌面壳（Tauri）
@@ -113,7 +116,7 @@
 
 - 默认行为与上游一致：有 `uv-receipt.toml`/`pipx_metadata.json` 时调用对应安装器升级；从源码 checkout 运行则提示
   `git pull`；否则回退 `python -m pip install --upgrade --force-reinstall …`。
-- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**。远端只接受 HTTPS，`http://` 直接拒绝；下载客户端不跟随任何重定向（包括 HTTPS→HTTP 降级），临时文件使用 `create_new` 唯一命名并在 rename 前 `fsync`。桌面自动更新下载每 20 秒无字节增长即终止并续传重试（覆盖 TLS/代理隧道卡死），每轮 300 秒硬上限，按 GitHub 资产大小识别完整文件；下载期间界面显示进度状态，失败显示原因并恢复按钮：
+- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**。远端只接受 HTTPS，`http://` 直接拒绝；下载客户端不跟随任何重定向（包括 HTTPS→HTTP 降级），临时文件使用 `create_new` 唯一命名并在 rename 前 `fsync`。桌面自动更新下载每 20 秒无字节增长即终止并续传重试（覆盖 TLS/代理隧道卡死），每轮 300 秒硬上限，按 GitHub 资产大小识别完整文件；续传被服务器以 HTTP 416/不支持 Range 拒绝（curl exit 33）时删除残片从头重下，不再反复续传；下载期间界面显示进度状态，失败显示原因并恢复按钮：
   1. 读取 `sha256sum` 格式清单（`<64 位十六进制>  <资产文件名>`，支持 `#` 注释与二进制模式的 `*` 前缀；格式不对
      立即报错并指出行号）；
   2. 按当前平台选择资产名（优先 `freehand-<target-triple>[.exe]`，回退 `freehand[.exe]`），没有匹配项则报错并列出
@@ -147,7 +150,7 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
 
 - **没有沙箱**：处理不可信代码请使用容器/虚拟机（例如 `docs/` 中记录的容器用法）；提示注入是本类工具的固有限制。
 - **不走签名的自动安装**：桌面端默认拒绝（需通过 `update-manifest.json` 的 ed25519 签名，R2）；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
-- **Web 端 ChatGPT 登录未实现**（CLI 有）；TUI 的语法高亮是近似分词器（见 `docs/18` L-23）。
+- TUI 的语法高亮是近似分词器（见 `docs/18` L-23）；Web 端 ChatGPT 浏览器登录与 CLI 共用同一 OAuth 流程（`crates/freehand-server/src/http/routes_settings.rs`，2026-12-18 已实现）。
   - **持久认证 MCP / ACP 私有 MCP** 上游仅 POSIX；本移植已提供跨平台 Rust 实现（见 README 已知边界）。
 - Windows 的 bash 工具依赖 Git Bash；选择 shell 的顺序为 `FREEHAND_BASH` → Git for Windows 安装目录 → `PATH`
   （缺 Bash 时 Linux 回退 `sh`），与上游一致的搜索规则。

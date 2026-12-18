@@ -606,3 +606,70 @@ fn stop_never_kills_a_reused_pid_from_a_stale_web_json() {
     let _ = unrelated.kill();
     let _ = unrelated.wait();
 }
+
+#[test]
+fn stop_keeps_web_json_and_the_process_when_the_server_does_not_answer() {
+    let sandbox = Sandbox::new("stop-busy-server");
+    // A live process owns the recorded PID; an unanswered probe must never signal it or delete the state file.
+    let mut busy = if cfg!(windows) {
+        Command::new("ping")
+            .args(["-n", "30", "127.0.0.1"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start an unrelated ping process")
+    } else {
+        Command::new("sleep")
+            .arg("30")
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .expect("start an unrelated sleep process")
+    };
+    // A server that is alive but busy: it accepts the connection and never writes a reply, so every probe times out.
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    listener.set_nonblocking(true).unwrap();
+    let _silent_server = std::thread::spawn(move || {
+        let mut held = Vec::new();
+        let deadline = Instant::now() + Duration::from_secs(30);
+        while Instant::now() < deadline && held.len() < 8 {
+            match listener.accept() {
+                Ok((socket, _)) => {
+                    let _ = socket.set_nonblocking(false);
+                    held.push(socket);
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+    let state = serde_json::json!({
+        "url": format!("http://127.0.0.1:{port}/?token=stale-token"),
+        "token": "stale-token",
+        "pid": busy.id(),
+        "build": "an-old-build",
+        "version": "0.0.0",
+        "started": 0.0,
+    });
+    std::fs::write(sandbox.state_path(), serde_json::to_vec(&state).unwrap()).unwrap();
+    let stopped = sandbox.run(&["web", "--stop"]);
+    assert!(
+        !stopped.status.success(),
+        "an unanswered ping must not be reported as a stopped server"
+    );
+    let stderr = String::from_utf8_lossy(&stopped.stderr);
+    assert!(stderr.contains("did not answer /api/ping"), "{stderr}");
+    assert!(
+        sandbox.state_path().exists(),
+        "web.json must be kept when the server could not be reached"
+    );
+    assert!(
+        busy.try_wait().unwrap().is_none(),
+        "the recorded process must still be alive"
+    );
+    let _ = busy.kill();
+    let _ = busy.wait();
+}

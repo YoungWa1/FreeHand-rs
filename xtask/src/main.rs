@@ -59,6 +59,48 @@ fn check_no_nul(root: &Path) -> Vec<String> {
     bad
 }
 
+/// Markdown documents must not carry ASCII control characters other than tab, newline and carriage return.
+///
+/// A Python form-feed/backspace/bell escape written into a doc by a patch script silently turns a path such as
+/// `freehand-rs` into a form feed plus `reehand-rs`: the sentence reads broken and copied paths carry invisible
+/// bytes (`docs/07` 265). The check covers README.md, AGENTS.md and every `.md` under `docs/`.
+fn check_markdown_controls(root: &Path) -> Vec<String> {
+    fn markdown_files(dir: &Path, out: &mut Vec<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else { return };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                markdown_files(&path, out);
+            } else if path.extension().and_then(|ext| ext.to_str()) == Some("md") {
+                out.push(path);
+            }
+        }
+    }
+    let mut files = vec![root.join("AGENTS.md"), root.join("README.md")];
+    markdown_files(&root.join("docs"), &mut files);
+    let mut bad = Vec::new();
+    for path in files {
+        let Ok(bytes) = std::fs::read(&path) else { continue };
+        let mut line = 1usize;
+        let mut hits: Vec<String> = Vec::new();
+        for byte in &bytes {
+            if *byte == 10 {
+                line += 1;
+            } else if matches!(*byte, 0x00..=0x08 | 0x0b | 0x0c | 0x0e..=0x1f | 0x7f) && hits.len() < 4 {
+                hits.push(format!("line {line}: 0x{byte:02x}"));
+            }
+        }
+        if !hits.is_empty() {
+            bad.push(format!(
+                "control character in {} ({})",
+                path.strip_prefix(root).unwrap_or(&path).display(),
+                hits.join(", ")
+            ));
+        }
+    }
+    bad
+}
+
 /// Count the `#[test]` / `#[tokio::test]` attributes the README promises, and compare it with the number there.
 fn check_readme_test_count(root: &Path) -> Vec<String> {
     let mut count = 0usize;
@@ -218,6 +260,7 @@ fn main() {
     let mut problems = Vec::new();
     let mut notes = Vec::new();
     problems.extend(check_no_nul(&root));
+    problems.extend(check_markdown_controls(&root));
     problems.extend(check_readme_test_count(&root));
     problems.extend(check_web(&root));
     selfcheck::run(&root, &mut notes, &mut problems);
@@ -228,7 +271,7 @@ fn main() {
         }
     }
     if problems.is_empty() {
-        println!("\nxtask check: ok (selfcheck.py checks + NUL bytes, README test count, web manifest + patch replay)");
+        println!("\nxtask check: ok (selfcheck.py checks + NUL bytes, Markdown controls, README test count, web manifest + patch replay)");
     } else {
         println!("\nproblems:");
         for problem in &problems {

@@ -261,7 +261,7 @@ def check_state_paths() -> None:
         for name in STATE_NAMES:
             pattern = r'join\(\s*"' + re.escape(name) + r'"\s*\)'
             for match in re.finditer(pattern, production):
-                if production[: match.start()].rstrip().endswith('.join(".state")'):
+                if production[: match.start()].rstrip().endswith('.join(".state").'):
                     continue
                 line = production[: match.start()].count("\n") + 1
                 fail("state-path", f"{path.relative_to(ROOT)}:{line}: joins {name} directly; use state_dir()/meta_path()")
@@ -367,6 +367,10 @@ def check_console_windows() -> None:
     files = list(CRATES.rglob("src/**/*.rs")) + list((ROOT / "desktop" / "src-tauri" / "src").rglob("*.rs"))
     for path in files:
         if path.name in CONSOLE_SKIP:
+            continue
+        # freehand-rs (freehand-extras) 是控制台子系统 CLI 包装器：子进程共享调用者控制台，不会在 GUI 窗口上弹窗，
+        # 与 xtask/src/selfcheck.rs 的排除保持一致。
+        if path.relative_to(ROOT).as_posix().startswith("crates/freehand-extras/"):
             continue
         text = path.read_text(encoding="utf-8", errors="replace")
         lines = text.splitlines()
@@ -499,6 +503,31 @@ def check_no_nul_bytes() -> None:
         note("nul-bytes", "no raw NUL bytes in Rust sources")
 
 
+def check_markdown_controls() -> None:
+    """No ASCII control characters (other than tab/newline/CR) in README.md, AGENTS.md or docs/**/*.md."""
+    files = [ROOT / "README.md", ROOT / "AGENTS.md"]
+    docs = ROOT / "docs"
+    if docs.exists():
+        files.extend(sorted(docs.rglob("*.md")))
+    found = []
+    for path in files:
+        if not path.exists():
+            continue
+        hits = []
+        line = 1
+        for byte in path.read_bytes():
+            if byte == 10:
+                line += 1
+            elif (byte <= 8 or byte in (11, 12) or 14 <= byte <= 31 or byte == 127) and len(hits) < 4:
+                hits.append(f"line {line}: 0x{byte:02x}")
+        if hits:
+            found.append(f"{path.relative_to(ROOT)} ({', '.join(hits)})")
+    if found:
+        fail("markdown-controls", "ASCII control character in Markdown: " + ", ".join(found))
+    else:
+        note("markdown-controls", "no ASCII control characters in Markdown documents")
+
+
 def count_test_attributes() -> int:
     total = 0
     for root in [CRATES, ROOT / "desktop" / "src-tauri" / "src"]:
@@ -582,6 +611,7 @@ def main() -> int:
     check_web_manifest()
     check_reference_copy()
     check_no_nul_bytes()
+    check_markdown_controls()
     check_readme_test_count()
     check_no_upstream_line_refs()
 

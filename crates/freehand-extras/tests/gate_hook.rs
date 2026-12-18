@@ -4,7 +4,12 @@
 use std::process::Command;
 
 fn work_home(name: &str, extras: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("fh-extras-hook-{}-{name}", std::process::id()));
+    // Unique per call: the launcher tests run in parallel and two of them share a `name` (mode "ask" is used by
+    // both the gate-install test and the --yolo test). A shared directory let one test delete and recreate the
+    // home while the other wrapper was reading extras.json and running the fake core.
+    static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let sequence = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let dir = std::env::temp_dir().join(format!("fh-extras-hook-{}-{name}-{sequence}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(dir.join("extras.json"), extras).unwrap();

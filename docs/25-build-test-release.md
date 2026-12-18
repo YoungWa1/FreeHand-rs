@@ -28,8 +28,7 @@ cargo xtask check                          # 等价于 tools\selfcheck.py --stri
 cargo xtask acceptance --strict            # 等价于 tools\acceptance.py --strict
 & $py tools\parity_modelcalls.py          # 需要先有 parity_stream 示例（见 §5.4）
 & $py tools\parity_guard.py --strict      # 差分语料防篡改 + 留出隔离 + 反作弊静态检查
-& $py toolsench.py --samples 7 --json benchmarks
-esults-2026-12-15.json   # 性能/内存基准（需已编译二进制）
+& $py tools\bench.py --samples 7 --json benchmarks\results-2026-12-15.json   # 性能/内存基准（需已编译二进制）
 
 # 5) 出 NSIS 安装包（版本号默认跟随上游 0.1.5；四段产品版本用 -ProductVersion）
 pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.5.18

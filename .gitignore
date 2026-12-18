@@ -26,3 +26,6 @@ desktop/r1-report.json
 desktop/shell-report.txt
 desktop/probe/__pycache__/
 *.tmp
+
+# Scratch logs from local review/test runs.
+.tmp-*.log

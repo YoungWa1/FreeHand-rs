@@ -121,7 +121,7 @@ README "1,734 tests"、"fixtures 46 files" 已过期；`selfcheck` 当前 28 条
 | 发现 | 状态 | 落点 |
 |---|---|---|
 | 4.1 `build.ps1` 短参数不可用 | **已修** | `tools/build.ps1` 去 `param(...)` 改读 `$args`；`build.ps1 test -p freehand-core -- --nocapture` 与 `clippy ... -- -D warnings` 实测通过 |
-| 4.2 默认 TMP 落在外层 git 仓库 | **已修** | `env.ps1` TMP 候选跳过带 `.git` 祖先的目录（回退 `%LOCALAPPDATA%h-tmp`）；`upstream_server.rs` 夹具设 `GIT_CEILING_DIRECTORIES` |
+| 4.2 默认 TMP 落在外层 git 仓库 | **已修** | `env.ps1` TMP 候选跳过带 `.git` 祖先的目录（回退 `%LOCALAPPDATA%\fh-tmp`）；`upstream_server.rs` 夹具设 `GIT_CEILING_DIRECTORIES` |
 | 4.3 HTML 预览源单线程阻塞 | **已修** | `html_preview.rs` 每连接线程 + `MAX_CONNECTIONS=32`（超限 503）；新增回归测试 `a_stalled_client_does_not_block_the_preview_origin` |
 | 4.4 桌面 remote capability 通配端口 | **已收紧** | `desktop/src-tauri/src/main.rs` 新增 `navigation_allowed` + `on_navigation`，主框架只能停在服务 origin 或 `about:blank`；单测 8 条断言。CSP 仍为 `null`（Tauri 对远程页面的 CSP 局限，见 `docs/audit/S` §4.3） |
 | 4.5 README/门禁数字漂移 | **部分修复** | README 测试数与 `build.ps1` 用法已更新；`docs/10` server 341→342。更正：`selfcheck.py`/`acceptance.py` 的默认候选本来就优先 `vendor/freehand-0.1.5`，此前失败只因显式设了 `FREEHAND_UPSTREAM` 指向非原始 checkout |

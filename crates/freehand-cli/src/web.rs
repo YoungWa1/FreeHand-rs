@@ -216,7 +216,7 @@ fn background_server() -> Result<i32, String> {
 
     // `daemon.ensure`: reuse, keep a busy older build, else replace it.
     if let Some(state) = read_state(&home) {
-        if let Some(answer) = ping(&state) {
+        if let PingOutcome::Answered(answer) = ping(&state) {
             if answer.get("build").and_then(Value::as_str) == Some(build.as_str()) {
                 println!("{}", startup_line(&state.url, version(), true, false));
                 return Ok(0);
@@ -398,10 +398,29 @@ fn stop_server() -> Result<i32, String> {
     // A PID in a stale `web.json` may have been reused by an unrelated process. Never signal it on the strength of
     // that file alone: the authenticated ping must prove it is this FreeHand server (same pid/build/version) before
     // shutdown or a forced tree kill is allowed.
-    let Some(hello) = ping(&state) else {
-        remove_state_if_pid(&home, state.pid);
-        println!("No background server is running (removed a stale web.json).");
-        return Ok(0);
+    // A busy server can miss one short timeout, so only a refused connection (nothing listening, or a different
+    // service answered) may remove the state; an unanswered probe keeps both the state file and the process alone.
+    let mut outcome = ping(&state);
+    for _ in 0..PING_ATTEMPTS - 1 {
+        if !matches!(outcome, PingOutcome::NoAnswer) {
+            break;
+        }
+        std::thread::sleep(PING_RETRY_DELAY);
+        outcome = ping(&state);
+    }
+    let hello = match outcome {
+        PingOutcome::Answered(hello) => hello,
+        PingOutcome::NoAnswer => {
+            return Err(format!(
+                "the background server (pid {}) did not answer /api/ping; keeping web.json and stopping nothing. Try again, or end pid {} yourself if it is stuck",
+                state.pid, state.pid
+            ));
+        }
+        PingOutcome::Refused => {
+            remove_state_if_pid(&home, state.pid);
+            println!("No background server is running (removed a stale web.json).");
+            return Ok(0);
+        }
     };
     let same_server = hello.get("pid").and_then(Value::as_u64) == Some(u64::from(state.pid))
         && hello.get("build").and_then(Value::as_str) == Some(state.build.as_str())
@@ -505,27 +524,70 @@ fn restrict_dir(path: &Path) {
 // ----------------------------------------------------------------------------------------------------------------------
 // Talking to a server that is already running
 
-fn ping(state: &State) -> Option<Value> {
-    let port = port_of(&state.url)?;
-    let reply = request(port, "GET", "/api/ping", Some(&state.token), None)?;
-    if reply.status != 200 {
-        return None;
+/// How many times `--stop` asks `/api/ping` before deciding a recorded server is unreachable.
+const PING_ATTEMPTS: usize = 3;
+/// Pause between those probes, so a short scheduling stall on a live server is not read as "stopped".
+const PING_RETRY_DELAY: Duration = Duration::from_millis(500);
+
+/// What a probe of a recorded server told us.
+enum PingOutcome {
+    /// The authenticated `/api/ping` answered with this body.
+    Answered(Value),
+    /// Nothing is listening on the port (or a different service answered): the state file is stale.
+    Refused,
+    /// No usable answer within the timeouts: the server may still be alive and busy.
+    NoAnswer,
+}
+
+fn ping(state: &State) -> PingOutcome {
+    let Some(port) = port_of(&state.url) else {
+        return PingOutcome::Refused;
+    };
+    match request(port, "GET", "/api/ping", Some(&state.token), None) {
+        Ok(reply) if reply.status == 200 => match serde_json::from_str::<Value>(&reply.body) {
+            Ok(value) => PingOutcome::Answered(value),
+            Err(_) => PingOutcome::NoAnswer,
+        },
+        // A non-200 reply means this port is not the server the state file names.
+        Ok(_) | Err(RequestFailure::Refused) => PingOutcome::Refused,
+        Err(RequestFailure::NoAnswer) => PingOutcome::NoAnswer,
     }
-    serde_json::from_str(&reply.body).ok()
 }
 
 fn shutdown(state: &State) -> Option<()> {
     let port = port_of(&state.url)?;
-    let reply = request(port, "POST", "/api/shutdown", Some(&state.token), Some("{}"))?;
+    let reply = request(port, "POST", "/api/shutdown", Some(&state.token), Some("{}")).ok()?;
     (reply.status == 200).then_some(())
 }
 
+/// Why a loopback call produced no usable reply.
+enum RequestFailure {
+    /// The connection was refused: nothing listens on that port.
+    Refused,
+    /// Connected (or tried to) but no complete reply arrived within the timeouts.
+    NoAnswer,
+}
+
 /// `daemon._call` without a client library: a loopback GET/POST with the bearer token.
-fn request(port: u16, method: &str, path: &str, token: Option<&str>, body: Option<&str>) -> Option<Reply> {
+fn request(
+    port: u16,
+    method: &str,
+    path: &str,
+    token: Option<&str>,
+    body: Option<&str>,
+) -> Result<Reply, RequestFailure> {
     let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
-    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).ok()?;
-    stream.set_read_timeout(Some(Duration::from_secs(3))).ok()?;
-    stream.set_write_timeout(Some(Duration::from_secs(3))).ok()?;
+    let mut stream = match TcpStream::connect_timeout(&addr, Duration::from_secs(3)) {
+        Ok(stream) => stream,
+        Err(error) if error.kind() == std::io::ErrorKind::ConnectionRefused => return Err(RequestFailure::Refused),
+        Err(_) => return Err(RequestFailure::NoAnswer),
+    };
+    stream
+        .set_read_timeout(Some(Duration::from_secs(3)))
+        .map_err(|_| RequestFailure::NoAnswer)?;
+    stream
+        .set_write_timeout(Some(Duration::from_secs(3)))
+        .map_err(|_| RequestFailure::NoAnswer)?;
     let mut request = format!("{method} {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
     if let Some(token) = token {
         request.push_str(&format!("Authorization: Bearer {token}\r\n"));
@@ -538,13 +600,20 @@ fn request(port: u16, method: &str, path: &str, token: Option<&str>, body: Optio
     if let Some(body) = body {
         request.push_str(body);
     }
-    stream.write_all(request.as_bytes()).ok()?;
+    stream
+        .write_all(request.as_bytes())
+        .map_err(|_| RequestFailure::NoAnswer)?;
     let mut raw = Vec::new();
-    stream.read_to_end(&mut raw).ok()?;
+    stream.read_to_end(&mut raw).map_err(|_| RequestFailure::NoAnswer)?;
     let text = String::from_utf8_lossy(&raw);
-    let (head, body) = text.split_once("\r\n\r\n")?;
-    let status = head.lines().next()?.split(' ').nth(1)?.parse().ok()?;
-    Some(Reply {
+    let (head, body) = text.split_once("\r\n\r\n").ok_or(RequestFailure::NoAnswer)?;
+    let status = head
+        .lines()
+        .next()
+        .and_then(|line| line.split(' ').nth(1))
+        .and_then(|code| code.parse().ok())
+        .ok_or(RequestFailure::NoAnswer)?;
+    Ok(Reply {
         status,
         body: body.to_string(),
     })

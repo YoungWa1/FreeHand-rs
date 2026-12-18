@@ -515,7 +515,7 @@ Every fixture, doc line reference and acceptance result assumed the locked state
   `providers.iter_sse` / `read_stream` / `Chat.read_stream`（Windows 上可直接 import，win32 守卫只在 CLI 入口）
   与移植侧装配器在**同一份 SSE 字节**上差分：**44/45 一致（含 WebSocket 真实帧与 Anthropic relay），1 条已登记差异（BOM），0 条未解释**；台架当天抓到并
 
-**门禁分级（2026-12-14）**：这套 conformance 只在 tag 与 workflow_dispatch 时跑；每次 push 的门是 fmt/clippy/全量测试 + selfcheck/cceptance（docs/17 §5.6）。
+**门禁分级（2026-12-14）**：这套 conformance 只在 tag 与 workflow_dispatch 时跑；每次 push 的门是 fmt/clippy/全量测试 + selfcheck/acceptance（docs/17 §5.6）。
   修掉"流失败丢 code"与"流失败被渲染成 `HTTP 200: …`"两个真实缺陷（`docs/18` L-34/L-35）。
 - `tools/selfcheck.py` 的 0x0C 字节修正后，抄袭门禁恢复执行（参考树缺失时输出 note，不再静默）；parity 报告
   写入 `runtimes` 与 `generated_at`。
@@ -777,3 +777,9 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 （原 `A-M2-06` 缺少 `providers.py:127` 片段的问题已随注释符号化修正为 `providers.read_stream`，manifest 已同步，不再失败。）
 
 > 2026-12-16 补：live `<details>` 运行中必须自动展开（`box.open = true`），否则过程文字被收起的 details 藏住；结束时自动收起。见 `docs/18` L-68。
+
+
+### 7.34 2026-12-18：复评 R2 收尾修复（N1–N6）
+
+- 对照 `E:\Agent\FreeHand-rs-复评-2026-12-18-r2.md`（8.6 分）修复全部 6 条低优先级发现，并修掉一个 `gate_hook` 测试竞态：`web --stop` 探测分类 + 3 次重试；桌面更新识别 curl 对 HTTP 416 的 exit 0 伪成功并删除残片重下；修复 8 个 Markdown 文件被 Python 转义吞掉的字符（10 处）并加双侧「Markdown 无控制字符」门禁；`docs/26` 删陈旧条目并补齐出站/Git 覆盖说明；`ask` 提示转义控制字符；清理根目录未跟踪日志并加 `.gitignore`。
+- 台账 `docs/07` 265；实现差异 `docs/18` L-85。验证：fmt / clippy -D warnings / 全量 123 目标 1907 passed / xtask check / acceptance --strict（76/0/40/3）/ JS 7/7。

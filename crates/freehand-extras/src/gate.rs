@@ -252,7 +252,7 @@ fn ask_on_terminal(command: &str, reason: &str) -> bool {
         "
 [freehand-rs gate] dangerous command ({reason}): {}
 Allow this command? [y/N] (60 s without an answer = no): ",
-        command
+        display_safe(command)
     );
     let _ = output.flush();
     let (tx, rx) = mpsc::channel();
@@ -263,6 +263,29 @@ Allow this command? [y/N] (60 s without an answer = no): ",
         let _ = tx.send(read && line.trim().eq_ignore_ascii_case("y"));
     });
     matches!(rx.recv_timeout(Duration::from_secs(60)), Ok(true))
+}
+
+/// Printable form of a model-supplied command for the terminal prompt.
+///
+/// The command can come from model output or from a file the model read. Raw ESC/CR/C1 bytes in the prompt could
+/// clear the screen or fake what is being approved, so every control character except newline and tab is shown as an
+/// escape; what the person reads is what will run.
+fn display_safe(command: &str) -> String {
+    let mut out = String::with_capacity(command.len());
+    for ch in command.chars() {
+        match ch {
+            '\n' | '\t' => out.push(ch),
+            ch if ch.is_control() => {
+                if (ch as u32) <= 0xff {
+                    out.push_str(&format!("\\x{:02x}", ch as u32));
+                } else {
+                    out.push_str(&format!("\\u{{{:04x}}}", ch as u32));
+                }
+            }
+            ch => out.push(ch),
+        }
+    }
+    out
 }
 
 /// Locate the real shell while ignoring our own executable (the gate must never exec itself).
@@ -489,6 +512,22 @@ mod tests {
         assert!(
             refusal_with(&ask, "rm -rf /tmp/x", &extra, true, &mut |_, _| false).is_none(),
             "--yolo skips the prompt"
+        );
+    }
+
+    #[test]
+    fn the_approval_prompt_escapes_control_characters_in_the_command() {
+        let shown = display_safe("echo ok\r\x1b[2J\nrm -rf / \u{9b}1m\tend");
+        assert!(shown.contains("\\x0d"), "{shown}");
+        assert!(shown.contains("\\x1b[2J"), "{shown}");
+        assert!(shown.contains("\\x9b1m"), "{shown}");
+        assert!(
+            shown.contains('\n') && shown.contains('\t'),
+            "readable whitespace stays: {shown}"
+        );
+        assert!(
+            !shown.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
+            "no control character can reach the terminal: {shown}"
         );
     }
 }

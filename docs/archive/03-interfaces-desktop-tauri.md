@@ -663,9 +663,9 @@ Tauri 侧要同样处理，否则点击卡片「打开了会话但窗口不置�
 
 ## 附录：已拍板决策（需求方）
 
-1. **文件拖拽：不改 pp.js。** 采用新增 shim 层桥接：shim 监听 Tauri 的 onDragDropEvent，把 Vec<PathBuf> 注入成原前端期望的 File/DataTransfer 形状。若上游自身改了拖拽实现，本实现跟随上游并删除 shim。原文档中「必须改前端 JS」的结论作废。
+1. **文件拖拽：不改 `app.js`。** 采用新增 shim 层桥接：shim 监听 Tauri 的 onDragDropEvent，把 Vec<PathBuf> 注入成原前端期望的 File/DataTransfer 形状。若上游自身改了拖拽实现，本实现跟随上游并删除 shim。原文档中「必须改前端 JS」的结论作废。
 2. **桌面端跟随上游，不偏离原项目。** 任何为了 Tauri 而改造 web/ 的方案一律否决；适配只允许发生在 Tauri 壳与 shim 层。
-3. **后端为独立 sidecar reehandd**，窗口加载 http://127.0.0.1:<port>/?token=…，保「关窗不中断 turn」。
+3. **后端为独立 sidecar `freehandd`**，窗口加载 http://127.0.0.1:<port>/?token=…，保「关窗不中断 turn」。
 4. **Windows 原生支持**：Tauri 打包产物需在 Windows 原生可用（不再经 WSL2）。
 
 

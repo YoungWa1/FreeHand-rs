@@ -55,7 +55,7 @@ MSYS 的 bash 建不了 `\BaseNamedObjects`（`0xC0000022`，terminal/tools_gate
 
 ## 参考项目：只读，绝对不移植
 
-`E:\Agentreehand-rs-main`（`zylbeyondlimits/freehand-rs`）**只作为阅读参考**，用于理解问题、比较思路、发现
+`E:\Agent\freehand-rs-main`（`zylbeyondlimits/freehand-rs`）**只作为阅读参考**，用于理解问题、比较思路、发现
 我们漏掉的场景。**禁止**把它的代码复制、改写后移植、或把它的行为当作正确基准；即使它是 MIT 许可也不改变这条。
 
 - 任何实现都必须回到**上游 Python（`UPSTREAM.lock` 钉住的 `E:\Agent\FreeHand`）**逐行对照后独立编写。
