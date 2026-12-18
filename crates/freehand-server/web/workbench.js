@@ -2668,12 +2668,25 @@
           if (installButton) { installButton.remove(); installButton = null; }
           if (!pending) return;
           installButton = button(tr("Install update", "安装更新"), async () => {
+            const label = installButton;
+            label.textContent = tr("Downloading update…", "正在下载更新…");
+            label.setAttribute("aria-busy", "true");
+            toast(tr("Downloading the update… The installer starts automatically after verification.",
+              "正在下载更新，校验通过后将自动启动安装程序…"));
+            const restore = () => {
+              label.textContent = tr("Install update", "安装更新");
+              label.removeAttribute("aria-busy");
+            };
             try {
               const answer = await desktop.installUpdate(pending.url);
               if (answer?.ok) toast(tr("The installer is starting…", "正在启动安装程序…"));
-              else toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
+              else {
+                restore();
+                toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
+              }
             } catch (error) {
               // A refused IPC call (missing permission, invalid caller) rejects; show it instead of failing silently.
+              restore();
               toast(String(error?.message || error));
             }
           });

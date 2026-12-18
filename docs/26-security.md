@@ -113,7 +113,7 @@
 
 - 默认行为与上游一致：有 `uv-receipt.toml`/`pipx_metadata.json` 时调用对应安装器升级；从源码 checkout 运行则提示
   `git pull`；否则回退 `python -m pip install --upgrade --force-reinstall …`。
-- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**。远端只接受 HTTPS，`http://` 直接拒绝；下载客户端不跟随任何重定向（包括 HTTPS→HTTP 降级），临时文件使用 `create_new` 唯一命名并在 rename 前 `fsync`：
+- 设置环境变量 **`FREEHAND_UPDATE_MANIFEST`**（本地路径或 `https://` URL）时启用**原生二进制更新**。远端只接受 HTTPS，`http://` 直接拒绝；下载客户端不跟随任何重定向（包括 HTTPS→HTTP 降级），临时文件使用 `create_new` 唯一命名并在 rename 前 `fsync`。桌面自动更新下载每 20 秒无字节增长即终止并续传重试（覆盖 TLS/代理隧道卡死），每轮 300 秒硬上限，按 GitHub 资产大小识别完整文件；下载期间界面显示进度状态，失败显示原因并恢复按钮：
   1. 读取 `sha256sum` 格式清单（`<64 位十六进制>  <资产文件名>`，支持 `#` 注释与二进制模式的 `*` 前缀；格式不对
      立即报错并指出行号）；
   2. 按当前平台选择资产名（优先 `freehand-<target-triple>[.exe]`，回退 `freehand[.exe]`），没有匹配项则报错并列出

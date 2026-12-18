@@ -167,6 +167,9 @@ pub fn feed_from_github_release(release: &Value) -> Option<Value> {
         "url": url,
         "notes": notes,
         "sha256": sha256,
+        // Asset byte count lets the downloader detect a finished transfer even if curl is slow to exit, and tells a
+        // stalled TLS handshake apart from a resumable partial file.
+        "size": asset.get("size").and_then(Value::as_u64).unwrap_or(0),
         "source": "github",
     });
     if let Some(manifest) = asset_url(crate::update_signature::MANIFEST_ASSET) {
@@ -288,6 +291,10 @@ mod tests {
         });
         let feed = feed_from_github_release(&plain).expect("feed");
         assert!(feed.get("manifest_url").is_none());
+        assert_eq!(
+            feed["size"], 0,
+            "feeds from before asset sizes were mapped still deserialize as zero"
+        );
     }
     use super::*;
 
@@ -366,13 +373,14 @@ mod tests {
             "body": "Notes here.",
             "assets": [
                 {"name": "freehand-rs-src-0.9.1.zip", "browser_download_url": "https://example.test/src.zip", "digest": "sha256:aaaa"},
-                {"name": "FreeHand_0.9.1_x64-setup.exe", "browser_download_url": "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.9.1/FreeHand_0.9.1_x64-setup.exe", "digest": "sha256:0123456789abcdef"}
+                {"name": "FreeHand_0.9.1_x64-setup.exe", "browser_download_url": "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.9.1/FreeHand_0.9.1_x64-setup.exe", "digest": "sha256:0123456789abcdef", "size": 12931561}
             ]
         });
         let feed = feed_from_github_release(&release).expect("a tag and assets are enough");
         assert_eq!(feed["version"], "0.9.1");
         assert_eq!(feed["notes"], "Notes here.");
         assert_eq!(feed["sha256"], "0123456789abcdef");
+        assert_eq!(feed["size"], 12931561, "the asset size drives download completion");
         if cfg!(windows) {
             assert!(feed["url"].as_str().unwrap().ends_with("FreeHand_0.9.1_x64-setup.exe"));
         }

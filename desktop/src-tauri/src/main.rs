@@ -653,10 +653,30 @@ pub(crate) fn check_updates_for_menu() -> Value {
 /// downloaded": this machine reaches the release assets at ~100 KB/s with occasional stalls, so a 12.7 MB installer
 /// could neither finish inside 600 s nor survive a reset. Each attempt resumes from the partial file (`-C -`) and
 /// aborts after 20 s below 4 KB/s, so a stalled transfer restarts from where it stopped instead of hanging.
-fn download_installer(url: &str, path: &std::path::Path) -> Result<(), String> {
+///
+/// curl's `--speed-time` only covers an established transfer. A TCP connect can succeed and the TLS handshake (or a
+/// proxy tunnel) can then hang forever with a zero-byte output file; that is exactly what happened when 0.1.5.43
+/// tried to install 0.1.5.45 and the window looked dead. The child is therefore watched here: if the partial file
+/// does not grow for 20 s it is killed and the next attempt resumes. `--max-time` is a hard ceiling per attempt, and
+/// when the feed reports the asset size (`expected_size`) reaching that many bytes completes immediately, even if
+/// curl has not exited yet.
+fn download_installer(url: &str, path: &std::path::Path, expected_size: Option<u64>) -> Result<(), String> {
+    download_installer_with(url, path, expected_size, std::time::Duration::from_secs(20))
+}
+
+fn download_installer_with(
+    url: &str,
+    path: &std::path::Path,
+    expected_size: Option<u64>,
+    stall_after: std::time::Duration,
+) -> Result<(), String> {
+    let current_len = || std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0);
     let mut last_error = String::new();
     for attempt in 1..=40 {
-        let status = quiet_command("curl")
+        if expected_size.is_some_and(|total| total > 0 && current_len() >= total) {
+            return Ok(());
+        }
+        let mut child = match quiet_command("curl")
             .args([
                 "-L",
                 "--fail",
@@ -664,6 +684,8 @@ fn download_installer(url: &str, path: &std::path::Path) -> Result<(), String> {
                 "--show-error",
                 "--connect-timeout",
                 "10",
+                "--max-time",
+                "300",
                 "--speed-limit",
                 "4096",
                 "--speed-time",
@@ -674,11 +696,82 @@ fn download_installer(url: &str, path: &std::path::Path) -> Result<(), String> {
             ])
             .arg(path)
             .arg(url)
-            .status();
-        match status {
-            Ok(status) if status.success() => return Ok(()),
-            Ok(status) => last_error = format!("curl exited with {status}"),
-            Err(error) => last_error = error.to_string(),
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::piped())
+            .spawn()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                last_error = error.to_string();
+                if attempt < 40 {
+                    std::thread::sleep(std::time::Duration::from_secs(2));
+                }
+                continue;
+            }
+        };
+        let mut seen = current_len();
+        let mut grew_at = std::time::Instant::now();
+        let mut stalled = false;
+        let mut wait_error: Option<String> = None;
+        loop {
+            match child.try_wait() {
+                Ok(Some(_)) => break,
+                Ok(None) => {}
+                Err(error) => {
+                    wait_error = Some(error.to_string());
+                    let _ = child.kill();
+                    break;
+                }
+            }
+            std::thread::sleep(std::time::Duration::from_millis(250));
+            let size = current_len();
+            if size > seen {
+                seen = size;
+                grew_at = std::time::Instant::now();
+            }
+            // The feed knows the exact asset size. All bytes present means the download is complete even if curl is
+            // still tearing down its connection (and retrying with `-C -` against a complete file would get HTTP 416).
+            if expected_size.is_some_and(|total| total > 0 && size >= total) {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Ok(());
+            }
+            if grew_at.elapsed() >= stall_after {
+                stalled = true;
+                let _ = child.kill();
+                break;
+            }
+        }
+        let output = child.wait_with_output();
+        let stderr = output
+            .as_ref()
+            .map(|out| String::from_utf8_lossy(&out.stderr).trim().to_string())
+            .unwrap_or_default();
+        let size = current_len();
+        if expected_size.is_some_and(|total| total > 0 && size >= total) {
+            return Ok(());
+        }
+        let status = output.as_ref().ok().map(|out| out.status);
+        if let Some(error) = wait_error {
+            last_error = error;
+        } else if stalled {
+            last_error = format!(
+                "download made no progress for 20s{}{}",
+                if stderr.is_empty() { "" } else { ": " },
+                stderr
+            );
+        } else if let Some(status) = status {
+            if status.success() {
+                return Ok(());
+            }
+            last_error = format!(
+                "curl exited with {status}{}{}",
+                if stderr.is_empty() { "" } else { ": " },
+                stderr
+            );
+        } else if let Some(error) = output.err() {
+            last_error = error.to_string();
         }
         if attempt < 40 {
             std::thread::sleep(std::time::Duration::from_secs(2));
@@ -715,7 +808,21 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             "error": "Automatic installation is disabled: this build has no update signature. Download the installer from the release page and run it yourself."
         });
     }
-    let installer = if url.starts_with("http://") || url.starts_with("https://") {
+    // Resolve the feed (remembered by the preceding "Check for updates") before downloading so the downloader knows
+    // the asset size, and so the later signature verification is against that same feed.
+    let same_url = |feed: &Value| feed.get("url").and_then(Value::as_str) == Some(url.as_str());
+    let feed = if remote {
+        remembered_feed()
+            .filter(same_url)
+            .or_else(|| update_feed().filter(same_url))
+    } else {
+        None
+    };
+    let expected_size = feed
+        .as_ref()
+        .and_then(|feed| feed.get("size").and_then(Value::as_u64))
+        .filter(|size| *size > 0);
+    let installer = if remote {
         // The URL is feed-controlled: keep the temporary file name to a safe alphabet so it cannot escape the
         // temporary directory or smuggle path separators.
         let name: String = url
@@ -733,7 +840,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             })
             .collect();
         let path = std::env::temp_dir().join(format!("freehand-update-{}-{name}", std::process::id()));
-        if let Err(error) = download_installer(&url, &path) {
+        if let Err(error) = download_installer(&url, &path, expected_size) {
             shell_log(&format!("update: download failed: {error}"));
             return json!({"ok": false, "error": error});
         }
@@ -754,10 +861,6 @@ pub(crate) fn install_update_impl(url: String) -> Value {
         // Verify the manifest with the embedded key first and check the downloaded installer against the manifest's
         // SHA-256. A feed without a valid signature is offered but never installed automatically unless
         // FREEHAND_ALLOW_UNSIGNED_UPDATE=1 is set explicitly (then the release API digest, when present, is used).
-        let same_url = |feed: &Value| feed.get("url").and_then(Value::as_str) == Some(url.as_str());
-        let feed = remembered_feed()
-            .filter(same_url)
-            .or_else(|| update_feed().filter(same_url));
         let asset_name = url
             .split('?')
             .next()
@@ -982,11 +1085,13 @@ async fn check_updates(window: tauri::WebviewWindow) -> Value {
         Err(_) => json!({"ok": false, "error": "Could not check for updates."}),
     }
 }
-/// Start the download + install on a worker thread and answer at once, so the page can say the installer is starting
-/// without the window freezing for the one-to-two-minute download. Failures are logged and shown in a dialog, the
-/// same way the menu's update path reports them; a second click while one is in flight is a no-op.
+/// Download, verify and start the installer on a blocking worker while the page awaits the answer. The command is
+/// async, so the window keeps painting during the one-to-two-minute download; the About page shows a "Downloading
+/// update…" state on the disabled button until this resolves. Only a failure returns here (the success path exits the
+/// shell so the installer can replace it), and the page shows that error as a toast. A second click while an install
+/// is in flight is a no-op.
 #[tauri::command]
-async fn install_update(app: tauri::AppHandle, window: tauri::WebviewWindow, url: String) -> Value {
+async fn install_update(window: tauri::WebviewWindow, url: String) -> Value {
     if !trusted_caller(&window) {
         return refused_json();
     }
@@ -994,26 +1099,22 @@ async fn install_update(app: tauri::AppHandle, window: tauri::WebviewWindow, url
     if INSTALLING.swap(true, std::sync::atomic::Ordering::SeqCst) {
         return json!({"ok": true});
     }
-    std::thread::spawn(move || {
-        let outcome = install_update_impl(url);
-        let ok = outcome.get("ok").and_then(Value::as_bool) == Some(true);
-        if !ok {
-            INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
-            let error = outcome
-                .get("error")
-                .and_then(Value::as_str)
-                .unwrap_or("The update could not be installed.")
-                .to_string();
-            shell_log(&format!("update: failed: {error}"));
-            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-            app.dialog()
-                .message(error)
-                .title("Check for Updates")
-                .kind(MessageDialogKind::Error)
-                .show(|_| {});
+    let outcome = match tauri::async_runtime::spawn_blocking(move || install_update_impl(url)).await {
+        Ok(outcome) => outcome,
+        Err(error) => {
+            shell_log(&format!("update: worker failed: {error}"));
+            json!({"ok": false, "error": "The update could not be installed."})
         }
-    });
-    json!({"ok": true})
+    };
+    if outcome.get("ok").and_then(Value::as_bool) != Some(true) {
+        INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
+        let error = outcome
+            .get("error")
+            .and_then(Value::as_str)
+            .unwrap_or("The update could not be installed.");
+        shell_log(&format!("update: failed: {error}"));
+    }
+    outcome
 }
 guarded_command!(
     save_ui_state(changes: Value) -> Value,
@@ -1266,6 +1367,58 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_download_stalled_before_its_first_byte_is_killed_and_retried() {
+        use std::io::{Read as _, Write as _};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("local listener");
+        let addr = listener.local_addr().expect("address");
+        let server = std::thread::spawn(move || {
+            // First connection: TCP is accepted but no HTTP response ever arrives (the TLS/proxy-tunnel hang shape).
+            let (mut first, _) = listener.accept().expect("first connection");
+            let mut request = [0u8; 2048];
+            let _ = first.read(&mut request);
+            std::thread::sleep(std::time::Duration::from_millis(900));
+            drop(first);
+            // The retry gets the real bytes.
+            let (mut second, _) = listener.accept().expect("retry connection");
+            let _ = second.read(&mut request);
+            let _ = second.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 5\r\nConnection: close\r\n\r\nhello");
+            let _ = second.flush();
+        });
+        let path = std::env::temp_dir().join(format!("freehand-watchdog-{}.bin", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let started = std::time::Instant::now();
+        let result = download_installer_with(
+            &format!("http://{addr}/FreeHand-setup.exe"),
+            &path,
+            Some(5),
+            std::time::Duration::from_millis(250),
+        );
+        assert!(result.is_ok(), "the stalled first attempt must be retried: {result:?}");
+        assert_eq!(std::fs::read(&path).expect("downloaded file"), b"hello");
+        assert!(
+            started.elapsed() >= std::time::Duration::from_millis(900),
+            "the first attempt really stalled"
+        );
+        let _ = std::fs::remove_file(&path);
+        server.join().expect("server thread");
+    }
+
+    #[test]
+    fn a_partial_file_that_already_has_the_feed_size_needs_no_more_network_attempts() {
+        let path = std::env::temp_dir().join(format!("freehand-complete-{}.bin", std::process::id()));
+        std::fs::write(&path, b"hello").unwrap();
+        // Port 1 is closed: any contact would fail, so Ok proves the size check short-circuited before spawning curl.
+        let result = download_installer_with(
+            "http://127.0.0.1:1/never-contacted.exe",
+            &path,
+            Some(5),
+            std::time::Duration::from_millis(250),
+        );
+        assert!(result.is_ok(), "{result:?}");
+        let _ = std::fs::remove_file(&path);
+    }
 
     #[test]
     fn the_notice_window_may_only_raise_the_main_window_through_the_focus_allowlist() {

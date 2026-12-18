@@ -9,6 +9,8 @@ import { fileURLToPath } from "node:url";
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const source = readFileSync(path.join(here, "..", "..", "crates", "freehand-server", "web", "app.js"), "utf8");
+const workbench = readFileSync(path.join(here, "..", "..", "crates", "freehand-server", "web", "workbench.js"), "utf8");
+const i18n = readFileSync(path.join(here, "..", "..", "crates", "freehand-server", "web", "i18n.js"), "utf8");
 
 function arrowLine(name) {
   const line = source.split("\n").find((text) => text.startsWith(`const ${name} = `));
@@ -42,4 +44,16 @@ test("a failed send restores by conversation and never assigns over newer input"
   assert.ok(block.includes("drafts[sentKey]"), "failures after switching conversations return to the sender's draft");
   assert.ok(!block.includes("input.value = text; view.images = images; view.files = files;"), "the old overwriting restore is gone");
   assert.ok(source.includes("kept in its original conversation's draft"), "the user is told where a moved draft went");
+});
+
+test("installing an update shows a downloading state until the awaited installer result arrives", () => {
+  const start = workbench.indexOf('installButton = button(tr("Install update"');
+  const end = workbench.indexOf("updates.append(installButton);", start);
+  assert.ok(start > 0 && end > start, "the Install update handler is present");
+  const handler = workbench.slice(start, end);
+  assert.ok(handler.includes('label.textContent = tr("Downloading update…", "正在下载更新…")'), "the button says it is downloading");
+  assert.ok(handler.includes('label.setAttribute("aria-busy", "true")'), "busy state is exposed to accessibility tools");
+  assert.ok(handler.includes("const answer = await desktop.installUpdate(pending.url)"), "the page waits for the real result");
+  assert.ok(handler.includes("restore();") && handler.includes("answer?.error"), "a failed download restores the button and shows the error");
+  assert.ok(i18n.includes('"Downloading update…": "正在下载更新…"'), "the new state is localized");
 });

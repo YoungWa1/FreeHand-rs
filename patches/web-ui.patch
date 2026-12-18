@@ -471,7 +471,7 @@ index 925061b..1c7fa32 100644
  });
  $("add-project").addEventListener("click", () => addProject());
 diff --git a/i18n.js b/i18n.js
-index 5a17a3b..894dcf5 100644
+index 5a17a3b..1adc056 100644
 --- a/i18n.js
 +++ b/i18n.js
 @@ -34,7 +34,7 @@
@@ -483,7 +483,7 @@ index 5a17a3b..894dcf5 100644
      "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
      "Local file": "本地文件", "Attached files": "附件",
      "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
-@@ -187,9 +187,11 @@
+@@ -187,9 +187,12 @@
      "queue until the current turn finishes": "排队，当前任务完成后发送",
      "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作时引导它",
      "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 为下一步排队一条消息",
@@ -491,12 +491,13 @@ index 5a17a3b..894dcf5 100644
 +    "Working in another FreeHand-rs window or terminal: followed here as it goes": "正在另一个 FreeHand-rs 窗口或终端中工作：这里同步显示",
      "Stopping…": "正在停止…",
      "Working": "工作中",
-+    "Install update": "安装更新", "The installer is starting…": "正在启动安装程序…",
++  "Install update": "安装更新", "Downloading update…": "正在下载更新…", "The installer is starting…": "正在启动安装程序…",
++  "Downloading the update… The installer starts automatically after verification.": "正在下载更新，校验通过后将自动启动安装程序…",
 +    "The update could not be installed.": "无法安装更新。",
      "Worked": "已完成",
      "Back to latest ↓": "回到最新 ↓",
      "What should the model do?": "希望模型做些什么？",
-@@ -247,10 +249,21 @@
+@@ -247,10 +250,21 @@
      [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
      [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
      [/^ since “(.+)”$/, " 自“$1”以来"],
@@ -518,7 +519,7 @@ index 5a17a3b..894dcf5 100644
    ];
    const translate = (source) => {
      const key = source.trim();
-@@ -276,8 +289,8 @@
+@@ -276,8 +290,8 @@
      "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
      "This service does not list its models. Type a model's name to use it.":
        "该服务没有提供模型列表。输入模型名称即可使用。",
@@ -529,7 +530,7 @@ index 5a17a3b..894dcf5 100644
      "Your ChatGPT plan": "你的 ChatGPT 订阅", "Continue with ChatGPT": "使用 ChatGPT 登录",
      "Add a key": "添加密钥", "Hide other providers": "收起其他服务商", "saved": "已保存",
      "The model's thinking": "模型的思考过程",
-@@ -290,7 +303,7 @@
+@@ -290,7 +304,7 @@
      "This browser cannot show notifications.": "这个浏览器无法显示通知。",
      "Nothing spent in this period.": "这段时间没有花费。",
      "Open in editor": "在编辑器中打开",
@@ -538,7 +539,7 @@ index 5a17a3b..894dcf5 100644
      "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
      "Terminal drawer": "终端抽屉", "Side panel": "侧边面板",
      ["Defaults for new conversations. Existing conversations keep their configuration. Keys stay in Account "
-@@ -334,31 +347,31 @@
+@@ -334,31 +348,31 @@
    });
    // the first things a new person meets: connecting a model, and whether a folder is trusted
    Object.assign(zh, {
@@ -580,7 +581,7 @@ index 5a17a3b..894dcf5 100644
    );
    // what the foot of the page says after an action (said with a capital)
    Object.assign(zh, {
-@@ -373,8 +386,8 @@
+@@ -373,8 +387,8 @@
        "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
      "Requires a local file path": "需要本地文件路径",
      "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
@@ -591,7 +592,7 @@ index 5a17a3b..894dcf5 100644
      "The sign-in could not start": "无法开始登录",
      "Choose a unique modified shortcut. Editing and system shortcuts are reserved.":
        "请选择一个未被占用、带修饰键的快捷键。编辑类和系统快捷键已被保留。",
-@@ -432,7 +445,7 @@
+@@ -432,7 +446,7 @@
        "重启本地服务后即可使用下一问建议。请停止并重新启动 freehand web，然后打开新的地址；仅刷新页面不会更新后端。",
      "Applies after the current turn": "将在当前轮次结束后生效",
      "This conversation and new ones": "当前会话及新会话",
@@ -600,7 +601,7 @@ index 5a17a3b..894dcf5 100644
      "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
      "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
      "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
-@@ -443,12 +456,12 @@
+@@ -443,12 +457,12 @@
      "Instructions you keep for particular kinds of task, read by the model when one matches.":
        "为特定任务准备的说明，任务匹配时模型会读取。",
      "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
@@ -617,7 +618,7 @@ index 5a17a3b..894dcf5 100644
      "Sign in or save a key once; every connection to that service uses it. Keys stay on this computer.":
        "登录或保存一次密钥，连接该服务的所有连接都会使用它。密钥保存在本机。",
      "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
-@@ -462,8 +475,8 @@
+@@ -462,8 +476,8 @@
      "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
      "Pick another service below with Make default. Conversations already open keep the one they started with.":
        "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
@@ -628,7 +629,7 @@ index 5a17a3b..894dcf5 100644
      "As text, as a title you can open, or not at all":
        "显示为文字、可展开的标题，或不显示",
      "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
-@@ -519,11 +532,13 @@
+@@ -519,11 +533,13 @@
    let language = "en", scheduled = false;
    // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
    // summaries, the footers of replies)
@@ -645,7 +646,7 @@ index 5a17a3b..894dcf5 100644
      scheduled = false;
      for (const root of document.querySelectorAll(roots)) {
 diff --git a/workbench.js b/workbench.js
-index 60c4f9d..3ddf33a 100644
+index 60c4f9d..7c6a3ff 100644
 --- a/workbench.js
 +++ b/workbench.js
 @@ -338,13 +338,13 @@
@@ -763,7 +764,7 @@ index 60c4f9d..3ddf33a 100644
            language));
      },
      async shortcuts(body) {
-@@ -2634,8 +2658,29 @@
+@@ -2634,8 +2658,42 @@
            keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
          }
        })));
@@ -779,12 +780,25 @@ index 60c4f9d..3ddf33a 100644
 +          if (installButton) { installButton.remove(); installButton = null; }
 +          if (!pending) return;
 +          installButton = button(tr("Install update", "安装更新"), async () => {
++            const label = installButton;
++            label.textContent = tr("Downloading update…", "正在下载更新…");
++            label.setAttribute("aria-busy", "true");
++            toast(tr("Downloading the update… The installer starts automatically after verification.",
++              "正在下载更新，校验通过后将自动启动安装程序…"));
++            const restore = () => {
++              label.textContent = tr("Install update", "安装更新");
++              label.removeAttribute("aria-busy");
++            };
 +            try {
 +              const answer = await desktop.installUpdate(pending.url);
 +              if (answer?.ok) toast(tr("The installer is starting…", "正在启动安装程序…"));
-+              else toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
++              else {
++                restore();
++                toast(answer?.error || tr("The update could not be installed.", "无法安装更新。"));
++              }
 +            } catch (error) {
 +              // A refused IPC call (missing permission, invalid caller) rejects; show it instead of failing silently.
++              restore();
 +              toast(String(error?.message || error));
 +            }
 +          });
