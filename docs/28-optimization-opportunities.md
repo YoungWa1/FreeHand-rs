@@ -192,7 +192,9 @@
 - **§4 发布流程脚本化**：新增 `tools/release.ps1`：`-Version 0.1.5.26` 一条命令完成 xtask 检查 →（可选）测试 → NSIS 安装包 → 源码 zip → git 提交/推送（重试）→ GitHub Release（已存在则复用）→ 上传资产 → 打印 SHA256。凭据优先 `$env:GITHUB_TOKEN`，否则读 Git Credential Manager。
 - **§2/§4 Python-free 门禁起步**：新增 `xtask` crate（`cargo xtask check`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py` 的 13 项检查已全部移植进 `xtask check`（`xtask/src/selfcheck.rs`）；`tools/acceptance.py` 与 `tools/acceptance/*.py`（18 个检查器、119 条判据，约 2900 行）也已移植为 `cargo xtask acceptance`（`xtask/src/acceptance.rs`）：`--strict` 通过，汇总 69 auto-pass / 0 auto-fail / 47 manual / 3 unknown（原 Python 版 70/0/46/3，差的 1 条是 `A-M0-02` 需要 Python 跑 `gen_fixtures.py --check`）。`parity*.py`、`gen_fixtures.py`、`contract_extract.py` 仍需上游 Python 作参照，保留 Python。
 
-尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引、§1.4 前端构建、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 产品缺口、§4 的 cargo-nextest/rust-cache/文档治理、§5 安全项。
+尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引（先量后改：`docs/benchmarks.md` 长会话 2026-12-18 结论为暂不实施）、§1.4 前端构建/去 patch、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 产品缺口（Web 端 ChatGPT 登录、i18n key-based 等）、§4 的 cargo-nextest/rust-cache/文档治理、§5 安全项（§5.2/§5.4/§5.5 已做，见下）。
+
+> 2026-12-18（R2–R7）：§5.1 凭据 DPAPI 信封（`freehand_core::secrets`，默认关闭，`FREEHAND_ENCRYPT_AUTH=1` 启用）；§5.2 桌面更新链 ed25519 签名清单（`update-manifest.json` + `.sig`，无签名只提示不自动安装）；§5.4 calltrace 保留期/上限（14 天 / 512 MiB）与 `freehand-rs --clear-trace`；§5.5 `withGlobalTauri: false`（shim 改用 `__TAURI_INTERNALS__`，对话框文案双语）；前端 i18n 逻辑测试（`tools/web-tests`）+ CI `js` job；P0-BE-01..07 验收自动化（`web_boot` + `bash_boot`，acceptance 76 auto-pass / 40 manual）。
 
 > 2026-12-16 增补（借 iamsamyiok/freehand-rs）：实现可选的 `freehand-rs` 包装层（`crates/freehand-extras`：`--setup` 向导、危险命令审批门、带冷却/预算/成功率的路由池、`--doctor/--routes/--report`），随安装器分发；核心 `freehand` 的命令面、协议、落盘零改动（`docs/18` L-70、`docs/26` §10）。其余竞品借鉴项（静态 musl、签名更新、单二进制内嵌、录例门禁并入 xtask 等）**按需求方要求不做**。
 

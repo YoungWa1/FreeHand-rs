@@ -225,4 +225,4 @@ ust-env\cargo-home`）。 |
 
 ### 9.3 仍未做（下一轮）
 
-Web 端 ChatGPT 登录、i18n key-based（含 Rust 侧菜单/对话框文案）、`withGlobalTauri` 收窄、去 patch 流程、GUI（Tauri 窗口/IPC/拖拽）与打包（安装/升级）类 manual 的进一步自动化。
+Web 端 ChatGPT 登录、i18n key-based（前端页面词典改 key；Rust 侧菜单与“检查更新”对话框文案已双语、`withGlobalTauri` 已收窄——2026-12-18 追加，见 `docs/18` L-82 与台账 262）、去 patch 流程、GUI（Tauri 窗口/IPC/拖拽）与打包（安装/升级）类 manual 的进一步自动化。

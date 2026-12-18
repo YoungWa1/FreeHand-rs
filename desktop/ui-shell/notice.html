@@ -100,9 +100,9 @@ const ICON = '<svg class="icon" viewBox="0 0 40 40" aria-hidden="true">'
 // focus the main window. Every call here is best-effort — a notice that cannot bring the app up is still a notice.
 function call(command) {
   try {
-    const tauri = window.__TAURI__;
-    if (tauri && tauri.core && tauri.core.invoke) {
-      const run = tauri.core.invoke(command);
+    const internals = window.__TAURI_INTERNALS__;
+    if (internals && typeof internals.invoke === "function") {
+      const run = internals.invoke(command);
       if (run && run.catch) run.catch(() => {});
     }
   } catch { /* the shell is not there; nothing to bring forward */ }
@@ -112,9 +112,9 @@ function call(command) {
 // and hides instead, which keeps an empty card holder from swallowing clicks over the corner of the screen.
 function tellEmpty() {
   try {
-    const tauri = window.__TAURI__;
-    if (tauri && tauri.event && tauri.event.emit) {
-      const run = tauri.event.emit("notice-empty");
+    const internals = window.__TAURI_INTERNALS__;
+    if (internals && typeof internals.invoke === "function") {
+      const run = internals.invoke("plugin:event|emit", { event: "notice-empty" });
       if (run && run.catch) run.catch(() => {});
     }
   } catch { /* the shell's own timer still hides the window */ }

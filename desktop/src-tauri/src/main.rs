@@ -1036,7 +1036,8 @@ fn shim_script(platform: &str) -> String {
     format!(
         r#"
 window.freehandDesktop = (() => {{
-  const invoke = (cmd, args) => window.__TAURI__.core.invoke(cmd, args);
+  const internals = window.__TAURI_INTERNALS__;
+  const invoke = (cmd, args) => internals.invoke(cmd, args);
   const send = (cmd, args) => {{ invoke(cmd, args).catch((e) => console.error("[shell]", cmd, e)); }};
   const paths = new WeakMap();
   return {{
@@ -1062,7 +1063,13 @@ window.freehandDesktop = (() => {{
       const p = paths.get(file);
       return p ? await invoke("file_thumbnail", {{ path: p }}) : "";
     }},
-    onCommand: (listener) => window.__TAURI__.event.listen("command", (e) => listener(e.payload.name, e.payload.value)),
+    onCommand: (listener) => {{
+      const handler = internals.transformCallback((e) => listener(e.payload.name, e.payload.value));
+      return internals
+        .invoke("plugin:event|listen", {{ event: "command", target: {{ kind: "Any" }}, handler }})
+        .then((eventId) => () =>
+          internals.invoke("plugin:event|unlisten", {{ event: "command", eventId }}).catch(() => {{}}));
+    }},
     // Internal: the drag shim records each synthesized File's on-disk path here.
     __setPath: (file, path) => paths.set(file, path)
   }};
@@ -1071,18 +1078,18 @@ window.freehandDesktop = (() => {{
 // The page's interface language lives in the DOM (`documentElement.lang`, set by web/i18n.js). A native menu
 // cannot read it, so the shim reports the value and every change.
 //
-// The report must wait for `window.__TAURI__`: an initialization script runs before Tauri's own IPC globals are
-// installed, so reporting here immediately would throw and be swallowed, leaving the menu English while the page
-// is Chinese.
+// The report must wait for `window.__TAURI_INTERNALS__` (the page bridge with `withGlobalTauri: false`): an
+// initialization script runs before Tauri's IPC globals are installed, so reporting here immediately would throw
+// and be swallowed, leaving the menu English while the page is Chinese.
 (() => {{
   const report = () => {{
     try {{
       const raw = (document.documentElement && document.documentElement.lang) || navigator.language || "en";
-      window.__TAURI__.core.invoke("set_language", {{ lang: String(raw) }}).catch(() => {{}});
+      window.__TAURI_INTERNALS__.invoke("set_language", {{ lang: String(raw) }}).catch(() => {{}});
     }} catch (e) {{ /* reported again on the next mutation */ }}
   }};
   const start = () => {{
-    if (!window.__TAURI__ || !window.__TAURI__.core) {{
+    if (!window.__TAURI_INTERNALS__ || typeof window.__TAURI_INTERNALS__.invoke !== "function") {{
       setTimeout(start, 60);
       return;
     }}
@@ -1270,6 +1277,11 @@ mod tests {
         }
         assert!(!invoked.is_empty(), "the shim must invoke the bridge");
         for name in &invoked {
+            if name.starts_with("plugin:") {
+                // Tauri's own event commands (`plugin:event|listen` / `plugin:event|unlisten`), used by the
+                // `onCommand` listener (`__TAURI_INTERNALS__`, `withGlobalTauri: false`): not shell commands.
+                continue;
+            }
             assert!(
                 registered.iter().any(|command| command == name),
                 "the shim invokes `{name}` but the shell registers {registered:?}"

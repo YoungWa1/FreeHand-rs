@@ -85,6 +85,10 @@
   外链图片仅 Google favicon、frame 仅本机回环的 HTML 预览、`connect-src 'self' ipc: http://ipc.localhost`）。
 - 暴露给页面的能力是白名单（dialog、通知、文件夹选择、重启服务、更新检查、UI 状态等）；`file_thumbnail` 只做
   路径存在性判断，不读文件内容。
+- **页面不暴露全局 `__TAURI__`（2026-12-18，R6）**：`tauri.conf.json` 的 `withGlobalTauri` 为 `false`；注入 shim、
+  `ui-shell/drag-shim.js` 与 `notice.html` 改用 Tauri v2 的 `window.__TAURI_INTERNALS__`（`invoke` 直连；事件走
+  `plugin:event|emit` / `plugin:event|listen` + `transformCallback`）。页面只看到闭包里的 `window.freehandDesktop` 桥，
+  不再拿到整个 `__TAURI__` 命名空间。菜单与“检查更新”对话框文案按 `documentElement.lang` 上报的语言中英双语。
 - **更新**：桌面壳读取更新 feed 的优先级为 `FREEHAND_UPDATE_FEED`（本地路径或 URL）→ `$FREEHAND_HOME/update-feed.json`
   → **本项目 GitHub 最新 Release**（`https://api.github.com/repos/YoungWa1/FreeHand-rs/releases/latest`，页面“设置 → 关于 →
   检查更新”与菜单“检查更新…”默认走这里）。GitHub 路径只取 Windows 的 `*setup.exe`（其它平台取 `.dmg/.pkg/.deb/.AppImage`）

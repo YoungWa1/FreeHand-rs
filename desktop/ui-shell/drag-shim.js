@@ -40,7 +40,7 @@
   let suppressClick = 0;
 
   const bridge = () => window.freehandDesktop;
-  const shell = () => window.__TAURI__;
+  const shell = () => window.__TAURI_INTERNALS__;
   const composer = () => (document && document.getElementById ? document.getElementById("composer") : null);
   const documentReady = () => !!(document && document.body);
 
@@ -74,8 +74,8 @@
     }, extra || {});
     try {
       const api = shell();
-      if (api && api.event && typeof api.event.emit === "function") {
-        const sent = api.event.emit(REPORT_EVENT, payload);
+      if (api && typeof api.invoke === "function") {
+        const sent = api.invoke("plugin:event|emit", { event: REPORT_EVENT, payload });
         if (sent && typeof sent.catch === "function") sent.catch(() => {});
       }
     } catch (_) { /* evidence must never break the drop */ }

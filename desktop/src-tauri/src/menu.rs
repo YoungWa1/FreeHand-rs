@@ -450,11 +450,14 @@ fn install_menu_events(app: &AppHandle) {
                 let app = app.clone();
                 std::thread::spawn(move || {
                 use tauri_plugin_dialog::{DialogExt, MessageDialogButtons, MessageDialogKind};
+                let lang = ui_lang();
+                let zh = lang == "zh";
+                let title = tr(&lang, "Check for Updates", "检查更新");
                 let result = crate::check_updates_for_menu();
                 let message = result
                     .get("message")
                     .and_then(Value::as_str)
-                    .unwrap_or("Could not check for updates.")
+                    .unwrap_or(if zh { "无法检查更新。" } else { "Could not check for updates." })
                     .to_string();
                 let available = result.get("available").and_then(Value::as_bool).unwrap_or(false);
                 let url = result.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
@@ -464,14 +467,16 @@ fn install_menu_events(app: &AppHandle) {
                     // feed before running it (docs/26 §5).
                     let handle = app.clone();
                     app.dialog()
-                        .message(format!(
-                            "{message}\n\nInstall {latest} now? The download is checked against the release's SHA-256 before it runs."
-                        ))
-                        .title("Check for Updates")
+                        .message(if zh {
+                            format!("{message}\n\n现在安装 {latest} 吗？下载后会先按发布清单的 SHA-256 校验，再运行安装器。")
+                        } else {
+                            format!("{message}\n\nInstall {latest} now? The download is checked against the signed manifest's SHA-256 before it runs.")
+                        })
+                        .title(title)
                         .kind(MessageDialogKind::Info)
                         .buttons(MessageDialogButtons::OkCancelCustom(
-                            "Install update".to_string(),
-                            "Later".to_string(),
+                            tr(&lang, "Install update", "安装更新").to_string(),
+                            tr(&lang, "Later", "稍后").to_string(),
                         ))
                         .show(move |accepted| {
                             if !accepted {
@@ -484,19 +489,19 @@ fn install_menu_events(app: &AppHandle) {
                                     let error = outcome
                                         .get("error")
                                         .and_then(Value::as_str)
-                                        .unwrap_or("The update could not be installed.")
+                                        .unwrap_or(if zh { "无法安装该更新。" } else { "The update could not be installed." })
                                         .to_string();
                                     handle
                                         .dialog()
                                         .message(error)
-                                        .title("Check for Updates")
+                                        .title(title)
                                         .kind(MessageDialogKind::Error)
                                         .show(|_| {});
                                 }
                             });
                         });
                 } else {
-                    app.dialog().message(message).title("Check for Updates").show(|_| {});
+                    app.dialog().message(message).title(title).show(|_| {});
                 }
                 });
             }
