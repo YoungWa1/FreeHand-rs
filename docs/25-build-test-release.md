@@ -409,7 +409,7 @@ freehand update
 | job | 平台 | 内容 |
 |---|---|---|
 | `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --exclude freehand-desktop --no-fail-fast` |
-| `gates` | ubuntu-latest | `cargo xtask check`；`cargo xtask acceptance --strict`；`python tools/parity_guard.py --strict` |
+| `gates` | ubuntu-latest | `cargo xtask check`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo xtask acceptance --strict`；`python tools/parity_guard.py --strict` |
 | `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/i18n.test.mjs`（前端 i18n 逻辑测试，R4） |
 | `desktop` | windows-latest | `cargo clippy -p freehand-desktop --all-targets -- -D warnings` |
 | `parity` | ubuntu-latest，仅 tag / 手动 | 装上游 Python 依赖；`cargo build --release -p freehand-cli`；`python tools/parity.py --all`；`cargo build -p freehand-providers --example parity_stream` + `python tools/parity_modelcalls.py` |

@@ -44,6 +44,9 @@ jobs:
           toolchain: "1.100.1"
       - name: xtask check
         run: cargo xtask check
+      - name: build the CLI
+        # The P0-BE-01/02/03/07 `web_boot` checks run the real `freehand web --background` (R7 2026-12-18).
+        run: cargo build -p freehand-cli
       - name: xtask acceptance
         run: cargo xtask acceptance --strict
       - uses: actions/setup-python@v5

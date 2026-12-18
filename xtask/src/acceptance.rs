@@ -169,6 +169,264 @@ fn check_auth_403(repo: &mut Repo) -> Outcome {
 }
 
 /// Top-level keys of `fixtures` in tools/gen_fixtures.py (depth-1 string keys).
+/// P0-BE-01/02/03/07 (2026-12-18, R7): boot the real `freehand web --background` against a throwaway home and
+/// check the criterion on the wire. P0-BE-05/06 (real bash execution, process tree) stay manual.
+fn check_web_boot(root: &Path, which: &str) -> Outcome {
+    let Some(bin) = freehand_binary(root) else {
+        return manual(
+            "未找到 freehand 二进制（先 `cargo build -p freehand-cli`，或设 FREEHAND_BIN 指向它）",
+            "",
+        );
+    };
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_nanos())
+        .unwrap_or(0);
+    let sandbox = std::env::temp_dir().join(format!("freehand-accept-web-{}-{stamp}", std::process::id()));
+    let home = sandbox.join("home");
+    let work = sandbox.join("work");
+    if let Err(error) = std::fs::create_dir_all(&home).and_then(|_| std::fs::create_dir_all(&work)) {
+        return manual(format!("无法创建临时目录：{error}"), "");
+    }
+    let output = std::process::Command::new(&bin)
+        .args(["web", "--background"])
+        .current_dir(&work)
+        .env("HOME", &home)
+        .env("USERPROFILE", &home)
+        .env("FREEHAND_HOME", &home)
+        .stdin(std::process::Stdio::null())
+        .output();
+    let output = match output {
+        Ok(output) => output,
+        Err(error) => {
+            let _ = std::fs::remove_dir_all(&sandbox);
+            return manual(format!("无法启动 {}: {error}", bin.display()), "");
+        }
+    };
+    let result = (|| -> Option<Outcome> {
+        if !output.status.success() {
+            return Some(bad(
+                format!(
+                    "`freehand web --background` 退出码 {:?}：{}",
+                    output.status.code(),
+                    String::from_utf8_lossy(&output.stderr).trim()
+                ),
+                "runtime",
+            ));
+        }
+        let stdout = String::from_utf8_lossy(&output.stdout).into_owned();
+        let line = stdout
+            .lines()
+            .find(|line| line.trim_start().starts_with('{'))
+            .unwrap_or("")
+            .trim()
+            .to_string();
+        let printed: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        let url = printed.get("url").and_then(Value::as_str).unwrap_or("").to_string();
+        let state: Value = std::fs::read_to_string(home.join("web.json"))
+            .ok()
+            .and_then(|text| serde_json::from_str(&text).ok())
+            .unwrap_or(Value::Null);
+        let token = state.get("token").and_then(Value::as_str).unwrap_or("").to_string();
+        let port = url
+            .split_once("://")
+            .and_then(|(_, rest)| rest.split_once('/'))
+            .and_then(|(hostport, _)| hostport.rsplit_once(':'))
+            .and_then(|(_, port)| port.parse::<u16>().ok());
+        match which {
+            "01" => {
+                let url_token = url.split_once("token=").is_some_and(|(_, rest)| !rest.is_empty());
+                let build = state.get("build").and_then(Value::as_str).unwrap_or("");
+                let version = printed.get("version").and_then(Value::as_str).unwrap_or("");
+                if !line.is_empty()
+                    && !url.is_empty()
+                    && url_token
+                    && !token.is_empty()
+                    && !build.is_empty()
+                    && !version.is_empty()
+                {
+                    Some(ok(
+                        format!(
+                            "stdout 首行 JSON：url 带 token、version={version}；web.json：token/build={build} 均在"
+                        ),
+                        "runtime",
+                    ))
+                } else {
+                    Some(bad(
+                        format!("stdout 首行 JSON / web.json 字段不全：stdout={line} web.json={state}"),
+                        "runtime",
+                    ))
+                }
+            }
+            "02" => match port {
+                Some(port) => match http_get(port, &format!("/?token={token}"), None) {
+                    Some((200, body)) => {
+                        let title = body
+                            .split_once("<title>")
+                            .and_then(|(_, rest)| rest.split_once("</title>"))
+                            .map(|(title, _)| title.trim().to_string())
+                            .unwrap_or_default();
+                        if title.to_ascii_lowercase().starts_with("freehand") {
+                            Some(ok(format!("GET /?token=… → 200，<title>{title}</title>"), "runtime"))
+                        } else {
+                            Some(bad(format!("页面标题不是 Freehand：{title:?}"), "runtime"))
+                        }
+                    }
+                    Some((status, _)) => Some(bad(format!("GET /?token=… → {status}（期望 200）"), "runtime")),
+                    None => Some(bad("GET /?token=… 无法完成（连接失败）", "runtime")),
+                },
+                None => Some(bad(format!("stdout JSON 里没有可用端口：{line}"), "runtime")),
+            },
+            "03" => match port {
+                Some(port) => match http_get(port, "/api/ping", Some(&token)) {
+                    Some((200, body)) => match serde_json::from_str::<Value>(&body) {
+                        Ok(json)
+                            if ["build", "version", "busy", "pid"]
+                                .iter()
+                                .all(|key| json.get(*key).is_some()) =>
+                        {
+                            Some(ok(format!("GET /api/ping（Bearer）→ 200：{body}"), "runtime"))
+                        }
+                        Ok(json) => Some(bad(format!("ping JSON 缺字段：{json}"), "runtime")),
+                        Err(error) => Some(bad(format!("ping 响应不是 JSON：{error}：{body}"), "runtime")),
+                    },
+                    Some((status, _)) => Some(bad(format!("GET /api/ping（Bearer）→ {status}（期望 200）"), "runtime")),
+                    None => Some(bad("GET /api/ping 无法完成（连接失败）", "runtime")),
+                },
+                None => Some(bad(format!("stdout JSON 里没有可用端口：{line}"), "runtime")),
+            },
+            "07" => match port {
+                Some(port) => match http_get(port, "/api/ping", Some(&token)) {
+                    Some((200, body)) => {
+                        let pid = serde_json::from_str::<Value>(&body)
+                            .ok()
+                            .and_then(|json| json.get("pid").and_then(Value::as_u64));
+                        let again = http_get(port, "/api/ping", Some(&token));
+                        match (pid, again) {
+                            (Some(pid), Some((200, body2))) => {
+                                let pid2 = serde_json::from_str::<Value>(&body2)
+                                    .ok()
+                                    .and_then(|json| json.get("pid").and_then(Value::as_u64));
+                                if pid2 == Some(pid) {
+                                    Some(ok(
+                                        format!("两次 GET /api/ping（Bearer）均 200，pid={pid} 不变"),
+                                        "runtime",
+                                    ))
+                                } else {
+                                    Some(bad(format!("两次 ping 的 pid 不同：{pid} vs {pid2:?}"), "runtime"))
+                                }
+                            }
+                            (_, Some((status, _))) => {
+                                Some(bad(format!("第二次 GET /api/ping → {status}（期望 200）"), "runtime"))
+                            }
+                            _ => Some(bad("第二次 GET /api/ping 失败（连接失败）", "runtime")),
+                        }
+                    }
+                    Some((status, _)) => Some(bad(format!("GET /api/ping（Bearer）→ {status}（期望 200）"), "runtime")),
+                    None => Some(bad("GET /api/ping 无法完成（连接失败）", "runtime")),
+                },
+                None => Some(bad(format!("stdout JSON 里没有可用端口：{line}"), "runtime")),
+            },
+            other => Some(bad(format!("未知 web_boot 判据：{other}"), "runtime")),
+        }
+    })();
+    if let Some(pid) = state_pid(&home) {
+        stop_daemon(pid);
+    }
+    let _ = std::fs::remove_dir_all(&sandbox);
+    result.unwrap_or_else(|| manual("web_boot 检查未得出结论", ""))
+}
+
+/// The daemon pid recorded in `web.json` (the process `freehand web --background` leaves behind).
+fn state_pid(home: &Path) -> Option<u64> {
+    let text = std::fs::read_to_string(home.join("web.json")).ok()?;
+    let state: Value = serde_json::from_str(&text).ok()?;
+    state.get("pid").and_then(Value::as_u64)
+}
+
+fn stop_daemon(pid: u64) {
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/T", "/PID", &pid.to_string()])
+            .output();
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = std::process::Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .output();
+    }
+}
+
+/// Where the `freehand` binary is: `FREEHAND_BIN`, then `CARGO_TARGET_DIR`, then `<repo>/target`.
+fn freehand_binary(root: &Path) -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("FREEHAND_BIN") {
+        let path = std::path::PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let exe = if cfg!(windows) { "freehand.exe" } else { "freehand" };
+    let mut roots = Vec::new();
+    if let Some(target) = std::env::var_os("CARGO_TARGET_DIR") {
+        roots.push(std::path::PathBuf::from(target));
+    }
+    roots.push(root.join("target"));
+    for root in roots {
+        for profile in ["debug", "release"] {
+            let candidate = root.join(profile).join(exe);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// One HTTP/1.1 GET over loopback (xtask has no HTTP client crate). Returns `(status, body)`.
+fn http_get(port: u16, path: &str, bearer: Option<&str>) -> Option<(u16, String)> {
+    use std::io::{Read, Write};
+    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
+    let _ = stream.set_read_timeout(Some(std::time::Duration::from_secs(10)));
+    let mut request = format!("GET {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n");
+    if let Some(token) = bearer {
+        request.push_str(&format!("Authorization: Bearer {token}\r\n"));
+    }
+    request.push_str("\r\n");
+    stream.write_all(request.as_bytes()).ok()?;
+    let mut raw = Vec::new();
+    stream.read_to_end(&mut raw).ok()?;
+    let text = String::from_utf8_lossy(&raw).into_owned();
+    let (head, body) = text.split_once("\r\n\r\n")?;
+    let status: u16 = head.split_whitespace().nth(1)?.parse().ok()?;
+    let body = if head.to_ascii_lowercase().contains("transfer-encoding: chunked") {
+        String::from_utf8_lossy(&decode_chunked(body.as_bytes())).into_owned()
+    } else {
+        body.to_string()
+    };
+    Some((status, body))
+}
+
+fn decode_chunked(mut body: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    while let Some(pos) = body.windows(2).position(|window| window == b"\r\n") {
+        let line = String::from_utf8_lossy(&body[..pos]);
+        let size = usize::from_str_radix(line.trim().split(';').next().unwrap_or(""), 16).unwrap_or(0);
+        if size == 0 {
+            break;
+        }
+        let rest = &body[pos + 2..];
+        if rest.len() < size {
+            out.extend_from_slice(rest);
+            break;
+        }
+        out.extend_from_slice(&rest[..size]);
+        body = rest[size..].strip_prefix(b"\r\n").unwrap_or(&rest[size..]);
+    }
+    out
+}
+
 fn fixture_names(repo: &mut Repo) -> Result<Vec<String>, String> {
     let text = repo.text("tools/gen_fixtures.py");
     let anchor = text
@@ -1566,6 +1824,10 @@ fn check_m8(repo: &mut Repo, which: &str) -> Outcome {
 
 fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
     Some(match cid {
+        "P0-BE-01" => ("web_boot", Some("01")),
+        "P0-BE-02" => ("web_boot", Some("02")),
+        "P0-BE-03" => ("web_boot", Some("03")),
+        "P0-BE-07" => ("web_boot", Some("07")),
         "P0-BE-04" => ("auth_403", None),
         "A-M0-01" => ("fixtures_present", None),
         "A-M0-02" => ("upstream_baseline", None),
@@ -1617,7 +1879,7 @@ fn no_mechanism(cid: &str) -> Option<&'static str> {
 
 fn manual_reason(cid: &str) -> &'static str {
     if cid.starts_with("P0-BE") {
-        "需在 Windows 启动 freehand web 并读取 stdout / HTTP 响应头与体；本脚本不启动服务。"
+        "P0-BE-05/06 需真实执行带 bash -lc 的命令并检查超时后的子进程树；P0-BE-01/02/03/07 已由 web_boot 运行时检查覆盖（启动真实 freehand web --background）。"
     } else if cid.starts_with("P0-SH") {
         "需启动 Tauri 桌面窗口（标题/URL/进程数/单实例），GUI 行为无法在无头脚本判定。"
     } else if cid.starts_with("P0-IPC") {
@@ -1655,6 +1917,7 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Outcome {
             match name {
                 "auth_403" => check_auth_403(repo),
+                "web_boot" => check_web_boot(root, param.unwrap_or("")),
                 "fixtures_present" => check_fixtures_present(repo),
                 "upstream_baseline" => check_upstream_baseline(root, repo),
                 "doc_test_counts" => check_doc_test_counts(repo),
