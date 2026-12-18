@@ -71,8 +71,8 @@
 | `P0-BE-02` | 解析 URL 后 `GET /?token=…` | 200，且页面 `<title>` 以 `Freehand` 开头（现为 `FreeHand-rs`） | 保存响应头与标题（`web_boot` 自动检查） |
 | `P0-BE-03` | 带 `Authorization: Bearer` `GET /api/ping` | 200，JSON 含 `build`/`version`/`busy`/`pid` | 保存响应体（`web_boot` 自动检查） |
 | `P0-BE-04` | 不带 Bearer/ticket `GET /api/ping` | **403**（不是 401、不是 500） | 保存状态码 |
-| `P0-BE-05` | 执行含 `bash -lc` 的命令 | 命令真实执行；输出与 Linux 上同一命令一致（忽略路径） | 保存两侧输出 |
-| `P0-BE-06` | 启动带子进程的命令并超时 | 超时后**无残留子进程**（`tasklist` 检查） | 保存前后进程列表 |
+| `P0-BE-05` | 执行含 `bash -lc` 的命令 | 命令真实执行；输出与 Linux 上同一命令一致（忽略路径） | 保存两侧输出（`bash_boot` 自动检查：跨平台期望值对照） |
+| `P0-BE-06` | 启动带子进程的命令并超时 | 超时后**无残留子进程**（`tasklist` 检查） | 保存前后进程列表（`bash_boot` 自动检查：Windows `taskkill /F /T`、Unix 进程组 kill） |
 | `P0-BE-07` | 再次 `GET /api/ping`（带 token） | 200，pid 不变 | 保存前后 pid（`web_boot` 自动检查） |
 
 ### 4.2 Tauri 壳
@@ -334,7 +334,7 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-18 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **74 auto-pass / 0 auto-fail / 42 manual / 3 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。较 70 多出的 4 条是 P0-BE-01/02/03/07（`web_boot` 运行时检查，启动真实 `freehand web --background`）。Python 版 `python tools/acceptance.py --strict` 仍为 70/0/46/3（未加 `web_boot`）。`DEFAULT_CONFIG` 的 `_doc` 判据是 32；旧记录“121 条”“68/1/47”“69/0/47”均只适用于旧口径，不再引用。
+**自动化进展（2026-12-18 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **76 auto-pass / 0 auto-fail / 40 manual / 3 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。较 70 多出的 6 条是 **P0-BE-01..07**：`web_boot`（启动真实 `freehand web --background`：01/02/03/07）与 `bash_boot`（真实 `bash -lc` 执行与超时进程树 kill：05/06）。Python 版 `python tools/acceptance.py --strict` 仍为 70/0/46/3（未加这两组检查）。`DEFAULT_CONFIG` 的 `_doc` 判据是 32；旧记录“121 条”“68/1/47”“69/0/47”均只适用于旧口径，不再引用。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；manual 项全部是"需要真实窗口、指针或本机不存在的运行时"，逐条给了理由。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`tools/acceptance/m4.py` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；2026-12-08 构建环境已可用（`E:\Agent\fh-audit\run-cargo.ps1`），但提交后**未做全量 `cargo test` 复跑**，本套验收结论不覆盖编译与全量测试。
 

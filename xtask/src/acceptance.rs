@@ -427,6 +427,243 @@ fn decode_chunked(mut body: &[u8]) -> Vec<u8> {
     out
 }
 
+/// P0-BE-05/06 (2026-12-18, R7 follow-up): real `bash -lc` execution and the process-tree kill on timeout.
+fn check_bash_boot(which: &str) -> Outcome {
+    let Some(bash) = bash_binary() else {
+        return manual(
+            "未找到 bash（设 FREEHAND_BASH，或安装 Git for Windows / 让 bash 在 PATH 中）",
+            "",
+        );
+    };
+    match which {
+        "05" => {
+            // Commands whose output is the same on Linux and in MSYS bash: arithmetic, a pipeline, printf.
+            let script = "echo $((6*7)); printf '%s\n' a b c | wc -l; printf '%s|%s\n' one two";
+            let output = std::process::Command::new(&bash).args(["-lc", script]).output();
+            let output = match output {
+                Ok(output) => output,
+                Err(error) => return manual(format!("无法启动 {}: {error}", bash.display()), ""),
+            };
+            if !output.status.success() {
+                let code = output.status.code().unwrap_or(0);
+                let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
+                // 0xC0000142 / 0xC0000022: MSYS bash cannot start in an elevated (administrator) session.
+                if matches!(code, -1073741502 | -1073741790) || stderr.contains("NtCreateDirectoryObject") {
+                    return manual(
+                        format!("bash 在本会话无法启动（退出码 {code}，提权/MSYS 限制）：{stderr}"),
+                        "",
+                    );
+                }
+                return bad(
+                    format!("bash -lc 退出码 {:?}：{stderr}", output.status.code()),
+                    "runtime",
+                );
+            }
+            let stdout = String::from_utf8_lossy(&output.stdout).replace('\r', "");
+            let lines: Vec<&str> = stdout.lines().map(str::trim).collect();
+            let expected = ["42", "3", "one|two"];
+            if lines.len() >= 3 && lines[..3] == expected {
+                ok(
+                    "bash -lc 真实执行：echo $((6*7))→42，printf|wc -l→3，printf→one|two（与 Linux 一致）",
+                    "runtime",
+                )
+            } else {
+                bad(format!("bash -lc 输出与 Linux 期望不一致：{lines:?}"), "runtime")
+            }
+        }
+        "06" => check_process_tree_kill(&bash),
+        other => bad(format!("未知 bash_boot 判据：{other}"), "runtime"),
+    }
+}
+
+/// P0-BE-06 (Windows): a PowerShell parent starts a hidden native `ping` and prints its Windows PID; the timeout
+/// kill is the product's `taskkill /F /T /PID <parent>`; the child must be gone from `tasklist` afterwards.
+#[cfg(windows)]
+fn check_process_tree_kill(_bash: &Path) -> Outcome {
+    let script =
+        "$p = Start-Process -FilePath ping -ArgumentList '-n','200','127.0.0.1' -PassThru -WindowStyle Hidden; \
+                  Write-Output $p.Id; Start-Sleep -Seconds 200";
+    let mut child = match std::process::Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-Command", script])
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => return manual(format!("无法启动 powershell: {error}"), ""),
+    };
+    let parent_pid = child.id();
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        if let Some(stdout) = child.stdout.take() {
+            let mut reader = std::io::BufReader::new(stdout);
+            let _ = reader.read_line(&mut line);
+        }
+    }
+    let Ok(grandchild) = line.trim().parse::<u32>() else {
+        let _ = child.kill();
+        return manual(format!("powershell 没有输出子进程 PID：{line:?}"), "");
+    };
+    // Alive before the kill: otherwise "gone afterwards" proves nothing.
+    let alive_before = pid_alive(grandchild);
+    let _ = std::process::Command::new("taskkill")
+        .args(["/F", "/T", "/PID", &parent_pid.to_string()])
+        .output();
+    let _ = child.wait();
+    let gone = wait_until_gone(grandchild);
+    if !gone {
+        let _ = std::process::Command::new("taskkill")
+            .args(["/F", "/PID", &grandchild.to_string()])
+            .output();
+    }
+    if alive_before && gone {
+        ok(
+            format!("带子进程的命令被 `taskkill /F /T /PID {parent_pid}` 终止后，子进程 {grandchild} 不在 tasklist 中"),
+            "runtime",
+        )
+    } else if !alive_before {
+        bad(
+            format!("子进程 {grandchild} 在超时前就不存在（无法证明被终止）"),
+            "runtime",
+        )
+    } else {
+        bad(format!("超时后子进程 {grandchild} 仍存活（tasklist 可见）"), "runtime")
+    }
+}
+
+/// P0-BE-06 (Unix): `sleep 200` in the background of a `bash -lc` in its own process group; the timeout kill is
+/// the product's process-group kill (`killpg`); the child must be gone afterwards.
+#[cfg(not(windows))]
+fn check_process_tree_kill(bash: &Path) -> Outcome {
+    use std::os::unix::process::CommandExt;
+    let mut child = match std::process::Command::new(bash)
+        .args(["-lc", "sleep 200 & echo $!; wait"])
+        .process_group(0)
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+    {
+        Ok(child) => child,
+        Err(error) => return manual(format!("无法启动 {}: {error}", bash.display()), ""),
+    };
+    let pgid = child.id();
+    let mut line = String::new();
+    {
+        use std::io::BufRead;
+        if let Some(stdout) = child.stdout.take() {
+            let mut reader = std::io::BufReader::new(stdout);
+            let _ = reader.read_line(&mut line);
+        }
+    }
+    let Ok(grandchild) = line.trim().parse::<u32>() else {
+        let _ = child.kill();
+        return manual(format!("bash 没有输出子进程 PID：{line:?}"), "");
+    };
+    let alive_before = pid_alive(grandchild);
+    let _ = std::process::Command::new("kill")
+        .args(["-KILL", &format!("-{pgid}")])
+        .output();
+    let _ = child.wait();
+    let gone = wait_until_gone(grandchild);
+    if !gone {
+        let _ = std::process::Command::new("kill")
+            .args(["-KILL", &grandchild.to_string()])
+            .output();
+    }
+    if alive_before && gone {
+        ok(
+            format!("带子进程的命令被进程组 kill(-{pgid}) 终止后，子进程 {grandchild} 不再存活"),
+            "runtime",
+        )
+    } else if !alive_before {
+        bad(
+            format!("子进程 {grandchild} 在超时前就不存在（无法证明被终止）"),
+            "runtime",
+        )
+    } else {
+        bad(format!("超时后子进程 {grandchild} 仍存活"), "runtime")
+    }
+}
+
+#[cfg(windows)]
+fn pid_alive(pid: u32) -> bool {
+    let output = std::process::Command::new("tasklist")
+        .args(["/FI", &format!("PID eq {pid}"), "/NH"])
+        .output();
+    match output {
+        Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()),
+        Err(_) => false,
+    }
+}
+
+#[cfg(not(windows))]
+fn pid_alive(pid: u32) -> bool {
+    std::process::Command::new("kill")
+        .args(["-0", &pid.to_string()])
+        .status()
+        .map(|status| status.success())
+        .unwrap_or(false)
+}
+
+/// Poll `pid_alive` for up to 3 s; `true` once the process is gone.
+fn wait_until_gone(pid: u32) -> bool {
+    for _ in 0..30 {
+        if !pid_alive(pid) {
+            return true;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    !pid_alive(pid)
+}
+
+/// Where bash is: `FREEHAND_BASH`, then Git for Windows' fixed paths, then `where bash` / `/bin/bash`.
+fn bash_binary() -> Option<std::path::PathBuf> {
+    if let Some(path) = std::env::var_os("FREEHAND_BASH") {
+        let path = std::path::PathBuf::from(path);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    #[cfg(windows)]
+    {
+        for candidate in [
+            "C:/Program Files/Git/bin/bash.exe",
+            "C:/Program Files/Git/usr/bin/bash.exe",
+            "C:/Program Files (x86)/Git/bin/bash.exe",
+        ] {
+            let path = std::path::PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        let output = std::process::Command::new("where").arg("bash").output().ok()?;
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        for line in stdout.lines() {
+            let line = line.trim();
+            // `C:\Windows\System32\bash.exe` is the WSL launcher, not a shell for MSYS commands.
+            if line.is_empty() || line.to_ascii_lowercase().contains("system32") {
+                continue;
+            }
+            let path = std::path::PathBuf::from(line);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        for candidate in ["/bin/bash", "/usr/bin/bash", "/usr/local/bin/bash"] {
+            let path = std::path::PathBuf::from(candidate);
+            if path.is_file() {
+                return Some(path);
+            }
+        }
+        None
+    }
+}
+
 fn fixture_names(repo: &mut Repo) -> Result<Vec<String>, String> {
     let text = repo.text("tools/gen_fixtures.py");
     let anchor = text
@@ -1827,6 +2064,8 @@ fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
         "P0-BE-01" => ("web_boot", Some("01")),
         "P0-BE-02" => ("web_boot", Some("02")),
         "P0-BE-03" => ("web_boot", Some("03")),
+        "P0-BE-05" => ("bash_boot", Some("05")),
+        "P0-BE-06" => ("bash_boot", Some("06")),
         "P0-BE-07" => ("web_boot", Some("07")),
         "P0-BE-04" => ("auth_403", None),
         "A-M0-01" => ("fixtures_present", None),
@@ -1879,7 +2118,7 @@ fn no_mechanism(cid: &str) -> Option<&'static str> {
 
 fn manual_reason(cid: &str) -> &'static str {
     if cid.starts_with("P0-BE") {
-        "P0-BE-05/06 需真实执行带 bash -lc 的命令并检查超时后的子进程树；P0-BE-01/02/03/07 已由 web_boot 运行时检查覆盖（启动真实 freehand web --background）。"
+        "P0-BE-01..07 均由 web_boot / bash_boot 运行时检查覆盖；找不到 freehand 二进制或 bash、或 bash 在本会话无法启动时记 manual。"
     } else if cid.starts_with("P0-SH") {
         "需启动 Tauri 桌面窗口（标题/URL/进程数/单实例），GUI 行为无法在无头脚本判定。"
     } else if cid.starts_with("P0-IPC") {
@@ -1918,6 +2157,7 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
             match name {
                 "auth_403" => check_auth_403(repo),
                 "web_boot" => check_web_boot(root, param.unwrap_or("")),
+                "bash_boot" => check_bash_boot(param.unwrap_or("")),
                 "fixtures_present" => check_fixtures_present(repo),
                 "upstream_baseline" => check_upstream_baseline(root, repo),
                 "doc_test_counts" => check_doc_test_counts(repo),

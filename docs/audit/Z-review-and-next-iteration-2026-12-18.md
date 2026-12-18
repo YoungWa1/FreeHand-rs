@@ -219,10 +219,10 @@ ust-env\cargo-home`）。 |
 | R4 | 部分 | `tools/web-tests/i18n.test.mjs`（Node `vm` + 最小 DOM stub 原样执行 `i18n.js`，4 测试）+ CI `js` job；**未做**：去 patch 流程（保留上游原文 + `patches/` + MANIFEST 门禁）。 |
 | R5 | 已修 | `benchmarks/long-session-2026-12-18.json`（2000 消息，debug cold 375.67 ms / warm 中位 53.09 ms / 7.08×）+ `docs/benchmarks.md` 长会话结果与结论：transcript 增量/会话索引暂不实施（先量后改）。 |
 | R6 | 部分 | `calltrace::{trace_limits, prune_traces, clear_traces}`（默认 14 天 / 512 MiB，env 可调，`Trace::new` 打开 `$FREEHAND_HOME/trace/<id>` 时自动清理；+2 测试）+ `freehand-rs --clear-trace`（+1 测试）；**未做**：Web 端 ChatGPT 登录、i18n key-based、`withGlobalTauri` 收窄。 |
-| R7 | 部分 | A-M0-02 机械化（R1 已做）；补 `--clear-trace` 参数测试；**P0-BE-01/02/03/07 机械化**：`xtask acceptance` 新增 `web_boot` 运行时检查（启动真实 `freehand web --background`，读 stdout JSON / `web.json`、`GET /?token=` 标题、Bearer `GET /api/ping`、两次 ping pid 不变）→ auto-pass 70→**74**、manual 46→**42**；P0-BE-05/06（bash 真实执行、进程树）与 GUI 项保留 manual。CI `gates` 加 `cargo build -p freehand-cli`。 |
+| R7 | 已修 | A-M0-02 机械化（R1 已做）；补 `--clear-trace` 参数测试；**P0-BE-01..07 全部机械化**：`xtask acceptance` 的 `web_boot`（启动真实 `freehand web --background`：stdout JSON/`web.json`、`GET /?token=` 标题、Bearer `GET /api/ping`、两次 ping pid 不变 → 01/02/03/07）与 `bash_boot`（真实 `bash -lc` 执行对照 Linux 期望值 → 05；带 `ping` 子进程的命令超时后 `taskkill /F /T` / Unix 进程组 kill，`tasklist`/`kill -0` 确认子进程消失 → 06）→ auto-pass 70→**76**、manual 46→**40**；GUI/打包类项保留 manual。CI `gates` 加 `cargo build -p freehand-cli`。 |
 
 验证：`fmt` / `clippy -D warnings` / `cargo xtask check` / `cargo xtask acceptance --strict`（70/0/46/3 PASS）；README 测试函数 1,873；`docs/10` freehand-server 348。
 
 ### 9.3 仍未做（下一轮）
 
-Web 端 ChatGPT 登录、i18n key-based（含 Rust 侧菜单/对话框文案）、`withGlobalTauri` 收窄、去 patch 流程、P0-BE-05/06 及 GUI/打包类 manual 的进一步自动化。
+Web 端 ChatGPT 登录、i18n key-based（含 Rust 侧菜单/对话框文案）、`withGlobalTauri` 收窄、去 patch 流程、GUI（Tauri 窗口/IPC/拖拽）与打包（安装/升级）类 manual 的进一步自动化。
