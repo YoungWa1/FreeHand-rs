@@ -57,3 +57,31 @@ test("installing an update shows a downloading state until the awaited installer
   assert.ok(handler.includes("restore();") && handler.includes("answer?.error"), "a failed download restores the button and shows the error");
   assert.ok(i18n.includes('"Downloading update…": "正在下载更新…"'), "the new state is localized");
 });
+
+test("toast capitalisation tolerates a missing message and the update check falls back to its error", () => {
+  const lines = source.split("\n");
+  const from = lines.findIndex((line) => line.startsWith("const cap = "));
+  assert.ok(from >= 0, "app.js must define cap");
+  const to = lines.indexOf("};", from + 1);
+  assert.ok(to > from, "cap must be a complete block");
+  const sandbox = {};
+  vm.runInNewContext(
+    `${lines.slice(from, to + 1).join("\n")}\nr0 = cap(undefined); r1 = cap(null); r2 = cap(""); r3 = cap("hello"); r4 = cap("中文");`,
+    sandbox,
+  );
+  assert.equal(sandbox.r0, "");
+  assert.equal(sandbox.r1, "");
+  assert.equal(sandbox.r2, "");
+  assert.equal(sandbox.r3, "Hello");
+  assert.equal(sandbox.r4, "中文");
+
+  const start = workbench.indexOf("const result = await desktop.checkUpdates();");
+  const end = workbench.indexOf("toast(result.message);", start);
+  assert.ok(start > 0 && end > start, "the Check for updates handler is present");
+  const handler = workbench.slice(start, end);
+  assert.ok(handler.includes("result?.error"), "a refused or failed check shows its error instead of crashing");
+  assert.ok(
+    handler.includes('tr("Could not check for updates.", "无法检查更新。")'),
+    "a response without a message has a localized fallback",
+  );
+});

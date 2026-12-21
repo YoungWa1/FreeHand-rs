@@ -377,6 +377,32 @@ frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; frame-ancestors 'n
     assert_eq!(page::theme_for(None), Some("dark".to_string()));
 }
 
+#[tokio::test]
+async fn the_desktop_marker_relaxes_only_the_main_page_csp_for_tauri_ipc() {
+    let hub = test_hub();
+    let app = router_shared(hub.clone());
+    let desktop = send(&app, signed(Method::GET, "/?desktop=1", &hub)).await;
+    assert_eq!(desktop.status(), StatusCode::OK);
+    assert_eq!(
+        desktop.headers()[header::CONTENT_SECURITY_POLICY],
+        page::CSP_DESKTOP,
+        "the desktop main page allows fetch to Tauri's IPC protocol"
+    );
+    assert!(page::CSP_DESKTOP.contains("connect-src 'self' ipc: http://ipc.localhost"));
+    let browser = send(&app, signed(Method::GET, "/", &hub)).await;
+    assert_eq!(
+        browser.headers()[header::CONTENT_SECURITY_POLICY],
+        page::CSP,
+        "a plain browser request keeps the upstream CSP byte for byte"
+    );
+    let script = send(&app, signed(Method::GET, "/app.js?desktop=1", &hub)).await;
+    assert_eq!(
+        script.headers()[header::CONTENT_SECURITY_POLICY],
+        page::CSP,
+        "only GET / carries the desktop variant"
+    );
+}
+
 // ---- SSE: first frame, heartbeat, replay ----------------------------------------------------------------------
 
 struct Frame {

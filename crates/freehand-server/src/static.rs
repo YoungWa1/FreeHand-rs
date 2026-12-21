@@ -29,6 +29,18 @@ https://www.google.com https://*.gstatic.com; \
 frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; \
 frame-ancestors 'none'";
 
+/// The desktop shell's main page adds Tauri's IPC custom protocol to `connect-src`, so `fetch` to
+/// `http://ipc.localhost` succeeds and the browser attaches the real `Origin` header (`check_updates`, `focus`, …).
+/// Without it the page CSP (`default-src 'self'`) blocks that fetch, Tauri silently falls back to `postMessage` IPC
+/// (which has no `Origin` header), and every `TrustedOrigin`-guarded command refuses the main window itself.
+/// Only `GET /?desktop=1` — the URL the desktop shell opens — serves this variant; the browser page and all upstream
+/// CSP comparisons keep [`CSP`] byte for byte.
+pub const CSP_DESKTOP: &str = "default-src 'self'; img-src 'self' data: blob: \
+https://www.google.com https://*.gstatic.com; \
+connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; \
+frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; \
+frame-ancestors 'none'";
+
 /// The opening tag `themed()` rewrites; `index.html:2`, with no trailing space.
 const OPEN: &[u8] = b"<html lang=\"en\">";
 

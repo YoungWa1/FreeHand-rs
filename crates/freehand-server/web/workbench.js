@@ -2684,6 +2684,12 @@
         let installButton = null;
         const updates = card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"), async () => {
           const result = await desktop.checkUpdates();
+          if (!result || result.ok === false || typeof result.message !== "string" || !result.message) {
+            pending = null;
+            if (installButton) { installButton.remove(); installButton = null; }
+            toast(result?.error || tr("Could not check for updates.", "无法检查更新。"));
+            return;
+          }
           toast(result.message);
           pending = result.available && result.url && desktop.installUpdate ? result : null;
           if (installButton) { installButton.remove(); installButton = null; }

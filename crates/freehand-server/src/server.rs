@@ -340,11 +340,13 @@ async fn fallback(State(hub): State<Arc<Hub>>, request: Request) -> Response {
             } else {
                 entry.body.clone()
             };
+            let desktop_page = original == "/" && query_first(&uri).get("desktop").is_some_and(|value| value == "1");
+            let csp = if desktop_page { page::CSP_DESKTOP } else { page::CSP };
             return reply::reply(
                 StatusCode::OK,
                 body,
                 entry.ctype,
-                &[("Content-Security-Policy", page::CSP.to_string())],
+                &[("Content-Security-Policy", csp.to_string())],
                 false,
             );
         }

@@ -257,9 +257,20 @@ fn start_service() -> Result<String, String> {
     }
     let text = String::from_utf8_lossy(&out.stdout);
     let first = text.lines().next().unwrap_or_default().trim();
-    let url = service_url_from_line(first)?;
+    let url = with_desktop_marker(&service_url_from_line(first)?);
     shell_log(&format!("service started: {url}"));
     Ok(url)
+}
+
+/// Mark a service URL as the desktop shell's main page (`GET /?desktop=1` serves a CSP whose `connect-src` allows
+/// Tauri's IPC custom protocol, so the browser attaches a real `Origin` header to every `invoke`). `auth.js` strips
+/// only `token` from the address, so reloads keep the marker. Plain browsers never request the marker and keep the
+/// upstream CSP byte for byte.
+fn with_desktop_marker(url: &str) -> String {
+    if url.split(['?', '&']).any(|part| part == "desktop=1") {
+        return url.to_string();
+    }
+    format!("{url}{}desktop=1", if url.contains('?') { "&" } else { "?" })
 }
 
 /// Pid of the service when it answers a cookie-authenticated ping, or `None` when it does not.
@@ -329,7 +340,8 @@ fn spawn_watchdog(app: AppHandle) {
 /// Publish a replacement service's port and navigate the main window to it (X F1): `on_navigation` and
 /// `trusted_caller` read [`SERVICE_PORT`], so both follow the restarted service instead of rejecting it forever.
 fn navigate_to_service(app: &AppHandle, url: &str) {
-    if let Some((port, _)) = split_service_url(url) {
+    let url = with_desktop_marker(url);
+    if let Some((port, _)) = split_service_url(&url) {
         SERVICE_PORT.store(port, std::sync::atomic::Ordering::Relaxed);
     }
     let Some(window) = app.get_webview_window("main") else {
@@ -1632,6 +1644,26 @@ mod tests {
         assert!(
             !disabled.service && !disabled.shell,
             "no service port, no service origin"
+        );
+    }
+
+    #[test]
+    fn the_desktop_main_page_url_keeps_its_token_and_carries_the_csp_marker() {
+        let marked = with_desktop_marker("http://127.0.0.1:4321/?token=deadbeef");
+        assert_eq!(marked, "http://127.0.0.1:4321/?token=deadbeef&desktop=1");
+        assert_eq!(
+            split_service_url(&marked),
+            Some((4321, "deadbeef".to_string())),
+            "the desktop marker must not hide the token from port/token parsing"
+        );
+        assert_eq!(
+            with_desktop_marker(&marked),
+            marked,
+            "the marker is added once, not on every restart or navigation"
+        );
+        assert_eq!(
+            with_desktop_marker("http://127.0.0.1:4321/"),
+            "http://127.0.0.1:4321/?desktop=1"
         );
     }
 

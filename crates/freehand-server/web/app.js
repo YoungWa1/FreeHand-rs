@@ -220,7 +220,10 @@ const fetchConnectionModels = async (id) => {
 };
 
 // ---- small things -------------------------------------------------------------------------------------------------
-const cap = (text) => text.charAt(0).toUpperCase() + text.slice(1);
+const cap = (text) => {
+  const value = String(text ?? "");
+  return value.charAt(0).toUpperCase() + value.slice(1);
+};
 
 // A popover shares the browser's top layer with modal dialogs; z-index alone cannot put a notice above them.
 const toastHost = $("toasts");
