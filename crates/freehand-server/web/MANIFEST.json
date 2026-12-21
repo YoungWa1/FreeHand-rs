@@ -9,8 +9,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "bcf3b217d86cedd10456a02a0537ccbb76915c7d43162747e1cc7b9c814fc15c",
-      "bytes": 327318,
+      "sha256": "61756ad906df5f5116bd68f71a9f70b0c4b2bc646ecb02f3a1ce3b07090b02ed",
+      "bytes": 327336,
       "local_patch": "patches/web-ui.patch"
     },
     {

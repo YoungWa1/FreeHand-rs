@@ -804,3 +804,4 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - **前端**：25 个 `web/` 文件对齐 0.1.6；本地 6 个补丁文件（含 `suggestions.js`）以 3-way merge 重放并人工解决 `app.js` 7 处冲突（`replayRoot`/live body、`unreadRow`/品牌、hello snapshot + hadCursor、giveBack/ensureSession、busy 发送确认），`patches/web-ui.patch` 与 `MANIFEST.json` 已重算。
 - **差异登记**：`docs/18` 新增 L-93（图片缩放无 Pillow 的 GIF/WebP 分支、TCP/pylaunch 平台等价、Copilot metadata RPC 容错、TUI 状态行/行内 skill 自绘实现）。
 - **验证**：全量门禁与测试结果见本轮提交/交付记录；`A-M9-06` 仍要求真实 0.1.6 parity 重录报告（本机无可用旧 Python 台架），否则保持 manual。
+- **R4 收尾（2026-12-21）**：① OAuth 回调对空/超时请求静默断开，修复并行全量 `oauth_login` 偶发 404；② `upstream_root` 只认 `vendor/freehand-<UPSTREAM.lock.version>`；③ `foldRun` 常规分支返回 `outside`，新增 `tools/web-tests/turn-fold.test.mjs` 4 条 K-1 回归；④ acceptance 3 条 unknown 降级为带理由 manual（75/0/44/0）；⑤ Tauri `focus` 接入 `TrustedOrigin`；⑥ README 明确 parity 证据为 0.1.4/0.1.5 混合、无 0.1.6 报告。

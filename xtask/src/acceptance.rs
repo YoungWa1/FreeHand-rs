@@ -52,15 +52,6 @@ fn manual(reason: impl Into<String>, evidence: impl Into<String>) -> Outcome {
     }
 }
 
-fn unknown(reason: impl Into<String>) -> Outcome {
-    Outcome {
-        status: UNKNOWN,
-        evidence: String::new(),
-        strength: "none",
-        reason: reason.into(),
-    }
-}
-
 /// Read-only view of the checkout with per-run caches (same contract as `Repo` in acceptance.py).
 struct Repo {
     root: PathBuf,
@@ -751,16 +742,16 @@ fn check_fixtures_present(repo: &mut Repo) -> Outcome {
     )
 }
 
+/// The upstream snapshot named by `UPSTREAM.lock`, resolved only from this repository's `vendor/` tree.
+///
+/// Deliberately no `FREEHAND_UPSTREAM` override and no machine-local `E:\Agent\FreeHand*` fallback: acceptance and self-check
+/// results must not change with whatever checkout happens to sit next to this repository. A missing or mismatched vendor
+/// snapshot is reported as missing/manual by the callers instead of silently reading another tree.
 fn upstream_root(root: &Path) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("FREEHAND_UPSTREAM") {
-        candidates.push(PathBuf::from(p));
-    }
-    candidates.push(root.join("vendor/freehand-0.1.6"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.6"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.6"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand"));
-    candidates.into_iter().find(|c| c.join("src/freehand").is_dir())
+    let lock: serde_json::Value = serde_json::from_str(&read_text(&root.join("UPSTREAM.lock"))).ok()?;
+    let version = lock.get("version").and_then(|value| value.as_str())?;
+    let dir = root.join("vendor").join(format!("freehand-{version}"));
+    (dir.join("src/freehand").is_dir()).then_some(dir)
 }
 
 fn tree_fingerprint(base: &Path) -> (String, usize, usize) {
@@ -793,7 +784,7 @@ fn check_upstream_baseline(root: &Path, repo: &mut Repo) -> Outcome {
     let lock: Value = serde_json::from_str(&repo.text("UPSTREAM.lock")).unwrap_or(Value::Null);
     let Some(up) = upstream_root(root) else {
         return manual(
-            "本机没有上游 baseline checkout（E:/Agent/FreeHand/src/freehand），无法校验 --check 语义",
+            "仓库 vendor/ 下没有 UPSTREAM.lock 指定的上游 baseline（vendor/freehand-<version>/src/freehand），无法校验 --check 语义",
             "",
         );
     };
@@ -2116,7 +2107,12 @@ fn manual_reason(cid: &str) -> &'static str {
 
 fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
     if let Some(reason) = no_mechanism(cid) {
-        return unknown(reason);
+        // The three criteria whose wording cannot be decided mechanically are kept as explicit manual items with the
+        // reason spelled out, instead of an `unknown` bucket that `--strict` reports separately from manual (R4 §4.4).
+        return manual(
+            format!("原判据不可机械判定，降级为人工验收（重新定义判据后才能自动化）：{reason}"),
+            "",
+        );
     }
     if let Some((name, param)) = auto_entry(cid) {
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Outcome {

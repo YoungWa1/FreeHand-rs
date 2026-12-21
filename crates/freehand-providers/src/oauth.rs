@@ -783,6 +783,11 @@ fn page(status: u16, reason: &str, text: &str) -> Vec<u8> {
 
 /// Read up to the end of the request's headers. A browser may keep the connection open, so the head is what
 /// decides when the request is complete.
+///
+/// A connection that opens but never sends a complete head (a browser preconnect, or a client descheduled under load)
+/// is dropped without a response. Answering it with `404 Not found.` used to leave that 404 queued on the socket, so
+/// the real callback sent on the same connection read `404` instead of its `200` page — the intermittent
+/// `oauth_login` failure under parallel test load.
 fn read_request(stream: &mut TcpStream) -> Option<String> {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut data = Vec::new();
@@ -796,8 +801,19 @@ fn read_request(stream: &mut TcpStream) -> Option<String> {
                     break;
                 }
             }
-            Err(_) => break,
+            Err(err)
+                if matches!(
+                    err.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                return None;
+            }
+            Err(_) => return None,
         }
+    }
+    if data.is_empty() {
+        return None;
     }
     String::from_utf8(data).ok()
 }
@@ -1513,5 +1529,24 @@ mod tests {
             b64url(serde_json::to_string(&near).unwrap().as_bytes())
         );
         assert!(check_id_token(&token, "issued-client", "nonce", base, 1000.0).is_ok());
+    }
+
+    #[test]
+    fn a_connection_that_stalls_before_its_request_is_dropped_without_a_404() {
+        let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+        let address = listener.local_addr().unwrap();
+        let mut client = TcpStream::connect(address).unwrap();
+        let (server, _) = listener.accept().unwrap();
+        let worker = std::thread::spawn(move || handle_connection(server, "state"));
+        // Wait past the 2 s request-head timeout. Under parallel test load the client can be descheduled between
+        // `connect` and `write_all`; the server must drop that quiet socket instead of writing `404 Not found.`.
+        std::thread::sleep(Duration::from_millis(2_300));
+        let mut response = String::new();
+        let _ = client.read_to_string(&mut response);
+        assert!(worker.join().unwrap().is_none(), "a quiet socket is not a callback");
+        assert!(
+            !response.contains("404"),
+            "a stalled connection received a premature response: {response:?}"
+        );
     }
 }

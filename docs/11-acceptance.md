@@ -115,7 +115,7 @@
 |---|---|---|
 | `P0-DR-01` | 拖入单个文件 | 附件带正确绝对路径 |
 | `P0-DR-02` | 拖入多个文件 | 每个都带路径，顺序与拖入顺序一致 |
-| `P0-DR-03` | 拖入文件夹 | 按上游行为处理（目录 vs 递归），行为与 Electron 版一致 |
+| `P0-DR-03` | 拖入文件夹 | 按上游行为处理（目录 vs 递归），行为与 Electron 版一致（**判据表述不可机械判定，2026-12-21 起归入 manual 并保留原判据，待重写为“目录被接受为附件”或“目录被拒绝”二选一的可观测期望**） |
 | `P0-DR-04` | 通过 `#attach` 选择二进制文件 | 附件带路径（**不得**掉进无路径错误分支） |
 | `P0-DR-05` | 粘贴图片 | 图片进入附件，缩略图正常 |
 
@@ -133,7 +133,7 @@
 | 编号 | 验证方法 | 判定标准 |
 |---|---|---|
 | `P0-FE-01` | 对比打包产物里的 `web/` 与上游 | 文件清单相同；除 `patches/web-ui.json` 登记的 `app.js`、`i18n.js`、`workbench.js`、`index.html`（`patches/web-ui.patch`，`docs/18` L-68）外逐个 SHA256 相同；登记文件须等于“上游原文 + 补丁”逐字节（与 `A-M6-09` 同口径） |
-| `P0-FE-02` | 浏览器打开 `freehand web` | 全部功能可用（用 §4.3 的上游测试桩场景回放） |
+| `P0-FE-02` | 浏览器打开 `freehand web` | 全部功能可用（用 §4.3 的上游测试桩场景回放）（**§4.3 是 IPC 清单而非可执行场景集，2026-12-21 起归入 manual；补齐场景脚本后再机械化**） |
 
 ---
 
@@ -210,7 +210,7 @@
 | `A-M4-04` | `<context>` 块 | 逐字节相等；结尾 `\n</context>\n\n` |
 | `A-M4-05` | 40000 截断 | `"中"×20001` **不截断**；`"a"×40001` 得 40086 字符 |
 | `A-M4-06` | 15 命令 × 参数组合 | stdout/stderr/退出码快照零差异（按 §2 归一化） |
-| `A-M4-07` | 帮助文本 | 子命令集合、选项集合、文案相等；版式差异记录为已知 |
+| `A-M4-07` | 帮助文本 | 子命令集合、选项集合、文案相等；版式差异记录为已知（**“已知”无机械定义，2026-12-21 起整条归入 manual；子命令/选项集合由 `A-M4-06`/`cli_surface` 覆盖**） |
 | `A-M4-08` | `--json` 事件流 | 首行 `session`（schema:1）、末尾 `result`；summary 为空 |
 | `A-M4-09` | 退出码 | 0/1/2/130 四类各有用例 |
 | `A-M4-10` | 两个预处理 | `freehand "fix it"`、`mcp add … -- cmd --flag` 行为一致 |
@@ -272,7 +272,7 @@
 | `A-M9-03` | 进程树终止 | 超时后无残留（`tasklist` 比对前后） |
 | `A-M9-04` | 会话锁 | **终态**：Windows 上无条件 `LockFileEx`（显式标注为**新增语义**，上游 Windows 不加锁）；Unix 用 `flock` 与上游一致；不提供 `FREEHAND_LOCK` 运行期开关（见台账 41/182） |
 | `A-M9-05` | 剪贴板/取图 | 文本与图片各一条链路 |
-| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的 0.1.4。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
+| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本（报告缺少 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest` 时保持 manual）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
 
 **门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `tools/acceptance/m9.py` 机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
 
@@ -334,9 +334,9 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-18 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **76 auto-pass / 0 auto-fail / 40 manual / 3 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。较 70 多出的 6 条是 **P0-BE-01..07**：`web_boot`（启动真实 `freehand web --background`：01/02/03/07）与 `bash_boot`（真实 `bash -lc` 执行与超时进程树 kill：05/06）。Python 版 `python tools/acceptance.py --strict` 仍为 70/0/46/3（未加这两组检查）。`DEFAULT_CONFIG` 的 `_doc` 判据是 32；旧记录“121 条”“68/1/47”“69/0/47”均只适用于旧口径，不再引用。
+**自动化进展（2026-12-21 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **75 auto-pass / 0 auto-fail / 44 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）自 2026-12-21 起降级为带明确原因的 manual（不再单列 unknown）；其余自动项覆盖 `web_boot`/`bash_boot`（P0-BE-01..07）、`upstream_baseline`（只认 `vendor/freehand-<UPSTREAM.lock.version>`）、`doc_test_counts`、夹具契约与 M3/M4/M9 运行时检查。`DEFAULT_CONFIG` 的 `_doc` 判据是 32/34（见 A-M1-04）；旧记录“121 条”“68/1/47”“69/0/47”“76/0/40/3”均只适用于旧口径，不再引用。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；只有 `runtime` 档对应真实进程/端口检查，全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；manual 项全部是"需要真实窗口、指针或本机不存在的运行时"，逐条给了理由。
-其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`tools/acceptance/m4.py` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；2026-12-08 构建环境已可用（`E:\Agent\fh-audit\run-cargo.ps1`），但提交后**未做全量 `cargo test` 复跑**，本套验收结论不覆盖编译与全量测试。
+其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`xtask/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 
 | 编号 | 判据 | 方式 |
 |---|---|---|

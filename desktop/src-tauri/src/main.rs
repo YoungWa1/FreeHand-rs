@@ -1122,27 +1122,43 @@ fn trusted_caller(window: &tauri::WebviewWindow) -> bool {
 /// An owned extractor for the `Origin` header of an IPC call: it names the frame that made the request, so a
 /// nested frame from another local port or page is refused even when the top-level window shows the trusted
 /// service (F71/K-2). Owned so async commands can take it without borrowing the invoke message.
-struct TrustedOrigin(bool);
+///
+/// Two origins belong to the shell itself: the local service page (`http://127.0.0.1:<port>`) and the bundled
+/// shell pages served by Tauri (`http://tauri.localhost`, `tauri://localhost`). They are tracked separately because
+/// only `focus` accepts the bundled notice card; every service command requires the service origin.
+#[derive(Clone, Copy, Debug, Default)]
+struct TrustedOrigin {
+    service: bool,
+    shell: bool,
+}
+
+/// Classify an IPC `Origin` header. A missing header, another loopback port or any remote origin classifies as
+/// neither the service page nor a bundled shell page.
+fn classify_origin(origin: &str, service_port: u16) -> TrustedOrigin {
+    let Ok(url) = origin.parse::<tauri::Url>() else {
+        return TrustedOrigin::default();
+    };
+    let service = service_port != 0
+        && url.scheme() == "http"
+        && matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
+        && url.port() == Some(service_port);
+    let shell = match url.scheme() {
+        "http" | "https" => url.host_str() == Some("tauri.localhost"),
+        "tauri" => url.host_str() == Some("localhost"),
+        _ => false,
+    };
+    TrustedOrigin { service, shell }
+}
 
 impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for TrustedOrigin {
     fn from_command(command: tauri::ipc::CommandItem<'de, R>) -> Result<Self, tauri::ipc::InvokeError> {
         let port = SERVICE_PORT.load(std::sync::atomic::Ordering::Relaxed);
-        let trusted = if port == 0 {
-            false
-        } else {
-            command
-                .message
-                .headers()
-                .get("origin")
-                .and_then(|value| value.to_str().ok())
-                .and_then(|origin| origin.parse::<tauri::Url>().ok())
-                .is_some_and(|url| {
-                    url.scheme() == "http"
-                        && matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
-                        && url.port() == Some(port)
-                })
-        };
-        Ok(TrustedOrigin(trusted))
+        let origin = command
+            .message
+            .headers()
+            .get("origin")
+            .and_then(|value| value.to_str().ok());
+        Ok(origin.map(|value| classify_origin(value, port)).unwrap_or_default())
     }
 }
 
@@ -1151,10 +1167,15 @@ fn refused_json() -> Value {
 }
 
 /// `focus` is the one command the shell-owned notice card may invoke: the card is non-focusable by design and raises
-/// the main window when clicked. A remote page never carries the `notice` label, and every other command remains
-/// limited to a trusted main-window caller.
-fn focus_caller_allowed(label: &str, main_trusted: bool) -> bool {
-    label == "notice" || (label == "main" && main_trusted)
+/// the main window when clicked. The notice window is a bundled shell page and is checked against the shell origin;
+/// the main window additionally needs `trusted_caller` (service URL) and the service origin. Every other guarded
+/// command requires the service origin too.
+fn focus_caller_allowed(label: &str, main_trusted: bool, origin: TrustedOrigin) -> bool {
+    match label {
+        "notice" => origin.shell,
+        "main" => main_trusted && origin.service,
+        _ => false,
+    }
 }
 
 /// Wrap an inner command with the caller check, so the page-facing name is always guarded.
@@ -1162,7 +1183,7 @@ macro_rules! guarded_command {
     ($name:ident($($arg:ident : $ty:ty),*) -> $ret:ty, $refuse:expr, $inner:ident) => {
         #[tauri::command]
         fn $name(window: tauri::WebviewWindow, origin: TrustedOrigin, $($arg: $ty),*) -> $ret {
-            if !trusted_caller(&window) || !origin.0 {
+            if !trusted_caller(&window) || !origin.service {
                 return $refuse;
             }
             $inner($($arg),*)
@@ -1172,7 +1193,7 @@ macro_rules! guarded_command {
         #[tauri::command]
         async fn $name(window: tauri::WebviewWindow, origin: TrustedOrigin, $($arg: $ty),*) -> $ret {
             // Drop the window handle before awaiting so the future stays `Send`.
-            let trusted = trusted_caller(&window) && origin.0;
+            let trusted = trusted_caller(&window) && origin.service;
             drop(window);
             if !trusted {
                 return $refuse;
@@ -1183,7 +1204,7 @@ macro_rules! guarded_command {
     (unit $name:ident($($arg:ident : $ty:ty),*), $inner:ident) => {
         #[tauri::command]
         fn $name(window: tauri::WebviewWindow, origin: TrustedOrigin, $($arg: $ty),*) {
-            if !trusted_caller(&window) || !origin.0 {
+            if !trusted_caller(&window) || !origin.service {
                 return;
             }
             $inner($($arg),*)
@@ -1202,7 +1223,7 @@ guarded_command!(
 guarded_command!(async restart_service() -> Value, refused_json(), restart_service_impl);
 #[tauri::command]
 async fn check_updates(window: tauri::WebviewWindow, origin: TrustedOrigin) -> Value {
-    if !trusted_caller(&window) || !origin.0 {
+    if !trusted_caller(&window) || !origin.service {
         return refused_json();
     }
     // The GitHub round trip runs on the blocking pool, not the UI/async worker (X F2).
@@ -1218,7 +1239,7 @@ async fn check_updates(window: tauri::WebviewWindow, origin: TrustedOrigin) -> V
 /// is in flight is a no-op.
 #[tauri::command]
 async fn install_update(window: tauri::WebviewWindow, origin: TrustedOrigin, url: String) -> Value {
-    if !trusted_caller(&window) || !origin.0 {
+    if !trusted_caller(&window) || !origin.service {
         return refused_json();
     }
     static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
@@ -1257,10 +1278,11 @@ guarded_command!(unit remember_folder(folder: Option<String>), remember_folder_i
 guarded_command!(unit attention(app: AppHandle), attention_impl);
 /// The notice card is deliberately non-focusable and asks the shell to raise the main window when clicked. It is a
 /// shell-owned window (label `notice`, only ever loaded from the bundled `notice.html`), so `focus` alone accepts it
-/// in addition to the main service page; every other guarded command still requires `trusted_caller` (`main`).
+/// in addition to the main service page; every other guarded command still requires `trusted_caller` (`main`). Like
+/// those commands it takes `TrustedOrigin`, so a frame on a foreign origin cannot reach it either.
 #[tauri::command]
-fn focus(window: tauri::WebviewWindow, app: AppHandle) {
-    if focus_caller_allowed(window.label(), trusted_caller(&window)) {
+fn focus(window: tauri::WebviewWindow, origin: TrustedOrigin, app: AppHandle) {
+    if focus_caller_allowed(window.label(), trusted_caller(&window), origin) {
         focus_impl(app);
     }
 }
@@ -1548,18 +1570,68 @@ mod tests {
 
     #[test]
     fn the_notice_window_may_only_raise_the_main_window_through_the_focus_allowlist() {
+        let service = TrustedOrigin {
+            service: true,
+            shell: false,
+        };
+        let shell = TrustedOrigin {
+            service: false,
+            shell: true,
+        };
+        let remote = TrustedOrigin::default();
         assert!(
-            focus_caller_allowed("notice", false),
+            focus_caller_allowed("notice", false, shell),
             "the bundled notice card can ask for focus"
         );
-        assert!(focus_caller_allowed("main", true));
         assert!(
-            !focus_caller_allowed("main", false),
-            "a main window on another origin stays refused"
+            !focus_caller_allowed("notice", false, service),
+            "the service page cannot use the notice exception"
         );
         assert!(
-            !focus_caller_allowed("other", true),
+            !focus_caller_allowed("notice", false, remote),
+            "a foreign origin cannot use the notice exception"
+        );
+        assert!(focus_caller_allowed("main", true, service));
+        assert!(
+            !focus_caller_allowed("main", true, shell),
+            "a bundled page cannot reach the main window's command path"
+        );
+        assert!(
+            !focus_caller_allowed("main", false, service),
+            "a main window on another URL stays refused"
+        );
+        assert!(
+            !focus_caller_allowed("other", true, shell),
             "another label cannot inherit the notice exception"
+        );
+    }
+
+    #[test]
+    fn ipc_origins_distinguish_the_service_page_from_the_bundled_shell_pages() {
+        let service = classify_origin("http://127.0.0.1:4242", 4242);
+        assert!(service.service && !service.shell);
+        let localhost = classify_origin("http://localhost:4242", 4242);
+        assert!(localhost.service && !localhost.shell);
+        for shell in ["http://tauri.localhost", "https://tauri.localhost", "tauri://localhost"] {
+            let origin = classify_origin(shell, 4242);
+            assert!(origin.shell && !origin.service, "{shell} is a shell origin");
+        }
+        for foreign in [
+            "",
+            "not a url",
+            "http://127.0.0.1:4243",
+            "https://127.0.0.1:4242",
+            "http://example.test",
+            "http://tauri.localhost.evil.test",
+            "tauri://localhost.evil.test",
+        ] {
+            let origin = classify_origin(foreign, 4242);
+            assert!(!origin.service && !origin.shell, "{foreign} must not be trusted");
+        }
+        let disabled = classify_origin("http://127.0.0.1:0", 0);
+        assert!(
+            !disabled.service && !disabled.shell,
+            "no service port, no service origin"
         );
     }
 

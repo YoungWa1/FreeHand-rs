@@ -358,16 +358,15 @@ fn production_prefix(text: &str) -> &str {
 // ----------------------------------------------------------------------------------------------------------------------
 // 6. source references in the docs: the file must exist, the line must be in range, the symbol should be nearby
 
+/// The upstream snapshot named by `UPSTREAM.lock`, resolved only from this repository's `vendor/` tree.
+///
+/// No `FREEHAND_UPSTREAM` override and no machine-local `E:\Agent\FreeHand*` fallback: self-check results must not
+/// depend on which checkout happens to sit next to this repository.
 fn upstream_root(root: &Path) -> Option<PathBuf> {
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if let Ok(p) = std::env::var("FREEHAND_UPSTREAM") {
-        candidates.push(PathBuf::from(p));
-    }
-    candidates.push(root.join("vendor/freehand-0.1.6"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.6"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.6"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand"));
-    candidates.into_iter().find(|c| c.join("src/freehand").exists())
+    let lock: serde_json::Value = serde_json::from_str(&read_text(&root.join("UPSTREAM.lock"))).ok()?;
+    let version = lock.get("version").and_then(|value| value.as_str())?;
+    let dir = root.join("vendor").join(format!("freehand-{version}"));
+    (dir.join("src/freehand").is_dir()).then_some(dir)
 }
 
 fn upstream_py_files(root: &Path) -> BTreeMap<String, PathBuf> {

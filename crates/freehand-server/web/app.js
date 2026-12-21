@@ -1057,6 +1057,7 @@ function foldRun(nodes, took, live = false) {
   if (stopped) head.append(el("span", "n", `${stopped} stopped`));
   if (live) head.append(el("span", "took", view.turnStart ? duration((Date.now() - view.turnStart) / 1000) : ""));
   if (live) drawRetry();
+  return outside;
 }
 
 // While the model works: the stretch since the person's latest message folds as it grows.

@@ -54,15 +54,15 @@
 | `safepath.py` | 新 `freehand-core/src/safepath.rs` | 已实现（check_within/make_parents/write_bytes/remove + 单测） |
 | `attachments.py` | 新 `freehand-core/src/attachments.rs` | 已实现（常量/budget/read/prepare PNG+JPEG；GIF/WebP 超限按 Python 3.10 分支报错，docs/18 登记） |
 | `runtime/imagefiles.py` | 新 `freehand-core/src/imagefiles.rs` | 已实现（capture/outgoing/store/完整性/URL 白名单 + `agent.rs`/`turn.rs` 保存前捕获、`switch_api` 捕获、fork 复制） |
-| `runtime/auth.py`/`providers.py` | `freehand-providers/src/{send,transport,convert,anthropic}.rs` | 已实现重定向拒绝、key 校验/trim、imagefiles outgoing、convert 保留前缀、materialize local_data、keepalive transport；Copilot window 字段待 bridge |
-| `runtime/agent.py`/`compaction.py` | `freehand-agent/src/{agent,turn}.rs`、`freehand-session/src/transcript.rs` | 已实现 load_state 恢复/cost_known、budget_stop、压缩回滚、Anthropic strip reasoning、Copilot 窗口/context_est、tool_specs interactive、cache keepalive turn race；待测试收口 |
-| `control.py`/`server.py`/`export.py` | `freehand-server/src/{control/*,http/routes_session.rs,sse.rs,hub.rs}`、`freehand-workbench/src/export.rs` | 实施中（HistoryIndex/分页/hello snapshot/connection_names/asked_count/message finish_text） |
-| `workbench.py`/`gitflow.py`/`snapshots.py`/`mcp.py` | `freehand-workbench/src/{workbench/mod.rs,gitflow.rs,snapshots.rs,mcp.rs}` | 实施中（read_git/filters/push_plan/expect/safepath/literal pathspec/MCP 禁重定向） |
-| `hooks.py`/`inputs.py`/`usercommands.py`/`tui.py`/`ui.py`/`cli.py` | `freehand-agent/src/hooks.rs`、`freehand-cli/src/{live,headless,tui,auth}.rs`、`freehand-tui/src/*` | 实施中（status line/inline skills/attachments/request_key/aimlapi） |
-| `copilot_bridge.py`/`harbor.py` | `freehand-extras/src/bin/freehand_copilot_bridge.rs`、`freehand-core/src/{copilot,pricing}.rs` | 实施中（usage_info/window/context attribution、模型定价/未知成本） |
-| `web/*` | `crates/freehand-server/web/` + `patches/web-ui.patch`/`MANIFEST.json` | 已完成 3-way 合并且 7 个冲突人工解决；web-tests 7/7 通过；MANIFEST/补丁已重算 |
+| `runtime/auth.py`/`providers.py` | `freehand-providers/src/{send,transport,convert,anthropic}.rs` | 已完成（重定向拒绝、key 校验/trim、imagefiles outgoing、convert 保留前缀、materialize local_data、keepalive transport；Copilot window 字段由 bridge 写入并由 `agent.rs` 读取） |
+| `runtime/agent.py`/`compaction.py` | `freehand-agent/src/{agent,turn}.rs`、`freehand-session/src/transcript.rs` | 已完成（load_state 恢复/cost_known、budget_stop、压缩回滚、Anthropic strip reasoning、Copilot 窗口/context_est、tool_specs interactive、cache keepalive turn race；对应测试随 0.1.6 升级通过） |
+| `control.py`/`server.py`/`export.py` | `freehand-server/src/{control/*,http/routes_session.rs,sse.rs,hub.rs}`、`freehand-workbench/src/export.rs` | 已完成（HistoryIndex/分页/hello snapshot/connection_names/asked_count/message finish_text） |
+| `workbench.py`/`gitflow.py`/`snapshots.py`/`mcp.py` | `freehand-workbench/src/{workbench/mod.rs,gitflow.rs,snapshots.rs,mcp.rs}` | 已完成（read_git/filters/push_plan/expect/safepath/literal pathspec/MCP 禁重定向） |
+| `hooks.py`/`inputs.py`/`usercommands.py`/`tui.py`/`ui.py`/`cli.py` | `freehand-agent/src/hooks.rs`、`freehand-cli/src/{live,headless,tui,auth}.rs`、`freehand-tui/src/*` | 已完成（status line/inline skills/attachments/request_key/aimlapi） |
+| `copilot_bridge.py`/`harbor.py` | `freehand-extras/src/bin/freehand_copilot_bridge.rs`、`freehand-core/src/{copilot,pricing}.rs` | 已完成（usage_info/window/context attribution、模型定价/未知成本） |
+| `web/*` | `crates/freehand-server/web/` + `patches/web-ui.patch`/`MANIFEST.json` | 已完成 3-way 合并且 7 个冲突人工解决；web-tests 11/11 通过（新增 K-1 foldRun/foldTurn 回归）；MANIFEST/补丁已重算 |
 | 版本/基线 | `vendor/freehand-0.1.6`、`UPSTREAM.lock`、`Cargo.toml`、`core::VERSION/PRODUCT_VERSION/APP_VERSION`、`tauri.conf.json` | 已完成（0.1.6 / 0.1.6.0） |
-| 夹具 | `tests/fixtures/default_config.json`（36 keys / 34 docs / compact 5208 / indented 5329）、`version.json`、export fixtures | default_config/version/export 版本已更新；其余按测试结果核对 |
+| 夹具 | `tests/fixtures/default_config.json`（36 keys / 34 docs / compact 5208 / indented 5329）、`version.json`、export fixtures | 已完成（default_config/version/export 版本与生成器清单同步，`xtask guard --strict` 通过） |
 
 ## 4. 平台等价/差异登记（将写入 docs/18）
 
@@ -70,3 +70,8 @@
 - `runtime/tcp.py` 多地址交错/取消连接：Rust reqwest 使用自身连接池与 DNS 策略，WS 连接已有 15s 握手/取消；登记为平台实现差异，不做自定义 Happy-Eyeballs。
 - `attachments.prepare` 终端缩放：上游依赖 Pillow 13（Python≥3.11）；Rust 用 `image` 0.25 对 PNG/JPEG 本地缩放，GIF/WebP 超 4MB 返回与 Python<3.11 同类错误（`use a smaller image or attach it in the browser`）。
 - `status_line` TUI 渲染、`/skill` 补全等在 Rust 自绘 TUI 中按可见行为复刻，具体差异登记 docs/18 L-9x。
+
+## 5. 等价性证据状态（2026-12-21）
+
+- `parity/baselines` 的历史记录仍是 0.1.4（128 条）+ 0.1.5（3 条），最新报告是 `parity/reports/parity-0.1.5-2026-12-11.json`；**0.1.6 没有 parity 差分报告**。原因：上游 0.1.6 在 Windows 原生直接拒绝运行（`cli.py` win32 守卫），历史上的 parity 依赖带 wincompat 补丁的上游；台架按 `docs/18` L-87 归档在仓库外。
+- 因此 0.1.6 等价性当前的证据 = 源码对照（本文 §2/§3）+ 夹具 + 全量测试 + `xtask acceptance`（A-M9-06 保持 manual）。要关闭该项，需要在带 wincompat 的上游 0.1.6 上重录 124 条 baseline 并生成带 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest` 的报告。
