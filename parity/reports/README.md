@@ -1,74 +1,32 @@
 # parity 证据与复跑口径
 
-本目录保存 `tools/parity.py` 全量跑出的报告，作为“登记输入上与上游 0.1.3 一致”的可复跑证据。
+本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-21）如下**。
 
-## 0.1.3 基线（2026-12-09 复跑，当前）
+## 现有报告
 
-`parity-0.1.3-2026-12-09.json`（当前代码 + Windows 完全权限）：
+| 文件 | 上游 | 状态 |
+|---|---|---|
+| `parity-0.1.3-2026-12-08.json`、`parity-0.1.3-2026-12-09.json` | 0.1.3 | 历史（124/124 通过） |
+| `parity-0.1.4-2026-12-09.json`、`parity-0.1.4-2026-12-11.json` | 0.1.4 | 历史 |
+| `parity-0.1.5-2026-12-11.json` | 0.1.5 | 最新；缺 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest` 等可校验来源字段，A-M9-06 不能据此自动判定 |
 
-| 套件 | 用例 | 通过 | 失败 | baseline drift |
-|---|---|---|---|---|
-| CLI | 39 | 39 | 0 | 0 |
-| HTTP | 40 | 40 | 0 | 0 |
-| SESSION | 5 | 5 | 0 | 0 |
-| FUZZ | 40 | 40 | 0 | 0 |
-| **合计** | **124** | **124** | **0** | **0** |
+`parity/baselines` 的 `version` 字段：**0.1.4 × 128 条、0.1.5 × 3 条**。
 
-**与 2026-12-08 报告的两点差异（都已定位，不是放宽口径）：**
+## 0.1.6：没有差分报告（已知缺口）
 
-1. **重录了 2 条基线**（`cli-check-fake`、`session-py2rs-crash`）：它们录制于**沙箱阻断 Git Bash** 的环境
-   （`cli-check-fake` 的 bash 步骤录成 `✗`、`py2rs-crash` 的 seed `bash sleep 20` 立即失败）。现在 Windows
-   完全权限下 bash 可用，先按当前环境 `--update-baselines` 重录，再比较。
-2. **修了一个真实缺口**：`session-py2rs-crash` 重录后仍失败，差异是 journal 的 `transcript_edit` 行缺
-   `viewed`（`agent.py:1043` 写入，`viewed_images` 判断"模型只是在把图片放进上下文"）。`freehand-core::tokens`
-   里早有 `viewed_images`，但 `freehand-agent::turn::adopt_edits` 没接线；补上后该用例通过。这正是 docs/15
-   所说"实现完成却没人调用"的一类问题。
+- 0.1.6 升级后**没有重录** parity：台架 `tools/parity.py` 与夹具生成器已在 2026-12-18 归档到仓库外（`docs/18` L-87、`docs/25` §5.4）；上游 0.1.6 在原生 Windows 拒绝启动（`cli.py` win32 guard），需要 POSIX 环境与上游 Python 依赖。
+- 因此 `cargo xtask acceptance` 的 **A-M9-06 保持 `manual`**（理由见 acceptance 输出：最新报告缺来源信息，需用真实 0.1.6 上游重录）。
+- 0.1.6 等价性当前依据：源码对照（`docs/audit/upstream-update-0.1.6.md`）、`cargo test` 全量 1,962 通过（130 个测试目标，排除 desktop；desktop `--bins` 另 17 通过）、`cargo xtask acceptance --strict` 75 条自动判据。**没有逐字节差分证明。**
 
-## 0.1.3 基线（2026-12-08，历史）
+## 如何补齐（下次重录的前置条件）
 
-`parity-0.1.3-2026-12-08.json`：
+1. 取回归档的 `tools/parity.py` 与 `parity/cases/*` 生成器（`docs/25` §5.4、`docs/17-parity-strategy.md`），放入仓库或在归档目录运行。
+2. 在 POSIX 环境（Linux/WSL）下用上游 0.1.6（`vendor/freehand-0.1.6`）重录 `parity/baselines`（`--update-baselines`），再全量跑。
+3. 报告必须写入 `generated_at`、`upstream.version = 0.1.6`、`upstream.tree_sha256`（与 `UPSTREAM.lock` 的 `tree_sha256` 一致）与 `source_digest`，A-M9-06 才可能自动判定。
+4. 重录前不要把 0.1.6 的等价性表述为“已差分验证”；README 与本文件均按“0.1.6 差分未复跑”表述。
 
-| 套件 | 用例 | 通过 | 失败 | baseline drift |
-|---|---|---|---|---|
-| CLI | 39 | 39 | 0 | 0 |
-| HTTP | 40 | 40 | 0 | 0 |
-| SESSION | 5 | 5 | 0 | 0 |
-| FUZZ | 40 | 40 | 0 | 0 |
-| **合计** | **124** | **124** | **0** | **0** |
+## 历史口径（0.1.3 时期，保留备查）
 
-- 上游：`UPSTREAM.lock` 0.1.3（`E:\Agent\FreeHand`，45 文件 / 20,558 行 / tree `2bb5b71bdec8dec6`）。
-- Port：`target/release/freehand.exe`，`--version = freehand 0.1.3`。
-- 用例来源：`parity/cases/cli.json`（39）、`parity/cases/http.json`（6 组共 40）、`parity/cases/session.json`（5）；
-  fuzz 的 40 条由 `tools/parity/fuzz.py` 按 `parity/cases/fuzz.json` 的 seed 生成（20 HTTP + 20 CLI）。
-  因此 “cases 文件条目数” 与 “运行条数” 一致：39 + 40 + 5 + 40 = 124。
-
-## 复跑
-
-```powershell
-$env:TEMP = $env:TMP = 'E:\Agent\.tmp-build'
-$env:PARITY_RUST_BIN = 'E:\Agent\freehand-rs\target\release\freehand.exe'
-$env:PYTHONIOENCODING = 'utf-8'
-# 运行器需要上游依赖（httpx2/rich/prompt_toolkit）；本机两个 3.13.9 embed 都可用：
-& E:\Agent\fh-audit-parity\pyembed\python.exe tools\parity.py --all --json --work-dir E:\Agent\fh-audit\pw
-# 或：& E:\Agent\.py-embed\python.exe tools\parity.py --all --json --work-dir E:\Agent\fh-audit\pw
-```
-
-**`--work-dir` 必须与录制基线时相同**（当前为 `E:\Agent\fh-audit\pw`）。上下文类用例的 `preview` 是原始文本的
-前 N 个字符，而原始文本含绝对 cwd 路径；换路径/换机器会改变截断位置，属于“假漂移”。换机器时先
-`--update-baselines` 重录，再跑。
-
-## 两条退役用例（不是“通过”，也不是“悄悄跳过”）
-
-- `cli-check`：真实访问 `api.openai.com`，结果取决于宿主网络/TLS；语义由 `cli-check-fake`（脚本化 provider，
-  覆盖模型列表、流、工具往返）承接。
-- `cli-headless-bash`：需要可用的 Git Bash；录制台架的沙箱拒绝 MSYS 命名管道，**两侧 bash 都崩溃**且崩溃文本
-  非确定。**bash 工具的端到端 parity 因此不再覆盖**；其契约由 `freehand-agent` 的
-  `bash_lc_semantics` / `bash_tool` / `windows_bash` 单测承接（在能起 Git Bash 的机器上可复跑）。
-
-理由同时写在 `tools/parity.py` 的 `NOTES` 里。
-
-## 限度
-
-parity 全绿的意思是：`UPSTREAM.lock` 锁定的上游之上，所有登记在 `parity/cases` 的输入，其可观测结果
-（字节、退出码、响应、落盘文件）与上游相同。它**不是**“全部上游行为等价”，也不是“永远等价”——上游升级后
-结论要重算。完整限度见 `docs/17-parity-strategy.md` §5/§6。
+- `parity-0.1.3-2026-12-09.json`：CLI 39 + HTTP 40 + SESSION 5 + FUZZ 40 = 124，124/124 通过，0 次 baseline drift。
+- 两条退役用例：`cli-check`（真实访问 `api.openai.com`，由 `cli-check-fake` 承接）、`cli-headless-bash`（沙箱下两侧 bash 都崩溃；契约由 `freehand-agent` 的 `bash_lc_semantics` / `bash_tool` / `windows_bash` 单测承接）。
+- 限度：parity 全绿只表示在 `UPSTREAM.lock` 锁定上游之上、登记在 `parity/cases` 的输入可观测结果相同，不是“全部上游行为等价”。完整限度见 `docs/17-parity-strategy.md` §5/§6。

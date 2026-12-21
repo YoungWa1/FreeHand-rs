@@ -436,3 +436,13 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 - **Linux musl 发布**：`.github/workflows/linux-release.yml`（tag `v*` 或手动）构建 `x86_64-unknown-linux-musl` 的 `freehand-rs`（统一运行时）并打包 `freehand-rs-linux-x86_64.tar.gz`（含 `web/`、`scripts/install.sh`）与 `.sha256`，上传 artifact 并在 tag 时附到 Release。本机 Windows 无 musl target，需由 CI 验证。
 - **一行安装（Linux）**：`curl -fsSL https://raw.githubusercontent.com/YoungWa1/FreeHand-rs/main/scripts/install.sh | sh`；环境变量 `FREEHAND_RS_VERSION`（默认 latest）、`FREEHAND_RS_HOME`（默认 `~/.local/share/freehand-rs`）、`FREEHAND_RS_BIN`（默认 `~/.local/bin`）；脚本做 SHA256 校验并软链 `freehand-rs`。
 - **长会话/成对基准**：`node tools\bench-long-session.mjs --bin <freehand> --messages 2000 --samples 3 --json ...`；`node tools\bench-compare.mjs A.json B.json` 输出成对表（见 `docs/benchmarks.md` 末节）。
+
+---
+
+## 10. 历史发布标签与安装包对应（2026-12-21）
+
+- 已打标签：`v0.1.5.44 → 177e8b6`、`v0.1.5.45 → 7470ef1`、`v0.1.5.46 → 9d5b6a3`、`v0.1.6.0 → bbb852b`、`v0.1.6.1 → ba1b87e`、`v0.1.6.2 → 98e5359`。
+- `v0.1.5.47`–`v0.1.5.51` 没有对应提交（当时改动未提交，见 R4 报告 §4.1），因此没有标签；其功能包含在 `0.1.6.0` 的提交历史中。
+- `0.1.6.0` 在 `APP_VERSION 0.1.6.0` 下有两个提交：初次迁移 `9d155f8`（15:36）与 R4 收尾 `bbb852b`（16:20）；标签 `v0.1.6.0` 指向最终提交 `bbb852b`。`dist/installer/` 只保留当前版本安装包，早期 0.1.6.0 产物已不在仓库内，不能用当前仓库复核其构建来源。
+- 当前 `0.1.6.2`：标签 `v0.1.6.2 → 98e5359`（18:12:41）；`dist/installer/FreeHand_0.1.6.2_x64-setup.exe` 构建于 18:27:19（晚于该提交，工作树无后续改动），SHA256 见 `version.json`。
+- 出包时不自动打标签；发布后按本表人工补标，并保证 `dist/installer/version.json` 与标签对应。

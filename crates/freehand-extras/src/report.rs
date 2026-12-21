@@ -88,7 +88,8 @@ pub fn doctor(home: &Path, out: &mut dyn Write) -> bool {
     // find, so the doctor reports the embedded core instead of probing PATH.
     let _ = writeln!(
         out,
-        "  核心：内嵌 FreeHand {}（统一运行时 freehand-rs，无需外部 freehand）",
+        "  核心：内嵌 FreeHand {}（本构建 freehand-rs {}；统一运行时，无需外部 freehand）",
+        freehand_core::PRODUCT_VERSION,
         freehand_core::APP_VERSION
     );
     let extras = match config::load(home) {
@@ -434,6 +435,23 @@ mod tests {
         assert!(doctor(&home, &mut out));
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("全部就绪") && text.contains("已就绪"), "{text}");
+    }
+
+    #[test]
+    fn doctor_names_the_core_version_separately_from_the_build_version() {
+        let home = home("doctor-version");
+        config::save(&home, &Extras::default()).unwrap();
+        let mut out = Vec::new();
+        doctor(&home, &mut out);
+        let text = String::from_utf8(out).unwrap();
+        assert!(
+            text.contains(&format!("内嵌 FreeHand {}", freehand_core::PRODUCT_VERSION)),
+            "doctor must show the embedded core version: {text}"
+        );
+        assert!(
+            text.contains(&format!("freehand-rs {}", freehand_core::APP_VERSION)),
+            "doctor must show the build version separately: {text}"
+        );
     }
 
     #[test]
