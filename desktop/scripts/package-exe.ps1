@@ -235,7 +235,7 @@ if ($next -ne $current) {
 $coreLib = Join-Path (Split-Path -Parent $Desktop) 'crates\freehand-core\src\lib.rs'
 if (Test-Path -LiteralPath $coreLib) {
     $coreText = [System.IO.File]::ReadAllText($coreLib)
-    $appPattern = '(?m)^pub const APP_VERSION: &str = "[^"]*";$'
+    $appPattern = '(?m)^pub const APP_VERSION: &str = "[^"]*";(?=\r?$)'
     if (-not [regex]::IsMatch($coreText, $appPattern)) { Stop-Package "freehand-core/src/lib.rs 里找不到 APP_VERSION" 4 }
     $newCore = [regex]::Replace($coreText, $appPattern, 'pub const APP_VERSION: &str = "' + $product + '";', 1)
     if ($newCore -ne $coreText) {
