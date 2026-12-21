@@ -206,8 +206,10 @@ impl Terminal {
 
     /// `terminals.Terminal.read`. `after` is a character position, clamped to the surviving scrollback.
     pub fn read(&self, after: i64) -> Value {
-        let mut buffer = self.lock();
+        // Poll the process before taking the buffer lock (F40/F80): read used to hold buffer and then wait for
+        // process, while close held process and waited for the reader thread to take buffer — a cycle.
         let exit = self.process().poll();
+        let mut buffer = self.lock();
         let reset = after < buffer.offset as i64;
         let skip = if reset {
             0
@@ -1024,8 +1026,8 @@ impl GetHost for TerminalHost<'_> {
         self.base().controllers()
     }
 
-    fn idle(&self, cwd: &Path) {
-        self.base().idle(cwd);
+    fn idle(&self, cwd: &Path) -> Result<(), freehand_workbench::workbench::ActionError> {
+        self.base().idle(cwd)
     }
 
     fn projects(&self) -> Vec<PathBuf> {

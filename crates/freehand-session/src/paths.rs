@@ -45,16 +45,39 @@ where
 /// directory the person can name, and a missing home is not recoverable by guessing.
 fn user_home() -> PathBuf {
     let nonempty = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
-    if let Some(value) = nonempty("HOME") {
-        return PathBuf::from(value);
+    // Python `Path.home()` on Windows is `USERPROFILE` (then `HOMEDRIVE`+`HOMEPATH`, with `HOME` taking over
+    // only in that branch); on Unix it is `HOME` (F29). Checking `HOME` first on Windows split from the Python
+    // sessions a Git Bash user shares.
+    #[cfg(windows)]
+    {
+        if let Some(value) = nonempty("USERPROFILE") {
+            return PathBuf::from(value);
+        }
+        if nonempty("HOMEPATH").is_some() {
+            if let Some(home) = nonempty("HOME") {
+                return PathBuf::from(home);
+            }
+            let mut joined = nonempty("HOMEDRIVE").unwrap_or_default();
+            joined.push(nonempty("HOMEPATH").unwrap_or_default());
+            return PathBuf::from(joined);
+        }
+        if let Some(value) = nonempty("HOME") {
+            return PathBuf::from(value);
+        }
     }
-    if let Some(value) = nonempty("USERPROFILE") {
-        return PathBuf::from(value);
-    }
-    if let (Some(drive), Some(path)) = (nonempty("HOMEDRIVE"), nonempty("HOMEPATH")) {
-        let mut joined = drive;
-        joined.push(path);
-        return PathBuf::from(joined);
+    #[cfg(not(windows))]
+    {
+        if let Some(value) = nonempty("HOME") {
+            return PathBuf::from(value);
+        }
+        if let Some(value) = nonempty("USERPROFILE") {
+            return PathBuf::from(value);
+        }
+        if let (Some(drive), Some(path)) = (nonempty("HOMEDRIVE"), nonempty("HOMEPATH")) {
+            let mut joined = drive;
+            joined.push(path);
+            return PathBuf::from(joined);
+        }
     }
     PathBuf::from(".")
 }

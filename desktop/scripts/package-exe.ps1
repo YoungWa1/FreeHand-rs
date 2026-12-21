@@ -63,14 +63,12 @@ param(
     # 跳过编译，直接打 bundle（已手工 cargo build 过时用）。
     [switch]$SkipBuild,
 
-    # 跳过 Rust 后端编译，直接用 target\release\freehand.exe（已手工构建过时用）。
+    # 跳过统一运行时编译，直接用 target\release\freehand-rs.exe（已手工构建过时用）。
     [switch]$SkipBackendBuild,
 
     # 跳过发布门禁（fmt / clippy -D warnings / 全量测试）。默认必须通过才允许打包。
     [switch]$SkipGates,
 
-    # 用旧的 Python sidecar 当后端（M7 之前的做法）。默认不用；留这个开关只为对比两种后端。
-    [switch]$LegacySidecar,
 
     # 安装包归档目录；默认 dist/installer。
     [string]$OutputDir = '',
@@ -303,72 +301,51 @@ $releaseDir = $releaseCandidates |
     Sort-Object { (Get-Item -LiteralPath (Join-Path $_ 'freehand-desktop.exe')).LastWriteTime } -Descending |
     Select-Object -First 1
 if (-not $releaseDir) { $releaseDir = $releaseCandidates[0] }
-# The installer ships the backend that the shell looks for beside itself: `freehand.exe` next to the shell.
+# The unified runtime: one executable beside the shell, `freehand-rs.exe`, which contains the core CLI in-process
+# plus the productization layer (--setup wizard, approval gate, routing pool). The installer no longer ships a
+# separate `freehand.exe`; the shell prefers `freehand-rs.exe` and keeps `freehand.exe` only as a fallback name.
 #
-# Until M7 that file was the PyInstaller-frozen Python sidecar, which meant every backend change needed a refreeze
-# before packaging. It is now the Rust command line built from this workspace, so packaging and the backend come
-# from the same commit. The old sidecar path is kept only as an explicit opt-out (`-LegacySidecar`) for
-# comparing the two, and it says loudly that it did so.
-# Build the backend from this commit. Shipping a `freehand.exe` built from some other checkout is the failure mode
-# this project has already hit once with the frozen sidecar; building it here means packaging and backend agree.
-if (-not $LegacySidecar -and -not $SkipBackendBuild) {
+# Build the runtime from this commit. Shipping a runtime built from some other checkout is the failure mode this
+# project has already hit once with the frozen sidecar; building it here means packaging and backend agree.
+if (-not $SkipBackendBuild) {
     $vsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $vsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$vsDevCmd" 2 }
     $mediumHome = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
     $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME }
         elseif (Test-Path -LiteralPath (Join-Path $mediumHome 'bin\cargo.exe')) { $mediumHome }
         else { 'E:\Agent\.cargo-home' }
-    Write-Step '编译 Rust 后端（cargo build --release -p freehand-cli -p freehand-extras）'
-    $backendLine = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-cli -p freehand-extras' -f $vsDevCmd, $cargoHome, $repoRoot
+    Write-Step '编译统一运行时（cargo build --release -p freehand-extras）'
+    $backendLine = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-extras' -f $vsDevCmd, $cargoHome, $repoRoot
     cmd /c $backendLine
-    if ($LASTEXITCODE -ne 0) { Stop-Package "后端编译失败（exit $LASTEXITCODE）" 2 }
+    if ($LASTEXITCODE -ne 0) { Stop-Package "统一运行时编译失败（exit $LASTEXITCODE）" 2 }
 }
 
-# `env.ps1` sends builds to CARGO_TARGET_DIR (the checkout is a Low-integrity tree on this machine). Take the backend
-# from the directory the build just wrote to, not from a stale `target\release` left in the checkout: that mistake
-# shipped a 14:28 backend inside a 17:35 installer once already (ledger 191).
+# `env.ps1` sends builds to CARGO_TARGET_DIR (the checkout is a Low-integrity tree on this machine). Take the
+# runtime from the directory the build just wrote to, not from a stale `target\release` left in the checkout: that
+# mistake shipped a 14:28 backend inside a 17:35 installer once already (ledger 191).
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $repoRoot 'target' }
-$rustBackend = Join-Path $targetRoot 'release\freehand.exe'
-# Not $legacySidecar: PowerShell variable names are case-insensitive, so that would overwrite the switch above.
-$oldSidecar = Get-ChildItem -LiteralPath (Join-Path $TauriDir 'binaries') -Filter 'freehand-*.exe' -File -ErrorAction SilentlyContinue |
-    Sort-Object LastWriteTime -Descending | Select-Object -First 1
-
-if ($LegacySidecar) {
-    if (-not $oldSidecar) { Stop-Package "指定了 -LegacySidecar，但 src-tauri\binaries 下没有 freehand-*.exe" 2 }
-    Copy-Item -LiteralPath $oldSidecar.FullName -Destination (Join-Path $releaseDir 'freehand.exe') -Force
-    Write-Host ("  backend: 旧 Python sidecar {0} ({1:N2} MB) —— 这是刻意选择，不是默认路径" -f $oldSidecar.Name, ($oldSidecar.Length / 1MB))
-} elseif (Test-Path -LiteralPath $rustBackend) {
-    # When packaging from this workspace the release directory *is* target\release, so the backend is already in
-    # place; copying it onto itself fails and, worse, invites "fixing" it by deleting the source.
-    $backendTarget = Join-Path $releaseDir 'freehand.exe'
-    if ([System.IO.Path]::GetFullPath($backendTarget) -eq [System.IO.Path]::GetFullPath($rustBackend)) {
-        Write-Step ("backend 已在位：Rust freehand.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustBackend).Length / 1MB))
-    } else {
-        Copy-Item -LiteralPath $rustBackend -Destination $backendTarget -Force
-        Write-Step ("backend <- Rust freehand.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustBackend).Length / 1MB))
-    }
-} else {
-    Stop-Package "缺少 Rust 后端：$rustBackend。先跑 cargo build --release -p freehand-cli，或用 -SkipBackendBuild 让脚本代跑" 2
-}
-
-# The optional productization layer (`freehand-rs`: --setup wizard, approval gate, routing pool). It wraps the
-# core `freehand.exe` beside it; when absent the installer is still complete, but a packaged build must not ship
-# half of it silently, so a missing binary stops the package.
-$rustExtras = Join-Path $targetRoot 'release\freehand-rs.exe'
-if ($SkipBuild -and -not (Test-Path -LiteralPath $rustExtras)) {
+$rustRuntime = Join-Path $targetRoot 'release\freehand-rs.exe'
+if ($SkipBuild -and -not (Test-Path -LiteralPath $rustRuntime)) {
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDir 'freehand-rs.exe'))) {
-        Stop-Package "缺少可选层 freehand-rs.exe：$rustExtras（去掉 -SkipBackendBuild 让脚本代编）" 2
+        Stop-Package "缺少统一运行时 freehand-rs.exe：$rustRuntime（去掉 -SkipBackendBuild 让脚本代编）" 2
     }
-} elseif (Test-Path -LiteralPath $rustExtras) {
-    $extrasTarget = Join-Path $releaseDir 'freehand-rs.exe'
-    if ([System.IO.Path]::GetFullPath($extrasTarget) -eq [System.IO.Path]::GetFullPath($rustExtras)) {
-        Write-Step ("extras 已在位：Rust freehand-rs.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustExtras).Length / 1MB))
+} elseif (Test-Path -LiteralPath $rustRuntime) {
+    $runtimeTarget = Join-Path $releaseDir 'freehand-rs.exe'
+    if ([System.IO.Path]::GetFullPath($runtimeTarget) -eq [System.IO.Path]::GetFullPath($rustRuntime)) {
+        Write-Step ("运行时已在位：Rust freehand-rs.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustRuntime).Length / 1MB))
     } else {
-        Copy-Item -LiteralPath $rustExtras -Destination $extrasTarget -Force
-        Write-Step ("extras <- Rust freehand-rs.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustExtras).Length / 1MB))
+        Copy-Item -LiteralPath $rustRuntime -Destination $runtimeTarget -Force
+        Write-Step ("运行时 <- Rust freehand-rs.exe ({0:N2} MB)" -f ((Get-Item -LiteralPath $rustRuntime).Length / 1MB))
     }
 } else {
-    Stop-Package "缺少可选层 freehand-rs.exe：$rustExtras（先 cargo build --release -p freehand-extras，或去掉 -SkipBackendBuild）" 2
+    Stop-Package "缺少统一运行时 freehand-rs.exe：$rustRuntime（先 cargo build --release -p freehand-extras，或去掉 -SkipBackendBuild）" 2
+}
+# Older packages copied a separate core `freehand.exe` here and the installer staged it; the unified runtime
+# replaced it. Remove a leftover so the bundle inputs match what the installer ships.
+$staleBackend = Join-Path $releaseDir 'freehand.exe'
+if (Test-Path -LiteralPath $staleBackend) {
+    Remove-Item -LiteralPath $staleBackend -Force
+    Write-Host "  已移除旧的独立后端 freehand.exe（统一为 freehand-rs.exe）" -ForegroundColor DarkGray
 }
 
 # The page itself. `hub::default_web_dir()` and `cli::web::web_dir()` both look for `web` **beside the backend
@@ -418,7 +395,7 @@ if ($effective -eq 'tauri') {
         & $cargoScript build --release
         if ($LASTEXITCODE -ne 0) { Stop-Package "编译失败（build.ps1 退出码 $LASTEXITCODE）" $LASTEXITCODE }
     }
-    foreach ($file in @('freehand-desktop.exe', 'freehand.exe', 'freehand-rs.exe')) {
+    foreach ($file in @('freehand-desktop.exe', 'freehand-rs.exe', 'freehand-copilot-bridge.exe')) {
         if (-not (Test-Path -LiteralPath (Join-Path $releaseDir $file))) {
             Stop-Package "缺少打包输入：$releaseDir\$file" 6
         }

@@ -71,11 +71,10 @@ impl Decoder {
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
         while let Some((end, separator)) = frame_end(&self.buffer) {
-            // A frame that is not valid UTF-8 is skipped, not decoded lossily: it is not a reply we can parse, and
-            // the previous implementation dropped it the same way.
-            if let Ok(text) = std::str::from_utf8(&self.buffer[..end]) {
-                events.extend(parse_lines(text));
-            }
+            // Each line is decoded with U+FFFD replacements, like upstream raw.decode("utf-8", "replace") (F91):
+            // an invalid byte in one line no longer drops the whole event.
+            let text = String::from_utf8_lossy(&self.buffer[..end]);
+            events.extend(parse_lines(&text));
             self.buffer.drain(..end + separator);
         }
         events
@@ -87,10 +86,7 @@ impl Decoder {
             return Vec::new();
         }
         let buffered = std::mem::take(&mut self.buffer);
-        match std::str::from_utf8(&buffered) {
-            Ok(text) => parse_lines(text),
-            Err(_) => Vec::new(),
-        }
+        parse_lines(&String::from_utf8_lossy(&buffered))
     }
 
     /// Whether everything fed so far has been dispatched (a diagnostic for the tail-flush tests).

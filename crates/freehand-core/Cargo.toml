@@ -10,3 +10,5 @@ serde_json.workspace = true
 sha2.workspace = true
 base64.workspace = true
 regex.workspace = true
+# PNG/JPEG decoding for the terminal attachment budget (`attachments.prepare`); already in the graph through `arboard`.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }

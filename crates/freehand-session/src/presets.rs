@@ -2,7 +2,7 @@
 //! functions that fill an address in at sign-in (`service_places`, `service_settings`, `service_of`).
 //!
 //! This is the one table the CLI's `login`/`check`, the server's settings route and the workbench's connection
-//! editor should all read. It is data, not behaviour: every value below is what upstream 0.1.5 declares, with the
+//! editor should all read. It is data, not behaviour: every value below is what upstream 0.1.6 declares, with the
 //! `opencode-go` local patch kept (the project is a refactor with Windows/OpenCode requirements, not a blind port).
 //!
 //! The address a preset leaves open (`{region}`, `{resource}`, `{project}`) is filled in at sign-in, and every
@@ -117,7 +117,7 @@ pub struct Service {
 /// `session.SERVICES` in declaration order: `openai`, `anthropic`, the OpenAI-compatible services (with the
 /// `opencode-go` local patch), then the six 0.1.3 additions (`bedrock`, `bedrock-openai`, `azure`, `azure-claude`,
 /// `vertex`, `vertex-claude`). `credentials()`/`service_of()` depend on this order.
-pub const SERVICES: [Service; 23] = [
+pub const SERVICES: [Service; 24] = [
     Service {
         id: "openai",
         label: "OpenAI",
@@ -146,6 +146,17 @@ pub const SERVICES: [Service; 23] = [
         provider: "openai-chat",
         api_key_env: Some("OPENROUTER_API_KEY"),
         api_base: Some("https://openrouter.ai/api/v1"),
+        model: Some("anthropic/claude-opus-5.5"),
+        region: None,
+        deployment: false,
+        auth: None,
+    },
+    Service {
+        id: "aimlapi",
+        label: "AI/ML API",
+        provider: "openai-chat",
+        api_key_env: Some("AIMLAPI_API_KEY"),
+        api_base: Some("https://api.aimlapi.com/v1"),
         model: Some("anthropic/claude-opus-5.5"),
         region: None,
         deployment: false,
@@ -622,12 +633,13 @@ mod tests {
     #[test]
     fn the_service_table_is_complete_and_in_order() {
         let ids: Vec<&str> = SERVICES.iter().map(|spec| spec.id).collect();
-        assert_eq!(ids.len(), 23);
+        assert_eq!(ids.len(), 24);
         assert_eq!(ids[0], "openai");
-        assert_eq!(ids[3], "gemini");
-        assert_eq!(ids[5], "opencode-go");
+        assert_eq!(ids[3], "aimlapi");
+        assert_eq!(ids[4], "gemini");
+        assert_eq!(ids[6], "opencode-go");
         assert_eq!(
-            &ids[17..],
+            &ids[18..],
             [
                 "bedrock",
                 "bedrock-openai",

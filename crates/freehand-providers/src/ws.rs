@@ -417,7 +417,7 @@ use crate::error::StreamFailure;
 use crate::jsonpy;
 use crate::sse::SseEvent;
 
-type Socket = WebSocketStream<MaybeTlsStream<Prefixed<TcpStream>>>;
+type Socket = WebSocketStream<MaybeTlsStream<ProxyTunnel>>;
 
 /// One message read off a live socket.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -570,24 +570,102 @@ fn head_end(head: &[u8]) -> Option<usize> {
         .map(|start| start + 4)
 }
 
-/// `_connect`'s CONNECT branch (`wsclient._connect`): tunnel to the target and leave the stream ready for TLS.
-///
-/// The reply head is read in blocks rather than a byte at a time, and whatever a block read past the head is replayed
-/// by [`Prefixed`] to the handshake instead of being dropped.
-pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result<Prefixed<TcpStream>, WsError> {
-    let proxy_host = proxy
-        .host_str()
-        .ok_or_else(|| WsError::Protocol("the proxy URL names no host".to_string()))?;
-    let proxy_port = proxy.port_or_known_default().unwrap_or(8080);
-    let mut stream = TcpStream::connect((proxy_host, proxy_port))
-        .await
-        .map_err(|error| WsError::Io(error.to_string()))?;
+/// `urllib.parse.unquote` for proxy credentials (F13): `%XX` escapes are decoded as UTF-8, `+` stays literal.
+pub fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let hex = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    };
+    let mut i = 0usize;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            if let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push(high * 16 + low);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The default TLS configuration for the HTTPS-proxy leg (`ssl.create_default_context()` upstream).
+fn proxy_tls_config() -> std::sync::Arc<rustls::ClientConfig> {
+    let mut roots = rustls::RootCertStore::empty();
+    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+    std::sync::Arc::new(
+        rustls::ClientConfig::builder()
+            .with_root_certificates(roots)
+            .with_no_client_auth(),
+    )
+}
+
+/// The stream a CONNECT tunnel runs over: plain TCP for an `http://` proxy, TLS for an `https://` proxy (F13).
+pub enum ProxyTunnel {
+    Plain(Prefixed<TcpStream>),
+    Tls(Box<Prefixed<tokio_rustls::client::TlsStream<TcpStream>>>),
+}
+
+impl AsyncRead for ProxyTunnel {
+    fn poll_read(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &mut ReadBuf<'_>,
+    ) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ProxyTunnel::Plain(stream) => Pin::new(stream).poll_read(cx, buf),
+            ProxyTunnel::Tls(stream) => Pin::new(stream.as_mut()).poll_read(cx, buf),
+        }
+    }
+}
+
+impl AsyncWrite for ProxyTunnel {
+    fn poll_write(
+        self: Pin<&mut Self>,
+        cx: &mut std::task::Context<'_>,
+        buf: &[u8],
+    ) -> std::task::Poll<std::io::Result<usize>> {
+        match self.get_mut() {
+            ProxyTunnel::Plain(stream) => Pin::new(stream).poll_write(cx, buf),
+            ProxyTunnel::Tls(stream) => Pin::new(stream.as_mut()).poll_write(cx, buf),
+        }
+    }
+
+    fn poll_flush(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ProxyTunnel::Plain(stream) => Pin::new(stream).poll_flush(cx),
+            ProxyTunnel::Tls(stream) => Pin::new(stream.as_mut()).poll_flush(cx),
+        }
+    }
+
+    fn poll_shutdown(self: Pin<&mut Self>, cx: &mut std::task::Context<'_>) -> std::task::Poll<std::io::Result<()>> {
+        match self.get_mut() {
+            ProxyTunnel::Plain(stream) => Pin::new(stream).poll_shutdown(cx),
+            ProxyTunnel::Tls(stream) => Pin::new(stream.as_mut()).poll_shutdown(cx),
+        }
+    }
+}
+
+/// Send the CONNECT request on an established (plain or TLS) proxy connection and read its reply head.
+async fn proxy_connect_handshake<S: AsyncRead + AsyncWrite + Unpin>(
+    mut stream: S,
+    proxy: &Url,
+    host: &str,
+    port: u16,
+) -> Result<(S, Vec<u8>), WsError> {
     let authority = connect_authority(host, port);
     let mut request = format!("CONNECT {authority} HTTP/1.1{CRLF}Host: {authority}{CRLF}");
     if !proxy.username().is_empty() {
         use base64::Engine as _;
         let password = proxy.password().unwrap_or("");
-        let credentials = format!("{}:{password}", proxy.username());
+        // `urllib.parse.unquote(p.username)` / `unquote(p.password or "")` (F13).
+        let credentials = format!("{}:{}", percent_decode(proxy.username()), percent_decode(password));
         let encoded = base64::engine::general_purpose::STANDARD.encode(credentials.as_bytes());
         request.push_str(&format!("Proxy-Authorization: Basic {encoded}{CRLF}"));
     }
@@ -597,6 +675,7 @@ pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result
         .write_all(request.as_bytes())
         .await
         .map_err(|error| WsError::Io(error.to_string()))?;
+    stream.flush().await.map_err(|error| WsError::Io(error.to_string()))?;
     let mut head = Vec::new();
     let mut chunk = [0u8; 4096];
     // Whatever one block read took past the head is the tunnel's first payload — the TLS handshake or the first frame.
@@ -608,7 +687,6 @@ pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result
         if read == 0 {
             return Err(WsError::Closed("the proxy closed during CONNECT".to_string()));
         }
-        // The terminator may straddle two reads, so the scan starts three bytes before what this read appended.
         let scanned = head.len().saturating_sub(3);
         head.extend_from_slice(&chunk[..read]);
         if let Some(end) = head_end(&head[scanned..]) {
@@ -630,7 +708,38 @@ pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result
             body: first,
         });
     }
-    Ok(Prefixed::new(rest, stream))
+    Ok((stream, rest))
+}
+
+/// `_connect`'s CONNECT branch (`wsclient._connect`): tunnel to the target and leave the stream ready for TLS.
+///
+/// An `https://` proxy is wrapped in TLS before CONNECT, as upstream `ssl.create_default_context()` does (F13);
+/// its default port is 443, an `http://` proxy defaults to 8080. The reply head is read in blocks and whatever a
+/// block read took past the head is replayed by [`Prefixed`] to the handshake instead of being dropped.
+pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result<ProxyTunnel, WsError> {
+    let proxy_host = proxy
+        .host_str()
+        .ok_or_else(|| WsError::Protocol("the proxy URL names no host".to_string()))?;
+    let proxy_port = match proxy.scheme() {
+        "https" => proxy.port().unwrap_or(443),
+        _ => proxy.port().unwrap_or(8080),
+    };
+    let tcp = TcpStream::connect((proxy_host, proxy_port))
+        .await
+        .map_err(|error| WsError::Io(error.to_string()))?;
+    if proxy.scheme() == "https" {
+        let server_name = rustls::pki_types::ServerName::try_from(proxy_host.to_string())
+            .map_err(|_| WsError::Protocol("the proxy host is not a valid TLS server name".to_string()))?;
+        let tls = tokio_rustls::TlsConnector::from(proxy_tls_config())
+            .connect(server_name, tcp)
+            .await
+            .map_err(|error| WsError::Io(error.to_string()))?;
+        let (tls, rest) = proxy_connect_handshake(tls, proxy, host, port).await?;
+        Ok(ProxyTunnel::Tls(Box::new(Prefixed::new(rest, tls))))
+    } else {
+        let (tcp, rest) = proxy_connect_handshake(tcp, proxy, host, port).await?;
+        Ok(ProxyTunnel::Plain(Prefixed::new(rest, tcp)))
+    }
 }
 
 pub struct WsConn {
@@ -721,12 +830,12 @@ impl WsConn {
         }
         let stream = match proxy_for(parsed.scheme(), &host) {
             Some(proxy) => connect_through_proxy(&proxy, &host, port).await?,
-            None => Prefixed::new(
+            None => ProxyTunnel::Plain(Prefixed::new(
                 Vec::new(),
                 TcpStream::connect((host.as_str(), port))
                     .await
                     .map_err(|error| WsError::Io(error.to_string()))?,
-            ),
+            )),
         };
         let (socket, _answer) = tokio_tungstenite::client_async_tls_with_config(request, stream, None, None)
             .await
@@ -1045,7 +1154,13 @@ pub async fn call_over_socket(
     state.last_transport = Transport::WebSocket; // providers.Responses.send
     state.response_started = true; // providers.Responses.send
     let url = ws_url(request.url);
-    let mut conn = match WsConn::connect_with_timeout(&url, request.headers, request.stall).await {
+    let mut conn = match WsConn::connect_with_timeout(
+        &url,
+        request.headers,
+        request.stall.min(std::time::Duration::from_secs(15)),
+    )
+    .await
+    {
         Ok(conn) => conn,
         Err(error) => match error.verdict() {
             Verdict::Raise(model_error) => return Err(SocketError::Status(model_error)),
@@ -1142,7 +1257,13 @@ pub async fn try_call_over_socket(
     state.last_transport = Transport::WebSocket; // providers.Responses.send
     state.response_started = true; // providers.Responses.send
     let url = ws_url(request.url);
-    let mut conn = match WsConn::connect_with_timeout(&url, request.headers, request.stall).await {
+    let mut conn = match WsConn::connect_with_timeout(
+        &url,
+        request.headers,
+        request.stall.min(std::time::Duration::from_secs(15)),
+    )
+    .await
+    {
         Ok(conn) => conn,
         Err(error) => {
             return match error.verdict() {
@@ -1198,6 +1319,9 @@ async fn drive(
 ) -> Result<(), DriveError> {
     let mut steer = SteerState::new();
     let mut items: Vec<(i64, Value)> = Vec::new();
+    // The response chain's output in order (F9): earlier continuations' items and the steered user messages
+    // stay in the transcript; only the last response decides status and usage.
+    let mut output: Vec<Value> = Vec::new();
     let mut last: Option<Value> = None;
     let mut streaming = true;
     conn.send_text(body).await.map_err(DriveError::Ws)?;
@@ -1254,7 +1378,14 @@ async fn drive(
                         .and_then(|response| response.get("id"))
                         .and_then(Value::as_str);
                     let created = steer.on_created(id);
-                    steered.extend(created.steered_in);
+                    // A continuation carries what was steered in: each accepted text is a user message in its place,
+                    // and the earlier response items stay in the chain output (F9).
+                    for text in &created.steered_in {
+                        output.push(
+                            serde_json::json!({"role": "user", "content": [{"type": "input_text", "text": text}]}),
+                        );
+                        steered.push(text.clone());
+                    }
                     for send in created.to_send {
                         if let SteerSend::Now { previous, text } = send {
                             if conn.send_steer(&previous, &text).await.is_err() {
@@ -1279,12 +1410,10 @@ async fn drive(
                     if !items.is_empty() {
                         let mut sorted = items.clone();
                         sorted.sort_by_key(|(index, _)| *index);
-                        if let Some(map) = final_response.as_object_mut() {
-                            map.insert(
-                                "output".to_string(),
-                                Value::Array(sorted.into_iter().map(|(_, item)| item).collect()),
-                            );
-                        }
+                        output.extend(sorted.into_iter().map(|(_, item)| item));
+                    }
+                    if let Some(map) = final_response.as_object_mut() {
+                        map.insert("output".to_string(), Value::Array(output.clone()));
                     }
                     *reply = reply_from(Some(&final_response), &items);
                     last = Some(final_response);

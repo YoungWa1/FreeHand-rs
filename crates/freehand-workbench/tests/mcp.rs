@@ -1,6 +1,7 @@
 //! `A-M8-05`: the MCP client against local fake servers — handshake, pagination, `-32601`, and both transports.
 //!
-//! No test reaches the network. The stdio servers are a Python script driven from stdin; the HTTP servers are a
+//! No test reaches the network. The stdio servers are the Rust `harness = false` target `tests/fake_mcp_server.rs`
+//! (driven from stdin); the HTTP servers are a
 //! `TcpListener` serving hand-written HTTP/1.1 here, so a test can hold an event stream open and prove the client
 //! stops reading as soon as it has its reply.
 
@@ -9,160 +10,16 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::Command;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
 use freehand_workbench::mcp::{self, Client, McpError, Server, PROTOCOL};
 use serde_json::{json, Value};
 
-// ---- the fake stdio server -------------------------------------------- //
-
-/// One script, several behaviours: `FH_FAKE_MODE` picks the one a test wants. Every message it receives is
-/// appended to `FH_FAKE_LOG` as one JSON line, which is what the assertions read.
-const FAKE_SERVER: &str = r#"
-import json, os, subprocess, sys, time
-
-MODE = os.environ.get("FH_FAKE_MODE", "basic")
-LOG = os.environ.get("FH_FAKE_LOG")
-pages = 0
-
-
-def send(message):
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
-
-
-def log(entry):
-    if LOG:
-        with open(LOG, "a", encoding="utf-8") as handle:
-            handle.write(json.dumps(entry) + "\n")
-
-
-def reply(mid, result):
-    send({"jsonrpc": "2.0", "id": mid, "result": result})
-
-
-sys.stderr.write("starting up\n")
-sys.stderr.flush()
-
-if os.environ.get("FH_FAKE_GRANDCHILD"):
-    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(3600)"])
-    log({"grandchild": child.pid})
-
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    message = json.loads(line)
-    log(message)
-    method = message.get("method")
-    params = message.get("params") or {}
-    mid = message.get("id")
-    if MODE == "die":
-        sys.stderr.write("missing API key\n")
-        sys.stderr.flush()
-        sys.exit(3)
-    if MODE == "timeout":
-        continue
-    if MODE == "nonobject-timeout":
-        # Valid JSON that is not an object is not a message (`mcp.Stdio._read`): it belongs to the errors, not the inbox.
-        sys.stdout.write("42\n\"text\"\n")
-        sys.stdout.flush()
-        continue
-    if MODE == "close-stdout":
-        # The pipe closes while the process lives: not the same failure as an exited server (`mcp.Stdio.send`).
-        os.close(1)
-        time.sleep(3600)
-    if method == "initialize":
-        reply(mid, {"protocolVersion": params.get("protocolVersion"),
-                    "capabilities": {"tools": {}},
-                    "serverInfo": {"name": "fake", "version": "1"}})
-    elif method == "notifications/initialized":
-        if MODE == "sleep":
-            time.sleep(3600)
-    elif MODE == "timeout":
-        pass
-    elif method == "tools/list":
-        if MODE == "pagination":
-            if not params.get("cursor"):
-                reply(mid, {"nextCursor": "page-2", "tools": [
-                    {"name": "echo", "description": "Say it back.\nSecond line."},
-                    {"description": "no name, so the client drops it"}]})
-            else:
-                reply(mid, {"tools": [{"name": "fail", "description": "Always fails."}]})
-        elif MODE == "endless" or MODE == "repeated":
-            reply(mid, {"nextCursor": "again", "tools": [{"name": "t"}]})
-        elif MODE == "invalid-cursor":
-            reply(mid, {"nextCursor": 5, "tools": [{"name": "t"}]})
-        elif MODE in ("fifty-pages-closed", "fifty-pages-open"):
-            pages += 1
-            if MODE == "fifty-pages-open" or pages < 50:
-                reply(mid, {"nextCursor": "page-" + str(pages), "tools": [{"name": "t" + str(pages)}]})
-            else:
-                reply(mid, {"tools": [{"name": "t" + str(pages)}]})
-        else:
-            reply(mid, {"tools": [{"name": "echo", "description": "Say it back."}]})
-    elif method == "tools/call":
-        if MODE == "serverrequest":
-            send({"jsonrpc": "2.0", "method": "notifications/message", "params": {"level": "info", "data": "working"}})
-            send({"jsonrpc": "2.0", "id": "srv-1", "method": "roots/list"})
-            log({"answer": json.loads(sys.stdin.readline())})
-        arguments = params.get("arguments") or {}
-        reply(mid, {"content": [{"type": "text", "text": str(arguments.get("text", ""))}]})
-    elif MODE == "unknown":
-        send({"jsonrpc": "2.0", "id": mid,
-              "error": {"code": -32601, "message": "Method not found: " + str(method)}})
-    else:
-        send({"jsonrpc": "2.0", "id": mid,
-              "error": {"code": -32601, "message": "Method not found: " + str(method)}})
-"#;
-
-fn python() -> &'static PathBuf {
-    static FOUND: OnceLock<PathBuf> = OnceLock::new();
-    FOUND.get_or_init(|| {
-        // `FREEHAND_TEST_PYTHON` may name either a virtualenv directory (the usual shape) or the interpreter itself,
-        // and it comes first: on a machine whose workspace `.venv` inherited a low-integrity label it cannot write
-        // `%TEMP%`, and the override is then the only usable interpreter (`docs/07-reconciliation.md` 第 170 条).
-        let mut interpreters: Vec<PathBuf> = Vec::new();
-        let mut venvs: Vec<PathBuf> = Vec::new();
-        if let Ok(path) = std::env::var("FREEHAND_TEST_PYTHON") {
-            let path = PathBuf::from(path);
-            if path.is_file() {
-                interpreters.push(path);
-            } else {
-                venvs.push(path);
-            }
-        }
-        // The workspace and the upstream checkout are siblings; a `.venv` next to either is the usual one.
-        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        if let Some(workspace) = crate_dir.parent().and_then(Path::parent) {
-            venvs.push(workspace.join(".venv"));
-            if let Some(sibling) = workspace.parent() {
-                venvs.push(sibling.join("FreeHand").join(".venv"));
-            }
-        }
-        let interpreters: Vec<PathBuf> = interpreters
-            .into_iter()
-            .chain(
-                venvs
-                    .into_iter()
-                    .flat_map(|venv| [venv.join("Scripts").join("python.exe"), venv.join("bin").join("python")]),
-            )
-            .chain([PathBuf::from("python"), PathBuf::from("python3"), PathBuf::from("py")])
-            .collect();
-        for candidate in interpreters {
-            let mut probe = Command::new(&candidate);
-            probe.args(["-c", "print(1)"]);
-            if let Ok(output) = probe.output() {
-                if output.status.success() {
-                    return candidate;
-                }
-            }
-        }
-        panic!("no python interpreter for the fake MCP server; set FREEHAND_TEST_PYTHON");
-    })
-}
+// ---- the fake stdio server (tests/fake_mcp_server.rs) ------------------ //
+// One binary, several behaviours: `FH_FAKE_MODE` picks the one a test wants. Every message it receives is
+// appended to `FH_FAKE_LOG` as one JSON line, which is what the assertions read.
 
 fn temp_dir(label: &str) -> PathBuf {
     let stamp = std::time::SystemTime::now()
@@ -174,19 +31,72 @@ fn temp_dir(label: &str) -> PathBuf {
     dir
 }
 
-fn write_fake_server(dir: &Path) {
-    std::fs::write(dir.join("fake_mcp.py"), FAKE_SERVER).expect("write fake server");
+fn fake_server_exe() -> PathBuf {
+    // The `harness = false` test target is built with this crate's other test executables. Cargo's build-dir
+    // layout gives every test target its own `<crate>/<hash>/out` directory, so look upwards for
+    // `fake_mcp_server-*` (a plain `deps/` layout finds it in the same directory).
+    fn scan(dir: &Path, exe: &Path, best: &mut Option<(std::time::SystemTime, PathBuf)>) {
+        if let Ok(entries) = std::fs::read_dir(dir) {
+            for entry in entries.flatten() {
+                let name = entry.file_name().to_string_lossy().into_owned();
+                let is_binary = name.ends_with(".exe") || !name.contains('.');
+                let stem = name.strip_suffix(".exe").unwrap_or(&name);
+                if is_binary && (stem == "fake_mcp_server" || stem.starts_with("fake_mcp_server-")) {
+                    let path = entry.path();
+                    if path == exe {
+                        continue;
+                    }
+                    let modified = entry
+                        .metadata()
+                        .ok()
+                        .and_then(|meta| meta.modified().ok())
+                        .unwrap_or(std::time::UNIX_EPOCH);
+                    if best.as_ref().map(|(time, _)| modified > *time).unwrap_or(true) {
+                        *best = Some((modified, path));
+                    }
+                }
+            }
+        }
+    }
+    let exe = std::env::current_exe().expect("current test executable");
+    let mut best: Option<(std::time::SystemTime, PathBuf)> = None;
+    let mut dir = exe.parent().map(Path::to_path_buf);
+    for _ in 0..4 {
+        let Some(current) = dir.clone() else { break };
+        scan(&current, &exe, &mut best);
+        if let Ok(entries) = std::fs::read_dir(&current) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                scan(&path, &exe, &mut best);
+                let out = path.join("out");
+                if out.is_dir() {
+                    scan(&out, &exe, &mut best);
+                }
+                if let Ok(inner) = std::fs::read_dir(&path) {
+                    for sub in inner.flatten() {
+                        let sub_out = sub.path().join("out");
+                        if sub_out.is_dir() {
+                            scan(&sub_out, &exe, &mut best);
+                        }
+                    }
+                }
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+        dir = current.parent().map(Path::to_path_buf);
+    }
+    best.map(|(_, path)| path)
+        .expect("the Rust fake MCP server was not built (expected `fake_mcp_server-*` beside this test executable)")
 }
 
 fn fake_stdio(dir: &Path, mode: &str) -> Server {
     let log = dir.join("log.jsonl");
-    let mut server = Server::stdio(
-        "fake",
-        vec![
-            python().to_string_lossy().to_string(),
-            dir.join("fake_mcp.py").to_string_lossy().to_string(),
-        ],
-    );
+    let mut server = Server::stdio("fake", vec![fake_server_exe().to_string_lossy().to_string()]);
     server.env.insert("FH_FAKE_MODE".to_string(), mode.to_string());
     server
         .env
@@ -247,7 +157,6 @@ fn process_alive(pid: u32) -> bool {
 #[test]
 fn stdio_handshake_sends_initialize_then_initialized() {
     let dir = temp_dir("handshake");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "basic");
 
     let handshake = mcp::handshake(&server).expect("handshake over stdio");
@@ -266,7 +175,6 @@ fn stdio_handshake_sends_initialize_then_initialized() {
 #[test]
 fn stdio_pagination_follows_next_cursor() {
     let dir = temp_dir("pagination");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "pagination");
 
     let tools = mcp::list_tools(&server).expect("tools/list over stdio");
@@ -284,7 +192,6 @@ fn stdio_pagination_follows_next_cursor() {
 #[test]
 fn stdio_repeated_cursor_is_a_protocol_error() {
     let dir = temp_dir("endless");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "endless");
 
     let error = mcp::list_tools(&server).expect_err("a repeated cursor is refused");
@@ -307,7 +214,6 @@ fn stdio_repeated_cursor_is_a_protocol_error() {
 #[test]
 fn stdio_non_string_cursor_is_a_protocol_error() {
     let dir = temp_dir("invalid-cursor");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "invalid-cursor");
 
     let error = mcp::list_tools(&server).expect_err("a number is not a cursor");
@@ -321,7 +227,6 @@ fn stdio_non_string_cursor_is_a_protocol_error() {
 #[test]
 fn stdio_fifty_pages_ending_on_the_last_one_succeeds() {
     let dir = temp_dir("fifty-closed");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "fifty-pages-closed");
 
     let tools = mcp::list_tools(&server).expect("50 pages, the last one without a cursor");
@@ -338,7 +243,6 @@ fn stdio_fifty_pages_ending_on_the_last_one_succeeds() {
 #[test]
 fn stdio_fifty_pages_still_open_is_an_incomplete_list_error() {
     let dir = temp_dir("fifty-open");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "fifty-pages-open");
 
     let error = mcp::list_tools(&server).expect_err("the cap was reached with a cursor left");
@@ -358,7 +262,6 @@ fn stdio_fifty_pages_still_open_is_an_incomplete_list_error() {
 #[test]
 fn stdio_non_object_stdout_is_not_a_message() {
     let dir = temp_dir("nonobject");
-    write_fake_server(&dir);
     let mut server = fake_stdio(&dir, "nonobject-timeout");
     server.timeout = Some(Duration::from_millis(200));
 
@@ -375,7 +278,6 @@ fn stdio_non_object_stdout_is_not_a_message() {
 #[test]
 fn stdio_closed_output_while_alive_is_reported_quickly() {
     let dir = temp_dir("close-stdout");
-    write_fake_server(&dir);
     let mut server = fake_stdio(&dir, "close-stdout");
     server.timeout = Some(Duration::from_secs(10));
 
@@ -413,7 +315,6 @@ fn stdio_closed_output_while_alive_is_reported_quickly() {
 #[test]
 fn stdio_unknown_method_keeps_the_minus_32601_code() {
     let dir = temp_dir("unknown");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "unknown");
 
     let mut client = Client::open(&server).expect("spawn");
@@ -430,7 +331,6 @@ fn stdio_unknown_method_keeps_the_minus_32601_code() {
 #[test]
 fn stdio_server_requests_are_refused_with_minus_32601_and_the_wait_continues() {
     let dir = temp_dir("server-request");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "serverrequest");
 
     let mut client = Client::open(&server).expect("spawn");
@@ -449,7 +349,6 @@ fn stdio_server_requests_are_refused_with_minus_32601_and_the_wait_continues() {
 #[test]
 fn stdio_drop_kills_the_whole_process_tree() {
     let dir = temp_dir("kill");
-    write_fake_server(&dir);
     let mut server = fake_stdio(&dir, "sleep");
     server.env.insert("FH_FAKE_GRANDCHILD".to_string(), "1".to_string());
 
@@ -503,7 +402,6 @@ fn stdio_spawn_failure_is_reported() {
 #[test]
 fn stdio_a_dead_server_reports_its_exit_status_and_stderr() {
     let dir = temp_dir("die");
-    write_fake_server(&dir);
     let server = fake_stdio(&dir, "die");
 
     let error = mcp::handshake(&server).expect_err("the server exits");
@@ -516,7 +414,6 @@ fn stdio_a_dead_server_reports_its_exit_status_and_stderr() {
 #[test]
 fn stdio_timeout_is_bounded() {
     let dir = temp_dir("timeout");
-    write_fake_server(&dir);
     let mut server = fake_stdio(&dir, "timeout");
     server.timeout = Some(Duration::from_millis(150));
 
@@ -874,5 +771,60 @@ fn http_unreachable_server_is_reported() {
     assert!(
         error.to_string().contains("could not reach http://127.0.0.1:1/mcp"),
         "got: {error}"
+    );
+}
+
+// ---- 0.1.6: HTTP redirects are errors, never followed --------------------------------- //
+
+#[test]
+fn http_redirect_is_reported_and_the_target_never_receives_the_credentials() {
+    for status in [301u16, 302, 303, 307, 308] {
+        let target = FakeHttp::start(basic_http_handler);
+        let target_url = target.url.clone();
+        let origin = FakeHttp::start(move |_| {
+            let mut response = HttpResponse::empty(status);
+            response.extra.push(("Location".to_string(), target_url.clone()));
+            response
+        });
+        let mut server = Server::http("redirect", origin.url.clone());
+        server.timeout = Some(Duration::from_secs(3));
+        server.headers.insert("Authorization".into(), "Bearer secret".into());
+
+        let error = mcp::handshake(&server).expect_err("a redirect is an error");
+        let message = error.to_string();
+        assert!(
+            message.starts_with(&format!(
+                "the server redirected (HTTP {status}) to {}; redirects are not followed",
+                target.url
+            )),
+            "got: {message}"
+        );
+        assert!(
+            message.contains("Check the complete endpoint with the service provider"),
+            "got: {message}"
+        );
+        assert!(origin.requests().len() == 1, "only the original endpoint was asked");
+        assert!(
+            target.requests().is_empty(),
+            "the redirect target must not see the headers"
+        );
+    }
+}
+
+#[test]
+fn http_relative_redirect_location_is_reported_as_given() {
+    let origin = FakeHttp::start(|_| {
+        let mut response = HttpResponse::empty(302);
+        response.extra.push(("Location".to_string(), "/service/".to_string()));
+        response
+    });
+    let mut server = Server::http("relative", origin.url.clone());
+    server.timeout = Some(Duration::from_secs(3));
+
+    let error = mcp::handshake(&server).expect_err("a relative redirect is an error");
+    let message = error.to_string();
+    assert!(
+        message.contains("redirected (HTTP 302) to /service/;"),
+        "got: {message}"
     );
 }

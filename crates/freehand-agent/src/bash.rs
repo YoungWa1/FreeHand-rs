@@ -265,6 +265,8 @@ pub fn kill_tree(pid: u32) {
     {
         // The child leads its group (pid == pgid), so the negative pid is the whole tree. The return value is
         // deliberately ignored: ESRCH/EPERM mean "already gone".
+        // SAFETY: `kill` is called with a plain signal number and pid; no pointers or Rust memory are involved,
+        // and a failure only means the process group already went away.
         unsafe {
             libc::kill(-(pid as i32), libc::SIGKILL);
         }
@@ -366,6 +368,15 @@ fn shell_env(options: &BashOptions<'_>) -> Vec<(OsString, OsString)> {
         OsString::from("FREEHAND_SESSION"),
         options.session.as_os_str().to_os_string(),
     ));
+    // The approval gate lives in these two variables (F74): a shell_environment_policy that drops them would
+    // silently replace the gate wrapper with raw bash, so they survive filtering like FREEHAND_SESSION.
+    for key in ["FREEHAND_BASH", "FREEHAND_REAL_BASH"] {
+        if let Some(value) = std::env::var_os(key) {
+            if !env.iter().any(|(name, _)| name == key) {
+                env.push((OsString::from(key), value));
+            }
+        }
+    }
     env
 }
 

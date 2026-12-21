@@ -416,9 +416,15 @@ fn degraded(dir: &Path) -> Session {
 fn apply_value(meta: &mut SessionMeta, value: &Value) {
     meta.id = string_field(value, "id");
     meta.cwd = string_field(value, "cwd");
-    meta.project = value.get("project").and_then(|v| v.as_str()).map(|s| s.to_string());
+    // Missing project falls back to cwd and missing interactive defaults to true, as upstream `project_path`
+    // and `src.get("interactive", True)` do (F30).
+    meta.project = value
+        .get("project")
+        .and_then(|v| v.as_str())
+        .map(|s| s.to_string())
+        .or_else(|| value.get("cwd").and_then(|v| v.as_str()).map(|s| s.to_string()));
     meta.created = string_field(value, "created");
-    meta.interactive = value.get("interactive").and_then(|v| v.as_bool()).unwrap_or(false);
+    meta.interactive = value.get("interactive").and_then(|v| v.as_bool()).unwrap_or(true);
     meta.title = string_field(value, "title");
     meta.preview = string_field(value, "preview");
     if let Some(tree) = value.get("worktree").filter(|v| v.is_object()) {
@@ -686,7 +692,7 @@ pub fn fork_with(src: &Path, items: Option<Vec<Value>>, messages: Option<Value>)
                 fs::copy(&from, new.join(name))?;
             }
         }
-        for name in ["images", "snapshots.git"] {
+        for name in ["images", freehand_core::imagefiles::DIRECTORY, "snapshots.git"] {
             let from = src.join(name);
             if from.is_dir() {
                 copy_dir(&from, &new.join(name))?;
@@ -726,7 +732,13 @@ pub fn fork_with(src: &Path, items: Option<Vec<Value>>, messages: Option<Value>)
             ..crate::transcript::TranscriptStore::default()
         };
         crate::transcript::save_transcript(&mut store, &new, &mut meta, true)?;
-        let t0 = meta.get("t0").and_then(Value::as_f64).unwrap_or(0.0);
+        // Upstream forks through a fresh Agent (meta t0 = now), so a source without t0 starts elapsed at ~0 (F30).
+        let t0 = meta.get("t0").and_then(Value::as_f64).unwrap_or_else(|| {
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map(|elapsed| elapsed.as_secs_f64())
+                .unwrap_or(0.0)
+        });
         crate::transcript::save_meta(&new, &mut meta, t0)?;
 
         // `session.info`: `src.get("title") or "Untitled"`, where `info()`'s title already fell back to the
@@ -802,12 +814,16 @@ pub fn set_preview(dir: &Path, preview: &str) -> io::Result<()> {
     update_body(dir, "preview", preview)
 }
 
-fn update_body(dir: &Path, key: &str, value: &str) -> io::Result<()> {
+/// Read-modify-write `session.json` under a short-lived per-session lock. The turn holds `.state/session.lock` for
+/// its whole length (and another process runs the turn), so mutating the metadata file under that lock made
+/// `/rename` freeze for the turn (F23) and was skipped by pin/archive (C14). The custom carrier has its own
+/// LockKind::Custom slot, so it may be taken after any of the named locks without bending the global order.
+pub fn update_info<F: FnOnce(&mut serde_json::Map<String, Value>)>(dir: &Path, change: F) -> io::Result<()> {
     let path = paths::session_json(dir);
-    // Serialise the read-modify-write like every other session-state mutation (X A7).
+    let lock_path = dir.join(".state").join("session.json.lock");
     let _guard = crate::lock::acquire_ordered(
-        crate::lock::LockKind::Session,
-        &paths::session_lock(dir),
+        crate::lock::LockKind::Custom("session.json.lock"),
+        &lock_path,
         crate::lock::DEFAULT_TIMEOUTS,
     )?;
     let text = fs::read_to_string(&path)?;
@@ -819,8 +835,14 @@ fn update_body(dir: &Path, key: &str, value: &str) -> io::Result<()> {
             format!("{} is not a JSON object", path.display()),
         )
     })?;
-    map.insert(key.to_string(), Value::String(value.to_string()));
+    change(map);
     atomic_write_json(&path, &body)
+}
+
+fn update_body(dir: &Path, key: &str, value: &str) -> io::Result<()> {
+    update_info(dir, |map| {
+        map.insert(key.to_string(), Value::String(value.to_string()));
+    })
 }
 
 /// `clip_title(line, limit=80)`: a first line too long to be a title, ended at a word with an ellipsis
@@ -950,9 +972,17 @@ pub fn transcript_preview(dir: &Path) -> String {
 #[cfg(windows)]
 pub fn normalize_cwd(path: &Path) -> String {
     let raw = path.to_string_lossy().replace('/', "\\");
+    // A UNC path keeps its leading double backslash (`\\\\server\\share`), unlike repeated separators inside the
+    // path (F29). A share root keeps its trailing backslash like a drive root.
+    let unc = raw.starts_with("\\\\") && !raw.starts_with("\\\\?\\");
+    let body = if unc { &raw[2..] } else { raw.as_str() };
     let mut out = String::with_capacity(raw.len());
-    let mut previous_was_separator = false;
-    for ch in raw.chars() {
+    if unc {
+        out.push('\\');
+        out.push('\\');
+    }
+    let mut previous_was_separator = unc;
+    for ch in body.chars() {
         if ch == '\\' {
             if previous_was_separator {
                 continue;
@@ -963,9 +993,14 @@ pub fn normalize_cwd(path: &Path) -> String {
         }
         out.push(ch);
     }
-    // A drive root keeps its backslash (`C:\`); everything else loses the trailing one.
     if out.len() > 3 && out.ends_with('\\') {
-        out.pop();
+        let share_root = unc && {
+            let parts: Vec<&str> = out.split('\\').filter(|part| !part.is_empty()).collect();
+            parts.len() == 2
+        };
+        if !share_root {
+            out.pop();
+        }
     }
     out
 }

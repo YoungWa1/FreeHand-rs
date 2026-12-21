@@ -1,6 +1,6 @@
 [package]
 name = "freehand-desktop"
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 description = "FreeHand desktop shell (Tauri v2) around the local FreeHand service"
 

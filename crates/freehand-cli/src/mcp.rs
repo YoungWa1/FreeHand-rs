@@ -14,7 +14,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use freehand_workbench::mcp::{self as engine, Client, Server};
-use freehand_workbench::workbench::{read_settings, write_settings};
+use freehand_workbench::workbench::read_settings;
 use serde_json::{Map, Value};
 
 use crate::McpAction;
@@ -113,7 +113,9 @@ fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, St
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
     listener.set_nonblocking(true).map_err(|error| error.to_string())?;
     let port = listener.local_addr().map_err(|error| error.to_string())?.port();
-    let token = freehand_agent::agent::session_id();
+    // A bearer token for a loopback endpoint must not be derivable from the clock and pid (F35); the helper is
+    // the same 32-byte system-random token the OAuth flows use.
+    let token = freehand_providers::oauth::random_token(&freehand_providers::oauth::SystemRng);
     let state = persistent_state(home, name, spec);
     if let Some(parent) = state.parent() {
         let _ = std::fs::create_dir_all(parent);
@@ -158,11 +160,20 @@ fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, St
 }
 
 fn serve_one(client: &mut Client, stream: std::net::TcpStream, token: &str) -> std::io::Result<()> {
-    use std::io::{BufRead, BufReader, Write};
-    stream.set_read_timeout(Some(Duration::from_secs(130)))?;
-    let mut reader = BufReader::new(stream.try_clone()?);
+    use std::io::{BufRead, BufReader, Read, Write};
+    // The daemon handles one connection at a time, so a client that connects and never sends must not hold the
+    // accept loop for minutes, and a single line must not be read without bound (F35).
+    const MAX_REQUEST_BYTES: u64 = 1_048_576;
+    stream.set_read_timeout(Some(Duration::from_secs(10)))?;
+    let reader = BufReader::new(stream.try_clone()?);
     let mut line = String::new();
-    reader.read_line(&mut line)?;
+    reader.take(MAX_REQUEST_BYTES + 1).read_line(&mut line)?;
+    if line.len() as u64 > MAX_REQUEST_BYTES {
+        let mut stream = stream;
+        let _ = stream.write_all(b"{\"error\":\"request too large\"}\n");
+        let _ = stream.flush();
+        return Ok(());
+    }
     let request: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
     let reply = if request.get("token").and_then(Value::as_str) != Some(token) {
         serde_json::json!({"error": "bad token"})
@@ -649,9 +660,14 @@ fn unknown_server(name: &str, known: &Map<String, Value>) -> String {
 
 /// `session.save_setting`: one key, the active profile kept in step, the file written whole.
 fn save(home: &Path, settings: &mut Map<String, Value>, servers: Value) -> Result<(), String> {
-    settings.insert("mcp_servers".to_string(), servers);
-    sync_connection(settings);
-    write_settings(home, settings).map_err(|error| format!("could not write the settings ({error})"))
+    // Under config.lock (F37): apply the change to the current file so a concurrent save of another key is kept.
+    let saved = freehand_session::settings::update_settings_under(home, |current| {
+        current.insert("mcp_servers".to_string(), servers.clone());
+        sync_connection(current);
+    })
+    .map_err(|error| format!("could not write the settings ({error})"))?;
+    *settings = saved;
+    Ok(())
 }
 
 /// `session.sync_connection`: the active profile's `config` mirrors the connection keys.

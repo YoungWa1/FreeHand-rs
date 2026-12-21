@@ -1,6 +1,6 @@
 //! `DEFAULT_CONFIG` (agent.DEFAULT_CONFIG) and the `config.json` overlay (`load_config`, 887-905).
 //!
-//! The 32 `_doc` strings are what a person reads in `config.json` to understand each setting, so they are copied
+//! The 34 `_doc` strings are what a person reads in `config.json` to understand each setting, so they are copied
 //! character for character from the Python source: `tests/parity.rs` compares the whole object against
 //! `tests/fixtures/default_config.json` (keys, order, values and the nested `compaction` / `_doc` objects).
 
@@ -48,8 +48,12 @@ pub fn default_config_map() -> Cfg {
                                 turns)",
         "workdir": "cwd of bash and the base for relative paths",
         "bash_timeout_s": "default seconds before a bash command is killed (bash may pass timeout_s per call)",
-        "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; \
-                                  the full text is saved under log/outputs/",
+        "cache_keepalive_s": "anthropic: while a command runs, refresh the prompt cache this many seconds after the \
+                             last request began, so that a wait longer than the cache's five-minute lifetime does \
+                             not make the next call write the whole context again; null or 0 = never",
+        "cache_keepalive_max": "most refreshes during one command; null = as many as cost less than writing the \
+                               context again at the model's prices",
+        "tool_output_max_chars": "a tool result longer than this is truncated in the middle in the transcript; the full text is saved under log/outputs/",
         "image_max_bytes": "largest image file attached from the person's message (pasted, dropped or named)",
         "status_line": "append a one-line status (turn, context size, tokens, cost, elapsed) after every turn",
         "max_turns": "maximum loop iterations per run or user message; null = unlimited",
@@ -91,6 +95,8 @@ pub fn default_config_map() -> Cfg {
         "compaction": compaction_defaults(),
         "workdir": "/app",
         "bash_timeout_s": 120,
+        "cache_keepalive_s": 240,
+        "cache_keepalive_max": null,
         "tool_output_max_chars": 40000,
         "image_max_bytes": 4000000,
         "status_line": true,
@@ -112,6 +118,86 @@ pub fn default_config_map() -> Cfg {
     .as_object()
     .cloned()
     .expect("DEFAULT_CONFIG is a JSON object")
+}
+
+/// Python `bool(value)`: `None`, `False`, `0`, `""` and empty containers are falsy (used by `load_config`'s
+/// `if not data.get("api_key_env")`).
+fn py_truthy(value: &Value) -> bool {
+    match value {
+        Value::Null => false,
+        Value::Bool(flag) => *flag,
+        Value::Number(number) => number.as_f64().map(|n| n != 0.0).unwrap_or(true),
+        Value::String(text) => !text.is_empty(),
+        Value::Array(items) => !items.is_empty(),
+        Value::Object(map) => !map.is_empty(),
+    }
+}
+
+/// `_compaction.validate(value)` (`runtime/compaction.py`): the strict shape `load_config` enforces before a
+/// `config.json` is accepted. `None` is valid (the defaults apply); any unknown key, wrong type, or out-of-range
+/// budget is an error. Shared by `Config::load` and the session settings validators (F0 / F25 / F90).
+pub fn validate_compaction(value: &Value) -> Result<(), String> {
+    const DEFAULTS: [&str; 4] = ["enabled", "threshold_tokens", "reserve_tokens", "keep_recent_tokens"];
+    const MAX_SAFE: u64 = (1u64 << 53) - 1;
+    if value.is_null() {
+        return Ok(());
+    }
+    let Some(object) = value.as_object() else {
+        return Err("compaction must be a JSON object".to_string());
+    };
+    if object
+        .keys()
+        .any(|key| !DEFAULTS.contains(&key.as_str()) && key != "model_overrides")
+    {
+        return Err("unknown compaction setting".to_string());
+    }
+    if let Some(enabled) = object.get("enabled") {
+        if !enabled.is_boolean() {
+            return Err("compaction.enabled must be true or false".to_string());
+        }
+    }
+    fn budgets(obj: &Map<String, Value>) -> Result<(), String> {
+        for key in ["threshold_tokens", "reserve_tokens", "keep_recent_tokens"] {
+            let Some(item) = obj.get(key) else { continue };
+            if item.is_null() && key == "threshold_tokens" {
+                continue;
+            }
+            let minimum = if key == "threshold_tokens" { 1 } else { 0 };
+            // Python `type(n) is int`: a float such as `1.0` or a string is rejected even if it looks numeric.
+            let valid = item.as_u64().is_some_and(|n| n >= minimum && n <= MAX_SAFE);
+            if !valid {
+                let label = if key == "threshold_tokens" {
+                    "positive"
+                } else {
+                    "non-negative"
+                };
+                return Err(format!("compaction.{key} must be a {label} safe integer"));
+            }
+        }
+        Ok(())
+    }
+    budgets(object)?;
+    if let Some(overrides) = object.get("model_overrides") {
+        let Some(overrides) = overrides.as_object() else {
+            return Err("compaction.model_overrides must be an object".to_string());
+        };
+        for (key, entry) in overrides {
+            let Some(entry) = entry.as_object() else {
+                return Err("compaction.model_overrides uses provider/model keys and object values".to_string());
+            };
+            if !key.contains('/') {
+                return Err("compaction.model_overrides uses provider/model keys and object values".to_string());
+            }
+            if entry
+                .keys()
+                .any(|key| !["threshold_tokens", "reserve_tokens", "keep_recent_tokens"].contains(&key.as_str()))
+            {
+                return Err("model compaction overrides only accept token budgets".to_string());
+            }
+            budgets(entry)?;
+        }
+    }
+    Ok(())
 }
 
 /// `DEFAULT_CONFIG` overlaid with `config.json`: a shallow merge, like Python's `dict.update`.
@@ -142,19 +228,27 @@ impl Config {
         Self { value: merged }
     }
 
-    /// Read `root/config.json`, falling back to the defaults when it is missing, unreadable or not a JSON object.
+    /// Read `root/config.json` with the same post-processing as upstream `agent.Agent.load_config`:
     ///
-    /// The second part is the note to show the person (`None` on a clean load); it never aborts the session, exactly
-    /// like `load_config`, where an invalid file leaves the previous settings in effect.
+    /// * a missing file is created holding `DEFAULT_CONFIG`;
+    /// * invalid JSON, a non-object, an invalid `compaction`, or a non-boolean `progress_updates` is reported as a
+    ///   note and the defaults are used (upstream keeps the previous settings, which for a fresh load are the same);
+    /// * after the shallow merge, a missing or falsy `api_key_env` becomes `null` instead of `DEFAULT_CONFIG`'s
+    ///   `OPENAI_API_KEY`, so a custom `api_base` does not receive that key (F0).
     pub fn load(root: impl AsRef<Path>) -> (Self, Option<String>) {
         let path = root.as_ref().join("config.json");
         let raw = match std::fs::read_to_string(&path) {
             Ok(raw) => raw,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                return (
-                    Self::default(),
-                    Some(format!("{}: no config.json; using the defaults", path.display())),
-                )
+                // `write_json(p, DEFAULT_CONFIG)`: indent=1, UTF-8, trailing newline; best effort.
+                let text = crate::jsonpy::dumps_indent(&default_config()) + "\n";
+                return match crate::fsutil::write_atomic_unique(&path, text.as_bytes()) {
+                    Ok(()) => (Self::default(), None),
+                    Err(error) => (
+                        Self::default(),
+                        Some(format!("{}: {error}; using the defaults", path.display())),
+                    ),
+                };
             }
             Err(err) => {
                 return (
@@ -175,7 +269,7 @@ impl Config {
                 )
             }
         };
-        if !value.is_object() {
+        let Some(data) = value.as_object() else {
             return (
                 Self::default(),
                 Some(format!(
@@ -183,8 +277,33 @@ impl Config {
                     path.display()
                 )),
             );
+        };
+        if let Err(error) = validate_compaction(data.get("compaction").unwrap_or(&Value::Null)) {
+            return (
+                Self::default(),
+                Some(format!(
+                    "{}: config.json is not valid JSON ({error}); using the defaults",
+                    path.display()
+                )),
+            );
         }
-        (Self::from_value(&value), None)
+        if let Some(progress) = data.get("progress_updates") {
+            if !progress.is_boolean() {
+                return (
+                    Self::default(),
+                    Some(format!(
+                        "{}: config.json is not valid JSON (progress_updates must be true or false); using the defaults",
+                        path.display()
+                    )),
+                );
+            }
+        }
+        let mut config = Self::from_value(&value);
+        let named = data.get("api_key_env").map(py_truthy).unwrap_or(false);
+        if !named {
+            config.value.insert("api_key_env".to_string(), Value::Null);
+        }
+        (config, None)
     }
 
     /// A setting by name, including keys the defaults do not know.

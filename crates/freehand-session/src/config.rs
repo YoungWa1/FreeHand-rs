@@ -143,6 +143,7 @@ pub fn new_config_with(
         "reasoning_effort",
         "context_window",
         "max_output_tokens",
+        "image_max_bytes",
         "request_extra",
         "service_tier",
     ] {

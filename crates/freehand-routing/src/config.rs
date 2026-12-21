@@ -183,7 +183,9 @@ pub fn save_state(home: &Path, state: &RouterState) {
 
 /// Load, mutate and save the routing state under one cross-process lock (X B4/B5), so concurrent CLI/server
 /// writers cannot lose each other's counters or cooldown entries. Returns the updated state.
-pub fn mutate_state<F: FnOnce(&mut RouterState)>(home: &Path, f: F) -> RouterState {
+pub fn mutate_state<F: FnOnce(&mut RouterState)>(home: &Path, f: F) -> Result<RouterState, String> {
+    // F26: a failed lock acquisition or save must be reported, not silently turned into an unlocked or lost
+    // update. Callers keep their previous in-memory state and may retry.
     let _guard = freehand_core::lock::acquire_ordered(
         freehand_core::lock::LockKind::Custom("extras-state.lock"),
         &state_lock_path(home),
@@ -191,11 +193,12 @@ pub fn mutate_state<F: FnOnce(&mut RouterState)>(home: &Path, f: F) -> RouterSta
             wait: std::time::Duration::from_secs(5),
             ..freehand_core::lock::DEFAULT_TIMEOUTS
         },
-    );
+    )
+    .map_err(|error| format!("cannot lock {}: {error}", state_lock_path(home).display()))?;
     let mut state = load_state(home);
     f(&mut state);
-    let _ = try_save_state(home, &state);
-    state
+    try_save_state(home, &state)?;
+    Ok(state)
 }
 
 impl RouterState {

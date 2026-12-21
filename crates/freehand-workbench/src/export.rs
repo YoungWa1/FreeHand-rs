@@ -9,6 +9,7 @@
 //! markdown-it's tag-for-tag output, so this module carries a small commonmark renderer that reproduces the shapes
 //! the export emits; the fixtures compare byte for byte.
 
+use std::io::BufRead;
 use std::path::{Path, PathBuf};
 
 use freehand_session::store::LocalTime;
@@ -403,14 +404,171 @@ fn write_py_json_string(text: &str, out: &mut String) {
 // ---------------------------------------------------------------------------------------------------------------
 // Reading a session: the journal, the calls and replies still in the transcript, and the images it kept.
 
+/// `export._journal_lines`: the journal's raw bytes, one line per LF.
+///
+/// Only LF separates JSONL records; Unicode line separators can be part of the message being rewound. The Python
+/// reader iterates the binary stream, which splits on `\n` alone, so `str::lines` (which also handles `\r`) is not
+/// the same fold.
+fn each_journal_line(dir: &Path, mut visit: impl FnMut(&[u8])) {
+    let Ok(file) = std::fs::File::open(dir.join("log").join("journal.jsonl")) else {
+        return;
+    };
+    let mut reader = std::io::BufReader::new(file);
+    let mut raw = Vec::new();
+    loop {
+        raw.clear();
+        match reader.read_until(b'\n', &mut raw) {
+            Ok(0) | Err(_) => return,
+            Ok(_) => visit(&raw),
+        }
+    }
+}
+
 /// `export.journal`: the journal's lines, bad ones skipped.
 pub fn journal(dir: &Path) -> Vec<Value> {
-    let Ok(text) = std::fs::read_to_string(dir.join("log").join("journal.jsonl")) else {
-        return Vec::new();
-    };
-    text.lines()
-        .filter_map(|raw| serde_json::from_str::<Value>(raw).ok())
-        .collect()
+    let mut out = Vec::new();
+    each_journal_line(dir, |raw| {
+        if let Ok(value) = serde_json::from_slice::<Value>(raw) {
+            out.push(value);
+        }
+    });
+    out
+}
+
+fn is_byte_space(byte: u8) -> bool {
+    matches!(byte, b' ' | b'\t' | b'\n' | b'\r' | 0x0b | 0x0c)
+}
+
+fn skip_bytes_space(raw: &[u8], at: &mut usize) {
+    while *at < raw.len() && is_byte_space(raw[*at]) {
+        *at += 1;
+    }
+}
+
+fn take_literal(raw: &[u8], at: &mut usize, literal: &[u8]) -> bool {
+    if raw.get(*at..).is_some_and(|rest| rest.starts_with(literal)) {
+        *at += literal.len();
+        true
+    } else {
+        false
+    }
+}
+
+/// The quoted bytes after `"kind": "`, without the closing quote: `[^"\\]*`.
+fn take_quoted_bytes<'a>(raw: &'a [u8], at: &mut usize) -> Option<&'a [u8]> {
+    if !take_literal(raw, at, b"\"") {
+        return None;
+    }
+    let start = *at;
+    while *at < raw.len() && raw[*at] != b'"' && raw[*at] != b'\\' {
+        *at += 1;
+    }
+    if *at < raw.len() && raw[*at] == b'"' {
+        Some(&raw[start..*at])
+    } else {
+        None
+    }
+}
+
+/// Skip one `<scalar>` of `[^,}\s]+`.
+fn take_scalar(raw: &[u8], at: &mut usize) -> bool {
+    let start = *at;
+    while *at < raw.len() && !matches!(raw[*at], b',' | b'}') && !is_byte_space(raw[*at]) {
+        *at += 1;
+    }
+    *at > start
+}
+
+/// The kind captured by `_KIND_FIRST` or `_KIND_JOURNAL`, when the record starts with the documented prefix.
+/// `None` means the line has to be parsed in full.
+fn kind_prefix(raw: &[u8]) -> Option<Vec<u8>> {
+    let mut at = 0usize;
+    skip_bytes_space(raw, &mut at);
+    if !take_literal(raw, &mut at, b"{") {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    if take_literal(raw, &mut at, b"\"kind\"") {
+        skip_bytes_space(raw, &mut at);
+        if !take_literal(raw, &mut at, b":") {
+            return None;
+        }
+        skip_bytes_space(raw, &mut at);
+        return take_quoted_bytes(raw, &mut at).map(<[u8]>::to_vec);
+    }
+    if !take_literal(raw, &mut at, b"\"ts\"") {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    if !take_literal(raw, &mut at, b":") {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    if !take_scalar(raw, &mut at) {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    if !take_literal(raw, &mut at, b",") {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    if take_literal(raw, &mut at, b"\"turn\"") {
+        skip_bytes_space(raw, &mut at);
+        if !take_literal(raw, &mut at, b":") {
+            return None;
+        }
+        skip_bytes_space(raw, &mut at);
+        if !take_scalar(raw, &mut at) {
+            return None;
+        }
+        skip_bytes_space(raw, &mut at);
+        if !take_literal(raw, &mut at, b",") {
+            return None;
+        }
+        skip_bytes_space(raw, &mut at);
+    }
+    if !take_literal(raw, &mut at, b"\"kind\"") {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    if !take_literal(raw, &mut at, b":") {
+        return None;
+    }
+    skip_bytes_space(raw, &mut at);
+    take_quoted_bytes(raw, &mut at).map(<[u8]>::to_vec)
+}
+
+/// `export.asked_count`: how many messages the person sent as turns, without rebuilding the timeline.
+///
+/// Huge tool/reply records are skipped by their leading kind without parsing the JSON. A malformed line is skipped
+/// exactly as `json.loads` fails on it; a rewind cuts the count back to `users`.
+pub fn asked_count(dir: &Path) -> usize {
+    let mut count = 0usize;
+    each_journal_line(dir, |raw| {
+        if let Some(kind) = kind_prefix(raw) {
+            if kind != b"user" && kind != b"rewind" {
+                return;
+            }
+        }
+        let Ok(event) = serde_json::from_slice::<Value>(raw) else {
+            return;
+        };
+        match event.get("kind").and_then(Value::as_str) {
+            Some("user") => {
+                if !py_truthy(event.get("context_only")) && !py_truthy(event.get("queued")) {
+                    count += 1;
+                }
+            }
+            Some("rewind") => {
+                let n = int_or_zero(event.get("users")).max(0) as usize;
+                if n < count {
+                    count = n;
+                }
+            }
+            _ => {}
+        }
+    });
+    count
 }
 
 /// `export.journal`: a tool call's arguments, reconstructing the three shapes an old journal can hold.
@@ -590,10 +748,16 @@ pub enum TimelineEntry {
 
 /// `export.timeline`: the entries a rewind (Esc Esc) left behind. `Vec`, because a rewind truncates it.
 pub fn timeline(dir: &Path) -> Vec<TimelineEntry> {
-    let known = known_calls(dir);
+    timeline_with(dir, &journal(dir), 0)
+}
+
+/// `export.timeline(d, events, first)`: the timeline fold over a slice of journal records, with the person's
+/// message numbering starting at *first*. Only old clipped entries read `transcript.json`, lazily.
+pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<TimelineEntry> {
+    let mut known: Option<Map<String, Value>> = None;
     let mut out: Vec<TimelineEntry> = Vec::new();
     let mut pending: Option<TimelineEntry> = None;
-    for event in journal(dir) {
+    for event in events {
         let kind = event.get("kind").and_then(Value::as_str).unwrap_or_default();
         // `export.timeline`: a tool call that never got a result is emitted before whatever ends the turn.
         if matches!(kind, "user" | "interrupt" | "assistant" | "rewind") && pending.is_some() {
@@ -621,14 +785,17 @@ pub fn timeline(dir: &Path) -> Vec<TimelineEntry> {
             "assistant" => {
                 let body = py_str_or(event.get("text"), "");
                 let ts = event.get("ts").cloned().unwrap_or(Value::Null);
-                let whole = if body.chars().count() == OLD_TEXT_CUT {
-                    known
-                        .get(&format!("text:{body}"))
+                let mut whole = None;
+                if body.chars().count() == OLD_TEXT_CUT {
+                    if known.is_none() {
+                        known = Some(known_calls(dir));
+                    }
+                    whole = known
+                        .as_ref()
+                        .and_then(|calls| calls.get(&format!("text:{body}")))
                         .and_then(Value::as_str)
-                        .map(str::to_string)
-                } else {
-                    None
-                };
+                        .map(str::to_string);
+                }
                 // `export.timeline`: an old reply cut at 4000 characters is replaced by the transcript's copy.
                 out.push(match whole {
                     Some(whole) => TimelineEntry::Assistant {
@@ -649,7 +816,12 @@ pub fn timeline(dir: &Path) -> Vec<TimelineEntry> {
                     out.push(entry);
                 }
                 let tool = py_str_required(event.get("tool"));
-                let args = tool_args(&py_str_or(event.get("args"), ""), &known);
+                let raw_args = py_str_or(event.get("args"), "");
+                if raw_args.chars().count() == 3000 && known.is_none() {
+                    known = Some(known_calls(dir));
+                }
+                let empty = Map::new();
+                let args = tool_args(&raw_args, known.as_ref().unwrap_or(&empty));
                 if tool == "finish" {
                     out.push(TimelineEntry::Finish {
                         summary: py_str_or(args.get("summary"), ""),
@@ -736,7 +908,8 @@ pub fn timeline(dir: &Path) -> Vec<TimelineEntry> {
                     .map(|(index, _)| index)
                     .collect();
                 let wanted = int_or_zero(event.get("users")).max(0) as usize;
-                let cut = starts.get(wanted).copied().unwrap_or(out.len());
+                let n = wanted.saturating_sub(first);
+                let cut = starts.get(n).copied().unwrap_or(out.len());
                 out.truncate(cut);
             }
             _ => {}
@@ -1116,6 +1289,39 @@ fn py_path_str(path: &str) -> String {
 // `_md()`: a commonmark renderer producing the tags markdown-it produces for the shapes an export emits.
 
 /// `export._md`: markdown to HTML with markdown-it's commonmark + table + strikethrough settings.
+// Recursion caps (F52): model output can nest block quotes or link labels thousands deep; beyond these limits the
+// nested content is emitted as plain text instead of overflowing the stack.
+const MAX_BLOCK_DEPTH: usize = 128;
+const MAX_INLINE_DEPTH: usize = 64;
+
+std::thread_local! {
+    static BLOCK_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    static INLINE_DEPTH: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+struct DepthGuard(&'static std::thread::LocalKey<std::cell::Cell<usize>>);
+
+impl DepthGuard {
+    fn enter(key: &'static std::thread::LocalKey<std::cell::Cell<usize>>, limit: usize) -> Option<Self> {
+        let allowed = key.with(|cell| {
+            let depth = cell.get();
+            if depth >= limit {
+                false
+            } else {
+                cell.set(depth + 1);
+                true
+            }
+        });
+        allowed.then_some(DepthGuard(key))
+    }
+}
+
+impl Drop for DepthGuard {
+    fn drop(&mut self) {
+        self.0.with(|cell| cell.set(cell.get().saturating_sub(1)));
+    }
+}
+
 pub fn markdown_to_html(text: &str) -> String {
     let lines = py_splitlines(text);
     let mut out = String::new();
@@ -1136,6 +1342,14 @@ fn strip_indent(line: &str, count: usize) -> String {
 }
 
 fn render_blocks(lines: &[String], out: &mut String, tight: bool) {
+    let Some(_depth) = DepthGuard::enter(&BLOCK_DEPTH, MAX_BLOCK_DEPTH) else {
+        // Too deep: emit the remaining lines as plain escaped text.
+        for line in lines {
+            out.push_str(&escape_html(line));
+            out.push(' ');
+        }
+        return;
+    };
     let mut index = 0;
     while index < lines.len() {
         let line = &lines[index];
@@ -1649,6 +1863,12 @@ fn inline(content: &str) -> String {
 }
 
 fn inline_into(chars: &[char], out: &mut String) {
+    let Some(_depth) = DepthGuard::enter(&INLINE_DEPTH, MAX_INLINE_DEPTH) else {
+        for ch in chars {
+            out.push_str(&escape_html(&ch.to_string()));
+        }
+        return;
+    };
     let mut index = 0;
     while index < chars.len() {
         let ch = chars[index];

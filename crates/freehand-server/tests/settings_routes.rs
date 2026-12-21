@@ -222,9 +222,9 @@ async fn settings_document_has_every_documented_field() {
         fixture.hub.sessions_root().to_string_lossy().as_ref()
     );
 
-    // ChatGPT, Copilot, 21 key services and two Google sign-ins (`session.SERVICES`).
+    // ChatGPT, Copilot, the key services and two Google sign-ins (`session.SERVICES`, 0.1.6 adds AI/ML API).
     let rows = body["credentials"].as_array().expect("rows");
-    assert_eq!(rows.len(), 25);
+    assert_eq!(rows.len(), 26);
     assert_eq!(rows[0]["id"], "chatgpt");
     assert_eq!(
         keys(&rows[0]),
@@ -240,7 +240,7 @@ async fn settings_document_has_every_documented_field() {
     assert_eq!(ids[1], "openai");
     assert_eq!(ids[2], "anthropic");
     assert_eq!(ids.last().copied(), Some("vertex-claude"));
-    assert_eq!(ids.len(), 24);
+    assert_eq!(ids.len(), 25);
     for row in &rows[1..] {
         assert_eq!(
             keys(row),
@@ -969,6 +969,8 @@ async fn copilot_provider_selects_the_provider_and_its_signin_is_the_install_sen
 /// runtime itself is missing.
 #[tokio::test]
 async fn copilot_credentials_row_reports_the_remembered_login_without_pretending_it_is_ready() {
+    // Pin the probe cache: an installed Copilot runtime would otherwise make `ready()` true here.
+    freehand_core::copilot::set_available_cache(Some(false));
     let fixture = Fixture::new();
     fs::write(
         fixture.home().join("copilot-status.json"),
@@ -1004,6 +1006,7 @@ async fn copilot_credentials_row_reports_the_remembered_login_without_pretending
     assert_eq!(body["connection_credential"]["ready"], false);
     assert_eq!(body["connection_credential"]["saved"], false);
     assert_eq!(body["connection_credential"]["source"], "");
+    freehand_core::copilot::set_available_cache(None);
 }
 
 // ---- P9 POST /api/provider -------------------------------------------------------------------------------------

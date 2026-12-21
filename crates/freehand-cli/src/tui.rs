@@ -112,7 +112,9 @@ pub fn run_interactive(cwd: &Path, options: &StartOptions) -> Result<i32, String
             if let Some(text) = first {
                 app.submit_text(&text);
             }
-            run_pipe_with(app, io::stdin().lock(), io::stdout().lock())
+            let code = run_pipe_with(app, io::stdin().lock(), io::stdout().lock());
+            live::close_status_line(&shared);
+            code
         }
         // `Inline` is only reachable when a console object was injected, which this entry point never does.
         Mode::Inline | Mode::FullScreen => run_full_screen_with(app, Some((shared, session_name, width)), first),
@@ -190,7 +192,11 @@ fn run_full_screen_with(
     let mut dirty = true;
     let mut code = 0;
     'run: loop {
-        app.pump();
+        if app.pump() {
+            dirty = true;
+        }
+        // A background sign-in (F32) keeps the driver checking for its lines at the busy tick even while idle.
+        let login_pending = app.session.login_pending();
         // `/mouse` changes `Shared.mouse`; make the terminal follow it before the next frame.
         if let Some((shared, _, _)) = &live {
             let desired = shared.lock().unwrap_or_else(|error| error.into_inner()).mouse;
@@ -210,11 +216,15 @@ fn run_full_screen_with(
                 dirty = true;
             }
         }
-        if dirty || app.is_busy() {
+        if dirty || app.is_busy() || login_pending {
             draw(&mut app)?;
             dirty = false;
         }
-        let tick = if app.is_busy() { TICK_BUSY } else { TICK_IDLE };
+        let tick = if app.is_busy() || login_pending {
+            TICK_BUSY
+        } else {
+            TICK_IDLE
+        };
         match receiver.recv_timeout(tick) {
             Ok(chunk) => parser.feed(&chunk),
             Err(RecvTimeoutError::Timeout) => {}
@@ -240,6 +250,9 @@ fn run_full_screen_with(
     }
     // `ui.Interactive.print_banner`: the conversation stays in the terminal's scrollback, and the last line says how to come back.
     drop(terminal);
+    if let Some((shared, _, _)) = &live {
+        live::close_status_line(shared);
+    }
     if let Some((shared, session_name, _)) = live {
         write_scrollback_and_goodbye(&app, &shared, &session_name)?;
     }
@@ -318,8 +331,9 @@ fn draw(app: &mut App) -> Result<(), String> {
     buffer.push_str("\x1b[H");
     for row in 0..height {
         let text = lines.get(row).map(String::as_str).unwrap_or("");
-        // 0.1.4 `ui.clean`: model/command text must not carry terminal control sequences to the screen.
-        buffer.push_str(&fit_cells(&freehand_tui::log::clean(text), width));
+        // Model/command content is already cleaned when log lines are built (`log::clean_line`); the frame itself
+        // carries SGR colour and selection highlights, so cleaning here would strip the theme and selection (F57).
+        buffer.push_str(&fit_cells(text, width));
         buffer.push_str("\x1b[K");
         if row + 1 < height {
             buffer.push_str("\r\n");

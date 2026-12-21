@@ -37,12 +37,16 @@ use crate::turn::{Digest, ModelClient, ModelFailure, ModelReply};
 pub const ROUTING_ENV: &str = "FREEHAND_EXTRAS_ROUTING";
 /// Env var naming the route the wrapper selected for this run (sticky until it fails).
 pub const PRIMARY_ENV: &str = "FREEHAND_EXTRAS_PRIMARY";
+/// Set to "1" when the person forced the route with `--route NAME`: the forced route is used even while it is
+/// cooling down or its daily budget is spent (F24).
+pub const FORCED_ENV: &str = "FREEHAND_EXTRAS_ROUTE_FORCED";
 
 struct Inner {
     extras: Extras,
     state: RouterState,
     home: PathBuf,
     active: Option<String>,
+    forced: Option<String>,
 }
 
 pub(crate) struct FailoverClient {
@@ -70,10 +74,12 @@ impl FailoverClient {
         clients: Vec<(Route, Arc<dyn ModelClient>)>,
         primary: Option<String>,
         state: RouterState,
+        forced: Option<String>,
     ) -> Option<Arc<Self>> {
         if clients.is_empty() {
             return None;
         }
+        let forced = forced.filter(|name| clients.iter().any(|(route, _)| &route.name == name));
         let mut map = BTreeMap::new();
         for (route, client) in clients {
             map.insert(route.name.clone(), (route, client));
@@ -86,6 +92,7 @@ impl FailoverClient {
                 state,
                 home,
                 active,
+                forced,
             }),
             route_calls: AtomicUsize::new(0),
         }))
@@ -96,6 +103,27 @@ impl FailoverClient {
     fn choose(&self) -> Option<(Route, Arc<dyn ModelClient>)> {
         let mut inner = lock(&self.inner);
         let now = now_secs();
+        // Another process may have changed budgets/cooldowns: re-read before choosing when a state file exists
+        // (F26). In-memory test routers have none, so their constructed state stays in force.
+        if config::state_path(&inner.home).exists() {
+            inner.state = config::load_state(&inner.home);
+        }
+        // `router::pick` lets an explicit `--route NAME` bypass cooldown and budget (F24); the failover client must
+        // do the same or the forced route silently turns into another one (or an error).
+        if let Some(forced) = inner.forced.clone() {
+            if let Some((route, client)) = self.clients.get(&forced) {
+                inner.active = Some(forced.clone());
+                let route_for_state = inner.extras.routes.iter().find(|r| r.name == forced).cloned();
+                if let Some(route_for_state) = route_for_state {
+                    if let Ok(state) =
+                        config::mutate_state(&inner.home, |state| state.begin_attempt(&route_for_state, now))
+                    {
+                        inner.state = state;
+                    }
+                }
+                return Some((route.clone(), Arc::clone(client)));
+            }
+        }
         let names: Vec<String> = self.clients.keys().cloned().collect();
         let available = router::ordered_available(&inner.extras, &inner.state, now, |route| {
             names.iter().any(|name| name == &route.name)
@@ -113,14 +141,18 @@ impl FailoverClient {
         let entry = self.clients.get(&chosen)?;
         let route = inner.extras.routes.iter().find(|r| r.name == chosen).cloned();
         if let Some(route) = route {
-            inner.state = config::mutate_state(&inner.home, |state| state.begin_attempt(&route, now));
+            if let Ok(state) = config::mutate_state(&inner.home, |state| state.begin_attempt(&route, now)) {
+                inner.state = state;
+            }
         }
         Some((entry.0.clone(), Arc::clone(&entry.1)))
     }
     fn note_success(&self, route: &Route) {
         let mut inner = lock(&self.inner);
         let now = now_secs();
-        inner.state = config::mutate_state(&inner.home, |state| state.note_success(route, now));
+        if let Ok(state) = config::mutate_state(&inner.home, |state| state.note_success(route, now)) {
+            inner.state = state;
+        }
         inner.active = Some(route.name.clone());
     }
 
@@ -129,9 +161,11 @@ impl FailoverClient {
         let mut inner = lock(&self.inner);
         let mut cooled = false;
         let now = now_secs();
-        inner.state = config::mutate_state(&inner.home, |state| {
+        if let Ok(state) = config::mutate_state(&inner.home, |state| {
             cooled = state.note_failure(route, now, class, failure.status, failure.code.as_deref());
-        });
+        }) {
+            inner.state = state;
+        }
         if cooled && inner.active.as_deref() == Some(route.name.as_str()) {
             inner.active = None;
         }
@@ -259,6 +293,31 @@ impl ModelClient for FailoverClient {
         out
     }
 
+    fn set_interactive(&self, interactive: bool) {
+        for (_, client) in self.clients.values() {
+            client.set_interactive(interactive);
+        }
+    }
+
+    fn anthropic_wire(&self) -> Option<Value> {
+        self.active_client().anthropic_wire()
+    }
+
+    fn cache_keepalive<'a>(
+        &'a self,
+        wire: &'a Value,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<Value, ModelFailure>> + Send + 'a>> {
+        for (_, client) in self.clients.values() {
+            if client.anthropic_wire().is_some() {
+                return client.cache_keepalive(wire);
+            }
+        }
+        match self.clients.values().next() {
+            Some((_, client)) => client.cache_keepalive(wire),
+            None => Box::pin(async { Err(ModelFailure::new("cache keep-alive is not supported by this client")) }),
+        }
+    }
+
     fn set_turn(&self, turn: i64) {
         for (_, client) in self.clients.values() {
             client.set_turn(turn);
@@ -354,6 +413,11 @@ where
     }
     let base_api: Api = base_provider.transcript_api();
     let state = config::load_state(&home);
+    let forced = std::env::var(FORCED_ENV)
+        .map(|value| value == "1")
+        .unwrap_or(false)
+        .then(|| primary.clone())
+        .flatten();
     let mut clients: Vec<(Route, Arc<dyn ModelClient>)> = Vec::new();
     for route in &extras.routes {
         let Ok(provider) = Provider::get(Some(route.provider.as_str())) else {
@@ -387,7 +451,7 @@ where
             Err(error) => eprintln!("[route] skipping {}: {error}", route.name),
         }
     }
-    Ok(FailoverClient::new(extras, home, clients, primary, state).map(|client| client as Arc<dyn ModelClient>))
+    Ok(FailoverClient::new(extras, home, clients, primary, state, forced).map(|client| client as Arc<dyn ModelClient>))
 }
 
 /// Activate failover when `FREEHAND_EXTRAS_ROUTING` names a plan file (the optional wrapper sets it); otherwise
@@ -396,6 +460,14 @@ pub(crate) fn wrap_from_env<F>(base_cfg: &Value, make: F) -> Result<Option<Arc<d
 where
     F: Fn(&Value) -> Result<Arc<dyn ModelClient>, String>,
 {
+    // A subtask child (C9) already inherits its parent's routing decision; wrapping it again would look the
+    // route up in the pool and fail when the pool is cooling down or out of budget.
+    if std::env::var(crate::subtask::ENV_CHILD)
+        .map(|value| value == "1")
+        .unwrap_or(false)
+    {
+        return Ok(None);
+    }
     let Some(path) = std::env::var_os(ROUTING_ENV).filter(|value| !value.is_empty()) else {
         return Ok(None);
     };
@@ -496,8 +568,15 @@ mod tests {
             .into_iter()
             .map(|(route, fake)| (route, fake as Arc<dyn ModelClient>))
             .collect();
-        FailoverClient::new(extras, home.to_path_buf(), clients, Some(primary.to_string()), state)
-            .expect("at least one route")
+        FailoverClient::new(
+            extras,
+            home.to_path_buf(),
+            clients,
+            Some(primary.to_string()),
+            state,
+            None,
+        )
+        .expect("at least one route")
     }
 
     #[tokio::test]

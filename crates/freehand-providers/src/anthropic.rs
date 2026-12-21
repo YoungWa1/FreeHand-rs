@@ -23,14 +23,14 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::io::Read;
+
 use std::path::Path;
 
 use serde_json::{json, Map, Value};
 
 use crate::error::{StreamFailure, StreamInterrupted};
 use crate::jsonpy;
-use crate::provider::py_repr;
+
 use freehand_core::jsonnum;
 use freehand_core::py::py_int;
 use freehand_core::py::py_str;
@@ -751,34 +751,17 @@ pub(crate) fn materialize_images(items: &[Value], workdir: &str) -> Vec<Value> {
             return unavailable("local image path contains a NUL byte.".into());
         }
         let read: Result<(&'static str, Vec<u8>), String> = (|| {
-            let expanded = expand_user(raw);
-            let path = Path::new(&expanded);
-            let path = if path.is_absolute() {
-                path.to_path_buf()
-            } else {
-                Path::new(workdir).join(path)
-            };
-            // Pipes and devices can block a model call indefinitely; only regular files are attachments.
-            if !path.is_file() {
-                return Err(format!("{} does not exist or is not a regular file.", py_repr(raw)));
-            }
-            let mut file =
-                std::fs::File::open(&path).map_err(|err| format!("could not read {}: {err}", py_repr(raw)))?;
-            let mut head = Vec::new();
-            (&mut file)
-                .take(12)
-                .read_to_end(&mut head)
-                .map_err(|err| format!("could not read {}: {err}", py_repr(raw)))?;
-            let mime = image_mime(&head);
+            // `imagefiles.local_data(raw, Path(workdir))` (0.1.6): the same allow-list and completeness checks.
+            let data = freehand_core::imagefiles::local_data(
+                raw,
+                Path::new(workdir),
+                None,
+                freehand_core::imagefiles::MAX_BYTES,
+            )?;
+            let mime = image_mime(&data);
             if mime.is_empty() {
-                return Err(format!(
-                    "{} is not a supported PNG, JPEG, GIF or WEBP image.",
-                    py_repr(raw)
-                ));
+                return Err("not a supported PNG, JPEG, GIF or WEBP image.".to_string());
             }
-            let mut data = head;
-            file.read_to_end(&mut data)
-                .map_err(|err| format!("could not read {}: {err}", py_repr(raw)))?;
             Ok((mime, data))
         })();
         let (mime, data) = match read {
@@ -837,6 +820,8 @@ pub(crate) fn materialize_images(items: &[Value], workdir: &str) -> Vec<Value> {
 /// Same rule as the workbench's `expand_user`: a leading `~` is the *person's* home, not `$FREEHAND_HOME`; a
 /// `~otheruser` form is left as it is (upstream resolves it through the platform user database, which has no portable
 /// Rust equivalent — and the path then simply fails the `is_file` test with the raw path in the message).
+#[cfg(test)]
+#[cfg(test)]
 fn expand_user(raw: &str) -> String {
     if raw == "~" {
         let home = std::env::var_os("HOME")

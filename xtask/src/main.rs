@@ -1,13 +1,14 @@
 //! Python-free repository checks: `cargo xtask check` (`docs/28` §2/§4).
 //!
 //! These are the static gates that used to live only in `tools/selfcheck.py`, which needs a Python interpreter the
-//! build hosts do not have. They read the same files and enforce the same contracts; `selfcheck.py` stays for the
-//! document/upstream checks until those are ported too.
+//! build hosts do not have. They read the same files and enforce the same contracts; since 2026-12-18 the Python
+//! tools are archived outside the repository and this crate is the single implementation (`docs/18` L-87).
 
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
 mod acceptance;
+mod guard;
 mod selfcheck;
 mod util;
 
@@ -108,22 +109,11 @@ fn check_readme_test_count(root: &Path) -> Vec<String> {
     rs_files(&root.join("crates"), &mut counted);
     rs_files(&root.join("desktop/src-tauri/src"), &mut counted);
     counted.sort();
+    // Same counting rule as `selfcheck::test_attributes` (F99): comment lines are dropped, parameterised
+    // `#[tokio::test(...)]` attributes count.
     for path in counted {
         let text = String::from_utf8_lossy(&std::fs::read(&path).unwrap_or_default()).into_owned();
-        let mut rest = text.as_str();
-        while let Some(at) = rest.find("#[") {
-            rest = &rest[at + 2..];
-            let Some(end) = rest.find(']') else { break };
-            let attr = &rest[..end];
-            rest = &rest[end + 1..];
-            let attr = attr.trim();
-            let matches = attr == "test"
-                || attr.starts_with("tokio::test")
-                    && (attr.len() == "tokio::test".len() || attr["tokio::test".len()..].starts_with('('));
-            if matches {
-                count += 1;
-            }
-        }
+        count += crate::selfcheck::test_attributes(&text);
     }
     let readme = std::fs::read_to_string(root.join("README.md")).unwrap_or_default();
     let marker = "`#[test]` 函数 ";
@@ -172,8 +162,16 @@ fn check_web(root: &Path) -> Vec<String> {
         }
     }
     let registry_path = root.join("patches/web-ui.json");
-    let vendor = root.join("vendor/freehand-0.1.5/src/freehand/web");
-    if !registry_path.is_file() || !vendor.is_dir() {
+    let vendor = root.join("vendor/freehand-0.1.6/src/freehand/web");
+    if !registry_path.is_file() {
+        problems.push("patches/web-ui.json is missing; the web patch registry cannot be verified".to_string());
+        return problems;
+    }
+    if !vendor.is_dir() {
+        problems.push(
+            "vendor/freehand-0.1.6/src/freehand/web is missing; the upstream web baseline cannot be verified"
+                .to_string(),
+        );
         return problems;
     }
     let Ok(registry) =
@@ -214,16 +212,39 @@ fn check_web(root: &Path) -> Vec<String> {
             problems.push(format!("could not stage {name} from vendor: {error}"));
         }
     }
+    // Never let the patch name a path outside the registered files (F96): reading the headers is enough, and
+    // `git apply` runs without `--unsafe-paths` as a second line of defence.
+    let patch_path = root.join(patch_rel);
+    let Ok(patch_text) = std::fs::read_to_string(&patch_path) else {
+        problems.push(format!("{patch_rel} cannot be read"));
+        return problems;
+    };
+    for line in patch_text.lines() {
+        let Some(raw) = line.strip_prefix("+++ ").or_else(|| line.strip_prefix("--- ")) else {
+            continue;
+        };
+        let raw = raw.split('\t').next().unwrap_or(raw).trim();
+        let raw = raw.strip_prefix("a/").or_else(|| raw.strip_prefix("b/")).unwrap_or(raw);
+        if raw == "/dev/null" {
+            continue;
+        }
+        if raw.is_empty()
+            || raw.starts_with('/')
+            || raw.starts_with('\\')
+            || raw.contains("..")
+            || raw.contains(':')
+            || raw.contains('\\')
+            || !patched.iter().any(|name| name == raw)
+        {
+            problems.push(format!(
+                "{patch_rel} names a path outside the registered patched files: {raw}"
+            ));
+            return problems;
+        }
+    }
     let status = Command::new("git")
-        .args([
-            "-c",
-            "core.autocrlf=false",
-            "-c",
-            "core.eol=lf",
-            "apply",
-            "--unsafe-paths",
-        ])
-        .arg(root.join(patch_rel))
+        .args(["-c", "core.autocrlf=false", "-c", "core.eol=lf", "apply"])
+        .arg(&patch_path)
         .current_dir(&tmp)
         .env("GIT_CEILING_DIRECTORIES", tmp.parent().unwrap_or(&tmp))
         .status();
@@ -253,8 +274,12 @@ fn main() {
         let code = acceptance::run(&root, &args[2..]);
         std::process::exit(code);
     }
+    if action == "guard" {
+        let code = guard::run(&root, &args[2..]);
+        std::process::exit(code);
+    }
     if action != "check" {
-        eprintln!("usage: cargo xtask <check|acceptance> [--strict] [--json] [--out FILE]");
+        eprintln!("usage: cargo xtask <check|acceptance|guard> [--strict] [--json] [--out FILE]");
         std::process::exit(2);
     }
     let mut problems = Vec::new();
@@ -271,7 +296,7 @@ fn main() {
         }
     }
     if problems.is_empty() {
-        println!("\nxtask check: ok (selfcheck.py checks + NUL bytes, Markdown controls, README test count, web manifest + patch replay)");
+        println!("\nxtask check: ok (structure + upstream checks, NUL bytes, Markdown controls, README test count, web manifest + patch replay)");
     } else {
         println!("\nproblems:");
         for problem in &problems {

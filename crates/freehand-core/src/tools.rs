@@ -74,7 +74,16 @@ pub fn current_user() -> String {
 /// Each call rebuilds the spec: `_tool_specs` hands out a fresh structure, because appending to a shared one would
 /// grow `required` without bound.
 pub fn tool_specs(user: &str) -> Vec<Value> {
+    tool_specs_with(user, true)
+}
+
+/// `agent.tool_specs(user, interactive=...)`: a headless or Harbor run omits the bash `description` argument
+/// (upstream 0.1.6 #795); interactive sessions keep it.
+pub fn tool_specs_with(user: &str, interactive: bool) -> Vec<Value> {
     let mut specs = _tool_specs(user);
+    if !interactive {
+        return specs;
+    }
     let params = specs[0]["parameters"].as_object_mut().expect("parameters is an object");
 
     if let Some(properties) = params.get_mut("properties").and_then(Value::as_object_mut) {

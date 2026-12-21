@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use freehand_session::store::LocalTime;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 use freehand_workbench::export;
 
@@ -551,5 +551,147 @@ fn a_new_image_never_overwrites_an_existing_one() {
     let four = export::store_image(&session, PNG).unwrap();
     assert_eq!(four.file_name().unwrap(), "0004.png");
 
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+fn journal_dir(tag: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "freehand-journal-{}-{}-{tag}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(dir.join("log")).unwrap();
+    dir
+}
+
+fn append_events(dir: &Path, lines: &[String]) {
+    use std::io::Write as _;
+    let mut file = std::fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.join("log").join("journal.jsonl"))
+        .unwrap();
+    for line in lines {
+        file.write_all(line.as_bytes()).unwrap();
+        file.write_all(b"\n").unwrap();
+    }
+}
+
+fn timeline_user_count(dir: &Path) -> usize {
+    export::timeline(dir)
+        .iter()
+        .filter(|entry| matches!(entry, export::TimelineEntry::User { queued: false, .. }))
+        .count()
+}
+
+#[test]
+fn asked_count_matches_the_timeline_across_journal_edges() {
+    let dir = journal_dir("edges");
+    let events = [
+        json!({"kind": "user", "text": "one", "ts": 1}),
+        json!({"kind": "user", "text": "typed while working", "queued": true, "ts": 2}),
+        json!({"kind": "user", "text": "[harness] shared", "context_only": true, "ts": 3}),
+        json!({"kind": "assistant", "text": "answer", "ts": 4}),
+        json!({"kind": "tool_call", "tool": "bash", "args": json!({"command": "true"}).to_string()}),
+        json!({"kind": "tool_result", "tool": "bash", "exit_code": 0}),
+        json!({"kind": "reasoning", "text": "thinking"}),
+        json!({"kind": "transcript_edit", "when": "between turns", "items_before": 4, "items_after": 2}),
+        json!({"kind": "user", "text": "two", "ts": 5}),
+        json!({"kind": "user", "text": "three", "ts": 6}),
+        json!({"kind": "rewind", "users": 1}),
+        json!({"kind": "user", "text": "replacement", "ts": 7}),
+        json!({"kind": "rewind", "users": 50}),
+        json!({"kind": "rewind", "users": 0}),
+        json!({"kind": "user", "text": "four", "ts": 8}),
+        json!({"kind": "user", "text": "queued after", "queued": true, "ts": 9}),
+    ];
+    let lines: Vec<String> = events
+        .iter()
+        .map(|event| serde_json::to_string(event).unwrap())
+        .collect();
+    append_events(&dir, &lines);
+    assert_eq!(export::asked_count(&dir), 1);
+    assert_eq!(export::asked_count(&dir), timeline_user_count(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn asked_count_matches_the_timeline_for_missing_empty_and_malformed_journals() {
+    let missing = std::env::temp_dir().join(format!(
+        "freehand-journal-missing-{}-{}",
+        std::process::id(),
+        COUNTER.fetch_add(1, Ordering::Relaxed)
+    ));
+    assert_eq!(export::asked_count(&missing), 0);
+    assert_eq!(timeline_user_count(&missing), 0);
+    let empty = journal_dir("empty");
+    std::fs::write(empty.join("log/journal.jsonl"), "").unwrap();
+    assert_eq!(export::asked_count(&empty), 0);
+    assert_eq!(timeline_user_count(&empty), 0);
+    let dir = journal_dir("malformed");
+    let cut_off = serde_json::to_string(&json!({"kind": "user", "text": "cut off"})).unwrap();
+    let cut_off = cut_off[..cut_off.len() - 1].to_string();
+    append_events(
+        &dir,
+        &[
+            String::new(),
+            "not json".to_string(),
+            cut_off,
+            json!({"kind": "unknown"}).to_string(),
+            json!({"no_kind": true}).to_string(),
+            json!({"kind": "user", "text": "first"}).to_string(),
+            json!({"kind": "rewind", "users": null}).to_string(),
+            r#"{"text": "odd order", "kind": "user"}"#.to_string(),
+            r#"{"kind":"user","text":"compact"}"#.to_string(),
+        ],
+    );
+    assert_eq!(export::asked_count(&dir), 2);
+    assert_eq!(export::asked_count(&dir), timeline_user_count(&dir));
+    let _ = std::fs::remove_dir_all(&dir);
+    let _ = std::fs::remove_dir_all(&empty);
+}
+
+#[test]
+fn journal_reads_raw_bytes_lines_and_keeps_unicode_line_separators_inside_a_record() {
+    let dir = journal_dir("bytes");
+    let path = dir.join("log/journal.jsonl");
+    // U+2028 is a Python `str.splitlines` separator but not a binary readline separator; a message carrying one
+    // must stay a single JSONL record.
+    let raw = "{\"kind\":\"user\",\"text\":\"line\u{2028}one\"}\r\n{\"kind\":\"assistant\",\"text\":\"ok\"}\n";
+    std::fs::write(&path, raw.as_bytes()).unwrap();
+    let events = export::journal(&dir);
+    assert_eq!(events.len(), 2, "{events:?}");
+    assert_eq!(events[0]["text"], json!("line\u{2028}one"));
+    assert_eq!(export::asked_count(&dir), 1);
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn timeline_with_respects_first_for_rewinds_and_updates_events() {
+    let dir = journal_dir("timeline-first");
+    let events = [
+        json!({"kind": "user", "text": "zero", "ts": 0}),
+        json!({"kind": "assistant", "text": "a0", "ts": 1}),
+        json!({"kind": "user", "text": "one", "ts": 2}),
+        json!({"kind": "rewind", "users": 1}),
+        json!({"kind": "user", "text": "replacement", "ts": 3}),
+    ];
+    // Starting at turn 1, users=1 rewinds before the slice's first turn, dropping "one".
+    let slice = &events[2..];
+    let entries = export::timeline_with(&dir, slice, 1);
+    let texts: Vec<(&str, String)> = entries
+        .iter()
+        .map(|entry| match entry {
+            export::TimelineEntry::User { text, .. } => ("user", text.clone()),
+            export::TimelineEntry::Assistant { text, .. } => ("assistant", text.clone()),
+            _ => ("other", String::new()),
+        })
+        .collect();
+    assert_eq!(
+        texts,
+        vec![("user", "replacement".to_string())],
+        "the first user was rewound out of the slice"
+    );
     let _ = std::fs::remove_dir_all(&dir);
 }

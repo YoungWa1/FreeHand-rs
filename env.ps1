@@ -1,13 +1,13 @@
 <#
 .SYNOPSIS
-    本机工具链环境（Rust / Python / NSIS / TMP），只设置**当前进程**的环境变量。
+    本机工具链环境（Rust / NSIS / TMP；可选：Python、官方 Copilot CLI runtime、Rust Copilot 适配器），只设置**当前进程**的环境变量。
 
 .DESCRIPTION
     本项目的构建、测试、文档脚本与打包都依赖几个不在系统 PATH 里的工具链位置。为了不改机器、不装软件，
     这些位置集中在这里发现一次，进程内生效；子进程（pwsh/cmd/cargo）继承。
 
     用法（任选一种）：
-        . .\env.ps1                 # 在当前 shell 生效，之后可直接 cargo / python / pwsh -File build.ps1
+        . .\env.ps1                 # 在当前 shell 生效，之后可直接 cargo / pwsh -File build.ps1
         . .\env.ps1 -Quiet          # 同上但不打印清单（脚本内部用）
         pwsh -File .\env.ps1        # 只打印“当前发现的工具链”，不修改调用者
 
@@ -142,8 +142,8 @@ if ($nsis) {
     $problems.Add('NSIS：找不到 makensis.exe。打安装包前设 NSIS_PATH 指向 NSIS 3.x 目录；只编译/测试时不影响。')
 }
 
-# ---- Python（文档/验收/parity 脚本用） ------------------------------------------------------------------------------
-# Medium 副本优先：`E:\Agent` 下的 python.exe 是 Low IL，它启动的子进程写不了 Medium 的 %TEMP%。
+# ---- 可选组件（找到就设置/提示，不报 problem；日常构建、测试、门禁不需要它们） -----------------------------------------
+# Python：官方 Copilot SDK 适配器（FREEHAND_COPILOT_PYTHON）与归档的 parity/夹具工具用；仓库内已无 .py。
 $pythonCandidates = @(
     $env:FREEHAND_PYTHON,
     (Join-Path $env:LOCALAPPDATA 'runtime-medium\py-embed\python.exe'),
@@ -152,20 +152,15 @@ $pythonCandidates = @(
     'E:\Agent\fh-audit-parity\pyembed\python.exe',
     'E:\Agent\FreeHand\.venv\Scripts\python.exe'
 ) | Where-Object { $_ }
-
 $python = $null
 foreach ($candidate in $pythonCandidates) {
     if (-not (Test-Path -LiteralPath $candidate)) { continue }
     try {
         & $candidate -c 'import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)' *> $null
         if ($LASTEXITCODE -eq 0) { $python = $candidate; break }
-    } catch {
-        # 坏掉的上游 venv（uv trampoline）会走到这里，继续试下一个候选。
-    }
+    } catch { }
 }
-if (-not $python) {
-    $problems.Add('Python：找不到可用的 3.9+ 解释器。设 FREEHAND_PYTHON 指向解释器（本机：E:\Agent\.py-embed\python.exe）。')
-} else {
+if ($python) {
     $env:FREEHAND_PYTHON = $python
     $env:FREEHAND_TEST_PYTHON = $python
     $env:PYTHONIOENCODING = 'utf-8'
@@ -173,14 +168,38 @@ if (-not $python) {
     if (($env:PATH -split ';') -notcontains $pythonDir) { $env:PATH = "$pythonDir;$env:PATH" }
 }
 
+# 官方 Copilot CLI runtime（`freehand-copilot-bridge` 直连它；也可显式设 COPILOT_CLI_PATH）。
+$copilotCli = $env:COPILOT_CLI_PATH
+if (-not $copilotCli) {
+    $cached = Get-ChildItem (Join-Path $env:LOCALAPPDATA 'copilot-sdk\cli\*\prebuilds\win32-x64\copilot.exe') -ErrorAction SilentlyContinue |
+        Sort-Object FullName -Descending | Select-Object -First 1
+    if ($cached) { $copilotCli = $cached.FullName }
+}
+if (-not $copilotCli) {
+    foreach ($name in @('copilot.exe', 'copilot')) {
+        $found = Get-Command $name -ErrorAction SilentlyContinue | Select-Object -First 1
+        if ($found) { $copilotCli = $found.Source; break }
+    }
+}
+if ($copilotCli -and (Test-Path -LiteralPath $copilotCli)) { $env:COPILOT_CLI_PATH = $copilotCli }
+
+# Rust Copilot 适配器（`cargo build -p freehand-extras` 生成；核心会自动发现可执行文件同目录/祖先目录里的它）。
+$copilotBridge = $null
+foreach ($profile in @('debug', 'release')) {
+    $candidate = Join-Path $env:CARGO_TARGET_DIR ("{0}\freehand-copilot-bridge.exe" -f $profile)
+    if (Test-Path -LiteralPath $candidate) { $copilotBridge = $candidate; break }
+}
+
 # ---- 报告 -----------------------------------------------------------------------------------------------------------
 if (-not $Quiet) {
     Write-Host '本机工具链（只影响当前进程；没有安装或修改任何软件）' -ForegroundColor Cyan
     Write-Host ("  Rust      {0}  ·  {1}" -f (& cargo --version 2>$null), $env:RUSTUP_HOME)
-    Write-Host ("  Python    {0}" -f $env:FREEHAND_PYTHON)
     Write-Host ("  NSIS      {0}" -f ($(if ($env:NSIS_PATH) { $env:NSIS_PATH } else { '（未找到，只影响打安装包）' })))
     Write-Host ("  TMP       {0}" -f $env:TMP)
     Write-Host ("  TARGET    {0}" -f $env:CARGO_TARGET_DIR)
+    Write-Host ("  Python    {0}" -f $(if ($env:FREEHAND_PYTHON) { "$($env:FREEHAND_PYTHON)  （可选）" } else { '（可选，未找到；日常构建/测试/门禁不需要）' }))
+    Write-Host ("  Copilot   {0}" -f $(if ($env:COPILOT_CLI_PATH) { $env:COPILOT_CLI_PATH } else { '（可选，未找到官方 Copilot CLI runtime）' }))
+    Write-Host ("  Bridge    {0}" -f $(if ($copilotBridge) { $copilotBridge } else { '（未构建；cargo build -p freehand-extras 生成 freehand-copilot-bridge）' }))
 }
 foreach ($problem in $problems) { Write-Warning $problem }
 if (-not $Quiet -and $problems.Count -gt 0) {

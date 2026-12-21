@@ -111,6 +111,7 @@ pub(crate) const KEY_SERVICES: &[(&str, &str, &str)] = &[
     ("openai", "OpenAI", "OPENAI_API_KEY"),
     ("anthropic", "Anthropic", "ANTHROPIC_API_KEY"),
     ("openrouter", "OpenRouter", "OPENROUTER_API_KEY"),
+    ("aimlapi", "AI/ML API", "AIMLAPI_API_KEY"),
     ("gemini", "Google Gemini", "GEMINI_API_KEY"),
     ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY"),
     ("kimi", "Moonshot Kimi", "MOONSHOT_API_KEY"),
@@ -403,6 +404,28 @@ pub fn resolve_api_key(
     // No variable named means no implicit provider key here: callers pass the name only when the address is the
     // provider's own (0.1.5 `providers.key_env`); an explicit token still wins above.
     send::api_key(&cfg)
+}
+
+/// `providers.request_key(env_name)` (0.1.6): validate the selected key before it reaches an HTTP header. HTTP header
+/// errors can include the entire value, so a non-ASCII or control character rejects it with upstream's sentence.
+pub fn validate_api_key(key: Option<String>, env_name: &str) -> Result<Option<String>, String> {
+    if let Some(key) = key.as_deref() {
+        if key.is_empty() || !key.chars().all(|ch| ch.is_ascii() && !ch.is_ascii_control()) {
+            return Err(format!(
+                "Invalid API key for {env_name}; check the value for unexpected characters."
+            ));
+        }
+    }
+    Ok(key)
+}
+
+/// [`resolve_api_key`] followed by [`validate_api_key`]: the CLI's `providers.request_key(env)`.
+pub fn request_key(store: &Store, provider: Provider, api_key_env: Option<&str>) -> Result<Option<String>, String> {
+    let env_name = api_key_env
+        .map(str::to_string)
+        .unwrap_or_else(|| provider.api_key_env().to_string());
+    let key = resolve_api_key(store, provider, None, api_key_env);
+    validate_api_key(key, &env_name)
 }
 
 /// `freehand status` (`cli.login_key`): every credential Freehand could use, none of them shown.
@@ -1170,6 +1193,52 @@ pub(crate) fn tui_login_google(
 /// `/login`'s Copilot row (`ui.Interactive.login`): the storage question is asked by the interface first; this performs
 /// the device sign-in and returns the captured output, and whether it completed.
 pub(crate) fn tui_login_copilot() -> (Vec<String>, bool) {
+    tui_login_copilot_notify(&mut |_| {})
+}
+
+/// [`tui_login_copilot`] with every output line handed to `notify` as it is written (F32): the TUI runs this on
+/// a worker thread so the device code and browser URL appear immediately while the interface stays responsive.
+pub(crate) fn tui_login_copilot_notify(notify: &mut dyn FnMut(&str)) -> (Vec<String>, bool) {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    struct SinkState<'a> {
+        buffer: Vec<u8>,
+        lines: Vec<String>,
+        notify: &'a mut dyn FnMut(&str),
+    }
+    impl<'a> SinkState<'a> {
+        fn feed(&mut self, bytes: &[u8]) {
+            self.buffer.extend_from_slice(bytes);
+            while let Some(position) = self.buffer.iter().position(|byte| *byte == b'\n') {
+                let raw: Vec<u8> = self.buffer.drain(..=position).collect();
+                let line = String::from_utf8_lossy(&raw[..raw.len().saturating_sub(1)])
+                    .trim_end_matches('\r')
+                    .to_string();
+                (self.notify)(&line);
+                self.lines.push(line);
+            }
+        }
+        fn flush_partial(&mut self) {
+            if !self.buffer.is_empty() {
+                let raw = std::mem::take(&mut self.buffer);
+                let line = String::from_utf8_lossy(&raw).trim_end_matches('\r').to_string();
+                (self.notify)(&line);
+                self.lines.push(line);
+            }
+        }
+    }
+    struct Writer<'a>(Rc<RefCell<SinkState<'a>>>);
+    impl Write for Writer<'_> {
+        fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+            self.0.borrow_mut().feed(buf);
+            Ok(buf.len())
+        }
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
     let store = Store::new();
     let args = LoginArgs {
         service: Some("copilot".to_string()),
@@ -1177,12 +1246,20 @@ pub(crate) fn tui_login_copilot() -> (Vec<String>, bool) {
         default: true,
         ..LoginArgs::default()
     };
-    let mut invoke = crate::copilot::real_invoke;
-    let mut out: Vec<u8> = Vec::new();
-    let mut err: Vec<u8> = Vec::new();
+    let mut invoke = crate::copilot::RealInvoke;
+    let state = Rc::new(RefCell::new(SinkState {
+        buffer: Vec::new(),
+        lines: Vec::new(),
+        notify,
+    }));
+    let mut out = Writer(Rc::clone(&state));
+    let mut err = Writer(Rc::clone(&state));
     let code = login_copilot_with(&store, &args, &mut out, &mut err, &mut invoke).unwrap_or(1);
-    let mut lines: Vec<String> = String::from_utf8_lossy(&out).lines().map(str::to_string).collect();
-    lines.extend(String::from_utf8_lossy(&err).lines().map(str::to_string));
+    drop(out);
+    drop(err);
+    let mut state = state.borrow_mut();
+    state.flush_partial();
+    let lines = std::mem::take(&mut state.lines);
     (lines, code == 0)
 }
 
@@ -1208,7 +1285,7 @@ pub fn google_problem() -> Option<String> {
 /// opening the browser unless `--no-browser` was given; without the runtime, upstream's failure sentence and exit 1
 /// is what a person sees.
 fn login_copilot(store: &Store, args: &LoginArgs, out: &mut dyn Write, err: &mut dyn Write) -> Result<i32, String> {
-    let mut invoke = crate::copilot::real_invoke;
+    let mut invoke = crate::copilot::RealInvoke;
     login_copilot_with(store, args, out, err, &mut invoke)
 }
 
@@ -1413,7 +1490,7 @@ pub fn logout(service: Option<&str>, key_env: Option<&str>) -> Result<i32, Strin
     let store = Store::new();
     let name = service.unwrap_or("chatgpt");
     if name == crate::copilot::PROVIDER && key_env.is_none() {
-        let mut invoke = crate::copilot::real_invoke;
+        let mut invoke = crate::copilot::RealInvoke;
         return logout_copilot(&store, &mut io::stdout(), &mut io::stderr(), &mut invoke);
     }
     if key_target(name, key_env).is_some() || name != "chatgpt" {
@@ -2273,6 +2350,49 @@ mod tests {
             format!("Copilot sign-out failed: {}\n", crate::copilot::INSTALL)
         );
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn request_key_trims_and_rejects_unexpected_characters() {
+        let dir = std::env::temp_dir().join(format!("fh-auth-key-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let store = Store::at(&dir);
+        store.set_api_key("FH_TEST_REQUEST_KEY", Some("  sk-ok  ")).unwrap();
+        assert_eq!(
+            request_key(&store, Provider::Responses, Some("FH_TEST_REQUEST_KEY")).unwrap(),
+            Some("sk-ok".to_string())
+        );
+        store.set_api_key("FH_TEST_REQUEST_KEY", Some("sk-bad\u{7f}")).unwrap();
+        assert_eq!(
+            request_key(&store, Provider::Responses, Some("FH_TEST_REQUEST_KEY")),
+            Err("Invalid API key for FH_TEST_REQUEST_KEY; check the value for unexpected characters.".to_string())
+        );
+        store.set_api_key("FH_TEST_REQUEST_KEY", Some("sk-é")).unwrap();
+        assert!(request_key(&store, Provider::Responses, Some("FH_TEST_REQUEST_KEY")).is_err());
+        // A whitespace-only key is invalid, not "no key".
+        store.set_api_key("FH_TEST_REQUEST_KEY", Some("   ")).unwrap();
+        assert!(request_key(&store, Provider::Responses, Some("FH_TEST_REQUEST_KEY")).is_err());
+        // No key configured at all is not an error.
+        assert_eq!(
+            request_key(&store, Provider::Responses, Some("FH_TEST_MISSING_KEY")).unwrap(),
+            None
+        );
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn aimlapi_is_listed_next_to_openrouter_in_presets() {
+        let ids: Vec<&str> = KEY_SERVICES.iter().map(|entry| entry.0).collect();
+        assert_eq!(
+            ids.iter().position(|id| *id == "aimlapi"),
+            ids.iter().position(|id| *id == "openrouter").map(|at| at + 1)
+        );
+        let preset = crate::service::preset("aimlapi").expect("aimlapi is a login service");
+        assert_eq!(preset.label, "AI/ML API");
+        assert_eq!(preset.provider, "openai-chat");
+        assert_eq!(preset.api_key_env, Some("AIMLAPI_API_KEY"));
+        assert_eq!(preset.api_base, Some("https://api.aimlapi.com/v1"));
+        assert_eq!(preset.model, Some("anthropic/claude-opus-5.5"));
     }
 
     #[test]

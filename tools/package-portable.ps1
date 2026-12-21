@@ -1,7 +1,7 @@
 #requires -Version 7.1
 <#
 .SYNOPSIS
-    打 Windows 便携 zip：freehand.exe + freehand-rs.exe + web/ + README/LICENSE，解压即用，无需安装与管理员权限。
+    打 Windows 便携 zip：freehand-rs.exe（统一运行时，内嵌核心 CLI）+ web/ + README/LICENSE，解压即用，无需安装与管理员权限。
 
 .DESCRIPTION
     与 NSIS 安装包不同，便携包不写注册表/开始菜单，不解压到 Program Files；数据仍在 `%LOCALAPPDATA%\FreeHand-rs`。
@@ -26,10 +26,10 @@ if (-not $Version) {
 }
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $root 'target' }
 $release = Join-Path $targetRoot 'release'
-$exes = @('freehand.exe', 'freehand-rs.exe')
+$exes = @('freehand-rs.exe', 'freehand-copilot-bridge.exe')
 foreach ($name in $exes) {
     if (-not (Test-Path -LiteralPath (Join-Path $release $name))) {
-        throw "缺少 $release\$name；先 `cargo build --release -p freehand-cli -p freehand-extras`（经 build.ps1）"
+        throw "缺少 $release\$name；先 `cargo build --release -p freehand-extras --bins`（经 build.ps1）"
     }
 }
 $web = Join-Path $root 'crates\freehand-server\web'

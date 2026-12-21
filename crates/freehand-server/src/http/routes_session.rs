@@ -67,30 +67,77 @@ pub(crate) async fn g_state(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri
     Ok(reply::json(StatusCode::OK, body))
 }
 
-/// `GET /api/sessions/{sid}` (`server.Handler.body`): `{"state": …, "history": […]}`.
+/// `GET /api/sessions/{sid}` (`server.Handler.body`): `{"state": …, "history": […], "previews", "older", "said", "seq"}`.
+///
+/// `?history=recent` returns the newest page (with previews and an older cursor); `?history=sent&before=…` returns
+/// the composer's full messages for an older page. A `before` cursor is `turn:offset`; a malformed one is 400
+/// `Invalid history cursor.`, one naming a rewound turn is 409 `history_changed`.
 pub(crate) async fn g_session(
     _: AllowedGet,
     Path(sid): Path<String>,
     State(hub): State<Arc<Hub>>,
+    uri: Uri,
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
-    // `server.Hub.files` (0.1.4): the page's asset ticket for images/PDF/EventSource URLs.
-    // `control.history` reads the transcript files; the state is taken first so the order of the two reads is the
-    // source's, and only the file read moves to the blocking pool.
-    let state = controller.state();
-    let snapshot_controller = Arc::clone(&controller);
-    let (seq, history) =
-        blocking::run(move || Ok::<_, RouteError>(snapshot_controller.snapshot_cursor_and_history())).await?;
-    Ok(reply::json(
-        StatusCode::OK,
-        json!({
-            "state": state,
-            "history": history,
-            "seq": seq,
-            "asset_ticket": hub.issue_ticket(&format!("/api/sessions/{sid}/"), ""),
-            "asset_ticket_expires_in": hub.config.ticket_ttl,
-        }),
-    ))
+    let query = crate::server::query_first(&uri);
+    let mode = query.get("history").map(String::as_str);
+    let before = if matches!(mode, Some("recent") | Some("sent")) {
+        query.get("before").cloned().unwrap_or_default()
+    } else {
+        String::new()
+    };
+    let sent_only = mode == Some("sent");
+    if (!before.is_empty() || sent_only) && !valid_history_cursor(&before) {
+        return Err(RouteError::api(StatusCode::BAD_REQUEST, "Invalid history cursor."));
+    }
+    let recent = mode == Some("recent");
+    let history_controller = Arc::clone(&controller);
+    let before_query = before.clone();
+    let page = blocking::run(move || {
+        Ok::<_, RouteError>(if before_query.is_empty() {
+            history_controller.opening_history(recent)
+        } else {
+            history_controller.history_page(&before_query, sent_only)
+        })
+    })
+    .await?;
+    let Some(page) = page else {
+        return Err(RouteError::api_with(
+            StatusCode::CONFLICT,
+            "Conversation changed. Reopen it to see earlier messages.",
+            "history_changed",
+            json!({}),
+        ));
+    };
+    if !before.is_empty() {
+        return Ok(reply::json(StatusCode::OK, page));
+    }
+    let mut body = Map::new();
+    body.insert("state".to_string(), controller.state());
+    if let Value::Object(page) = page {
+        for (key, value) in page {
+            body.insert(key, value);
+        }
+    }
+    body.insert(
+        "asset_ticket".to_string(),
+        json!(hub.issue_ticket(&format!("/api/sessions/{sid}/"), "")),
+    );
+    body.insert("asset_ticket_expires_in".to_string(), json!(hub.config.ticket_ttl));
+    Ok(reply::json(StatusCode::OK, Value::Object(body)))
+}
+
+/// `re.fullmatch(r"[0-9]{1,12}:[0-9]{1,20}", cursor)`.
+fn valid_history_cursor(cursor: &str) -> bool {
+    let Some((left, right)) = cursor.split_once(':') else {
+        return false;
+    };
+    !left.is_empty()
+        && left.len() <= 12
+        && left.bytes().all(|byte| byte.is_ascii_digit())
+        && !right.is_empty()
+        && right.len() <= 20
+        && right.bytes().all(|byte| byte.is_ascii_digit())
 }
 
 /// `GET /api/sessions/{sid}/context` (`server.Handler.get`, `control.Controller.context`).
@@ -100,16 +147,16 @@ pub(crate) async fn g_context(
     State(hub): State<Arc<Hub>>,
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
-    // `control.context` reads `meta.json`/`messages.json`: a file read, off the runtime.
-    let dir = controller.dir().to_path_buf();
-    let body = blocking::run(move || Ok::<_, RouteError>(control::context(&dir))).await?;
+    // The live Agent when this process has it, otherwise the files (F92).
+    let body = blocking::run(move || Ok::<_, RouteError>(controller.context())).await?;
     Ok(reply::json(StatusCode::OK, body))
 }
 
 /// `GET /api/sessions/{sid}/events` (`server.Handler.events`): the first slice's SSE, reused.
 ///
-/// `Last-Event-ID` (browser reconnect) wins over `?after=`; a non-numeric value means "no cursor". The state in
-/// `hello` is refreshed first, because a controller's cached state is only as new as its last emit.
+/// `Last-Event-ID` (browser reconnect) wins over `?after=`; a non-numeric value means "no cursor". When `after` is
+/// present but the replay gap is too old, a fresh recent-history snapshot is substituted into `hello` (subscribing
+/// first, then skipping events at or below the snapshot's seq) instead of dropping the reply that was in flight.
 pub(crate) async fn g_events(
     _: AllowedGet,
     Path(sid): Path<String>,
@@ -120,7 +167,32 @@ pub(crate) async fn g_events(
     let controller = hub.controller_async(&sid).await?;
     let after = after_from(&headers, &uri);
     controller.refresh_state();
-    Ok(sse::response(&controller.session(), after, hub.config.ping))
+    let (subscription, _) = controller.subscribe_hello(after);
+    let snapshot = if after.is_some() && !subscription.resumed() {
+        let snapshot_controller = Arc::clone(&controller);
+        let found = blocking::run(move || Ok::<_, RouteError>(snapshot_controller.opening_history(true))).await?;
+        match found {
+            Some(snapshot) => Some(snapshot),
+            None => {
+                return Err(RouteError::api_with(
+                    StatusCode::CONFLICT,
+                    "Conversation changed. Reopen it to see new messages.",
+                    "history_changed",
+                    json!({}),
+                ))
+            }
+        }
+    } else {
+        None
+    };
+    let state = controller.state();
+    Ok(sse::response_with(
+        subscription,
+        state,
+        snapshot,
+        hub.config.ping,
+        hub.shutdown_receiver(),
+    ))
 }
 
 /// `POST /api/sessions` (`server.Handler.get`, `621-644`): `{"id": sid}`.

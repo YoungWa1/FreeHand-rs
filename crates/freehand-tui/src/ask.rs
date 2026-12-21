@@ -14,7 +14,6 @@
 //! `/resume`) and a free-typed extra row (`/model`'s `typed=`); both are recorded as remaining differences in
 //! `docs/07-reconciliation.md` rather than half-implemented here.
 
-use std::collections::VecDeque;
 use std::sync::Mutex;
 
 use crate::commands::Choice;
@@ -141,7 +140,9 @@ struct State {
     /// The question the command is waiting on; the interface takes it and draws it.
     question: Option<Question>,
     /// Answers the interface has given since the command started, in order.
-    answers: VecDeque<Answer>,
+    answers: Vec<Answer>,
+    /// How many of `answers` the current replay has already consumed (F56).
+    cursor: usize,
 }
 
 impl Default for Interaction {
@@ -165,11 +166,18 @@ impl Interaction {
     /// question for the interface to pick up. This is the only method the command layer sees.
     pub fn ask(&self, question: Question) -> Option<Answer> {
         let mut state = self.lock();
-        if let Some(answer) = state.answers.pop_front() {
+        if let Some(answer) = state.answers.get(state.cursor).cloned() {
+            state.cursor += 1;
             return Some(answer);
         }
         state.question = Some(question);
         None
+    }
+
+    /// Start a fresh replay of the command from its first question (F56): answers already given are replayed in
+    /// order instead of being popped, so a command with two or more questions keeps each answer with its own question.
+    pub fn reset_replay(&self) {
+        self.lock().cursor = 0;
     }
 
     /// The interface taking the question a command is waiting on. Exactly one question is pending at a time.
@@ -179,7 +187,7 @@ impl Interaction {
 
     /// The interface handing an answer back; the command's next run consumes it.
     pub fn answer(&self, answer: Answer) {
-        self.lock().answers.push_back(answer);
+        self.lock().answers.push(answer);
     }
 
     /// Whether a command is waiting on the interface (a re-run would consume the queued answers).
@@ -233,6 +241,25 @@ mod tests {
         // A queued cancel is an answer too, not "nothing yet".
         interaction.answer(Answer::Cancelled);
         assert_eq!(interaction.ask(Question::secret("x", "")), Some(Answer::Cancelled));
+    }
+
+    #[test]
+    fn two_questions_keep_their_own_answers_across_replays() {
+        let interaction = Interaction::new();
+        let first = Question::confirm("First?", &rows());
+        let second = Question::confirm("Second?", &rows());
+        // First pass: ask Q1, then the interface answers.
+        assert_eq!(interaction.ask(first.clone()), None);
+        interaction.answer(Answer::Picked(0));
+        // Replay: Q1 gets its own answer, then Q2 is asked.
+        interaction.reset_replay();
+        assert_eq!(interaction.ask(first.clone()), Some(Answer::Picked(0)));
+        assert_eq!(interaction.ask(second.clone()), None);
+        interaction.answer(Answer::Picked(1));
+        // Next replay gives both answers in order instead of handing the second answer to Q1 (F56).
+        interaction.reset_replay();
+        assert_eq!(interaction.ask(first), Some(Answer::Picked(0)));
+        assert_eq!(interaction.ask(second), Some(Answer::Picked(1)));
     }
 
     #[test]

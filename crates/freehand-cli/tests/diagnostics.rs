@@ -50,6 +50,11 @@ impl Sandbox {
         let mut command = Command::new(env!("CARGO_BIN_EXE_freehand"));
         command
             .env("FREEHAND_HOME", &self.home)
+            // Copilot is optional and may be installed on this machine: pin a missing interpreter and hide an
+            // installed Copilot CLI so every CLI test sees the "not installed" state.
+            .env("FREEHAND_COPILOT_PYTHON", self.base.join("no-such-python.exe"))
+            .env_remove("COPILOT_CLI_PATH")
+            .env_remove("FREEHAND_COPILOT_BIN")
             // `stats` reads Codex and Claude Code logs from `Path.home()`.
             .env("HOME", &self.user)
             .env("USERPROFILE", &self.user)
@@ -638,10 +643,10 @@ fn doctor_is_green_without_git_and_exits_zero() {
         .unwrap();
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     let text = stdout(&output);
-    assert!(text.starts_with("Freehand 0.1.5 doctor ("), "{text}");
+    assert!(text.starts_with("Freehand 0.1.6 doctor ("), "{text}");
     // The runtime tag has to name a version; an empty one was a real bug (upstream prints `Python 3.13.9`).
     assert!(
-        text.lines().next().unwrap_or("").ends_with("Rust 0.1.5)"),
+        text.lines().next().unwrap_or("").ends_with("Rust 0.1.6)"),
         "the first line must carry the build's version: {text}"
     );
     assert!(text.contains("! git"), "{text}");
@@ -736,7 +741,7 @@ fn check_lists_models_and_reports_the_run() {
         .expect("the freehand binary runs");
     let text = stdout(&output);
     assert!(
-        text.starts_with(&format!("Freehand 0.1.5 check: openai-chat at {base}")),
+        text.starts_with(&format!("Freehand 0.1.6 check: openai-chat at {base}")),
         "{text}\nstderr: {}",
         stderr(&output)
     );

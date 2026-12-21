@@ -800,7 +800,12 @@ fn walk_files(root: &Path, max: usize) -> Vec<String> {
         for entry in entries.flatten() {
             let path = entry.path();
             let name = entry.file_name().to_string_lossy().into_owned();
-            if path.is_dir() {
+            // os.walk(followlinks=False) (F46): never descend through a symlink or junction, or a link pointing at
+            // an ancestor turns the walk into an endless loop and a link out of the tree enumerates foreign paths.
+            // A symlink itself is listed like a file, as Python's walk lists it under filenames.
+            let kind = entry.file_type();
+            let is_dir = kind.as_ref().map(|ft| ft.is_dir()).unwrap_or(false);
+            if is_dir {
                 if name.starts_with('.') || name == "node_modules" || name == "__pycache__" {
                     continue;
                 }

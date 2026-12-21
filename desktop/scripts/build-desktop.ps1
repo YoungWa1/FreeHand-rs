@@ -14,8 +14,8 @@
         src-tauri/binaries/freehand-aarch64-apple-darwin
         src-tauri/binaries/freehand-x86_64-apple-darwin
         src-tauri/binaries/freehand-x86_64-unknown-linux-gnu
-    打包后 Tauri 会去掉三元组后缀，安装目录里就是 freehand.exe / freehand，
-    正好与 src-tauri/src/main.rs 的 freehand_bin() 查找名一致。
+    打包后 Tauri 会去掉三元组后缀；安装目录里由 installer.nsi 安装的是统一运行时 freehand-rs.exe，
+    与 src-tauri/src/main.rs 的 freehand_bin() 首选名一致（externalBin 名仍为 binaries/freehand，只作打包输入）。
 
     发布态（-Release）会合并 src-tauri/tauri.release.conf.json：打开 createUpdaterArtifacts，
     产出 .sig，并要求 TAURI_SIGNING_PRIVATE_KEY 存在（私钥只应来自 CI secrets 或本机安全位置，

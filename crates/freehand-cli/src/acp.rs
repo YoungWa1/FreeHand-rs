@@ -398,8 +398,17 @@ impl Server {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        // `acp_mcp.Broker.bind`: the session keeps only names and specs; `freehand mcp` (run by the model's bash)
-        // reads them back from `FREEHAND_SESSION`.
+        let mut controller = Controller::from_dir(directory.clone(), &cwd);
+        controller.set_home(freehand_session::paths::home());
+        controller.set_settings_path(Some(freehand_session::paths::settings_path()));
+        // `acp.Server.open`: another Freehand process owns the session; opening it here would let two turn engines
+        // drive the same transcript.
+        if controller.locked_elsewhere() {
+            return Err(RpcError::new(-32000, "Session is running in another Freehand process."));
+        }
+        // `acp_mcp.Broker.bind` and `acp.Server.open`: after the lock check (so a refused load never rewrites the
+        // session's MCP file — F38), write the private servers the client supplied for `freehand mcp`, and tell the
+        // controller which MCP servers this session has so its first `<context>` lists them (F87/F111).
         let marker = directory.join(".state").join("acp-mcp.json");
         if mcp_servers.is_empty() {
             let _ = std::fs::remove_file(&marker);
@@ -412,13 +421,23 @@ impl Server {
             );
             crate::auth::restrict(&marker, false);
         }
-        let mut controller = Controller::from_dir(directory.clone(), &cwd);
-        controller.set_home(freehand_session::paths::home());
-        controller.set_settings_path(Some(freehand_session::paths::settings_path()));
-        // `acp.Server.open`: another Freehand process owns the session; opening it here would let two turn engines
-        // drive the same transcript.
-        if controller.locked_elsewhere() {
-            return Err(RpcError::new(-32000, "Session is running in another Freehand process."));
+        let mut names = freehand_session::skills::mcp_server_names(&freehand_session::settings::load_settings());
+        for name in mcp_servers.keys() {
+            if !names.contains(name) {
+                names.push(name.clone());
+            }
+        }
+        controller.set_mcp_names(names.clone());
+        if load && !controller.is_fresh() {
+            let own = format!("{} mcp", freehand_session::skills::own_command());
+            let list = if names.is_empty() {
+                "No MCP servers.".to_string()
+            } else {
+                freehand_session::skills::mcp_note(&names, &own)
+            };
+            controller.set_mcp_refresh(Some(format!(
+                "<context>\nMCP connections have been refreshed for this session. The current server list replaces the earlier list.\n{list}\n</context>"
+            )));
         }
         self.sessions.insert(
             id.clone(),
@@ -598,10 +617,6 @@ impl Server {
                 // other line is deferred until this response is sent so request ordering stays valid. There is no
                 // idle timeout (X C2): a long bash or subtask legitimately produces no events for minutes, and only
                 // `turn_end` decides the stop reason.
-                // While the turn runs, keep consuming stdin: `session/cancel` is acted on immediately (X C1), any
-                // other line is deferred until this response is sent so request ordering stays valid. There is no
-                // idle timeout (X C2): a long bash or subtask legitimately produces no events for minutes, and only
-                // `turn_end` decides the stop reason.
                 let event = tokio::select! {
                     line = async {
                         match rx.as_deref_mut() {
@@ -629,7 +644,9 @@ impl Server {
                                 }
                             }
                             Some(Err(_)) => break,
-                            None => {}
+                            // stdin reached EOF and its thread dropped the sender: stop polling it so the select does
+                            // not spin at 100% CPU while the turn finishes (C11).
+                            None => rx = None,
                         }
                         continue;
                     }

@@ -35,7 +35,7 @@ pub use turn::*;
 
 use std::collections::HashSet;
 use std::fs;
-use std::io;
+use std::io::{self, Read as _, Seek as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -309,6 +309,9 @@ struct Runtime {
     /// Python's dict keeps insertion order and `apply_pending` applies in it.
     pending: Vec<(String, Value)>,
     asked_at: f64,
+    /// Short-lived actions (undo/rewind/remove/...) that require an idle session (F86): `send` refuses while
+    /// any is in flight, and `idle_guard` refuses to start while a turn is running.
+    idle_ops: usize,
 }
 
 impl Default for Runtime {
@@ -325,6 +328,7 @@ impl Default for Runtime {
             interrupted: None,
             pending: Vec::new(),
             asked_at: 0.0,
+            idle_ops: 0,
         }
     }
 }
@@ -379,6 +383,13 @@ pub struct Controller {
     journal_seen: std::sync::atomic::AtomicU64,
     /// `self.elsewhere` (`control.Controller`): another process was running this session at the last look.
     elsewhere: std::sync::atomic::AtomicBool,
+    /// `control.Controller.fresh`: the next message is this session's first, so it carries `<context>`.
+    fresh: AtomicBool,
+    /// `control.Controller.mcp_names`: `None` reads the person's settings at injection time (web); ACP sets the
+    /// session's own list (the person's servers plus the client's private ones).
+    mcp_names: Mutex<Option<Vec<String>>>,
+    /// `control.Controller.mcp_refresh`: a context block to prepend to the next message on an existing session.
+    mcp_refresh: Mutex<Option<String>>,
     /// The last turn's snapshot gate and the commit it recorded: `_wait_snapshot` (`control.Controller`) uses the
     /// first, and `finish_turn` reads the second for `report_changes`.
     snapshot: Mutex<Option<(Arc<ToolsGate>, Arc<Mutex<Option<String>>>)>>,
@@ -386,6 +397,19 @@ pub struct Controller {
     /// opens SSE with `after=seq`; without one lock for both halves, an event landing between the history read and
     /// the seq read is either skipped by the cursor or replayed on top of a history that already contains it.
     snapshot_order: Mutex<()>,
+    /// `self.history_index` (`control.Controller`): turn boundaries and a small parsed tail for paged history.
+    history_index: session::HistoryIndex,
+    /// The reply currently being streamed (`_said`, `_said_at`, `_reply_start`), for a page opened mid-reply.
+    reply: Mutex<ReplyState>,
+    /// Serialises `messages.json` read-modify-write across concurrent turns and snapshot callbacks.
+    messages_lock: Mutex<()>,
+}
+
+#[derive(Debug, Default)]
+struct ReplyState {
+    said: String,
+    said_at: usize,
+    reply_start: u64,
 }
 
 impl std::fmt::Debug for Controller {
@@ -439,6 +463,10 @@ impl Controller {
             Ok(agent) => (Some(agent), None),
             Err(error) => (None, Some(format!("This session's agent could not be opened: {error}"))),
         };
+        let fresh = agent
+            .as_ref()
+            .map(|agent| !agent.resumed || agent.store.items.is_empty())
+            .unwrap_or(true);
         let controller = Self {
             dir,
             cwd,
@@ -462,8 +490,14 @@ impl Controller {
             tools_gate_factory: Mutex::new(None),
             snapshot: Mutex::new(None),
             snapshot_order: Mutex::new(()),
+            history_index: session::HistoryIndex::new(),
+            reply: Mutex::new(ReplyState::default()),
+            messages_lock: Mutex::new(()),
             journal_seen: std::sync::atomic::AtomicU64::new(0),
             elsewhere: std::sync::atomic::AtomicBool::new(false),
+            fresh: AtomicBool::new(fresh),
+            mcp_names: Mutex::new(None),
+            mcp_refresh: Mutex::new(None),
         };
         controller.mark_journal();
         controller
@@ -491,8 +525,14 @@ impl Controller {
             tools_gate_factory: Mutex::new(None),
             snapshot: Mutex::new(None),
             snapshot_order: Mutex::new(()),
+            history_index: session::HistoryIndex::new(),
+            reply: Mutex::new(ReplyState::default()),
+            messages_lock: Mutex::new(()),
             journal_seen: std::sync::atomic::AtomicU64::new(0),
             elsewhere: std::sync::atomic::AtomicBool::new(false),
+            fresh: AtomicBool::new(true),
+            mcp_names: Mutex::new(None),
+            mcp_refresh: Mutex::new(None),
         }
     }
 
@@ -517,8 +557,14 @@ impl Controller {
             tools_gate_factory: Mutex::new(None),
             snapshot: Mutex::new(None),
             snapshot_order: Mutex::new(()),
+            history_index: session::HistoryIndex::new(),
+            reply: Mutex::new(ReplyState::default()),
+            messages_lock: Mutex::new(()),
             journal_seen: std::sync::atomic::AtomicU64::new(0),
             elsewhere: std::sync::atomic::AtomicBool::new(false),
+            fresh: AtomicBool::new(true),
+            mcp_names: Mutex::new(None),
+            mcp_refresh: Mutex::new(None),
         }
     }
 
@@ -569,6 +615,56 @@ impl Controller {
             if let Some(agent) = self.lock_runtime().agent.as_mut() {
                 agent.attach_hooks(&path, &cwd);
             }
+        }
+    }
+
+    /// `control.Controller.mcp_names`: set by ACP to the session's server list (person + private); `None` (web)
+    /// reads the settings at the moment the first message is injected.
+    pub fn set_mcp_names(&self, names: Vec<String>) {
+        *self.mcp_names.lock().unwrap_or_else(PoisonError::into_inner) = Some(names);
+    }
+
+    /// `control.Controller.mcp_refresh`: ACP's note when a loaded session's MCP list changed.
+    pub fn set_mcp_refresh(&self, text: Option<String>) {
+        *self.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner) = text;
+    }
+
+    /// `control.Controller.fresh`.
+    /// `Controller.context` (F92): the live Agent's items and counters when this process holds it (idle), else the
+    /// on-disk snapshot. During a turn the worker owns the Agent, so this falls back to the last saved files.
+    pub fn context(&self) -> Value {
+        let runtime = self.lock_runtime();
+        if let Some(steer) = runtime.steer.as_ref() {
+            // The worker owns the Agent during a turn; its turn loop publishes the live snapshot (F92).
+            return self::session::context_from_live(&self.dir, &steer.live_context());
+        }
+        if let Some(agent) = runtime.agent.as_ref() {
+            let config = agent.cfg.as_object().cloned().unwrap_or_default();
+            return self::session::context_from(&self.dir, &agent.store.items, &config, &agent.meta);
+        }
+        drop(runtime);
+        self::session::context(&self.dir)
+    }
+
+    pub fn is_fresh(&self) -> bool {
+        self.fresh.load(Ordering::SeqCst)
+    }
+
+    /// `control.Controller.turn`'s context injection (F87/F111): the session's first message carries `<context>`
+    /// (environment, AGENTS.md/skills when the folder is trusted, MCP servers); a later message carries a pending
+    /// `mcp_refresh` note. Every other message passes through unchanged.
+    fn prepared_message(&self, agent: &Agent, message: String) -> String {
+        if self.fresh.swap(false, Ordering::SeqCst) {
+            let trusted = agent.cfg.get("project_instructions") != Some(&Value::Bool(false));
+            let names = self.mcp_names.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            let own = format!("{} mcp", freehand_session::skills::own_command());
+            let block = freehand_session::skills::context_block(&self.cwd, 40000, trusted, names.as_deref(), &own);
+            return block + &message;
+        }
+        let refresh = self.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner).take();
+        match refresh {
+            Some(note) => format!("{note}\n\n{message}"),
+            None => message,
         }
     }
 
@@ -636,6 +732,17 @@ impl Controller {
     pub fn emit(&self, event: Value) -> u64 {
         // Same lock as `snapshot_cursor_and_history`: a page loading history observes a cut between whole events.
         let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
+        match event.get("type").and_then(Value::as_str) {
+            Some("text") => {
+                if let Some(delta) = event.get("delta").and_then(Value::as_str) {
+                    lock_or_recover(&self.reply).said.push_str(delta);
+                }
+            }
+            Some("turn_end") => {
+                lock_or_recover(&self.reply).said.clear();
+            }
+            _ => {}
+        }
         if event.get("type").and_then(Value::as_str) == Some("turn_end") && self.on_disk {
             let status = event.get("status").cloned().unwrap_or(Value::Null);
             let replied = matches!(status.as_str(), Some("replied") | Some("done"));
@@ -820,6 +927,110 @@ impl Controller {
         let seq = self.log.seq();
         let history = crate::control::history(&self.dir);
         (seq, history)
+    }
+
+    /// `control.Controller.opening_history(recent)`: the page or full history plus the streamed reply (`said`) and
+    /// the event cursor (`seq`), retried up to three times if a reply moves from the live stream to the journal
+    /// while we read, so the snapshot and the replay never lose or repeat it.
+    pub fn opening_history(&self, recent: bool) -> Option<Value> {
+        for _ in 0..3 {
+            let size = self.journal_size();
+            let mut page = if recent {
+                self.history_index.page(&self.dir, "", false)?
+            } else {
+                json!({ "history": crate::control::history(&self.dir) })
+            };
+            let (said, start, seq) = {
+                let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
+                let reply = lock_or_recover(&self.reply);
+                (reply.said.clone(), reply.reply_start, self.log.seq())
+            };
+            let said = if !said.is_empty() && self.reply_written(start, size) {
+                String::new()
+            } else {
+                said
+            };
+            if size == self.journal_size() {
+                if let Value::Object(map) = &mut page {
+                    map.insert("said".to_string(), Value::String(said));
+                    map.insert("seq".to_string(), json!(seq));
+                }
+                return Some(page);
+            }
+        }
+        None
+    }
+
+    /// The reply is visible to history only once the journal holds its assistant record; the transcript item alone
+    /// is not enough.
+    fn reply_written(&self, start: u64, size: u64) -> bool {
+        if size <= start {
+            return false;
+        }
+        let path = self.dir.join("log").join("journal.jsonl");
+        let Ok(mut file) = fs::File::open(path) else {
+            return false;
+        };
+        if file.seek(std::io::SeekFrom::Start(start)).is_err() {
+            return false;
+        }
+        let mut bytes = Vec::new();
+        if (&mut file).take(size - start).read_to_end(&mut bytes).is_err() {
+            return false;
+        }
+        for raw in bytes.split(|byte| *byte == b'\n') {
+            if raw.is_empty() {
+                continue;
+            }
+            let Ok(event) = serde_json::from_slice::<Value>(raw) else {
+                continue;
+            };
+            if event.get("kind").and_then(Value::as_str) == Some("assistant") {
+                return true;
+            }
+        }
+        false
+    }
+
+    /// One page from this controller's incremental history index.
+    pub fn history_page(&self, before: &str, sent_only: bool) -> Option<Value> {
+        self.history_index.page(&self.dir, before, sent_only)
+    }
+
+    /// `control.Controller.asked_count`: the number of messages the person sent as turns, without a timeline fold.
+    pub fn asked_count(&self) -> usize {
+        freehand_workbench::export::asked_count(&self.dir)
+    }
+
+    /// The state part of `control.Controller.observe`: a new model call clears the streamed reply and records the
+    /// journal offset it starts at; a retry or transport fallback clears it because the reply streams again.
+    pub fn prepare_observation(&self, kind: &str) {
+        match kind {
+            "model_call" => {
+                let start = self.journal_size();
+                let mut reply = lock_or_recover(&self.reply);
+                reply.said.clear();
+                reply.said_at = 0;
+                reply.reply_start = start;
+            }
+            "retry" | "transport_fallback" => {
+                lock_or_recover(&self.reply).said.clear();
+            }
+            _ => {}
+        }
+    }
+
+    /// `control.Controller.observe`: translate one agent callback into the interface event, keeping the streamed
+    /// reply state the snapshot handoff needs.
+    pub fn observe(&self, kind: &str, data: &Value) {
+        self.prepare_observation(kind);
+        if let Some(event) = observed_event(kind, data) {
+            self.emit(event);
+        }
+    }
+
+    pub fn subscribe_hello(&self, after: Option<u64>) -> (crate::sse::Subscription, Value) {
+        self.log.subscribe_hello(after)
     }
 
     pub fn subscribe(&self, after: Option<u64>) -> crate::sse::Subscription {
@@ -1399,6 +1610,14 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
     let fresh_map = freehand_session::config::new_config_with(cwd.unwrap_or(&hub.cwd), true, None, &settings, &cache);
     let auth_json = hub.auth_json.clone().unwrap_or_else(freehand_session::paths::auth_json);
     let efforts = freehand_session::models::model_efforts_with(&fresh_map, None, &cache);
+    let mut connection_names = Map::new();
+    if let Some(Value::Object(connections)) = settings.get("connections") {
+        for (cid, profile) in connections {
+            if let Some(name) = profile.get("name").and_then(Value::as_str) {
+                connection_names.insert(cid.clone(), Value::String(name.to_string()));
+            }
+        }
+    }
     json!({
         "version": hub.version,
         "message_modes": ["steer", "queue"],
@@ -1406,6 +1625,8 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
         "no_project": no_project,
         "home": home_dir().to_string_lossy(),
         "sessions": rows,
+        "image_input_max": freehand_core::attachments::INPUT_MAX,
+        "image_max_bytes": freehand_core::attachments::budget(&Value::Object(fresh_map.clone())),
         "model": fresh_map.get("model").cloned().unwrap_or(Value::Null),
         "reasoning_effort": fresh_map.get("reasoning_effort").cloned().unwrap_or(Value::Null),
         "models_scope": models_scope(&fresh_map),
@@ -1415,6 +1636,7 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .unwrap_or("current"),
+        "connection_names": Value::Object(connection_names),
         "projects": projects,
         "projects_total": total,
         "pinned": pinned,

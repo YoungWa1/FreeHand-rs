@@ -35,6 +35,9 @@ enum Plan {
     SourceCheckout(PathBuf),
     /// The upgrade command and its arguments.
     Command(Vec<String>),
+    /// A binary installed by the release installer / portable zip: there is no package manager to upgrade it,
+    /// and running pip would install the upstream Python package over nothing (C-12).
+    Reinstall,
 }
 
 /// `cmd_update` (`cli.cmd_update`): one sentence for a checkout, the installer's exit code otherwise.
@@ -55,6 +58,17 @@ pub fn run() -> Result<i32, String> {
             Ok(0)
         }
         Plan::Command(command) => execute(&command),
+        Plan::Reinstall => {
+            println!(
+                "FreeHand-rs {} was installed from a release package without a package-manager receipt.",
+                freehand_core::APP_VERSION
+            );
+            println!(
+                "Update it by reinstalling the latest release, or run `freehand-rs update` with \
+                 FREEHAND_UPDATE_MANIFEST set to a release manifest."
+            );
+            Ok(0)
+        }
     }
 }
 
@@ -72,7 +86,20 @@ fn plan_for(exe: &Path, checkout: Option<PathBuf>) -> Plan {
     }
     match checkout {
         Some(root) => Plan::SourceCheckout(root),
-        None => Plan::Command(pip_command()),
+        // The release packages (NSIS installer, portable zip, install.sh) leave no receipts. Falling through to
+        // `python -m pip install ... freehand-ai` would try to upgrade the upstream Python package instead of this
+        // binary (C-12), so say how a release install is updated.
+        None => {
+            let stem = exe
+                .file_stem()
+                .map(|name| name.to_string_lossy().to_ascii_lowercase())
+                .unwrap_or_default();
+            if stem == "freehand" || stem == "freehand-rs" {
+                Plan::Reinstall
+            } else {
+                Plan::Command(pip_command())
+            }
+        }
     }
 }
 
@@ -163,9 +190,12 @@ fn asset_candidates(os: &str, arch: &str, exe: &str) -> Vec<String> {
         ("macos", _) => Some("x86_64-apple-darwin"),
         _ => None,
     };
+    // The unified runtime is shipped as `freehand-rs` (and `freehand-rs-<triple>`); the core binary as
+    // `freehand`. The release lane may name either (C-2).
     let mut names: Vec<String> = triple
-        .map(|triple| vec![format!("freehand-{triple}{exe}")])
+        .map(|triple| vec![format!("freehand-rs-{triple}{exe}"), format!("freehand-{triple}{exe}")])
         .unwrap_or_default();
+    names.push(format!("freehand-rs{exe}"));
     names.push(format!("freehand{exe}"));
     names
 }
@@ -512,7 +542,10 @@ mod tests {
     fn a_build_without_a_receipt_or_checkout_falls_back_to_pip() {
         let prefix = scratch("pip");
         assert_eq!(installer_command(&prefix), None);
-        assert_eq!(plan_for(&prefix.join("freehand"), None), Plan::Command(pip_command()));
+        assert_eq!(plan_for(&prefix.join("freehand"), None), Plan::Reinstall);
+        assert_eq!(plan_for(&prefix.join("freehand-rs"), None), Plan::Reinstall);
+        // The upstream pip recipe stays available for a foreign binary with no receipts and no checkout.
+        assert_eq!(plan_for(&prefix.join("other-name"), None), Plan::Command(pip_command()));
         assert_eq!(pip_command()[0], "python");
         assert!(pip_command().contains(&"--force-reinstall".to_string()));
         let _ = std::fs::remove_dir_all(&prefix);
@@ -586,15 +619,30 @@ mod tests {
     fn the_platform_triple_asset_is_preferred_and_the_bare_name_is_the_fallback() {
         assert_eq!(
             asset_candidates("windows", "x86_64", ".exe"),
-            vec!["freehand-x86_64-pc-windows-msvc.exe", "freehand.exe"]
+            vec![
+                "freehand-rs-x86_64-pc-windows-msvc.exe",
+                "freehand-x86_64-pc-windows-msvc.exe",
+                "freehand-rs.exe",
+                "freehand.exe"
+            ]
         );
         assert_eq!(
             asset_candidates("macos", "aarch64", ""),
-            vec!["freehand-aarch64-apple-darwin", "freehand"]
+            vec![
+                "freehand-rs-aarch64-apple-darwin",
+                "freehand-aarch64-apple-darwin",
+                "freehand-rs",
+                "freehand"
+            ]
         );
         assert_eq!(
             asset_candidates("linux", "x86_64", ""),
-            vec!["freehand-x86_64-unknown-linux-gnu", "freehand"]
+            vec![
+                "freehand-rs-x86_64-unknown-linux-gnu",
+                "freehand-x86_64-unknown-linux-gnu",
+                "freehand-rs",
+                "freehand"
+            ]
         );
         let assets = vec![Asset {
             sha256: "b".repeat(64),

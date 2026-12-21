@@ -482,10 +482,38 @@ async fn a_turn_records_its_message_checkpoint_end_and_changes() {
     fixture.idle().await;
 
     // `control.Controller.turn.record`: the snapshot's completion writes the message record with its commit.
+    // A text reply finishes before its checkpoint: `finish_text` may leave a placeholder with a null commit that the
+    // snapshot callback then fills in, so wait for the commit rather than sampling `messages.json` immediately.
     let dir = fixture.session_dir();
-    let records: Value =
-        serde_json::from_str(&std::fs::read_to_string(dir.join("messages.json")).expect("messages.json"))
-            .expect("valid messages.json");
+    let deadline = SystemTime::now() + Duration::from_secs(10);
+    let (records, entries): (Value, Value) = loop {
+        let value: Value =
+            serde_json::from_str(&std::fs::read_to_string(dir.join("messages.json")).expect("messages.json"))
+                .expect("valid messages.json");
+        let commit = value
+            .as_array()
+            .and_then(|records| records.first())
+            .and_then(|record| record.get("commit"))
+            .and_then(Value::as_str);
+        if let Some(commit) = commit {
+            let entries: Value = serde_json::from_str(
+                &std::fs::read_to_string(freehand_session::paths::snapshots_json(&dir)).unwrap_or_else(|_| "[]".into()),
+            )
+            .unwrap_or_else(|_| json!([]));
+            if entries.as_array().is_some_and(|entries| {
+                entries
+                    .iter()
+                    .any(|entry| entry["commit"] == json!(commit) && entry.get("end").is_some())
+            }) {
+                break (value, entries);
+            }
+        }
+        assert!(
+            SystemTime::now() < deadline,
+            "the checkpoint never filled the message record: {value}"
+        );
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    };
     let records = records.as_array().expect("an array");
     assert_eq!(records.len(), 1, "{records:?}");
     let commit = records[0]["commit"].as_str().expect("commit");
@@ -493,10 +521,6 @@ async fn a_turn_records_its_message_checkpoint_end_and_changes() {
     assert_eq!(records[0]["items"], json!(0));
 
     // `control.Controller.turn` / `snapshots.Snapshots.checkpoint`: the turn closed its checkpoint with an `end`.
-    let entries: Value = serde_json::from_str(
-        &std::fs::read_to_string(freehand_session::paths::snapshots_json(&dir)).expect("snapshots.json"),
-    )
-    .expect("valid snapshots.json");
     let entries = entries.as_array().expect("an array");
     assert!(
         entries
@@ -1093,20 +1117,17 @@ async fn every_steer_message_sent_while_busy_runs_in_order() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 2026-12-18: a message sent while the turn is settling
+// 0.1.6: text turns finish before a slow checkpoint
 
-/// 一次 turn 结束时会等快照（`wait_snapshot`）并报告变更（`report_changes`）。这个窗口里用户发来的消息曾经进入
-/// inbox 后没人取走：turn 已经做完了最后一次 `take_pending`，`finish_turn` 又清空了 `queued`/`waiting`，于是页面
-/// 在 `idle` 后看不到任何东西，直到下一条消息的 `consume_pending` 才把它作为 `queued: true` 交付出来。
-/// 现在收尾在 `work` 里、最后一次取队列之前完成，收尾后再取一次，消息成为下一轮。
+/// 0.1.6 closes a text-only turn's message record itself (`finish_text`) instead of waiting for the snapshot thread;
+/// consecutive replies keep message order while their checkpoints catch up.
 #[tokio::test]
-async fn a_message_sent_while_the_turn_is_settling_starts_the_next_turn() {
+async fn a_text_turn_finishes_before_a_slow_checkpoint_and_keeps_message_order() {
     let scripted = Scripted::new(vec![text_reply("first"), text_reply("second")]);
     let fixture = Fixture::new(Arc::clone(&scripted));
     fixture.seed();
     let app = fixture.app();
 
-    // 快照门一直不开：turn 的收尾会停在 `wait_snapshot` 上，直到本测试把它打开（模拟慢快照）。
     let settling = Arc::new(freehand_agent::agent::ToolsGate::new());
     let held = Arc::clone(&settling);
     fixture
@@ -1115,65 +1136,34 @@ async fn a_message_sent_while_the_turn_is_settling_starts_the_next_turn() {
             Arc::clone(&held)
         })));
 
-    send(
-        &app,
-        signed_post(
-            &format!("/api/sessions/{SID}/message"),
-            &fixture.hub,
-            &json!({ "text": "one" }),
-        ),
-    )
-    .await;
-    // 等到 `turn_end` 出现：turn 已结束，但收尾还没完（`busy` 仍为 true，`idle` 尚未发出）。
-    let deadline = SystemTime::now() + Duration::from_secs(10);
-    loop {
-        if fixture.types().iter().any(|kind| kind == "turn_end") {
-            break;
-        }
-        assert!(
-            SystemTime::now() < deadline,
-            "the turn never ended: {:?}",
-            fixture.types()
-        );
-        tokio::time::sleep(Duration::from_millis(10)).await;
+    for text in ["one", "two"] {
+        let response = send(
+            &app,
+            signed_post(
+                &format!("/api/sessions/{SID}/message"),
+                &fixture.hub,
+                &json!({ "text": text }),
+            ),
+        )
+        .await;
+        assert_eq!(json_of(response).await, json!({ "result": "started" }));
+        fixture.idle().await;
     }
-    tokio::time::sleep(Duration::from_millis(50)).await; // 让 worker 进入收尾的 `wait_snapshot`
-
-    // 收尾期间发来的消息：`busy` 仍为 true，所以它进入了 inbox。
-    let response = send(
-        &app,
-        signed_post(
-            &format!("/api/sessions/{SID}/message"),
-            &fixture.hub,
-            &json!({ "text": "two", "mode": "steer" }),
-        ),
-    )
-    .await;
-    assert_eq!(json_of(response).await, json!({ "result": "queued" }));
-
-    // 快照好了，收尾完成；消息应当成为第二轮，而不是留在 inbox 里。
-    settling.set();
-    fixture.idle().await;
 
     let events = fixture.events();
     let types = types_of(&events);
+    assert_eq!(count(&types, "turn_end"), 2, "{types:?}");
+    let messages: Value =
+        serde_json::from_str(&std::fs::read_to_string(fixture.session_dir().join("messages.json")).unwrap()).unwrap();
+    let messages = messages.as_array().expect("array");
     assert_eq!(
-        count(&types, "turn_end"),
-        2,
-        "the message sent while settling started the next turn: {types:?}"
-    );
-    let user_two = events
-        .iter()
-        .find(|event| event["type"] == json!("user") && event["text"] == json!("two"))
-        .expect("the second message's user event");
-    assert_eq!(
-        user_two["queued"],
-        json!(false),
-        "promoted as the next turn, not delivered as a queued echo: {user_two}"
+        messages.iter().map(|r| r["text"].as_str().unwrap()).collect::<Vec<_>>(),
+        vec!["one", "two"]
     );
     assert!(
-        !types.contains(&"returned"),
-        "the message must not be handed back to the input: {types:?}"
+        messages.iter().all(|record| record["commit"].is_null()),
+        "placeholders carry a null commit until the checkpoint fills them: {messages:?}"
     );
-    assert_eq!(scripted.calls(), 2, "both turns called the model");
+    settling.set();
+    assert_eq!(scripted.calls(), 2);
 }

@@ -15,7 +15,7 @@ use crate::paths;
 use crate::store;
 
 /// `session.USER_SETTINGS`: what a session copies from the settings as they are.
-pub const USER_SETTINGS: [&str; 22] = [
+pub const USER_SETTINGS: [&str; 25] = [
     "model",
     "reasoning_effort",
     "api_base",
@@ -33,15 +33,18 @@ pub const USER_SETTINGS: [&str; 22] = [
     "progress_updates",
     "next_question",
     "send_reasoning",
+    "image_max_bytes",
     "context_window",
     "max_output_tokens",
     "model_options",
     "service_tier",
+    "cache_keepalive_s",
+    "cache_keepalive_max",
     "context_prompt",
 ];
 
 /// `session.PROVIDER_SETTINGS`: copied only when the settings describe the same connection.
-pub const PROVIDER_SETTINGS: [&str; 9] = [
+pub const PROVIDER_SETTINGS: [&str; 10] = [
     "model",
     "api_base",
     "auth",
@@ -49,6 +52,7 @@ pub const PROVIDER_SETTINGS: [&str; 9] = [
     "request_extra",
     "context_window",
     "max_output_tokens",
+    "image_max_bytes",
     "model_options",
     "service_tier",
 ];
@@ -113,36 +117,41 @@ pub fn read_settings_under(home: &Path) -> Result<Map<String, Value>, SettingsEr
     Ok(data)
 }
 
-/// Shape check for the `compaction` object (X A9): upstream's validation refuses a non-object or wrong value types;
-/// a bad object used to load here and fail later inside the agent run.
+/// Full `compaction.validate` (F25/F90): the strict shape check lives in `freehand_core::config` and is shared with
+/// `Config::load`, so both entry points accept and refuse the same objects (unknown keys, model_overrides,
+/// positive threshold_tokens, safe-integer bounds).
 fn validate_compaction(data: &Map<String, Value>) -> Result<(), SettingsError> {
-    let Some(value) = data.get("compaction") else {
-        return Ok(());
-    };
-    if value.is_null() {
-        return Ok(());
+    let value = data.get("compaction").unwrap_or(&Value::Null);
+    freehand_core::config::validate_compaction(value).map_err(|error| SettingsError(format!("{error}.")))
+}
+
+/// Read-modify-write `config.json` under `config.lock` (F28/F37): every writer — CLI, TUI, MCP and the web
+/// server — takes the same lock, so a concurrent change to another key is never overwritten. Returns the saved
+/// document.
+pub fn update_settings_under<F: FnOnce(&mut Map<String, Value>)>(
+    home: &Path,
+    change: F,
+) -> io::Result<Map<String, Value>> {
+    let lock_path = paths::config_lock_under(home);
+    if let Some(parent) = lock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
     }
-    let Some(object) = value.as_object() else {
-        return Err(SettingsError("compaction must be a JSON object.".to_string()));
-    };
-    if let Some(enabled) = object.get("enabled") {
-        if !enabled.is_boolean() {
-            return Err(SettingsError("compaction.enabled must be true or false.".to_string()));
-        }
-    }
-    for key in ["threshold_tokens", "reserve_tokens", "keep_recent_tokens"] {
-        if let Some(field) = object.get(key) {
-            if field.is_null() {
-                continue;
-            }
-            if field.as_i64().map(|value| value < 0).unwrap_or(true) {
-                return Err(SettingsError(format!(
-                    "compaction.{key} must be a non-negative integer or null."
-                )));
-            }
-        }
-    }
-    Ok(())
+    let _guard = freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Config,
+        &lock_path,
+        freehand_core::lock::DEFAULT_TIMEOUTS,
+    )
+    .map_err(|error| io::Error::new(error.kind(), format!("could not lock settings: {error}")))?;
+    let mut data =
+        read_settings_under(home).map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error.to_string()))?;
+    change(&mut data);
+    write_settings_under(home, &data)?;
+    Ok(data)
+}
+
+/// [`update_settings_under`] for the machine's own FreeHand home.
+pub fn update_settings<F: FnOnce(&mut Map<String, Value>)>(change: F) -> io::Result<Map<String, Value>> {
+    update_settings_under(&paths::home(), change)
 }
 
 /// `session.load_settings`: the settings, or `{}` when the file cannot be used.

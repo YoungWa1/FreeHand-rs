@@ -54,6 +54,7 @@
     "Show rendered HTML": "显示 HTML 渲染结果", "Show HTML source": "显示 HTML 源码",
     "Show rendered Markdown": "显示 Markdown 渲染结果", "Show Markdown source": "显示 Markdown 源码",
     "No project": "无项目", "New session": "新建会话", "New conversation": "新建会话", "Projects": "项目",
+    "Load earlier messages": "加载更早的消息",
     "Conversations": "会话", "Go anywhere": "快速跳转", "Search sessions": "搜索会话", "Quick switcher": "快速切换",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
     "Loading…": "加载中…", "Try again": "重试", "Workbench": "工作台", "Working files": "工作文件",
@@ -156,6 +157,8 @@
     "Copy the last reply": "复制最后一条回复",
     "Copy working directory": "复制工作目录",
     "Copied": "已复制",
+    "Copy image": "复制图片", "Download image": "下载图片", "Save image as…": "图片另存为…",
+    "Image copied": "图片已复制", "Could not save this image.": "无法保存此图片。",
     "Copy reply": "复制回复",
     "Show it whole": "完整显示", "Image preview": "图片预览", "Preview image": "预览图片",
     "Previous image": "上一张", "Next image": "下一张",
@@ -283,9 +286,11 @@
     "The branch the work is on": "当前工作所在的分支", "Send (Enter)": "发送（Enter）", "Stop (Esc)": "停止（Esc）",
     "Send to the model as it works (Enter)": "在模型工作时发送（Enter）",
     "The model works on this session elsewhere; send once it is done": "模型正在别处处理此会话，完成后再发送",
+    "Search models, connections or sources": "搜索模型、连接或来源",
+    "Mark as unread": "标为未读",
     "Pin to the top": "置顶", "Search models": "搜索模型", "Models": "模型", "Favorites": "收藏",
-    "Recent": "最近使用", "All models": "全部模型", "Loading models…": "正在加载模型…",
-    "Other connections' models": "其他连接的模型",
+    "All models": "全部模型", "Loading models…": "正在加载模型…",
+    "All connections": "所有连接", "Manage connections": "管理连接", "Set by the model": "由模型决定",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
     "This service does not list its models. Type a model's name to use it.":
@@ -506,6 +511,13 @@
     "Nothing to commit": "没有可提交的内容", "Git actions": "Git 操作",
     "Close (Esc)": "关闭（Esc）", "Show": "显示", "Sort by": "排序",
     "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
+    // Dynamic/status strings that stayed English in Chinese UI (F69).
+    "Compacting context…": "正在压缩上下文…", "take back": "撤回", "Set by the model": "由模型设定",
+    "Overwrites your changes": "会覆盖你的改动", "Keeps your changes": "保留你的改动",
+    "Searching conversations…": "正在搜索会话…",
+    "More rows available in the downloaded file.": "更多行可在下载的文件中查看。",
+    "removed from the sidebar; its sessions are kept": "已从侧栏移除；其会话仍保留",
+    "Rewind the conversation to before your last message and send it again": "回退对话到最后一条消息之前并重新发送",
   });
   patterns.push(
     [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
@@ -515,6 +527,9 @@
     [/^(.+) · The (.+) API$/, "$1 · $2 接口"],
     [/^The (.+) API, through your gateway$/, "$1 接口，经由你的网关"], [/^The (.+) API, at (.+)$/, "$1 接口，地址 $2"],
     [/^The (.+) API$/, "$1 接口"], [/^New conversation in (.+)$/, "在 $1 中新建会话"],
+    [/^Running: (\d+)$/, "运行中：$1"], [/^Needs review: (\d+)$/, "待查看：$1"],
+    [/^(\d+) conversations? working$/, "$1 个会话正在运行"],
+    [/^(\d+) conversations? finished since you last looked$/, "$1 个会话已完成，尚未查看"],
     // a picker group pick, with the connection's name and the model both captured
     [/^New conversations will use (.+) with (.+)$/, "新会话将使用 $1 的 $2"],
     [/^Saved (.+) as (.+)'s default; new conversations will use (.+)$/,
@@ -535,11 +550,14 @@
   // summaries, the footers of replies)
   // Steps carry model-written titles and command text (`.cmd`), which are never translated; their `.status` is UI
   // chrome (`running · 59s`, `0.3s`, `stopped`, `exit 1 · 0.2s`) and is translated through the root below.
+  // User- and model-authored strings (session titles, project/folder names, file names, commands) must never be
+  // rewritten by the dictionary (F64); only the page chrome around them is translated.
   const excluded = "#log .say,#log .you,#log .step .cmd,code,pre,.math,textarea,.file-name,.commit-row,"
-    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
+    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw,"
+    + ".row .name,.proj-head .name,.name,.row .meta,.pop .sub,.welcome b,#crumb,.file-card-name,.sent-file-name";
   const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
-    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .step > summary > .status,#latest";
+    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .note,#log .step > summary > .status,#latest";
   function update() {
     scheduled = false;
     for (const root of document.querySelectorAll(roots)) {
@@ -566,8 +584,9 @@
           // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
           const to = original === null ? null : translate(original);
           if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
-          node.setAttribute(originalKey, original);
-          node.setAttribute(key, language === "zh" ? to : original);
+          if (node.getAttribute(originalKey) !== original) node.setAttribute(originalKey, original);
+          const next = language === "zh" ? to : original;
+          if (node.getAttribute(key) !== next) node.setAttribute(key, next);
         }
       }
     }
@@ -575,7 +594,15 @@
   const observer = new MutationObserver(() => {
     if (!scheduled) { scheduled = true; requestAnimationFrame(update); }
   });
-  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
+  // Attribute changes too: when the page restores an English placeholder after a suggestion or a session
+  // switch, the dictionary brings it back to the chosen language (F68).
+  observer.observe(document.body, {
+    childList: true,
+    subtree: true,
+    characterData: true,
+    attributes: true,
+    attributeFilter: ["placeholder", "title", "aria-label"],
+  });
   window.freehandLanguage = (value) => {
     language = value;
     document.documentElement.lang = value === "zh" ? "zh-CN" : "en";

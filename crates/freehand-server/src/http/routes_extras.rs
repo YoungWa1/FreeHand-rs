@@ -17,7 +17,7 @@ use std::sync::Arc;
 use axum::extract::{Path as AxumPath, State};
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
-use serde_json::{json, Map, Value};
+use serde_json::{json, Value};
 
 use freehand_workbench::export::py_truthy;
 use freehand_workbench::snapshots::{self, Checkpoint};
@@ -241,17 +241,9 @@ pub(crate) async fn g_rewind_preview(
     let workdir = control::session_workdir(&session, controller.cwd());
 
     let asked = {
-        // `export::timeline` reads the session's history files; it is file IO like the store below.
+        // `export.asked_count` scans the journal's lines without rebuilding the timeline.
         let read_session = session.clone();
-        blocking::run(move || {
-            Ok::<_, RouteError>(
-                export::timeline(&read_session)
-                    .iter()
-                    .filter(|entry| matches!(entry, export::TimelineEntry::User { queued: false, .. }))
-                    .count() as i64,
-            )
-        })
-        .await?
+        blocking::run(move || Ok::<_, RouteError>(export::asked_count(&read_session) as i64)).await?
     };
     if n < 0 || n >= asked {
         return Err(refused("There is no such message to go back to."));
@@ -366,24 +358,21 @@ pub(crate) async fn p_flag(
     };
     let controller = hub.controller_async(&sid).await?;
     let on = py_truthy(data.get("on"));
-    let path = freehand_session::paths::session_json(controller.dir());
-    // `server.Handler.json`: a read-modify-write of `session.json`. Both halves are file IO, so the whole cycle stays on
-    // one blocking thread; a write failure keeps the fixed 500 with the `OSError` detail.
+    let dir = controller.dir().to_path_buf();
+    // `server.Handler.json`: a read-modify-write of `session.json` under the metadata lock (C14), on one blocking
+    // thread; a write failure keeps the fixed 500 with the `OSError` detail.
     blocking::run(move || {
-        let mut info = match read_json(&path) {
-            Some(Value::Object(map)) => map,
-            _ => Map::new(),
-        };
-        if on {
-            info.insert(name.clone(), Value::Bool(true));
-        } else {
-            info.remove(&name);
-        }
-        if name == "archived" && on {
-            info.remove("pinned");
-        }
-        freehand_session::store::atomic_write_json(&path, &Value::Object(info))
-            .map_err(|error| reply::unexpected_error(format!("OSError: {error}")))
+        freehand_session::store::update_info(&dir, |info| {
+            if on {
+                info.insert(name.clone(), Value::Bool(true));
+            } else {
+                info.remove(&name);
+            }
+            if name == "archived" && on {
+                info.remove("pinned");
+            }
+        })
+        .map_err(|error| reply::unexpected_error(format!("OSError: {error}")))
     })
     .await?;
     controller.emit(json!({ "type": "flags", "state": controller.state() }));
@@ -510,11 +499,6 @@ fn read_records(session: &Path) -> Vec<Value> {
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())
         .unwrap_or_default()
-}
-
-fn read_json(path: &Path) -> Option<Value> {
-    let text = std::fs::read_to_string(path).ok()?;
-    serde_json::from_str(&text).ok()
 }
 
 /// `re.fullmatch(r"[0-9a-f]{7,64}", value)`.

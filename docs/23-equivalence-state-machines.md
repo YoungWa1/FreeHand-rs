@@ -1,9 +1,9 @@
-# 23 · 状态机对照表（上游 0.1.5 ↔ Rust）
+# 23 · 状态机对照表（上游 0.1.6 ↔ Rust）
 
 > 目的：把"等价"从**文件级覆盖**推进到**控制流级对照**。`docs/audit/Q` 的 A/B 矩阵能说明"有落点"，
 > 但看不见 `continue`/`return`/等待点这类分支差异；本表逐条列出来。
 >
-> 基准：`vendor/freehand-0.1.5`（仓库内，`UPSTREAM.lock` 校验）。行号是 2026-12-13 的；
+> 基准：`vendor/freehand-0.1.6`（仓库内，`UPSTREAM.lock` 校验；2026-12-21 由 0.1.5 升级，新增/变更分支见 `docs/audit/upstream-update-0.1.6.md`）。历史行号是 0.1.5 的；
 > 漂移时以符号名为准，先跑 `python tools/reanchor.py` 再更新本表。
 >
 > 两天重构的总背景（批次、原则、教训）见 [`24-refactoring-rationale.md`](24-refactoring-rationale.md)；
@@ -148,7 +148,7 @@
 | 7.3 | `elsewhere`（另一个进程持有会话锁）拒绝写 | 会话锁 `busy` + `elsewhere` | = | `session_lock` |
 | 7.4 | 事件流 `turn_start/tool_start/tool_end/turn_end` 顺序 | `journal`/SSE 事件；`hello` 的 `seq` 与 `state` 由 `EventLog::subscribe_hello` **同一把锁**读出（上游 `state()` 在 `subscribe()` 之后另取一次 `RLock`） | = | `turn_engine`/`journal_parity`；`docs/18` L-43 |
 | 7.5 | 共享命令 `!cmd` 的输出投递（control.py:573-576） | 空闲直接追加，忙时 deferred（下一轮） | ~ | `docs/18` L-21；投递晚一轮 |
-| 7.6 | Web ChatGPT 登录 `sign_in` 状态机（server.py:528-549） | `sign_in()` 返回"未实现" | - | `docs/18` L-34；功能差 |
+| 7.6 | Web ChatGPT 登录 `sign_in` 状态机（server.py:528-549） | `routes_settings::sign_in` 后台线程调用共享 `oauth::login`，`GET /api/settings` 轮询同一 `SignInState`（2026-12-18 起已实现） | = | `docs/18` L-34；`sign_in` 路由与 OAuth 共享用例 |
 
 ---
 
@@ -207,7 +207,7 @@ Rust 把它变成**可检查的固定序列**：
 | Web turn | 6 | 5 | 1 | 1 | 0 |
 | 锁顺序 | 7 | 5 | 2 | 0 | 0 |
 | 终端 PTY | 7 | 5 | 2 | 0 | 0 |
-| **合计** | **81** | **76** | **5** | **1** | **0** |
+| **合计** | **81** | **77** | **4** | **0** | **0** |
 
 **结论**：核心状态机的 81 个可观测分支里，76 个与上游同形同义；5 个形态不同但行为等价（`!cmd` 忙碌投递晚
 一轮，L-21；锁顺序的 debug 逆序断言，L-46；worker 异常的 stderr 提示，L-54；PTY 的退出码与查询序列两条，

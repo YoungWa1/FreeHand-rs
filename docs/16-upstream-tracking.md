@@ -783,3 +783,24 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 
 - 对照 `E:\Agent\FreeHand-rs-复评-2026-12-18-r2.md`（8.6 分）修复全部 6 条低优先级发现，并修掉一个 `gate_hook` 测试竞态：`web --stop` 探测分类 + 3 次重试；桌面更新识别 curl 对 HTTP 416 的 exit 0 伪成功并删除残片重下；修复 8 个 Markdown 文件被 Python 转义吞掉的字符（10 处）并加双侧「Markdown 无控制字符」门禁；`docs/26` 删陈旧条目并补齐出站/Git 覆盖说明；`ask` 提示转义控制字符；清理根目录未跟踪日志并加 `.gitignore`。
 - 台账 `docs/07` 265；实现差异 `docs/18` L-85。验证：fmt / clippy -D warnings / 全量 123 目标 1907 passed / xtask check / acceptance --strict（76/0/40/3）/ JS 7/7。
+
+
+### 7.35 2026-12-18：统一运行时、Web 滚动跟随修复与 R3 审查修复
+
+- 依据 `E:\Agent\FreeHand-rs-源码级审查测评-2026-12-18-R3.md`（8.2 分）全量修复 R3-1…R3-7：① 统一运行时 `freehand-rs.exe`（核心 CLI 进程内链接；`parse_args` 在首个透传参数后不再认领包装层开关；`runs_task` 改用 `is_task_invocation` 扫描第一个非选项词，修复 `--json sessions`/`--json web --help` 被误判为任务；`FREEHAND_SUBTASK_CHILD=1` 的子任务不再次参与路由池；`--version`/`--help` 统一用 `freehand_core::APP_VERSION`/`PRODUCT_VERSION`；NSIS/打包/便携 zip/Linux 发布/`install.sh` 统一单运行时；删除死参数 `-LegacySidecar`）。② `app.js` 滚动跟随：`settle` 用 `nearBottom()`、`latestSettle` 入 `view`、`scrollend`/定时器回调清理。③ 收尾：README 测试数（树内 1913、实跑 1915 passed）、`docs/10` freehand-agent 244、重算 `web/MANIFEST.json` 的 `app.js`、重新生成 `patches/web-ui.patch`；`docs/18`/`docs/25`/`docs/26`/README 同步统一运行时描述。
+- 台账 `docs/07` 266；实现差异 `docs/18` L-86。验证：fmt / clippy -D warnings（0 warning）/ 全量 126 段 1915 passed / 桌面 15 passed / xtask check / acceptance --strict（76/0/40/3）/ JS 7/7。
+
+
+### 7.36 2026-12-18 晚：全量去 Python 化（R3 调研落地）
+
+- 按 `FreeHand-rs-去Python化调研-2026-12-18.md` 的阶段 1–4 全量落地：`cargo xtask guard`（原 `tools/parity_guard.py`），语料 LF 固定（`.gitattributes`）并重记 `parity/guard/manifest.json`，固定用例快照 `parity/guard/corpus_cases.json`；删除假 Copilot 适配器，Copilot 测试改为对真实 Python 适配器（`FREEHAND_COPILOT_PYTHON`）的集成测试（缺环境/未登录 SKIP），纯逻辑与错误路径测试保留；`windows_process_tree.rs` 用 Windows PowerShell 中间层；全部 53 个 `.py` 与配套目录归档到仓库外 `E:\Agent\FreeHand-rs-python-archive\`；`xtask acceptance` 改读 `tests/fixtures/GENERATORS.json` 并去掉 `gen_golden.py`/`build_fixtures.py` 检查；`ci.yml` 的 gates 用 `cargo xtask guard --strict`、删除 `parity` 作业与 `setup-python`；`env.ps1` 删除 Python 探测；README/AGENTS/docs 同步。Copilot 是唯一需要外部运行时的**可选** provider：新增真正的 Rust 适配器 `freehand-copilot-bridge`（`crates/freehand-extras/src/bin/freehand_copilot_bridge.rs`），以 stdio JSON-RPC 2.0（`Content-Length` 帧）直连官方 Copilot CLI runtime（`copilot --headless --no-auto-update --stdio`），不再需要 Python SDK 适配器；未设置 `FREEHAND_COPILOT_PYTHON` 时 `freehand_core::copilot` 自动发现并启动 `freehand-copilot-bridge`（`FREEHAND_COPILOT_BIN` 可覆盖，`-c` 探测检查 `COPILOT_CLI_PATH` 或 PATH 上的 `copilot`）；设置时沿用解释器路径；`login` 设备码流程未实现，`call` 未做真实 runtime 端到端验证（运行时 112MB 下载超时）（`docs/18` L-87、`docs/26` §10）。
+- 台账 `docs/07` 267；实现差异 `docs/18` L-87。验证：fmt / clippy -D warnings / 全量 1915 passed / 桌面 15 passed / `xtask check` / `xtask acceptance --strict`（76/0/40/3）/ `xtask guard --strict` OK / JS 7/7；仓库内 `find . -name '*.py'`（排除 vendor/target）为空。
+
+### 7.38 2026-12-21：基准升级到 0.1.6
+
+- **新基准**：`E:\Agent\FreeHand\FreeHand-0.1.6`（`__version__ = "0.1.6"`，2026-12-19）；`vendor/freehand-0.1.6` 已录入，`UPSTREAM.lock` 重钉为 **0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d…`**（`captured 2026-12-21`）；旧 `vendor/freehand-0.1.5` 删除（历史仍由本文件与 `docs/audit/` 保留）。
+- **差异调研**：`docs/audit/upstream-update-0.1.6.md`（总览与逐模块行为变化）、`docs/audit/0.1.6-file-by-file-refactor.md`（51 文件账本）；新增 5 个模块 `attachments.py`、`safepath.py`、`runtime/imagefiles.py`、`runtime/pylaunch.py`、`runtime/tcp.py`，修改 25 个 Python 模块与 8 个 Web 文件（前端 +1,029/−521）。快照中 CHANGELOG `[Unreleased]` 的两项（#772 行内 `/skill` 补全、#739 状态行命令）按代码实际一并升级。
+- **Rust 实现**：见 `docs/audit/upstream-update-0.1.6.md` §3 的模块落点表；版本 `VERSION/PRODUCT_VERSION = "0.1.6"`、`APP_VERSION = "0.1.6.0"`、Cargo workspace 与 Tauri 配置 0.1.6。
+- **前端**：25 个 `web/` 文件对齐 0.1.6；本地 6 个补丁文件（含 `suggestions.js`）以 3-way merge 重放并人工解决 `app.js` 7 处冲突（`replayRoot`/live body、`unreadRow`/品牌、hello snapshot + hadCursor、giveBack/ensureSession、busy 发送确认），`patches/web-ui.patch` 与 `MANIFEST.json` 已重算。
+- **差异登记**：`docs/18` 新增 L-93（图片缩放无 Pillow 的 GIF/WebP 分支、TCP/pylaunch 平台等价、Copilot metadata RPC 容错、TUI 状态行/行内 skill 自绘实现）。
+- **验证**：全量门禁与测试结果见本轮提交/交付记录；`A-M9-06` 仍要求真实 0.1.6 parity 重录报告（本机无可用旧 Python 台架），否则保持 manual。

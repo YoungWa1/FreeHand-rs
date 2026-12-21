@@ -53,6 +53,9 @@ pub const ANTHROPIC_VERSION: &str = "2023-06-01";
 /// `Chat` has no default base (`providers.Chat`), so a missing one is the upstream `400` and not a defaulted URL.
 const CHAT_NEEDS_BASE: &str = "openai-chat needs api_base, e.g. https://openrouter.ai/api/v1";
 
+/// `providers._REDIRECT_ERROR` (0.1.6): a 3xx is never followed; the configured endpoint must be the final address.
+const REDIRECT_ERROR: &str = "The API returned a redirect. Configure the final API address instead.";
+
 /// `providers.key_env(cfg, provider)` (`providers.key_env`, 0.1.5): the variable that holds a session's key.
 ///
 /// A variable the config names is used as named. The provider's own (`OPENAI_API_KEY`, `ANTHROPIC_API_KEY`, …)
@@ -114,6 +117,8 @@ pub struct SendConfig {
     pub stored_api_key: Option<String>,
     /// `meta["session_id"]`, the raw string; the header carries [`normalize_uuid`] of it.
     pub session_id: Option<String>,
+    /// The session folder holding `image-blobs/` snapshot references (`imagefiles.outgoing`, 0.1.6).
+    pub session_dir: Option<PathBuf>,
     /// `$FREEHAND_HOME`, the home whose `copilot-status.json` keys the Copilot adapter's identity. Only Copilot reads
     /// it; a caller that keeps a session-scoped [`crate::copilot::Copilot`] passes it there instead.
     pub copilot_home: Option<PathBuf>,
@@ -141,6 +146,7 @@ impl Default for SendConfig {
             api_key_env: None,
             stored_api_key: None,
             session_id: None,
+            session_dir: None,
             copilot_home: None,
             config: json!({}),
             turn: 0,
@@ -272,6 +278,10 @@ pub struct SendReply {
     pub refusal: Option<Value>,
     /// Text steered into a live WebSocket response and now part of the transcript (`_steered`).
     pub steered: Vec<String>,
+    /// `_provider_context_window` / `_provider_context_tokens` (0.1.6 Copilot): the active prompt window and the
+    /// imported context size the adapter reported, if any.
+    pub provider_context_window: Option<u64>,
+    pub provider_context_tokens: Option<u64>,
 }
 
 impl SendReply {
@@ -297,6 +307,8 @@ impl SendReply {
         self.stop_reason = stop_reason;
         self.incomplete_details = incomplete_details;
         self.refusal = refusal;
+        self.provider_context_window = data.get("_provider_context_window").and_then(jsonnum::to_u64);
+        self.provider_context_tokens = data.get("_provider_context_tokens").and_then(jsonnum::to_u64);
         self
     }
 }
@@ -369,6 +381,14 @@ fn trace_request(cfg: &SendConfig, body: &Value, cache_points: Option<&[usize]>)
 }
 
 /// Record the outcome of request `n`. `fields` carry the reply's `output`/`usage`/`status` when there is one.
+/// Record a failed response row so `requests.jsonl` pairs every request with its outcome (F14).
+fn trace_failure(cfg: &SendConfig, number: Option<u64>, error: &ModelError) {
+    let mut fields = Map::new();
+    fields.insert("status".to_string(), json!(error.status()));
+    fields.insert("error".to_string(), Value::String(error.body().to_string()));
+    trace_response(cfg, number, false, fields);
+}
+
 fn trace_response(cfg: &SendConfig, number: Option<u64>, ok: bool, fields: Map<String, Value>) {
     let (Some(shared), Some(number)) = (cfg.trace.as_ref(), number) else {
         return;
@@ -398,6 +418,14 @@ pub async fn send_with_observer(
     http: &dyn HttpOnce,
     observer: Option<StreamObserver>,
 ) -> Result<SendReply, ModelError> {
+    // `imagefiles.outgoing(agent, provider)` (0.1.6): expand session snapshot references only for the request.
+    let expanded;
+    let items = if let Some(dir) = cfg.session_dir.as_deref() {
+        expanded = freehand_core::imagefiles::outgoing_items(items, cfg.provider.name(), dir);
+        expanded.as_slice()
+    } else {
+        items
+    };
     if cfg.provider == Provider::Copilot {
         return copilot::send_once(cfg.copilot_home.as_deref(), items, cfg, tools, observer.as_ref());
     }
@@ -432,7 +460,7 @@ pub async fn send_with_observer(
                     .map_err(|error| error.into_model_error())?,
             )
         } else {
-            api_key(cfg)
+            request_key(cfg)?
         };
         let headers = request_headers(cfg, key.as_deref())?;
         let traced = trace_request(
@@ -501,14 +529,30 @@ pub async fn send_with_observer(
                 emit_stream(sink.as_deref(), &kind, data);
             };
             http.post_streaming(url.as_str(), headers, payload.clone(), &on_event)
-                .await?
+                .await
         } else {
-            http.post(url.as_str(), headers, payload.clone()).await?
+            http.post(url.as_str(), headers, payload.clone()).await
+        };
+        let response = match response {
+            Ok(response) => response,
+            Err(error) => {
+                trace_failure(cfg, traced, &error);
+                return Err(error);
+            }
         };
         if !response.status.is_success() {
+            let status = response.status.as_u16();
+            let body = if (300..400).contains(&status) {
+                REDIRECT_ERROR.to_string()
+            } else {
+                response.body.clone()
+            };
             let mut failed = Map::new();
-            failed.insert("status".to_string(), json!(response.status.as_u16()));
+            failed.insert("status".to_string(), json!(status));
             trace_response(cfg, traced, false, failed);
+            if (300..400).contains(&status) {
+                return Err(ModelError::new(status, body));
+            }
             // `agent.Agent.call_model`: a `401` from a sign-in-backed credential refreshes it and tries exactly once
             // more, which is the one place this layer can hold that rule (the agent crate's retry loop does not
             // know `google`). Any other status is the provider error the caller handles.
@@ -525,6 +569,7 @@ pub async fn send_with_observer(
         }
         if let Ok(mut slot) = stream_error.lock() {
             if let Some(error) = slot.take() {
+                trace_failure(cfg, traced, &error);
                 return Err(error);
             }
         }
@@ -534,14 +579,23 @@ pub async fn send_with_observer(
             if let Some(error) = state.error.take() {
                 return Err(error);
             }
-            state.finish(observer.as_deref())?;
+            if let Err(error) = state.finish(observer.as_deref()) {
+                trace_failure(cfg, traced, &error);
+                return Err(error);
+            }
         }
-        let out = reply(
+        let out = match reply(
             cfg.provider,
             &response,
             streamed,
             if incremental { None } else { observer.as_deref() },
-        )?;
+        ) {
+            Ok(out) => out,
+            Err(error) => {
+                trace_failure(cfg, traced, &error);
+                return Err(error);
+            }
+        };
         // `agent.request_ends` advances only here, after a reply that reached the service and had a stop reason
         // (`providers.Anthropic.send`); `reply()` already rejected a stream that ended without one.
         if let Some(len) = messages_len {
@@ -622,6 +676,13 @@ async fn send_with_steer_inner(
     if cfg.provider != Provider::Responses || google_auth(cfg) {
         return send_with_observer(items, cfg, tools, http, observer).await;
     }
+    let expanded;
+    let items = if let Some(dir) = cfg.session_dir.as_deref() {
+        expanded = freehand_core::imagefiles::outgoing_items(items, cfg.provider.name(), dir);
+        expanded.as_slice()
+    } else {
+        items
+    };
     let url = request_url(cfg)?;
     let body = request_body(cfg, items, tools);
     // The HTTPS body keeps `stream`; the socket frame is the rewritten one.
@@ -644,7 +705,7 @@ async fn send_with_steer_inner(
         _ if crate::ws::auto_allows(&host, &model) => crate::ws::WsSetting::On,
         _ => return send_with_observer(items, cfg, tools, http, observer).await,
     };
-    let key = api_key(cfg);
+    let key = request_key(cfg)?;
     let headers = request_headers(cfg, key.as_deref())?;
     let fallback_cancel = tokio_util::sync::CancellationToken::new();
     let cancel = cancel.unwrap_or(&fallback_cancel);
@@ -697,6 +758,8 @@ async fn send_with_steer_inner(
                 incomplete_details: None,
                 refusal: None,
                 steered: result.steered,
+                provider_context_window: None,
+                provider_context_tokens: None,
             })
         }
         // The gate declined, or the socket fell back before its first event: the ordinary HTTPS call decides.
@@ -758,6 +821,60 @@ pub fn request_body(cfg: &SendConfig, items: &[Value], tools: &[Value]) -> Value
         // keeps this match honest about all four providers.
         Provider::Copilot => copilot::request_body(items, cfg, tools),
     }
+}
+
+/// The exact Anthropic wire body a request will send (with prompt-cache breakpoints marked), for 0.1.6 cache
+/// keep-alive: a refresh must reuse the same prefix or it would write the context again.
+pub fn anthropic_wire_body(cfg: &SendConfig, items: &[Value], tools: &[Value]) -> Value {
+    let mut body = request_body(cfg, items, tools);
+    if cfg.provider == Provider::Anthropic {
+        let points = anthropic_cache_points(cfg, &body);
+        if !points.is_empty() {
+            if let Some(Value::Array(messages)) = body.get_mut("messages") {
+                crate::anthropic_cache::mark_cache_points(messages, &points);
+            }
+        }
+    }
+    body
+}
+
+/// `Anthropic.keepalive` (0.1.6): a zero-output Messages request refreshing the prompt cache while a command runs.
+/// The same prefix as the last call, `max_tokens: 0`, not streamed; returns the normalised usage object.
+pub async fn anthropic_keepalive(cfg: &SendConfig, wire: &Value) -> Result<Value, ModelError> {
+    let mut ping = wire.clone();
+    if let Some(map) = ping.as_object_mut() {
+        map.remove("stream");
+        map.insert("max_tokens".to_string(), json!(0));
+    }
+    let url = request_url(cfg)?;
+    let key = request_key(cfg)?;
+    let headers = request_headers(cfg, key.as_deref())?;
+    let mut effective = cfg.effective_config();
+    let seconds = crate::transport::response_timeout(Some(&effective)).min(30.0);
+    if let Some(map) = effective.as_object_mut() {
+        map.insert("stream_idle_timeout_ms".to_string(), json!((seconds * 1000.0) as u64));
+    }
+    let payload = jsonpy::dumps_ascii(&ping).into_bytes();
+    let policy = crate::transport::RetryPolicy {
+        max_retries: 0,
+        ..Default::default()
+    };
+    let response =
+        crate::transport::post_json_with_config(&url, &headers, payload, &policy, None, Some(&effective)).await?;
+    if !response.status.is_success() {
+        let status = response.status.as_u16();
+        let body = if (300..400).contains(&status) {
+            REDIRECT_ERROR.to_string()
+        } else {
+            response.body.clone()
+        };
+        return Err(ModelError::new(status, body));
+    }
+    let data: Value = serde_json::from_str(&response.body).map_err(|_| ModelError::new(200, response.body.clone()))?;
+    if !data.is_object() {
+        return Err(ModelError::new(200, response.body));
+    }
+    Ok(anthropic_usage(&data))
 }
 
 /// `_prepare_options` (`anthropic/lib/vertex/_client.py:420-438`) for a Messages request: the model becomes part of
@@ -862,15 +979,37 @@ pub fn vertex_parts(base: &str) -> Option<(String, String, String)> {
 /// environment before `auth.Store().api_keys()` (`providers.api_key`). A falsy value at any step falls through,
 /// exactly as `if key:` does upstream.
 pub fn api_key(cfg: &SendConfig) -> Option<String> {
+    // 0.1.6: surrounding whitespace is trimmed; a whitespace-only value is an invalid key, not "no key".
     if let Some(key) = cfg.api_key.as_ref().filter(|key| !key.is_empty()) {
-        return Some(key.clone());
+        return Some(key.trim().to_string());
     }
     if let Some(env) = cfg.api_key_env() {
         if let Some(value) = std::env::var(&env).ok().filter(|value| !value.is_empty()) {
-            return Some(value);
+            return Some(value.trim().to_string());
         }
     }
-    cfg.stored_api_key.clone().filter(|key| !key.is_empty())
+    cfg.stored_api_key
+        .as_ref()
+        .filter(|key| !key.is_empty())
+        .map(|key| key.trim().to_string())
+}
+
+/// `providers.request_key(env_name)` (0.1.6): validate the selected key before it reaches an HTTP header. Bad
+/// characters can make the HTTP library echo the whole value in an error.
+pub fn request_key(cfg: &SendConfig) -> Result<Option<String>, ModelError> {
+    let key = api_key(cfg);
+    if let Some(key) = key.as_deref() {
+        if key.is_empty() || !key.chars().all(|ch| ch.is_ascii() && !ch.is_ascii_control()) {
+            let env = cfg
+                .api_key_env()
+                .unwrap_or_else(|| cfg.provider.api_key_env().to_string());
+            return Err(ModelError::transport(format!(
+                "Invalid API key for {env}; check the value for unexpected characters."
+            ))
+            .with_code(Some("need_login".to_string())));
+        }
+    }
+    Ok(key)
 }
 
 /// The headers one request carries, in upstream's order.
@@ -1886,6 +2025,7 @@ impl HttpOnce for ReqwestHttp {
             // The same decoder the whole-body `iter_sse` is built on: framing, joining and the tail flush live in
             // `sse.rs`, so a chunk boundary cannot make the streaming path disagree with the buffered one.
             let mut decoder = crate::sse::Decoder::new();
+            let mut terminal = false;
             while let Some(chunk) = stream.next().await {
                 let chunk = chunk.map_err(|error| match error {
                     // `agent.Agent._send_request`: once the headers arrived, a dropped body is a *stream* failure, not a
@@ -1906,14 +2046,29 @@ impl HttpOnce for ReqwestHttp {
                 all.extend_from_slice(&chunk);
                 // `providers.py` reads event by event: a complete frame is handed over before the next byte arrives.
                 for event in decoder.push(&chunk) {
+                    if terminal {
+                        break;
+                    }
+                    // Stop at the terminal frame (F10): completed/failed responses, message_stop and [DONE] end the
+                    // reply; frames after them are ignored and the connection is not read to the 20-minute idle limit.
+                    let end = is_terminal_sse(&event);
                     on_event(event);
+                    if end {
+                        terminal = true;
+                        break;
+                    }
+                }
+                if terminal {
+                    break;
                 }
             }
             // `iter_sse` flushes a final event when the stream ends without its blank line (`providers.iter_sse`).
             // Dropping the tail frame is what turned a complete Chat reply into "the stream ended before its final
             // chunk" — the `finish_reason` sits in exactly that frame.
-            for event in decoder.finish() {
-                on_event(event);
+            if !terminal {
+                for event in decoder.finish() {
+                    on_event(event);
+                }
             }
             Ok(Response {
                 status,
@@ -1922,6 +2077,32 @@ impl HttpOnce for ReqwestHttp {
             })
         })
     }
+}
+
+/// Whether an SSE frame ends the reply (`response.completed`/`response.failed`/`response.incomplete`,
+/// Anthropic `message_stop`, or Chat `[DONE]`) — F10.
+fn is_terminal_sse(event: &crate::sse::SseEvent) -> bool {
+    if let Some(name) = event.event.as_deref() {
+        if matches!(
+            name,
+            "response.completed" | "response.failed" | "response.incomplete" | "message_stop"
+        ) {
+            return true;
+        }
+    }
+    let data = event.data.trim();
+    if data == "[DONE]" {
+        return true;
+    }
+    serde_json::from_str::<serde_json::Value>(data)
+        .ok()
+        .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
+        .is_some_and(|kind| {
+            matches!(
+                kind.as_str(),
+                "response.completed" | "response.failed" | "response.incomplete" | "message_stop"
+            )
+        })
 }
 
 #[cfg(test)]

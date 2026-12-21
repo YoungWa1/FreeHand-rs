@@ -357,6 +357,8 @@ pub fn model_changes(config: &Map<String, Value>, model: &str) -> Map<String, Va
 }
 
 pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<String, Value>) -> Map<String, Value> {
+    // Copilot auto is a router, not the unrelated model named "auto" in a shared catalog (0.1.6).
+    let routed = config.get("provider").and_then(Value::as_str) == Some("copilot") && model == "auto";
     let options = config
         .get("model_options")
         .filter(|value| truthy(value))
@@ -373,12 +375,22 @@ pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<
                 .unwrap_or(Value::Null);
             changed.insert(
                 "context_window".to_string(),
-                first_truthy(vec![window, ctx_or_null(model, cache)]),
+                if routed {
+                    window
+                } else {
+                    first_truthy(vec![window, ctx_or_null(model, cache)])
+                },
             );
         }
         Some(options) => {
             let defaults = config.get("model_defaults").and_then(Value::as_object);
-            for key in ["context_window", "max_output_tokens", "request_extra", "service_tier"] {
+            for key in [
+                "context_window",
+                "max_output_tokens",
+                "image_max_bytes",
+                "request_extra",
+                "service_tier",
+            ] {
                 changed.insert(
                     key.to_string(),
                     defaults
@@ -402,7 +414,7 @@ pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<
                     }
                 }
             }
-            if !changed.get("context_window").map(truthy).unwrap_or(false) {
+            if !routed && !changed.get("context_window").map(truthy).unwrap_or(false) {
                 changed.insert("context_window".to_string(), ctx_or_null(model, cache));
             }
         }

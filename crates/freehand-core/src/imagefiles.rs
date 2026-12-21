@@ -1,0 +1,539 @@
+//! Freeze local transcript images once and expand their session-relative references only for requests
+//! (`runtime/imagefiles.py`, upstream 0.1.6).
+//!
+//! The transcript keeps `freehand-image:<sha256>`; the bytes live under `<session>/image-blobs/<sha256>`. A local
+//! file named in a user message is frozen when the transcript is saved; requests expand the reference to a data URL
+//! (or, for Anthropic, a URL source naming the snapshot) without re-reading the original file.
+
+use std::fs;
+use std::io::{Read as _, Write as _};
+use std::path::{Component, Path, PathBuf};
+
+use base64::Engine as _;
+use serde_json::{json, Map, Value};
+use sha2::{Digest as _, Sha256};
+
+/// The prefix a frozen image reference carries in the transcript.
+pub const PREFIX: &str = "freehand-image:";
+/// The directory under a session folder holding the frozen bytes.
+pub const DIRECTORY: &str = "image-blobs";
+/// The largest local image read into a snapshot.
+pub const MAX_BYTES: usize = 20_000_000;
+
+/// Supported image MIME type from the leading bytes (`imagefiles.image_mime`).
+pub fn image_mime(data: &[u8]) -> &'static str {
+    crate::tokens::image_mime(data)
+}
+
+fn crc32(data: &[u8]) -> u32 {
+    let mut crc = 0xFFFF_FFFFu32;
+    for &byte in data {
+        crc ^= byte as u32;
+        for _ in 0..8 {
+            let mask = (crc & 1).wrapping_neg();
+            crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+        }
+    }
+    !crc
+}
+
+/// Check PNG chunk framing and checksums without decompressing untrusted pixel data.
+fn complete_png(data: &[u8]) -> bool {
+    if data.len() < 16 || &data[8..16] != b"\x00\x00\x00\x0dIHDR" {
+        return false;
+    }
+    let mut pos = 8usize;
+    let mut has_pixels = false;
+    while pos + 12 <= data.len() {
+        let size = u32::from_be_bytes([data[pos], data[pos + 1], data[pos + 2], data[pos + 3]]) as usize;
+        let kind = &data[pos + 4..pos + 8];
+        let end = match pos.checked_add(8).and_then(|value| value.checked_add(size)) {
+            Some(end) if end + 4 <= data.len() => end,
+            _ => return false,
+        };
+        let expected = u32::from_be_bytes([data[end], data[end + 1], data[end + 2], data[end + 3]]);
+        if crc32(&data[pos + 4..end]) != expected {
+            return false;
+        }
+        if kind == b"IDAT" && size > 0 {
+            has_pixels = true;
+        }
+        if kind == b"IEND" {
+            return has_pixels && size == 0;
+        }
+        pos = end + 4;
+    }
+    false
+}
+
+/// Whether the bytes look like a complete image (framing, not pixel decoding).
+pub fn looks_complete(data: &[u8]) -> bool {
+    match image_mime(data) {
+        "image/png" => complete_png(data),
+        "image/jpeg" => match data.windows(2).position(|window| window == b"\xff\xda") {
+            Some(scan) => data[scan + 8..].windows(2).any(|window| window == b"\xff\xd9"),
+            None => false,
+        },
+        "image/gif" => match data[13..].iter().position(|byte| *byte == b',') {
+            Some(offset) => {
+                let frame = 13 + offset;
+                data[frame + 11..].windows(2).any(|window| window == b"\x00;")
+            }
+            None => false,
+        },
+        "image/webp" => {
+            if data.len() < 16 {
+                return false;
+            }
+            let end = 8usize + u32::from_le_bytes([data[4], data[5], data[6], data[7]]) as usize;
+            end > 20 && end <= data.len() && matches!(&data[12..16], b"VP8 " | b"VP8L" | b"VP8X")
+        }
+        _ => false,
+    }
+}
+
+fn read_image(path: &Path, limit: usize) -> Result<Vec<u8>, String> {
+    let meta = match fs::metadata(path) {
+        Ok(meta) if meta.is_file() => meta,
+        _ => return Err("image does not exist or is not a regular file.".to_string()),
+    };
+    if meta.len() as usize > limit {
+        return Err("image is too large.".to_string());
+    }
+    let mut data = Vec::new();
+    fs::File::open(path)
+        .and_then(|file| file.take(limit as u64 + 1).read_to_end(&mut data))
+        .map_err(|error| error.to_string())?;
+    if data.len() > limit {
+        return Err("image is too large.".to_string());
+    }
+    if !looks_complete(&data) {
+        return Err("not a supported PNG, JPEG, GIF or WEBP image.".to_string());
+    }
+    Ok(data)
+}
+
+fn percent_decode(text: &str) -> Result<String, String> {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0usize;
+    let hex = |byte: u8| match byte {
+        b'0'..=b'9' => Some(byte - b'0'),
+        b'a'..=b'f' => Some(byte - b'a' + 10),
+        b'A'..=b'F' => Some(byte - b'A' + 10),
+        _ => None,
+    };
+    while i < bytes.len() {
+        if bytes[i] == b'%' {
+            if i + 2 >= bytes.len() {
+                return Err("invalid file URL.".to_string());
+            }
+            let (Some(high), Some(low)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) else {
+                return Err("invalid file URL.".to_string());
+            };
+            out.push(high * 16 + low);
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8(out).map_err(|_| "invalid file URL.".to_string())
+}
+
+fn expanduser(raw: &str) -> String {
+    if raw == "~" {
+        return std::env::var("HOME")
+            .or_else(|_| std::env::var("USERPROFILE"))
+            .unwrap_or_else(|_| raw.to_string());
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        if let Ok(home) = std::env::var("HOME").or_else(|_| std::env::var("USERPROFILE")) {
+            return Path::new(&home).join(rest).to_string_lossy().into_owned();
+        }
+    }
+    raw.to_string()
+}
+
+fn absolute(path: &Path) -> PathBuf {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let mut out = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out
+}
+
+/// `imagefiles.local_data`: the bytes of a local image named in a user message, within the allowed roots.
+pub fn local_data(raw: &str, workdir: &Path, home: Option<&Path>, limit: usize) -> Result<Vec<u8>, String> {
+    let mut raw = raw.to_string();
+    if raw.to_ascii_lowercase().starts_with("file:") {
+        let rest = &raw[5..];
+        let rest = rest.strip_prefix("//").unwrap_or(rest);
+        let (netloc, path_part) = rest
+            .split_once('/')
+            .map(|(host, path)| (host, format!("/{path}")))
+            .unwrap_or(("", rest.to_string()));
+        if !netloc.eq_ignore_ascii_case("") && !netloc.eq_ignore_ascii_case("localhost") {
+            return Err("not a local file URL.".to_string());
+        }
+        if !path_part.starts_with('/') {
+            return Err("not a local file URL.".to_string());
+        }
+        raw = percent_decode(&path_part)?;
+    }
+    if raw.contains('\0') {
+        return Err("local image path contains a NUL byte.".to_string());
+    }
+    let expanded = PathBuf::from(expanduser(&raw));
+    let combined = if expanded.is_absolute() {
+        expanded
+    } else {
+        workdir.join(expanded)
+    };
+    let clean = |path: PathBuf| -> PathBuf {
+        let text = path.to_string_lossy().into_owned();
+        PathBuf::from(crate::paths::strip_verbatim(&text))
+    };
+    let resolved = clean(fs::canonicalize(&combined).unwrap_or_else(|_| absolute(&combined)));
+    let mut roots = vec![workdir.to_path_buf(), std::env::temp_dir(), PathBuf::from("/tmp")];
+    if let Some(home) = home {
+        let images = home.join("images");
+        if !fs::symlink_metadata(&images).is_ok_and(|meta| crate::safepath::is_link(&meta)) {
+            roots.push(images);
+        }
+    }
+    let resolve_root = |root: &Path| clean(fs::canonicalize(root).unwrap_or_else(|_| absolute(root)));
+    let inside = resolved
+        .ancestors()
+        .skip(1)
+        .any(|parent| roots.iter().any(|root| resolve_root(root) == parent));
+    if !inside {
+        return Err("image is outside the working, attachment and temporary directories.".to_string());
+    }
+    read_image(&resolved, limit)
+}
+
+fn sha256_hex(data: &[u8]) -> String {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
+}
+
+/// Store bytes under `<home>/image-blobs/<sha256>` atomically and return the transcript reference.
+pub fn store(home: &Path, data: &[u8]) -> Result<String, String> {
+    let folder = home.join(DIRECTORY);
+    fs::create_dir_all(&folder).map_err(|error| error.to_string())?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = fs::set_permissions(&folder, fs::Permissions::from_mode(0o700));
+    }
+    if fs::symlink_metadata(&folder).is_ok_and(|meta| crate::safepath::is_link(&meta)) {
+        return Err("invalid image storage directory.".to_string());
+    }
+    let digest = sha256_hex(data);
+    let target = folder.join(&digest);
+    if !target.exists() {
+        let temp = folder.join(format!(".{digest}.{}.tmp", std::process::id()));
+        let written = (|| -> std::io::Result<()> {
+            let mut file = fs::File::create(&temp)?;
+            file.write_all(data)?;
+            file.sync_all()?;
+            fs::rename(&temp, &target)
+        })();
+        let _ = fs::remove_file(&temp);
+        written.map_err(|error| error.to_string())?;
+    }
+    Ok(format!("{PREFIX}{digest}"))
+}
+
+fn block_url(block: &Map<String, Value>) -> Option<String> {
+    match block.get("type").and_then(Value::as_str) {
+        Some("image") => {
+            if let Some(source) = block.get("source").and_then(Value::as_object) {
+                if source.get("type").and_then(Value::as_str) == Some("base64")
+                    && source
+                        .get("data")
+                        .and_then(Value::as_str)
+                        .is_some_and(|data| !data.is_empty())
+                {
+                    return None;
+                }
+                if source.get("type").and_then(Value::as_str) == Some("url") {
+                    if let Some(url) = source.get("url").and_then(Value::as_str).filter(|url| !url.is_empty()) {
+                        return Some(url.to_string());
+                    }
+                }
+            }
+            block
+                .get("path")
+                .and_then(Value::as_str)
+                .filter(|path| !path.is_empty())
+                .map(str::to_string)
+        }
+        Some("image_url" | "input_image") => {
+            let mut raw = block.get("image_url").cloned();
+            while let Some(Value::Object(map)) = raw.as_ref() {
+                raw = map.get("url").or_else(|| map.get("image_url")).cloned();
+            }
+            raw.and_then(|value| value.as_str().map(str::to_string))
+                .filter(|url| !url.is_empty())
+                .or_else(|| {
+                    block
+                        .get("path")
+                        .and_then(Value::as_str)
+                        .filter(|path| !path.is_empty())
+                        .map(str::to_string)
+                })
+        }
+        _ => None,
+    }
+}
+
+fn unavailable(provider: &str, reason: &str, cache: Option<&Value>) -> Value {
+    let kind = if provider == "openai-responses" {
+        "input_text"
+    } else {
+        "text"
+    };
+    let mut block = Map::new();
+    block.insert("type".to_string(), Value::String(kind.to_string()));
+    block.insert(
+        "text".to_string(),
+        Value::String(format!("[harness] image not sent: {reason}")),
+    );
+    if let Some(cache) = cache {
+        block.insert("cache_control".to_string(), cache.clone());
+    }
+    Value::Object(block)
+}
+
+fn image_block(provider: &str, value: &str, detail: Option<&str>, cache: Option<&Value>) -> Value {
+    let detail = detail.filter(|detail| matches!(*detail, "auto" | "low" | "high"));
+    let mut out = Map::new();
+    match provider {
+        "anthropic" => {
+            out.insert("type".to_string(), Value::String("image".to_string()));
+            let source = if let Some(rest) = value.strip_prefix("data:") {
+                rest.split_once(";base64,")
+                    .map(|(mime, data)| json!({"type": "base64", "media_type": mime, "data": data}))
+                    .unwrap_or_else(|| json!({"type": "url", "url": value}))
+            } else {
+                json!({"type": "url", "url": value})
+            };
+            out.insert("source".to_string(), source);
+            if let Some(cache) = cache {
+                out.insert("cache_control".to_string(), cache.clone());
+            }
+        }
+        "openai-responses" => {
+            out.insert("type".to_string(), Value::String("input_image".to_string()));
+            out.insert("image_url".to_string(), Value::String(value.to_string()));
+            if let Some(detail) = detail {
+                out.insert("detail".to_string(), Value::String(detail.to_string()));
+            }
+        }
+        _ => {
+            out.insert("type".to_string(), Value::String("image_url".to_string()));
+            let mut url = Map::new();
+            url.insert("url".to_string(), Value::String(value.to_string()));
+            if let Some(detail) = detail {
+                url.insert("detail".to_string(), Value::String(detail.to_string()));
+            }
+            out.insert("image_url".to_string(), Value::Object(url));
+            if let Some(cache) = cache {
+                out.insert("cache_control".to_string(), cache.clone());
+            }
+        }
+    }
+    Value::Object(out)
+}
+
+fn replace_content(
+    provider: &str,
+    block: &Value,
+    convert: &mut dyn FnMut(&str) -> Result<Option<String>, String>,
+) -> Value {
+    let Some(map) = block.as_object() else {
+        return block.clone();
+    };
+    if map.get("type").and_then(Value::as_str) == Some("tool_result") {
+        if let Some(Value::Array(content)) = map.get("content") {
+            let replaced: Vec<Value> = content
+                .iter()
+                .map(|part| replace_content(provider, part, convert))
+                .collect();
+            let changed = content.iter().zip(replaced.iter()).any(|(old, new)| old != new);
+            if !changed {
+                return block.clone();
+            }
+            let mut next = map.clone();
+            next.insert("content".to_string(), Value::Array(replaced));
+            return Value::Object(next);
+        }
+    }
+    let Some(url) = block_url(map) else {
+        return block.clone();
+    };
+    let cache = map.get("cache_control");
+    let value = match convert(&url) {
+        Ok(Some(value)) => value,
+        Ok(None) => return block.clone(),
+        Err(reason) => return unavailable(provider, &reason, cache),
+    };
+    let detail = map.get("detail").and_then(Value::as_str).or_else(|| {
+        map.get("image_url")
+            .and_then(Value::as_object)
+            .and_then(|raw| raw.get("detail"))
+            .and_then(Value::as_str)
+    });
+    image_block(provider, &value, detail, cache)
+}
+
+fn replace_items(
+    provider: &str,
+    items: &[Value],
+    convert: &mut dyn FnMut(&str) -> Result<Option<String>, String>,
+) -> Vec<Value> {
+    items
+        .iter()
+        .map(|item| {
+            let Some(map) = item.as_object() else {
+                return item.clone();
+            };
+            if map.get("role").and_then(Value::as_str) != Some("user") {
+                return item.clone();
+            }
+            let Some(Value::Array(content)) = map.get("content") else {
+                return item.clone();
+            };
+            let replaced: Vec<Value> = content
+                .iter()
+                .map(|part| replace_content(provider, part, convert))
+                .collect();
+            if content.iter().zip(replaced.iter()).all(|(old, new)| old == new) {
+                return item.clone();
+            }
+            let mut next = map.clone();
+            next.insert("content".to_string(), Value::Array(replaced));
+            Value::Object(next)
+        })
+        .collect()
+}
+
+/// `imagefiles.capture`: freeze local file references in the transcript into session snapshots.
+pub fn capture_items(items: &[Value], provider: &str, workdir: &Path, home: &Path, limit: usize) -> Vec<Value> {
+    let mut freeze = |url: &str| -> Result<Option<String>, String> {
+        let lower = url.to_ascii_lowercase();
+        if !lower.starts_with("file:") {
+            if let Some(colon) = url.find(':') {
+                let scheme = &url[..colon];
+                if scheme.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic())
+                    && scheme
+                        .chars()
+                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+                {
+                    return Ok(None);
+                }
+            }
+        }
+        let data = local_data(url, workdir, Some(home), limit)?;
+        store(home, &data).map(Some)
+    };
+    replace_items(provider, items, &mut freeze)
+}
+
+/// `imagefiles.outgoing`: expand `freehand-image:` references for one request.
+pub fn outgoing_items(items: &[Value], provider: &str, home: &Path) -> Vec<Value> {
+    let mut expand = |url: &str| -> Result<Option<String>, String> {
+        let Some(digest) = url.strip_prefix(PREFIX) else {
+            return Ok(None);
+        };
+        let folder = home.join(DIRECTORY);
+        let digest_ok = digest.len() == 64 && digest.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'));
+        if !digest_ok
+            || fs::symlink_metadata(&folder).is_ok_and(|meta| crate::safepath::is_link(&meta))
+            || fs::symlink_metadata(folder.join(digest)).is_ok_and(|meta| crate::safepath::is_link(&meta))
+        {
+            return Err("invalid image snapshot.".to_string());
+        }
+        let data = read_image(&folder.join(digest), MAX_BYTES)?;
+        if sha256_hex(&data) != digest {
+            return Err("image snapshot has changed.".to_string());
+        }
+        let mime = image_mime(&data);
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
+        Ok(Some(format!("data:{mime};base64,{encoded}")))
+    };
+    replace_items(provider, items, &mut expand)
+}
+
+/// Whether a transcript item list contains any frozen reference (for copying `image-blobs` on fork).
+pub fn references_snapshot(items: &[Value]) -> bool {
+    items.iter().any(|item| item.to_string().contains(PREFIX))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn valid_png() -> Vec<u8> {
+        vec![
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R', 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+            0x0a, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d,
+            0xb4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ]
+    }
+
+    #[test]
+    fn png_framing_and_crc_are_checked() {
+        // A tiny valid 1x1 PNG (IHDR + IDAT + IEND).
+        let png: &[u8] = &[
+            0x89, b'P', b'N', b'G', 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, b'I', b'H', b'D', b'R', 0x00, 0x00,
+            0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4, 0x89, 0x00, 0x00, 0x00,
+            0x0a, b'I', b'D', b'A', b'T', 0x78, 0x9c, 0x63, 0x00, 0x01, 0x00, 0x00, 0x05, 0x00, 0x01, 0x0d, 0x0a, 0x2d,
+            0xb4, 0x00, 0x00, 0x00, 0x00, b'I', b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
+        ];
+        assert!(looks_complete(png));
+        let mut broken = png.to_vec();
+        broken[40] ^= 0xff;
+        assert!(!looks_complete(&broken), "a bad CRC rejects the image");
+        assert!(!looks_complete(b"not an image"));
+    }
+
+    #[test]
+    fn store_and_outgoing_round_trip_with_hash_validation() {
+        let home = std::env::temp_dir().join(format!("freehand-imagefiles-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let data = valid_png();
+        let reference = store(&home, &data).unwrap();
+        let items = vec![json!({"role": "user", "content": [{"type": "input_image", "image_url": reference}]})];
+        let out = outgoing_items(&items, "openai-responses", &home);
+        let url = out[0]["content"][0]["image_url"].as_str().unwrap();
+        assert!(url.starts_with("data:image/png;base64,"));
+        let missing = vec![
+            json!({"role": "user", "content": [{"type": "input_image", "image_url": format!("{PREFIX}{}", "0".repeat(64))}]}),
+        ];
+        let replaced = outgoing_items(&missing, "openai-responses", &home);
+        assert!(replaced[0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("image not sent"));
+        let _ = fs::remove_dir_all(&home);
+    }
+}

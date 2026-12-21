@@ -23,3 +23,8 @@ freehand-session = { path = "../freehand-session" }
 # The connections panel reports whether the Google Cloud sign-in Vertex AI needs is present (`google::problem`), which
 # is the one provider-layer question the workbench asks.
 freehand-providers = { path = "../freehand-providers" }
+
+[[test]]
+name = "fake_mcp_server"
+path = "tests/fake_mcp_server.rs"
+harness = false

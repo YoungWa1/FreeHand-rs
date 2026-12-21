@@ -151,7 +151,7 @@ async fn responses_call_matches_the_python_request_fixture() {
     // 0.1.3 deleted `Accept` and the browser UA from the provider header lists; the UA is the transport's.
     assert_eq!(header(&call.headers, "Accept"), None);
     assert_eq!(header(&call.headers, "User-Agent"), None);
-    assert_eq!(USER_AGENT, "freehand/0.1.5");
+    assert_eq!(USER_AGENT, "freehand/0.1.6");
     assert_eq!(header(&call.headers, "Authorization"), Some("Bearer sk-test"));
     // The header is the normalised UUID; `prompt_cache_key` in the body must stay the raw string.
     assert_eq!(header(&call.headers, "session_id"), Some(SESSION_UUID));

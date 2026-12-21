@@ -1,8 +1,33 @@
+diff --git a/app.css b/app.css
+index f9a4044..bd3a93f 100644
+--- a/app.css
++++ b/app.css
+@@ -469,8 +469,9 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
+               font-size: 13px; margin-top: 6px; color: var(--muted); }
+ .transport-warning { border-left: 3px solid var(--amber); padding-left: 14px; }
+ .turn[open] { border-bottom: 1px solid var(--hair); padding-bottom: 10px; margin-bottom: 16px; }
+-.turn > .body { max-height: min(320px, 50vh); overflow: auto; overscroll-behavior: contain;
+-                scrollbar-width: thin; padding-right: 10px; }
++/* Local patch (docs/18 L-77): a turn's body is not height-capped and does not scroll on its own; the whole log
++   scrolls as one page, so a long reply is readable without a nested scrollbar. */
++.turn > .body { padding-right: 10px; }
+ /* Work opens directly onto readable steps, not another command-count disclosure. */
+ .work.cmds > summary { display: none; }
+ 
 diff --git a/app.js b/app.js
-index 925061b..1c7fa32 100644
+index b60436f..792f566 100644
 --- a/app.js
 +++ b/app.js
-@@ -126,11 +126,12 @@ async function api(path, body) {
+@@ -91,7 +91,7 @@ const view = {
+   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
+   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
+   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
+-  assetTimer: null,
++  assetTimer: null, latestSettle: 0,
+ };
+ // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
+ const recall = (key, fallback) => {
+@@ -127,11 +127,12 @@ async function api(path, body) {
    }
    return readResponse(response);
  }
@@ -16,7 +41,16 @@ index 925061b..1c7fa32 100644
  const authURL = (path) => {
    if (!view.assetTicket) throw new Error("This conversation has no asset ticket; reopen it.");
    return withTicket(path, view.assetTicket);
-@@ -716,14 +717,33 @@ function followScroll() {
+@@ -391,7 +392,7 @@ const when = (ts) => {
+     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
+       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
+ };
+-const baseName = (path) => path.split("/").filter(Boolean).pop() || "/";
++const baseName = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || "/";
+ // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
+ const effortName = (effort, offered) => (effort === "none" ? "Off"
+   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
+@@ -731,14 +732,33 @@ function followScroll() {
    syncLatest();
  }
  
@@ -34,7 +68,7 @@ index 925061b..1c7fa32 100644
  function add(node, where) {
    if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
    const stick = nearBottom();
-   const parent = where || log;
+   const parent = where || view.replayRoot || log;
 -  // while the model works its line stays last, at the foot of the turn: what comes in goes in above it
 -  const line = parent === log ? view.working || (log.lastElementChild?.matches(".turn.live") ? log.lastElementChild
 -    : null) : null;
@@ -51,10 +85,10 @@ index 925061b..1c7fa32 100644
 +      : null) : null;
 +    if (line && line !== node) log.insertBefore(node, line); else parent.appendChild(node);
 +  }
-   if (stick) toBottom(); else syncLatest();
-   return node;
- }
-@@ -826,6 +846,7 @@ function paceFrame(now) {
+   if (!view.replaying) {
+     if (stick) toBottom(); else syncLatest();
+   }
+@@ -843,6 +863,7 @@ function paceFrame(now) {
  }
  
  function closeBlocks(now = false) {
@@ -62,7 +96,7 @@ index 925061b..1c7fa32 100644
    if (view.text) {
      view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
      closePaced(view.text, now);
-@@ -864,12 +885,11 @@ function toolDescription(args) {
+@@ -881,12 +902,11 @@ function toolDescription(args) {
    return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
  }
  
@@ -79,32 +113,71 @@ index 925061b..1c7fa32 100644
  }
  
  function addTool(name, args) {
-@@ -941,9 +961,12 @@ function foldRun(nodes, took, live = false) {
+@@ -930,6 +950,7 @@ function endTool(tool, data) {
+   tool.status.textContent = data.status || "";
+   tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
+   tool.box.open = data.ok === false;
++  if (!view.replaying && nearBottom()) toBottom();    // the output written or shown may have made the page taller
+ }
+ 
+ // A turn that is over keeps its answer in sight. Its commands and context edits fold into one line above the
+@@ -958,10 +979,29 @@ function foldRun(nodes, took, live = false) {
    const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
    const work = lastOf(WORK);
    const answer = lastOf(".say:not(.think)");
 -  const inside = live ? all.filter((n) => n.matches(WORK))
 -    : work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
 -      .filter((n) => !n.matches(".note:not(.viewed):not(.logline)"));
+-  if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
 +  // While the turn runs, keep the same order the finished turn shows: progress text that a later step follows belongs
 +  // with the steps, in sequence. Only the newest text after the last step stays outside above the live line — it may
 +  // still be the answer, which the finished turn keeps below its header too. `docs/18` L-68.
 +  const inside = work < 0 ? [] : all.slice(0, answer > work ? answer : work + 1)
 +    .filter((n) => live ? n.matches(WORK) || n.matches(".say:not(.think), .note.thinking, .work.live:not(.mine)")
 +      : !n.matches(".note:not(.viewed):not(.logline)"));
-   if (!live && !inside.length) { box?.remove(); return; }   // a reply and nothing else
++  // Everything that is not work stays in sight after the turn ends: the final answer and the notes under it. While
++  // the turn ran, the answer lived inside the live box's body (LIVE_BODY / add()), so folding must move it back out
++  // to the log before the box is collapsed or removed — otherwise a plain reply vanished with the box and a reply
++  // after tool steps was hidden inside the closed details (K-1).
++  const outside = live ? [] : all.filter((n) => n !== box && !inside.includes(n));
++  if (!live && !inside.length) {
++    if (box) {
++      let anchor = box;
++      for (const node of outside) {
++        if (node === box) continue;
++        anchor.after(node);
++        anchor = node;
++      }
++      box.remove();
++    }
++    return outside;
++  }
    if (!box) {
      box = el("details", "turn");
-@@ -955,16 +978,29 @@ function foldRun(nodes, took, live = false) {
+     box.append(el("summary"), workBody());
+@@ -972,16 +1012,42 @@ function foldRun(nodes, took, live = false) {
    const first = nodes.find((n) => n !== box);
    if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
    else if (first && first !== box) first.before(box);
 -  if (inside.some((node, i) => box.lastChild.children[i] !== node)) box.lastChild.append(...inside);
-+  if (inside.some((node, i) => box.lastChild.children[i] !== node)) {
++  if (live) {
++    if (inside.some((node, i) => box.lastChild.children[i] !== node)) {
++      const body = box.lastChild;
++      const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
++      body.append(...inside);
++      if (follow) body.scrollTop = body.scrollHeight;
++    }
++  } else {
++    // Fold only the work into the closed box; move the answer (and notes) after it in their original order.
 +    const body = box.lastChild;
-+    const follow = body.scrollHeight - body.scrollTop - body.clientHeight < 24;
-+    body.append(...inside);
-+    if (live && follow) body.scrollTop = body.scrollHeight;
++    if (body.children.length !== inside.length || inside.some((node, i) => body.children[i] !== node)) {
++      body.append(...inside);
++    }
++    let anchor = box;
++    for (const node of outside) {
++      anchor.after(node);
++      anchor = node;
++    }
 +  }
    // The turn is the only group disclosure; its steps remain individually inspectable.
    for (const run of box.lastChild.children) if (run.matches(".work.cmds")) run.open = true;
@@ -127,7 +200,22 @@ index 925061b..1c7fa32 100644
    }
    head.replaceChildren(label);
    const failed = box.querySelectorAll('[data-kind="tool"].failed').length;
-@@ -1130,7 +1166,6 @@ function tick() {
+@@ -1124,7 +1190,13 @@ function foldTurn(end = view.clock) {
+       }
+     }
+     last = last || nodes;
+-    foldRun(nodes, (end - Number(n.dataset.at)) / 1000);
++    const isLastStretch = last === nodes;
++    const moved = foldRun(nodes, (end - Number(n.dataset.at)) / 1000);
++    // The answer may have lived inside the live box's body (add/LIVE_BODY); foldRun moved it back out to the log.
++    // Keep the nodes of the turn's final stretch in view for the footer/answer lookup below (K-1).
++    if (isLastStretch && moved) {
++      for (const node of moved) if (!last.includes(node)) last.push(node);
++    }
+     if (!n.matches(".queued")) { start = n; break; }
+     end = Number(n.dataset.at);
+     nodes = [];
+@@ -1156,7 +1228,6 @@ function tick() {
    const title = titles[titles.length - 1];
    if (title && title.dataset.label !== liveLabel()) {
      title.dataset.label = liveLabel();
@@ -135,7 +223,7 @@ index 925061b..1c7fa32 100644
      title.textContent = liveLabel();
    }
    const boxes = log.querySelectorAll(".turn.live > summary > .took");
-@@ -1594,7 +1629,7 @@ function contextLine(what, note, cls = "") {
+@@ -1694,7 +1765,7 @@ function contextLine(what, note, cls = "") {
    return line;
  }
  
@@ -144,7 +232,7 @@ index 925061b..1c7fa32 100644
  const atWork = (state) => Boolean(state && (state.busy || state.elsewhere));
  
  const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
-@@ -1635,7 +1670,7 @@ function showEvent(ev) {
+@@ -1735,7 +1806,7 @@ function showEvent(ev) {
    switch (ev.type) {
      case "deleted":                                   // in another tab or window
        if (view.deleting === view.session) break;
@@ -153,7 +241,7 @@ index 925061b..1c7fa32 100644
        clearSession();
        loadOverview().catch(() => {});
        break;
-@@ -1739,9 +1774,14 @@ function showEvent(ev) {
+@@ -1839,9 +1910,14 @@ function showEvent(ev) {
        // the message is on disk by now (the request is being made), so the sidebar can list and order it
        if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
        closeBlocks();
@@ -168,7 +256,7 @@ index 925061b..1c7fa32 100644
        if (!view.text) {
          endGroup();
          const node = add(el("div", "say"));
-@@ -1758,10 +1798,27 @@ function showEvent(ev) {
+@@ -1858,10 +1934,27 @@ function showEvent(ev) {
        add(sayNode(ev.text, ev.cut ? "say cut" : "say"));
        break;
      case "reasoning":
@@ -198,9 +286,17 @@ index 925061b..1c7fa32 100644
        // Providers can split one reply across text items, even inside a Markdown fence.
        // Finish the pacing, but let the next text item resume the same Markdown source and node.
        if (view.text) {
-@@ -1843,14 +1900,14 @@ function showEvent(ev) {
+@@ -1891,6 +1984,7 @@ function showEvent(ev) {
+         view.tool.live = (view.tool.live + ev.delta).slice(-6000);
+         output.textContent = view.tool.live;
+         if (follow) output.scrollTop = output.scrollHeight;
++        if (nearBottom()) toBottom();                 // an output that grew has held the page below the bottom
+       }
+       break;
+     case "tool_end":
+@@ -1943,14 +2037,14 @@ function showEvent(ev) {
        add(el("div", "note")).append(filesChip(ev));
-       if (!view.replaying) refreshChanged();
+       if (!view.replaying) refreshChangedSoon();      // idle normally follows and refreshes immediately
        break;
 -    case "external": {                                // another Freehand process works on this session
 +    case "external": {                                // another FreeHand-rs process works on this session
@@ -215,7 +311,7 @@ index 925061b..1c7fa32 100644
        refreshChanged();
        loadOverview().catch(() => {});
        if (ev.done) {
-@@ -1951,13 +2008,13 @@ function ended(id, title, body) {
+@@ -2051,13 +2145,13 @@ function ended(id, title, body) {
      return;
    }
    if (desktop && desktop.notify) {                    // the app's own card (desktop/notice.js), in the page's look
@@ -231,16 +327,16 @@ index 925061b..1c7fa32 100644
      note.onclick = () => {
        window.focus();
        if (desktop && desktop.focus) desktop.focus();
-@@ -2615,7 +2672,7 @@ function drawTitle() {
+@@ -2786,7 +2880,7 @@ function drawTitle() {
    // the open session by its live state: its row is only as fresh as the last overview
    const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
-   const unseen = rows.some((r) => !r.busy && r.id in seen && r.updated > seen[r.id] + 1 && !looking(r.id));
+   const unseen = rows.some(unreadRow);
 -  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · Freehand` : "Freehand");
 +  document.title = (busy ? "● " : unseen ? "✓ " : "") + (st && st.title ? `${st.title} · FreeHand-rs` : "FreeHand-rs");
  }
  
  // The model and the effort of this session. Before there is one: those a session started here would get, or those
-@@ -2778,7 +2835,7 @@ function hint() {
+@@ -2969,7 +3063,7 @@ function hint() {
    const left = stopping ? "Stopping…"
      : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
        : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
@@ -249,7 +345,7 @@ index 925061b..1c7fa32 100644
        : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
    $("hint").replaceChildren(el("span", "", left));
  }
-@@ -3242,7 +3299,7 @@ const renameSession = guard(async (id, title) => {
+@@ -3460,7 +3554,7 @@ const renameSession = guard(async (id, title) => {
  
  const deleteSession = guard(async (id, title) => {
    const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
@@ -258,7 +354,7 @@ index 925061b..1c7fa32 100644
    if (!sure) return;
    view.deleting = id;                                 // its "deleted" event is this tab's own doing
    await api(`/api/sessions/${id}/delete`, {});
-@@ -3267,14 +3324,14 @@ function welcome(still = false) {
+@@ -3485,14 +3579,14 @@ function welcome(still = false) {
    for (const theme of ["light", "dark"]) {
      const logo = el("img", `on-${theme}`);
      logo.src = `logo-on-${theme}.svg`;
@@ -275,7 +371,7 @@ index 925061b..1c7fa32 100644
      // the services as Models offers them, each with its brand; one opens Models on adding it
      const setup = el("div", "setup");
      setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
-@@ -3298,7 +3355,7 @@ function welcome(still = false) {
+@@ -3516,7 +3610,7 @@ function welcome(still = false) {
        tile.addEventListener("click", () => connect(tab));
        tiles.append(tile);
      }
@@ -284,11 +380,11 @@ index 925061b..1c7fa32 100644
      box.append(setup);
      return box;
    }
-@@ -3581,7 +3638,10 @@ async function openSession(id, carry = false) {
+@@ -3830,7 +3924,10 @@ async function openSession(id, carry = false, onOpen) {
    if (!current()) return false;
    refreshChanged();
    await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
--    const stream = new EventSource(authURL(`/api/sessions/${id}/events`));
+-    const stream = new EventSource(authURL(`/api/sessions/${id}/events?after=${data.seq}`));
 +    // Start after the history snapshot's emit cursor. Anything emitted while the page was loading the overview or
 +    // connecting is replayed by the server instead of falling into the gap between GET and EventSource.
 +    const hadCursor = data.seq != null && Number.isFinite(Number(data.seq));
@@ -296,26 +392,32 @@ index 925061b..1c7fa32 100644
      view.stream = stream;
      const ready = () => {
        if (sessionReady === ready) sessionReady = null;
-@@ -3597,13 +3657,15 @@ async function openSession(id, carry = false) {
+@@ -3846,6 +3943,24 @@ async function openSession(id, carry = false, onOpen) {
        }
        const ev = JSON.parse(message.data);
        if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
--      if (ev.type === "hello" && greeted) {
--        if (ev.resumed) {                             // server replayed missed events via Last-Event-ID
 +      if (ev.type === "hello" && (greeted || hadCursor)) {
++        if (ev.snapshot) {
++          drawOpening({ ...ev.snapshot, state: ev.state });
++          greeted = true;
++          show(ev);
++          ready();
++          return;
++        }
 +        if (ev.resumed) {                             // server replayed events after the snapshot / Last-Event-ID
-           show(ev);
-           ready();
-           return;
-         }
--        guard(openSession)(id);                       // gap exceeded buffer: reload history cleanly
++          show(ev);
++          ready();
++          return;
++        }
 +        // Gap exceeded the replay window (or this first connection had no usable cursor): reload history cleanly.
 +        ready();
 +        guard(openSession)(id);
-         return;
-       }
-       if (ev.type === "hello") greeted = true;
-@@ -3611,12 +3673,21 @@ async function openSession(id, carry = false) {
++        return;
++      }
+       if (ev.type === "hello") {
+         if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
+         else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
+@@ -3858,12 +3973,21 @@ async function openSession(id, carry = false, onOpen) {
        ready();
      };
      stream.onerror = () => {
@@ -341,7 +443,7 @@ index 925061b..1c7fa32 100644
        }
        ready();
      };
-@@ -3658,7 +3729,7 @@ async function createSession() {
+@@ -3905,7 +4029,7 @@ async function createSession() {
      const folder = el("div", "trust-folder");
      folder.title = err.project;
      folder.append(icon("folder"), el("span", "", short(err.project)));
@@ -350,47 +452,61 @@ index 925061b..1c7fa32 100644
        + "Use a container for code you do not trust."));
      const trusted = await choose("Do you trust the files in this folder?", about, [
        { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
-@@ -4138,7 +4209,30 @@ async function send(mode = "steer") {
+@@ -4491,24 +4615,29 @@ async function send(mode = "steer") {
    view.sending = true;
    view.sentAt = Date.now();
    const images = view.images, files = view.files;
--  const giveBack = () => { input.value = text; view.images = images; view.files = files; drawThumbs(); grow(); };
+-  let key = draftKey();
 +  let sentKey = draftKey();
 +  // A failed request must return its message without overwriting anything typed or attached meanwhile, and without
 +  // leaking it into another conversation's composer. Same conversation: prepend to the new input. Other conversation:
 +  // restore into that conversation's own saved draft.
-+  const giveBack = () => {
+   const giveBack = () => {
+-    if (draftKey() === key) {
+-      view.images.unshift(...images);
+-      view.files.unshift(...files);
+-      if (text) putInInput(text);
 +    if (draftKey() === sentKey) {
 +      const typed = input.value;
 +      input.value = text + (typed ? (text ? "\n\n" : "") + typed : "");
 +      view.images = [...images, ...view.images];
 +      view.files = [...files, ...view.files];
 +      keepDraft();
-+      drawThumbs();
+       drawThumbs();
+-      return;
+-    }
+-    // Navigation must not put a failed message into another conversation's composer.
+-    if (text) {
+-      drafts[key] = text + (drafts[key] ? "\n\n" + drafts[key] : "");
+-      draftsTouched.add(key);
 +      grow();
 +      return false;
-+    }
+     }
+-    if (images.length) (draftImages[key] ||= []).unshift(...images);
+-    if (files.length) (draftFiles[key] ||= []).unshift(...files);
 +    const existing = drafts[sentKey] || "";
 +    drafts[sentKey] = text + (existing ? (text ? "\n\n" : "") + existing : "");
 +    draftImages[sentKey] = [...images, ...(draftImages[sentKey] || [])];
 +    draftFiles[sentKey] = [...files, ...(draftFiles[sentKey] || [])];
 +    draftsTouched.add(sentKey);
-+    saveDrafts();
+     saveDrafts();
+-    if (view.overview) drawSessions();
 +    if (view.session && view.overview) drawSessions();
 +    return true;
-+  };
+   };
    input.value = "";
    view.images = [];
-   view.files = [];
-@@ -4146,6 +4240,7 @@ async function send(mode = "steer") {
+@@ -4516,7 +4645,8 @@ async function send(mode = "steer") {
+   drawThumbs();
    grow();
    try {
-     if (!(await ensureSession())) { giveBack(); return; }
+-    if (!(await ensureSession((id) => { key = id; }))) { giveBack(); return; }
++    if (!(await ensureSession((id) => { sentKey = id; }))) { giveBack(); return; }
 +    sentKey = draftKey();
      log.querySelector(".welcome")?.remove();
      view.sentPics = images.length ? images.map((i) => i.url) : null;
      const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
-@@ -4170,8 +4265,8 @@ async function send(mode = "steer") {
+@@ -4541,8 +4671,8 @@ async function send(mode = "steer") {
      }
    } catch (err) {
      view.sentPics = null;
@@ -401,7 +517,7 @@ index 925061b..1c7fa32 100644
      if (/freehand login/.test(err.message)) connect("chatgpt");
    } finally {
      view.sending = false;
-@@ -5368,18 +5463,18 @@ const showContext = guard(async () => {
+@@ -5747,18 +5877,18 @@ const showContext = guard(async () => {
  const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
                ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
                ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
@@ -424,7 +540,7 @@ index 925061b..1c7fa32 100644
    trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
    about: ["About", ""],
  };
-@@ -5759,7 +5854,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6138,7 +6268,7 @@ async function openSettings(tab = null, adding = null) {
          mark.src = "favicon.svg";
          mark.alt = "";
          const words = el("div");
@@ -433,7 +549,7 @@ index 925061b..1c7fa32 100644
                       el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
          hero.append(mark, words);
          pane.append(hero, el("h3", "", "Where things are"));
-@@ -5870,7 +5965,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
+@@ -6249,7 +6379,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
  // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
  const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
  
@@ -448,10 +564,10 @@ index 925061b..1c7fa32 100644
 +  event.preventDefault();
 +  send(view.state && view.state.busy ? busySendChoice() : "steer");
 +});
- input.addEventListener("input", () => {
+ input.addEventListener("input", (event) => {
    if (view.settingInput) return;
    window.freehandSuggestions?.editing();
-@@ -5905,7 +6009,8 @@ input.addEventListener("keydown", (event) => {
+@@ -6285,7 +6424,8 @@ input.addEventListener("keydown", (event) => {
      event.preventDefault();
    } else if (event.key === "Enter" && !event.shiftKey) {
      event.preventDefault();
@@ -461,7 +577,21 @@ index 925061b..1c7fa32 100644
    } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
      const next = continueList(input.value, input.selectionStart);
      if (!next) return;
-@@ -6169,7 +6274,7 @@ const removeProject = guard(async (p) => {
+@@ -6408,6 +6548,13 @@ $("latest").addEventListener("click", () => {
+   view.unseenContent = false;
+   lastScrollTop = log.scrollTop;
+   log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
++  // the smooth target is the height at the click; a running session keeps growing while it scrolls, so once the
++  // scroll settles, top up if following still is not at the bottom
++  clearTimeout(view.latestSettle);
++  const settle = () => { if (nearBottom() && fromBottom() > 1) toBottom(); };
++  const done = () => { clearTimeout(view.latestSettle); log.removeEventListener("scrollend", done); settle(); };
++  log.addEventListener("scrollend", done, { once: true });
++  view.latestSettle = setTimeout(done, 900);
+ });
+ const find = $("find");
+ function search(on) {
+@@ -6551,7 +6698,7 @@ const removeProject = guard(async (p) => {
    const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
    if (p.path !== view.cwd) await loadOverview();
    else if (next) await openFolder(next.path);
@@ -471,7 +601,7 @@ index 925061b..1c7fa32 100644
  });
  $("add-project").addEventListener("click", () => addProject());
 diff --git a/i18n.js b/i18n.js
-index 5a17a3b..1adc056 100644
+index d95599d..30d49a3 100644
 --- a/i18n.js
 +++ b/i18n.js
 @@ -34,7 +34,7 @@
@@ -483,7 +613,7 @@ index 5a17a3b..1adc056 100644
      "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
      "Local file": "本地文件", "Attached files": "附件",
      "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
-@@ -187,9 +187,12 @@
+@@ -190,9 +190,12 @@
      "queue until the current turn finishes": "排队，当前任务完成后发送",
      "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作时引导它",
      "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 为下一步排队一条消息",
@@ -497,7 +627,7 @@ index 5a17a3b..1adc056 100644
      "Worked": "已完成",
      "Back to latest ↓": "回到最新 ↓",
      "What should the model do?": "希望模型做些什么？",
-@@ -247,10 +250,21 @@
+@@ -250,10 +253,21 @@
      [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
      [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
      [/^ since “(.+)”$/, " 自“$1”以来"],
@@ -519,7 +649,7 @@ index 5a17a3b..1adc056 100644
    ];
    const translate = (source) => {
      const key = source.trim();
-@@ -276,8 +290,8 @@
+@@ -281,8 +295,8 @@
      "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
      "This service does not list its models. Type a model's name to use it.":
        "该服务没有提供模型列表。输入模型名称即可使用。",
@@ -530,7 +660,7 @@ index 5a17a3b..1adc056 100644
      "Your ChatGPT plan": "你的 ChatGPT 订阅", "Continue with ChatGPT": "使用 ChatGPT 登录",
      "Add a key": "添加密钥", "Hide other providers": "收起其他服务商", "saved": "已保存",
      "The model's thinking": "模型的思考过程",
-@@ -290,7 +304,7 @@
+@@ -295,7 +309,7 @@
      "This browser cannot show notifications.": "这个浏览器无法显示通知。",
      "Nothing spent in this period.": "这段时间没有花费。",
      "Open in editor": "在编辑器中打开",
@@ -539,7 +669,7 @@ index 5a17a3b..1adc056 100644
      "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
      "Terminal drawer": "终端抽屉", "Side panel": "侧边面板",
      ["Defaults for new conversations. Existing conversations keep their configuration. Keys stay in Account "
-@@ -334,31 +348,31 @@
+@@ -339,31 +353,31 @@
    });
    // the first things a new person meets: connecting a model, and whether a folder is trusted
    Object.assign(zh, {
@@ -581,7 +711,7 @@ index 5a17a3b..1adc056 100644
    );
    // what the foot of the page says after an action (said with a capital)
    Object.assign(zh, {
-@@ -373,8 +387,8 @@
+@@ -378,8 +392,8 @@
        "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
      "Requires a local file path": "需要本地文件路径",
      "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
@@ -592,7 +722,7 @@ index 5a17a3b..1adc056 100644
      "The sign-in could not start": "无法开始登录",
      "Choose a unique modified shortcut. Editing and system shortcuts are reserved.":
        "请选择一个未被占用、带修饰键的快捷键。编辑类和系统快捷键已被保留。",
-@@ -432,7 +446,7 @@
+@@ -437,7 +451,7 @@
        "重启本地服务后即可使用下一问建议。请停止并重新启动 freehand web，然后打开新的地址；仅刷新页面不会更新后端。",
      "Applies after the current turn": "将在当前轮次结束后生效",
      "This conversation and new ones": "当前会话及新会话",
@@ -601,7 +731,7 @@ index 5a17a3b..1adc056 100644
      "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
      "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
      "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
-@@ -443,12 +457,12 @@
+@@ -448,12 +462,12 @@
      "Instructions you keep for particular kinds of task, read by the model when one matches.":
        "为特定任务准备的说明，任务匹配时模型会读取。",
      "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
@@ -618,7 +748,7 @@ index 5a17a3b..1adc056 100644
      "Sign in or save a key once; every connection to that service uses it. Keys stay on this computer.":
        "登录或保存一次密钥，连接该服务的所有连接都会使用它。密钥保存在本机。",
      "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
-@@ -462,8 +476,8 @@
+@@ -467,8 +481,8 @@
      "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
      "Pick another service below with Make default. Conversations already open keep the one they started with.":
        "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
@@ -629,26 +759,136 @@ index 5a17a3b..1adc056 100644
      "As text, as a title you can open, or not at all":
        "显示为文字、可展开的标题，或不显示",
      "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
-@@ -519,11 +533,13 @@
+@@ -497,6 +511,13 @@
+     "Nothing to commit": "没有可提交的内容", "Git actions": "Git 操作",
+     "Close (Esc)": "关闭（Esc）", "Show": "显示", "Sort by": "排序",
+     "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
++    // Dynamic/status strings that stayed English in Chinese UI (F69).
++    "Compacting context…": "正在压缩上下文…", "take back": "撤回", "Set by the model": "由模型设定",
++    "Overwrites your changes": "会覆盖你的改动", "Keeps your changes": "保留你的改动",
++    "Searching conversations…": "正在搜索会话…",
++    "More rows available in the downloaded file.": "更多行可在下载的文件中查看。",
++    "removed from the sidebar; its sessions are kept": "已从侧栏移除；其会话仍保留",
++    "Rewind the conversation to before your last message and send it again": "回退对话到最后一条消息之前并重新发送",
+   });
+   patterns.push(
+     [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
+@@ -527,11 +548,16 @@
    let language = "en", scheduled = false;
    // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
    // summaries, the footers of replies)
 -  const excluded = "#log .say,#log .you,#log .step,code,pre,.math,textarea,.file-name,.commit-row,"
+-    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
 +  // Steps carry model-written titles and command text (`.cmd`), which are never translated; their `.status` is UI
 +  // chrome (`running · 59s`, `0.3s`, `stopped`, `exit 1 · 0.2s`) and is translated through the root below.
++  // User- and model-authored strings (session titles, project/folder names, file names, commands) must never be
++  // rewritten by the dictionary (F64); only the page chrome around them is translated.
 +  const excluded = "#log .say,#log .you,#log .step .cmd,code,pre,.math,textarea,.file-name,.commit-row,"
-     + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw";
++    + ".palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,#next-question-text,.raw,"
++    + ".row .name,.proj-head .name,.name,.row .meta,.pop .sub,.welcome b,#crumb,.file-card-name,.sent-file-name";
    const roots = "#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,#log .welcome,"
      + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
 -    + "#log .foot,#log .ctx,#log .tag,#log .chip,#latest";
-+    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .step > summary > .status,#latest";
++    + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .note,#log .step > summary > .status,#latest";
    function update() {
      scheduled = false;
      for (const root of document.querySelectorAll(roots)) {
+@@ -558,8 +584,9 @@
+           // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
+           const to = original === null ? null : translate(original);
+           if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
+-          node.setAttribute(originalKey, original);
+-          node.setAttribute(key, language === "zh" ? to : original);
++          if (node.getAttribute(originalKey) !== original) node.setAttribute(originalKey, original);
++          const next = language === "zh" ? to : original;
++          if (node.getAttribute(key) !== next) node.setAttribute(key, next);
+         }
+       }
+     }
+@@ -567,7 +594,15 @@
+   const observer = new MutationObserver(() => {
+     if (!scheduled) { scheduled = true; requestAnimationFrame(update); }
+   });
+-  observer.observe(document.body, { childList: true, subtree: true, characterData: true });
++  // Attribute changes too: when the page restores an English placeholder after a suggestion or a session
++  // switch, the dictionary brings it back to the chosen language (F68).
++  observer.observe(document.body, {
++    childList: true,
++    subtree: true,
++    characterData: true,
++    attributes: true,
++    attributeFilter: ["placeholder", "title", "aria-label"],
++  });
+   window.freehandLanguage = (value) => {
+     language = value;
+     document.documentElement.lang = value === "zh" ? "zh-CN" : "en";
+diff --git a/index.html b/index.html
+index a87041d..77d1398 100644
+--- a/index.html
++++ b/index.html
+@@ -4,7 +4,7 @@
+ <meta charset="utf-8">
+ <meta name="viewport" content="width=device-width, initial-scale=1">
+ <meta name="color-scheme" content="light dark">
+-<title>Freehand</title>
++<title>FreeHand-rs</title>
+ <script src="/auth.js"></script>
+ <link rel="icon" type="image/svg+xml" href="favicon.svg">
+ <link rel="stylesheet" href="/app.css">
+@@ -21,8 +21,8 @@
+     <div class="drag"></div>
+     <div class="brand">
+       <span class="logo">
+-        <img class="on-light" src="logo-on-light.svg" alt="Freehand">
+-        <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
++        <img class="on-light" src="logo-on-light.svg" alt="FreeHand-rs">
++        <img class="on-dark" src="logo-on-dark.svg" alt="FreeHand-rs">
+       </span>
+       <span class="brand-tools">
+         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
+diff --git a/suggestions.js b/suggestions.js
+index 5a1d7ce..990ece2 100644
+--- a/suggestions.js
++++ b/suggestions.js
+@@ -1,7 +1,7 @@
+ /* Suggestions are not drafts. Only accepting one writes to the editor; nothing here ever sends a message. */
+ (() => {
+   const hint = $("next-question"), words = $("next-question-text");
+-  const placeholder = input.placeholder;
++  let savedPlaceholder = null;
+   let job = null, navigating = false;
+ 
+   const attachments = () => view.images.length || view.files.length || pendingAttachments().length;
+@@ -15,7 +15,7 @@
+     && item.turn === view.state?.suggestion_turn && eligible();
+   const hide = () => {
+     hint.hidden = true;
+-    input.placeholder = placeholder;
++    if (savedPlaceholder !== null) { input.placeholder = savedPlaceholder; savedPlaceholder = null; }
+     input.removeAttribute("aria-describedby");
+   };
+   const display = (result, item = job) => {
+@@ -25,6 +25,7 @@
+     words.textContent = result.text;
+     words.title = result.text;
+     hint.hidden = false;
++    if (savedPlaceholder === null) savedPlaceholder = input.placeholder;
+     input.placeholder = "";
+     input.setAttribute("aria-describedby", "next-question-text");
+   };
 diff --git a/workbench.js b/workbench.js
-index 60c4f9d..7c6a3ff 100644
+index 84ae5d2..42593f9 100644
 --- a/workbench.js
 +++ b/workbench.js
+@@ -215,7 +215,7 @@
+     await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
+   }
+   async function saveAs(path, sid) {
+-    const name = path.split("/").pop();
++    const name = String(path || "").split(/[\\/]/).pop();
+     const destination = desktop?.saveAs ? await desktop.saveAs(name) : await askText("Save a copy",
+       "Absolute destination path, including the new name. Existing files are never overwritten.");
+     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
 @@ -338,13 +338,13 @@
            steps.append(button(tr("Install Codex CLI…", "安装 Codex CLI…"), async () => {
              // the button only asks; what will run is spelled out, and nothing runs until the person agrees
@@ -667,7 +907,17 @@ index 60c4f9d..7c6a3ff 100644
                  + `信息。安装后请在终端运行“${item.login}”登录。之后可用“npm uninstall -g @openai/codex”卸载。`),
                tr("Install", "安装"));
              if (!yes) return;
-@@ -785,7 +785,7 @@
+@@ -561,7 +561,8 @@
+         }
+         // the folder as the steps from the top one, each a way back up
+         const steps = [];
+-        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split("/").filter(Boolean) : [];
++        // Windows paths use backslashes too (F65); strip any leading separator left by the root slice.
++        const inside = folder.startsWith(data.root) ? folder.slice(data.root.length).split(/[\\/]/).filter(Boolean) : [];
+         const top = root === "session" ? tr("Conversation data", "会话数据") : baseName(data.root) || data.root;
+         [top, ...inside].forEach((name, i) => {
+           const target = [data.root, ...inside.slice(0, i)].join("/");
+@@ -792,7 +793,7 @@
              }, "danger")));
            content.append(button("New isolated worktree…", async () => {
              const branch = await askText("New worktree",
@@ -676,7 +926,7 @@ index 60c4f9d..7c6a3ff 100644
              if (branch) await op("worktree-add", { branch });
            }));
          },
-@@ -820,7 +820,7 @@
+@@ -827,7 +828,7 @@
          const u = new URL(/^[a-z]+:\/\//i.test(typed) ? typed : `http://${typed}`);
          if (!["http:", "https:"].includes(u.protocol) || !["127.0.0.1", "localhost"].includes(u.hostname)
            || !u.port || u.username || u.password || u.port === location.port) throw new Error("Use a different local "
@@ -685,7 +935,7 @@ index 60c4f9d..7c6a3ff 100644
          address.value = typed;
          // Cookies are host-scoped, not port-scoped. Never disclose this app's cookie to a development server.
          u.hostname = location.hostname === "localhost" ? "127.0.0.1" : "localhost";
-@@ -1214,7 +1214,10 @@
+@@ -1230,7 +1231,10 @@
      },
      async compaction(body) {
        const data = await request("advanced");
@@ -696,7 +946,7 @@ index 60c4f9d..7c6a3ff 100644
        const sid = view.session;
        let defaults = data.values.compaction || {};
        let scope = sid ? "current" : "defaults";
-@@ -1272,7 +1275,27 @@
+@@ -1288,7 +1292,27 @@
            tuning,
            actions("", save),
            text(tr("A summary loses detail and costs tokens of its own. A start above the window, less the headroom, "
@@ -725,7 +975,7 @@ index 60c4f9d..7c6a3ff 100644
        };
        draw();
      },
-@@ -1856,10 +1879,10 @@
+@@ -1872,10 +1896,10 @@
          if (signin?.consent) {
            // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
            // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -738,7 +988,7 @@ index 60c4f9d..7c6a3ff 100644
              + `${signin.consent} 下的文件中，而不是钥匙串里。`));
            ask.setAttribute("role", "group");
            ask.append(actions("", button(tr("Cancel", "取消"), () => ask.remove()),
-@@ -2156,7 +2179,7 @@
+@@ -2172,7 +2196,7 @@
        provider.addEventListener("change", showTiers);
        showTiers();
        const connection = [
@@ -747,7 +997,7 @@ index 60c4f9d..7c6a3ff 100644
          entry("api_base", tr("Endpoint", "接口地址"), tr("Empty: the service's own. OpenAI APIs usually include /v1.",
            "留空使用服务默认地址。OpenAI 兼容接口通常需要包含 /v1。"), "https://…"),
          card(tr("Authentication", "认证方式"), tr("Automatic prefers ChatGPT on OpenAI's own endpoint. "
-@@ -2537,6 +2560,7 @@
+@@ -2557,6 +2581,7 @@
      },
      async appearance(body) {
        body.replaceChildren();
@@ -755,7 +1005,7 @@ index 60c4f9d..7c6a3ff 100644
        // the theme is kept by the server (every page and window shares it); the rest below is this browser's
        const themeNow = ["light", "dark"].includes(document.documentElement.dataset.theme)
          ? document.documentElement.dataset.theme : "system";
-@@ -2566,7 +2590,7 @@
+@@ -2586,7 +2611,7 @@
          card(tr("Font", "字体"), tr("Of conversations and the message box", "用于对话与输入框"), font),
          card(tr("Font size", "字号"), "", fontSize),
          el("h3", "", tr("Language", "语言")),
@@ -764,7 +1014,7 @@ index 60c4f9d..7c6a3ff 100644
            language));
      },
      async shortcuts(body) {
-@@ -2634,8 +2658,42 @@
+@@ -2654,8 +2679,42 @@
            keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
          }
        })));
@@ -809,43 +1059,3 @@ index 60c4f9d..7c6a3ff 100644
        const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,
          value(data.config_ok ? tr("Valid", "有效") : tr("Invalid", "无效")));
        if (!data.config_ok) config.append(button(tr("Back up and reset…", "备份并重置…"), async () => {
-diff --git a/index.html b/index.html
-index 3860cc3..001de0c 100644
---- a/index.html
-+++ b/index.html
-@@ -4,7 +4,7 @@
- <meta charset="utf-8">
- <meta name="viewport" content="width=device-width, initial-scale=1">
- <meta name="color-scheme" content="light dark">
--<title>Freehand</title>
-+<title>FreeHand-rs</title>
- <script src="/auth.js"></script>
- <link rel="icon" type="image/svg+xml" href="favicon.svg">
- <link rel="stylesheet" href="/app.css">
-@@ -21,8 +21,8 @@
-     <div class="drag"></div>
-     <div class="brand">
-       <span class="logo">
--        <img class="on-light" src="logo-on-light.svg" alt="Freehand">
--        <img class="on-dark" src="logo-on-dark.svg" alt="Freehand">
-+        <img class="on-light" src="logo-on-light.svg" alt="FreeHand-rs">
-+        <img class="on-dark" src="logo-on-dark.svg" alt="FreeHand-rs">
-       </span>
-       <span class="brand-tools">
-         <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
-diff --git a/app.css b/app.css
-index 41b8477..8110b17 100644
---- a/app.css
-+++ b/app.css
-@@ -472,8 +472,9 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
-               font-size: 13px; margin-top: 6px; color: var(--muted); }
- .transport-warning { border-left: 3px solid var(--amber); padding-left: 14px; }
- .turn[open] { border-bottom: 1px solid var(--hair); padding-bottom: 10px; margin-bottom: 16px; }
--.turn > .body { max-height: min(320px, 50vh); overflow: auto; overscroll-behavior: contain;
--                scrollbar-width: thin; padding-right: 10px; }
-+/* Local patch (docs/18 L-77): a turn's body is not height-capped and does not scroll on its own; the whole log
-+   scrolls as one page, so a long reply is readable without a nested scrollbar. */
-+.turn > .body { padding-right: 10px; }
- /* Work opens directly onto readable steps, not another command-count disclosure. */
- .work.cmds > summary { display: none; }
- 

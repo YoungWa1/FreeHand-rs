@@ -72,8 +72,13 @@ impl BoundServer {
             ..
         } = self;
         let previews = Arc::clone(&hub);
+        // Both the shutdown handle and the hub: when the handle fires, end every SSE stream too (F45/F83).
+        let hub_signal = Arc::clone(&hub);
         let result = axum::serve(listener, crate::server::router_shared(hub))
-            .with_graceful_shutdown(async move { shutdown.notified().await })
+            .with_graceful_shutdown(async move {
+                shutdown.notified().await;
+                hub_signal.begin_shutdown();
+            })
             .await;
         // `server.Hub.sign_in.opened`: closing the server closes the preview origin it opened.
         previews.html_previews.close();

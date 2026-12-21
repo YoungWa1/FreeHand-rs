@@ -42,7 +42,11 @@ impl Controller {
         }
         let decision = {
             let mut runtime = self.lock_runtime();
-            if runtime.busy {
+            if self.closed() {
+                // F86: `Hub::remove` closed this controller; an in-flight request must not start a turn in a folder
+                // that is being moved to trash.
+                Decision::Refused(control_error("This session has been deleted."))
+            } else if runtime.busy {
                 let attachments = self.store_queue_images(&images);
                 runtime.queued.push(text.clone());
                 runtime.waiting.push(json!({
@@ -69,6 +73,18 @@ impl Controller {
                     runtime.deferred.push((text.clone(), images.clone(), mode.to_string()));
                 }
                 Decision::Queued
+            } else if runtime.idle_ops > 0 {
+                // F86: an undo/rewind/remove action is in flight; do not start a turn on the folder it is editing.
+                Decision::Refused(control_error("This waits until the current action is done."))
+            } else if self.locked_elsewhere() {
+                // `control.Controller.send`: another Freehand process owns this session's turn lock right now.
+                // Refuse with the source's 409 instead of starting a second turn engine on the same transcript
+                // (F43).
+                self.elsewhere.store(true, Ordering::SeqCst);
+                Decision::Refused(control_error(
+                    "The model is working on this session in another Freehand window or terminal. \
+                     Your message stays in the input: send it once that turn is done.",
+                ))
             } else if let Some(failure) = runtime.failure.clone() {
                 Decision::Refused(agent_error(failure))
             } else if let Some(mut agent) = runtime.agent.take() {
@@ -90,7 +106,7 @@ impl Controller {
                         // transcript through `submit()`.
                         agent.resumed = true;
                         agent.headless = false;
-                        let tail = OutputTail::new(Arc::clone(&self.log), self.dir.clone());
+                        let tail = OutputTail::new(Arc::clone(self), Arc::clone(&self.log), self.dir.clone());
                         let controller = Arc::clone(self);
                         agent.observer = Some(Arc::new(move |kind: &str, data: Value| {
                             // `control.Controller.turn`: a message the running call took from the inbox is shown as a
@@ -124,6 +140,7 @@ impl Controller {
                                 }));
                                 return;
                             }
+                            controller.prepare_observation(kind);
                             // A display problem must never stop the turn (`agent.Agent.log`).
                             if let Some(event) = observed_event(kind, &data) {
                                 tail.observe(event);
@@ -514,6 +531,143 @@ impl Controller {
     }
 }
 
+/// One turn's `messages.json` record, kept in step between the reply finishing and the checkpoint thread finishing.
+struct TurnRecord {
+    entry: Value,
+    state: Mutex<RecordState>,
+}
+
+#[derive(Default)]
+struct RecordState {
+    slot: Option<usize>,
+    commit_set: bool,
+    commit: Option<String>,
+}
+
+impl TurnRecord {
+    fn new(entry: Value) -> Arc<Self> {
+        Arc::new(Self {
+            entry,
+            state: Mutex::new(RecordState::default()),
+        })
+    }
+}
+
+/// `control.Controller.turn.record`: the checkpoint finished (possibly before the reply), so record its commit —
+/// filling the placeholder when the reply already wrote one — and close the checkpoint with `end = commit`.
+fn record_message(this: &Controller, record: &TurnRecord, commit: Option<String>) {
+    let finish_commit;
+    {
+        let _messages = lock_or_recover(&this.messages_lock);
+        let mut state = lock_or_recover(&record.state);
+        state.commit_set = true;
+        state.commit = commit.clone();
+        let mut records = read_messages(&this.dir);
+        match state.slot {
+            None => {
+                let mut entry = record.entry.clone();
+                entry["commit"] = commit.as_ref().map_or(Value::Null, |value| json!(value));
+                records.push(entry);
+                let _ = write_messages(&this.dir, &records);
+            }
+            Some(slot) => {
+                if let Some(commit) = commit.as_ref() {
+                    if slot < records.len() && records[slot] == record.entry {
+                        records[slot]["commit"] = json!(commit);
+                        let _ = write_messages(&this.dir, &records);
+                    }
+                }
+            }
+        }
+        finish_commit = state.commit.clone();
+    }
+    if let Some(commit) = finish_commit {
+        finish_checkpoint(this, &commit);
+    }
+}
+
+/// `control.Controller.turn.finish_text`: the reply finished without running a tool, so record its message as soon
+/// as the turn goes idle (a placeholder when the checkpoint is still running, filled in by [`record_message`]).
+fn finish_text_message(this: &Controller, record: &TurnRecord) {
+    let finish_commit;
+    {
+        let _messages = lock_or_recover(&this.messages_lock);
+        let mut state = lock_or_recover(&record.state);
+        if !state.commit_set {
+            let mut records = read_messages(&this.dir);
+            state.slot = Some(records.len());
+            records.push(record.entry.clone());
+            let _ = write_messages(&this.dir, &records);
+        }
+        finish_commit = state.commit.clone();
+    }
+    if let Some(commit) = finish_commit {
+        finish_checkpoint(this, &commit);
+    }
+}
+
+/// `self.snaps.finish(commit, commit)`: no command ran after this checkpoint, so its end is its own commit.
+fn finish_checkpoint(this: &Controller, commit: &str) {
+    let home = this
+        .auth_json
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(freehand_session::paths::home);
+    let user_home = home_dir();
+    let workdir = this.cwd.clone();
+    let session = this.dir.clone();
+    if let Ok(store) = snapshots::open_under(&home, &user_home, &workdir, &session) {
+        let _ = snapshots::finish(&store, commit, commit);
+    }
+}
+
+/// `self.snaps.checkpoint_async(label, record, after=…)` for the web turn: the gate opens only after the checkpoint
+/// callback has recorded its message, and the snapshot starts after the previous turn's gate (if any).
+fn start_turn_gate(
+    this: &Arc<Controller>,
+    label: &str,
+    record: Arc<TurnRecord>,
+    after: Option<Arc<ToolsGate>>,
+) -> (Arc<ToolsGate>, Arc<Mutex<Option<String>>>) {
+    let recorded = Arc::new(Mutex::new(None));
+    let factory = lock_or_recover(&this.tools_gate_factory).clone();
+    if let Some(factory) = factory {
+        let gate = factory(&this.cwd, &this.dir, label);
+        let gate_for_record = Arc::clone(&gate);
+        let controller = Arc::clone(this);
+        std::thread::spawn(move || {
+            gate_for_record.wait(std::time::Duration::from_secs(300));
+            record_message(&controller, &record, None);
+        });
+        return (gate, recorded);
+    }
+    let workdir = this.cwd.clone();
+    let session = this.dir.clone();
+    let home = this
+        .auth_json
+        .parent()
+        .map(Path::to_path_buf)
+        .unwrap_or_else(freehand_session::paths::home);
+    let user_home = home_dir();
+    let label = label.to_string();
+    let controller = Arc::clone(this);
+    let slot = Arc::clone(&recorded);
+    let record_for_thread = record;
+    let gate = tools_gate_after(move || {
+        if let Some(after) = after {
+            after.wait(std::time::Duration::from_secs(300));
+        }
+        let store = snapshots::open_under(&home, &user_home, &workdir, &session)
+            .map_err(|error| format!("the file snapshot could not be opened: {error}"))?;
+        let commit = snapshots::checkpoint(&store, &label)
+            .map_err(|error| format!("the file snapshot could not be taken: {error}"))?;
+        *slot.lock().unwrap_or_else(|error| error.into_inner()) = commit.clone();
+        record_message(&controller, &record_for_thread, commit);
+        Ok(())
+    });
+    (gate, recorded)
+}
+
 /// `asked.splitlines()[0][:80]` (`control.Controller.asked`): the label a turn's checkpoint carries.
 ///
 /// A Python character slice, not a byte slice: a message whose first line is CJK must not be cut mid-character.
@@ -539,187 +693,192 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     let live_settings = load_settings(this.settings_path.as_deref());
     apply_live_context_prompt(&mut agent.cfg, &live_settings);
     freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
-    let started = now_secs();
     let runner = tokio::runtime::Builder::new_current_thread().enable_all().build();
     let mut next = Some((text, images, Vec::<Value>::new()));
-    let mut resume_after_settle = false;
-    loop {
-        while let Some((message, message_images, pending_parts)) = next.take() {
-            resume_after_settle = false;
-            let _session_lock = match agent.lock_session() {
-                Ok(lock) => lock,
-                Err(error) => {
-                    this.emit(json!({
-                        "type": "turn_end",
-                        "status": "error",
-                        "summary": format!("not started: {error}"),
-                    }));
-                    break;
-                }
-            };
-            // `control.Controller.turn.record`: `ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)` and then
-            // `self.agent.tools_gate = ready`. It goes before `submit` because upstream's gate is installed before the
-            // message is even appended; nothing in `submit` runs a command, so only the first `bash` call ever waits.
-            let snapshot_items = agent.store.items.len();
-            let snapshot_sent = now_secs();
-            let (snapshot_gate, snapshot_commit) =
-                this.start_tools_gate(&snapshot_label(&message), &message, snapshot_items, snapshot_sent);
-            *lock_or_recover(&this.snapshot) = Some((Arc::clone(&snapshot_gate), snapshot_commit));
-            agent.tools_gate = Some(snapshot_gate);
-            let cfg = agent.cfg.clone();
-            // `agent.meta["session_id"]`, a 32-hex id the meta initialises (`providers.Responses.name/319`), not the session
-            // directory's name. The directory is `20261203-184831-3bc82d`, which is not a UUID: passing it made
-            // `str(uuid.UUID(...))` fail before the request left, and the page showed "HTTP 0: badly formed
-            // hexadecimal UUID string" for every message.
-            let session_id = match agent.meta.get("session_id").and_then(serde_json::Value::as_str) {
-                Some(id) if id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit()) => id.to_string(),
-                // A meta without one - or one holding the session directory's name, which is not a UUID - would make
-                // `str(uuid.UUID(...))` fail before the request left. Generate the id the meta should have had and keep
-                // it, the way `agent.Agent.__init__` initialises it once per session.
-                _ => {
-                    let id = freehand_agent::agent::session_id();
-                    if let Some(map) = agent.meta.as_object_mut() {
-                        map.insert("session_id".to_string(), serde_json::json!(id));
-                    }
-                    id
-                }
-            };
-            let client = match (this.client_factory)(&cfg, &session_id) {
-                Ok(client) => client,
-                Err(error) => {
-                    this.emit(json!({ "type": "turn_end", "status": "error", "summary": error }));
-                    break;
-                }
-            };
-            agent.set_client(Arc::clone(&client));
-            // `agent.request_ends` (`agent.Agent`): the session's prompt-cache history outlives each turn's client.
-            client.set_request_ends(Arc::clone(&this.request_ends));
-            // `control.Controller.send`: `submit(..., clear_cancel=False)`. The stop button was reset by `send` before this worker
-            // existed; resetting it here would drop a `cancel()` that arrived in between.
-            // `control.Controller.send`: every image a turn is sent is kept in the session's `images/` first, so opening
-            // the session later can show it again and the history's `pictures` has a file to name.
-            for (_, data) in &message_images {
-                let _ = freehand_workbench::export::store_image(&this.dir, data);
-            }
-            let mut parts = pending_parts;
-            parts.extend(
-                message_images
-                    .iter()
-                    .filter_map(|(_, data)| freehand_core::tokens::image_part(data)),
-            );
-            if let Err(error) = agent.submit_keeping_cancel_with_images(&message, parts) {
-                if agent.control.is_cancelled() {
-                    // The person stopped it before the message was even appended: the same receipt, from the same place.
-                    let (dropped, returned_images) = pending_payload(&agent, &this);
-                    let receipt = interrupted_receipt(&this, dropped, returned_images);
-                    this.lock_runtime().interrupted = Some(receipt);
-                    break;
-                }
+    while let Some((message, message_images, pending_parts)) = next.take() {
+        let _session_lock = match agent.lock_session() {
+            Ok(lock) => lock,
+            Err(error) => {
                 this.emit(json!({
                     "type": "turn_end",
                     "status": "error",
-                    "summary": format!("the message could not be saved: {error}"),
+                    "summary": format!("not started: {error}"),
                 }));
                 break;
             }
-            let outcome = match &runner {
-                // `control.Controller.turn`: the web turn is `Agent.submit(...)`, i.e. the *interactive* loop. Calling the
-                // headless `run` here re-injected `task.md` ("No task given." when absent) and overwrote the message
-                // `submit_keeping_cancel` had just appended, so one message produced two model calls.
-                Ok(runner) => runner.block_on(agent.run_interactive(Arc::clone(&client))),
-                Err(error) => {
-                    this.emit(json!({
-                        "type": "turn_end",
-                        "status": "error",
-                        "summary": format!("could not start the turn runtime: {error}"),
-                    }));
-                    break;
+        };
+        // `control.Controller.turn`: `tools_before = self.agent.meta["tool_calls"]` decides whether this turn ran any
+        // command; text-only turns close their checkpoint without waiting for the snapshot thread.
+        let tools_before = agent.meta.get("tool_calls").and_then(Value::as_u64).unwrap_or(0);
+        let record = TurnRecord::new(json!({
+            "items": agent.store.items.len(),
+            "commit": Value::Null,
+            "text": message.chars().take(4000).collect::<String>(),
+            "time": now_secs(),
+        }));
+        let previous_gate = lock_or_recover(&this.snapshot)
+            .as_ref()
+            .map(|(gate, _)| Arc::clone(gate));
+        // `control.Controller.turn.record`: `ready = self.snaps.checkpoint_async(asked.splitlines()[0][:80], record)`
+        // and then `self.agent.tools_gate = ready`. It goes before `submit` because upstream's gate is installed
+        // before the message is even appended; nothing in `submit` runs a command, so only the first `bash` call
+        // ever waits.
+        let (snapshot_gate, snapshot_commit) =
+            start_turn_gate(&this, &snapshot_label(&message), Arc::clone(&record), previous_gate);
+        *lock_or_recover(&this.snapshot) = Some((Arc::clone(&snapshot_gate), snapshot_commit));
+        agent.tools_gate = Some(snapshot_gate);
+        let cfg = agent.cfg.clone();
+        // `agent.meta["session_id"]`, a 32-hex id the meta initialises (`providers.Responses.name/319`), not the session
+        // directory's name. The directory is `20261203-184831-3bc82d`, which is not a UUID: passing it made
+        // `str(uuid.UUID(...))` fail before the request left, and the page showed "HTTP 0: badly formed
+        // hexadecimal UUID string" for every message.
+        let session_id = match agent.meta.get("session_id").and_then(serde_json::Value::as_str) {
+            Some(id) if id.len() == 32 && id.chars().all(|ch| ch.is_ascii_hexdigit()) => id.to_string(),
+            // A meta without one - or one holding the session directory's name, which is not a UUID - would make
+            // `str(uuid.UUID(...))` fail before the request left. Generate the id the meta should have had and keep
+            // it, the way `agent.Agent.__init__` initialises it once per session.
+            _ => {
+                let id = freehand_agent::agent::session_id();
+                if let Some(map) = agent.meta.as_object_mut() {
+                    map.insert("session_id".to_string(), serde_json::json!(id));
                 }
-            };
-            // `control.Controller.turn`: `finally: self.agent.tools_gate = None`. The next turn installs its own gate; leaving
-            // this one set would make that turn's commands wait on a snapshot of the previous one (already open, so
-            // harmless — but a gate from a *cancelled* turn that never opened would deadlock it).
-            agent.tools_gate = None;
-
-            // `control.Controller.idle`: a cancelled turn's receipt is emitted in the `finally`, before `idle`, so a visible
-            // "Stopped" means the cleanup it protects has already happened.
-            if outcome == RunOutcome::Cancelled {
-                // 0.1.5 `on_cancel`: close open tool calls and save the partial turn while the session lock is held,
-                // before another process can start a turn on the same transcript.
+                id
+            }
+        };
+        let client = match (this.client_factory)(&cfg, &session_id) {
+            Ok(client) => client,
+            Err(error) => {
+                this.emit(json!({ "type": "turn_end", "status": "error", "summary": error }));
+                break;
+            }
+        };
+        agent.set_client(Arc::clone(&client));
+        // `agent.request_ends` (`agent.Agent`): the session's prompt-cache history outlives each turn's client.
+        client.set_request_ends(Arc::clone(&this.request_ends));
+        // `control.Controller.send`: `submit(..., clear_cancel=False)`. The stop button was reset by `send` before this worker
+        // existed; resetting it here would drop a `cancel()` that arrived in between.
+        // `control.Controller.send`: every image a turn is sent is kept in the session's `images/` first, so opening
+        // the session later can show it again and the history's `pictures` has a file to name.
+        for (_, data) in &message_images {
+            let _ = freehand_workbench::export::store_image(&this.dir, data);
+        }
+        let mut parts = pending_parts;
+        parts.extend(
+            message_images
+                .iter()
+                .filter_map(|(_, data)| freehand_core::tokens::image_part(data)),
+        );
+        // `control.Controller.turn` (F87/F111): the first message of a session carries the `<context>` block.
+        let message = this.prepared_message(&agent, message);
+        let turn_started = now_secs();
+        if let Err(error) = agent.submit_keeping_cancel_with_images(&message, parts) {
+            if agent.control.is_cancelled() {
+                // The person stopped it before the message was even appended: the same receipt, from the same place.
+                finish_text_message(&this, &record);
                 let (dropped, returned_images) = pending_payload(&agent, &this);
-                let _ = agent.interrupted();
                 let receipt = interrupted_receipt(&this, dropped, returned_images);
                 this.lock_runtime().interrupted = Some(receipt);
                 break;
             }
-
-            // `control.Controller.work`: `replied` keeps the summary empty — the text is already on the page.
-            let (status, summary) = turn_status(&outcome, &agent.last_summary);
-            let elapsed_s = round1(now_secs() - started);
             this.emit(json!({
                 "type": "turn_end",
-                "status": status,
-                "summary": summary,
-                "elapsed_s": elapsed_s,
+                "status": "error",
+                "summary": format!("the message could not be saved: {error}"),
             }));
-            // `control.Controller.work`: after `turn_end`, observational only.
-            if let Some(hooks) = agent.hooks.as_ref() {
-                hooks.post_turn(status, elapsed_s);
-            }
-
-            // `control.Controller.turn`: a replied or done turn starts one auto-title try in the background, once per opened
-            // session. It is an extra model call of its own; the turn itself is finished by now.
-            if matches!(status, "replied" | "done")
-                && !this.titling.swap(true, Ordering::SeqCst)
-                && this.on_disk
-                && auto_titles(this.settings_path.as_deref())
-            {
-                let dir = this.dir.clone();
-                let home = this.home.clone();
-                let client_factory = Arc::clone(&this.client_factory);
-                std::thread::spawn(move || {
-                    let _ = auto_title(&dir, &home, &client_factory);
-                });
-            }
-
-            // `control.Controller.turn`: a steer the live socket did not take starts the next turn before a deferred `queue`
-            // message does. A failed turn starts nothing: its follow-ups are returned to the input instead (`returned`).
-            if status == "error" {
-                break;
-            }
-            let queued_next = take_queued_next(&this, &agent);
-            match queued_next {
-                Some((text, images, mode, parts)) => {
-                    emit_queued_user(&this, &text, &images, &parts, &mode);
-                    next = Some((text, images, parts));
-                }
-                None => {
-                    resume_after_settle = true;
-                    break;
-                }
-            }
-        }
-        // `control.Controller.turn`: upstream waits for the snapshot and reports the turn's changes (`ready.wait()`,
-        // `report_changes`) *before* `work` takes the next queued message (`take_pending`). This port used to do that
-        // wait inside `finish_turn`, after the last `take_pending`: a message sent during the (possibly slow) snapshot
-        // wait went into the inbox and stayed there — the page cleared its waiting chip on `idle` and showed nothing
-        // until the next message's `consume_pending` delivered it (2026-12-18 report: "sent, then no sign of it").
-        // Settling here, then looking again, gives those messages the next turn they were waiting for.
-        let snapshot_commit = this.wait_snapshot(!agent.control.is_cancelled());
-        let turn = agent.meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
-        this.report_changes(snapshot_commit, turn);
-        this.mark_journal();
-        if !resume_after_settle {
             break;
         }
-        match take_queued_next(&this, &agent) {
-            Some((text, images, mode, parts)) => {
-                emit_queued_user(&this, &text, &images, &parts, &mode);
-                next = Some((text, images, parts));
+        let outcome = match &runner {
+            // `control.Controller.turn`: the web turn is `Agent.submit(...)`, i.e. the *interactive* loop. Calling the
+            // headless `run` here re-injected `task.md` ("No task given." when absent) and overwrote the message
+            // `submit_keeping_cancel` had just appended, so one message produced two model calls.
+            Ok(runner) => runner.block_on(agent.run_interactive(Arc::clone(&client))),
+            Err(error) => {
+                this.emit(json!({
+                    "type": "turn_end",
+                    "status": "error",
+                    "summary": format!("could not start the turn runtime: {error}"),
+                }));
+                break;
             }
-            None => break,
+        };
+        // `control.Controller.turn`: `finally: self.agent.tools_gate = None`. The next turn installs its own gate; leaving
+        // this one set would make that turn's commands wait on a snapshot of the previous one (already open, so
+        // harmless — but a gate from a *cancelled* turn that never opened would deadlock it).
+        agent.tools_gate = None;
+        let tool_calls_now = agent.meta.get("tool_calls").and_then(Value::as_u64).unwrap_or(0);
+
+        // `control.Controller.idle`: a cancelled turn's receipt is emitted in the `finally`, before `idle`, so a visible
+        // "Stopped" means the cleanup it protects has already happened.
+        if outcome == RunOutcome::Cancelled {
+            let ready_open = lock_or_recover(&this.snapshot)
+                .as_ref()
+                .is_some_and(|(gate, _)| gate.is_open());
+            if ready_open && tool_calls_now > tools_before {
+                let snapshot_commit = this.wait_snapshot(false);
+                let turn = agent.meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
+                this.report_changes(snapshot_commit, turn);
+            } else {
+                finish_text_message(&this, &record);
+            }
+            // 0.1.5 `on_cancel`: close open tool calls and save the partial turn while the session lock is held,
+            // before another process can start a turn on the same transcript.
+            let (dropped, returned_images) = pending_payload(&agent, &this);
+            let _ = agent.interrupted();
+            let receipt = interrupted_receipt(&this, dropped, returned_images);
+            this.lock_runtime().interrupted = Some(receipt);
+            break;
+        }
+
+        // `control.Controller.turn`: wait for the snapshot and report changes only when a command ran; otherwise the
+        // reply closes its own placeholder record and its checkpoint with `end = commit`.
+        if tool_calls_now > tools_before {
+            let snapshot_commit = this.wait_snapshot(true);
+            let turn = agent.meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
+            this.report_changes(snapshot_commit, turn);
+        } else {
+            finish_text_message(&this, &record);
+        }
+
+        // `control.Controller.work`: `replied` keeps the summary empty — the text is already on the page.
+        let (status, summary) = turn_status(&outcome, &agent.last_summary);
+        let elapsed_s = round1(now_secs() - turn_started);
+        this.emit(json!({
+            "type": "turn_end",
+            "status": status,
+            "summary": summary,
+            "elapsed_s": elapsed_s,
+        }));
+        // `control.Controller.work`: after `turn_end`, observational only.
+        if let Some(hooks) = agent.hooks.as_ref() {
+            hooks.post_turn(status, elapsed_s);
+        }
+
+        // `control.Controller.turn`: a replied or done turn starts one auto-title try in the background, once per opened
+        // session. It is an extra model call of its own; the turn itself is finished by now.
+        if matches!(status, "replied" | "done")
+            && !this.titling.swap(true, Ordering::SeqCst)
+            && this.on_disk
+            && auto_titles(this.settings_path.as_deref())
+        {
+            let dir = this.dir.clone();
+            let home = this.home.clone();
+            let client_factory = Arc::clone(&this.client_factory);
+            std::thread::spawn(move || {
+                let _ = auto_title(&dir, &home, &client_factory);
+            });
+        }
+
+        // `control.Controller.turn`: a steer the live socket did not take starts the next turn before a deferred `queue`
+        // message does. A failed turn starts nothing: its follow-ups are returned to the input instead (`returned`).
+        if status == "error" {
+            break;
+        }
+        if let Some((text, images, mode, parts)) = take_queued_next(&this, &agent) {
+            emit_queued_user(&this, &text, &images, &parts, &mode);
+            next = Some((text, images, parts));
         }
     }
+    this.mark_journal();
     finish_turn(&this, agent);
 }
 
@@ -972,14 +1131,16 @@ pub(super) fn forget_waiting_impl(runtime: &mut Runtime, text: &str, mode: &str)
 /// reads it, so the model loop keeps knowing nothing about the interface.
 #[derive(Clone)]
 struct OutputTail {
+    controller: Arc<Controller>,
     log: Arc<Session>,
     dir: PathBuf,
     stop: Arc<Mutex<Option<Arc<AtomicBool>>>>,
 }
 
 impl OutputTail {
-    fn new(log: Arc<Session>, dir: PathBuf) -> Self {
+    fn new(controller: Arc<Controller>, log: Arc<Session>, dir: PathBuf) -> Self {
         Self {
+            controller,
             log,
             dir,
             stop: Arc::new(Mutex::new(None)),
@@ -987,7 +1148,12 @@ impl OutputTail {
     }
 
     fn observe(&self, event: Value) {
-        let ending = event.get("type").and_then(Value::as_str) == Some("tool_end");
+        // Stop following also when the turn is ending or stopping: a cancelled bash tool may never send
+        // `tool_end`, and the 200 ms follower thread used to poll for the life of the session (F85).
+        let ending = matches!(
+            event.get("type").and_then(Value::as_str),
+            Some("tool_end" | "stopping" | "turn_end")
+        );
         let starting = event.get("type").and_then(Value::as_str) == Some("tool_start");
         if ending {
             if let Some(stop) = lock_or_recover(&self.stop).take() {
@@ -995,7 +1161,7 @@ impl OutputTail {
             }
         }
         let bash = event.get("name").and_then(Value::as_str) == Some("bash");
-        self.log.emit(event);
+        self.controller.emit(event);
         if starting && bash {
             let stop = Arc::new(AtomicBool::new(false));
             *lock_or_recover(&self.stop) = Some(Arc::clone(&stop));
@@ -1177,16 +1343,7 @@ pub fn turn_status(outcome: &RunOutcome, summary: &str) -> (&'static str, String
 
 /// `len(self.asked())` (`control.Controller.messages`): the person's own turns, not the messages delivered mid-turn.
 pub fn asked_count(dir: &Path) -> usize {
-    match history(dir) {
-        Value::Array(entries) => entries
-            .iter()
-            .filter(|entry| {
-                entry.get("type").and_then(Value::as_str) == Some("user")
-                    && !entry.get("queued").and_then(Value::as_bool).unwrap_or(false)
-            })
-            .count(),
-        _ => 0,
-    }
+    freehand_workbench::export::asked_count(dir)
 }
 
 /// `export.store_image` for a queued message's picture: the queue directory, a name that cannot escape it, and a

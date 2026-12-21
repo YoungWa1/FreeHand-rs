@@ -12,6 +12,7 @@ pub mod paths;
 pub mod presets;
 mod py;
 pub mod settings;
+pub mod skills;
 pub mod store;
 pub mod transcript;
 

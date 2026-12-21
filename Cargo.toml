@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/freehand-core", "crates/freehand-providers", "crates/freehand-agent", "crates/freehand-session", "crates/freehand-cli", "crates/freehand-server", "crates/freehand-workbench", "crates/freehand-tui", "crates/freehand-desktop-core", "crates/freehand-extras", "crates/freehand-routing", "xtask", "desktop/src-tauri"]
 
 [workspace.package]
-version = "0.1.5"
+version = "0.1.6"
 edition = "2021"
 license = "MIT"
 
@@ -23,7 +23,7 @@ regex = "1"
 
 
 
-# The product ships as a single executable (`freehand.exe`, and the desktop shell bundles it): thin LTO and a
+# The product ships as a single executable (`freehand-rs.exe`, and the desktop shell bundles it): thin LTO and a
 # single codegen unit trade build time for a smaller, faster binary, and `strip` drops the symbol table the release
 # user never needs. Debug builds are untouched.
 [profile.release]

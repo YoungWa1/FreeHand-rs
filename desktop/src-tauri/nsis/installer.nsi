@@ -109,6 +109,12 @@ FunctionEnd
 ; to LogicLib's own labels and block bookkeeping, so a `Goto` out of the block leaves that bookkeeping inconsistent
 ; and the silent path then does nothing at all - the installer exits 0 without copying a file. This is the shape
 ; NSIS itself recommends for a jump-based flow.
+; End only the processes whose executable lives under DIR (F62), never global /IM matches.
+!macro KillProcessesUnder DIR
+  nsExec::ExecToLog 'powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -Command "Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object { $$_.ExecutablePath -ne $$null -and $$_.ExecutablePath.StartsWith(\"${DIR}\", [System.StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force -ErrorAction SilentlyContinue }"'
+  Pop $0
+!macroend
+
 Function .onInit
   ; 64 位视图：HKLM\Software\...\Uninstall 必须与 Program Files 安装位置一致（SetRegView 只能在
   ; Section/Function 内调用）。
@@ -146,10 +152,9 @@ Function .onInit
       "检测到旧版 ${OLD_APPNAME}（$R6）。$\r$\n$\r$\n先卸载旧版本再安装 ${APPNAME} ${version}？" \
       IDYES old_quiet_uninstall IDNO old_done
   old_quiet_uninstall:
-    nsExec::ExecToLog 'taskkill /F /IM freehand-desktop.exe'
-    Pop $0
-    nsExec::ExecToLog 'taskkill /F /IM freehand.exe'
-    Pop $0
+    ; Only this installation's own processes (by executable path; F62): the old global `taskkill /IM` could
+    ; kill another user's session or a CLI run of the same unified binary.
+    !insertmacro KillProcessesUnder $R6
     nsExec::ExecToLog '"$R6\uninstall.exe" /S _?=$R6'
     Pop $0
   old_key_only:
@@ -173,10 +178,7 @@ Function .onInit
       IDYES do_uninstall IDNO no_previous
     Abort
   silent_upgrade:
-    nsExec::ExecToLog 'taskkill /F /IM freehand-desktop.exe'
-    Pop $0
-    nsExec::ExecToLog 'taskkill /F /IM freehand.exe'
-    Pop $0
+    !insertmacro KillProcessesUnder $INSTDIR
     Goto no_previous
   do_uninstall:
     nsExec::ExecToLog '"$INSTDIR\uninstall.exe" /S _?=$INSTDIR'
@@ -188,13 +190,15 @@ Section "Install"
   SetRegView 64
   SetOutPath "$INSTDIR"
   File "${srcdir}\freehand-desktop.exe"
-  File "${srcdir}\freehand.exe"
-  ; 可选产品化层（--setup 向导 / 审批门 / 路由池）；核心 freehand 行为不变。
+  ; 统一运行时：内嵌核心 CLI + 产品化层（--setup 向导 / 审批门 / 路由池）；安装包不再附带单独的 freehand.exe。
   File "${srcdir}\freehand-rs.exe"
+  File "${srcdir}\freehand-copilot-bridge.exe"
+  ; 旧版安装过独立的 freehand.exe：升级时清掉，安装目录里只保留一个运行时。
+  Delete "$INSTDIR\freehand.exe"
 !if "${icon}" != ""
   File /oname=icon.ico "${icon}"
 !endif
-  ; The page the window loads. `freehand.exe` looks for it beside itself and nowhere else that exists on a user's
+  ; The page the window loads. `freehand-rs.exe` looks for it beside itself and nowhere else that exists on a user's
   ; machine, so leaving it out installs a shell whose only visible content is the server's 403 text.
   SetOutPath "$INSTDIR\web"
   File /r "${srcdir}\web\*.*"
@@ -232,10 +236,7 @@ Section "Uninstall"
   ; 先结束可能还在跑的壳与 sidecar，否则目录删不掉（残留进程也是验收项）。
   ; nsExec, not ExecWait: ExecWait gives a console program a console window, which a silent uninstall shows as a
   ; black window flashing twice.
-  nsExec::ExecToLog 'taskkill /F /IM freehand-desktop.exe'
-  Pop $0
-  nsExec::ExecToLog 'taskkill /F /IM freehand.exe'
-  Pop $0
+  !insertmacro KillProcessesUnder $INSTDIR
 
   ; 所有用户的快捷方式。
   Delete "$DESKTOP\${APPNAME}.lnk"
@@ -247,6 +248,7 @@ Section "Uninstall"
   Delete "$INSTDIR\freehand-desktop.exe"
   Delete "$INSTDIR\freehand.exe"
   Delete "$INSTDIR\freehand-rs.exe"
+  Delete "$INSTDIR\freehand-copilot-bridge.exe"
   Delete "$INSTDIR\icon.ico"
   ; 2026-12-11 的一次安装留下过 freehand.exe.bak-*，不属于本安装器；只删自己的文件名，不递归删目录，
   ; 以免误删用户或其他工具放在 Program Files\FreeHand 下的东西。
@@ -260,11 +262,20 @@ Section "Uninstall"
   ; the conversations it produced. Resolve these in the *current user* context (SetShellVarContext all would point
   ; $APPDATA at ProgramData and miss it).
   SetShellVarContext current
+  ; The runtime home is `$LOCALAPPDATA\FreeHand-rs\.freehand-home`; the WebView2 profile and shell.log live
+  ; inside it (C5), so the old paths directly under FreeHand-rs missed them. Sessions and credentials stay.
+  RMDir /r "$LOCALAPPDATA\FreeHand-rs\.freehand-home\.webview-data"
+  Delete "$LOCALAPPDATA\FreeHand-rs\.freehand-home\shell.log"
+  Delete "$LOCALAPPDATA\FreeHand-rs\.freehand-home\shell.log.1"
+  Delete "$LOCALAPPDATA\FreeHand-rs\.freehand-home\shell-report.txt"
+  ; Legacy layouts (older builds kept the cache beside the home, or under the old brand name).
   RMDir /r "$LOCALAPPDATA\FreeHand-rs\.webview-data"
   Delete "$LOCALAPPDATA\FreeHand-rs\shell.log"
   Delete "$LOCALAPPDATA\FreeHand-rs\shell.log.1"
   Delete "$LOCALAPPDATA\FreeHand-rs\shell-report.txt"
-  ; 旧品牌残留（只清缓存与日志；`.freehand-home` 用户数据在两种目录里都保留）。
+  RMDir /r "$LOCALAPPDATA\FreeHand\.freehand-home\.webview-data"
+  Delete "$LOCALAPPDATA\FreeHand\.freehand-home\shell.log"
+  Delete "$LOCALAPPDATA\FreeHand\.freehand-home\shell-report.txt"
   RMDir /r "$LOCALAPPDATA\FreeHand\.webview-data"
   Delete "$LOCALAPPDATA\FreeHand\shell.log"
   Delete "$LOCALAPPDATA\FreeHand\shell-report.txt"

@@ -132,7 +132,21 @@ pub fn file_has_sealed_values(path: &std::path::Path) -> bool {
 /// The save-path policy shared by every auth.json writer: seal when explicitly enabled, or when the file being
 /// replaced is already sealed. With neither condition the legacy plaintext bytes are preserved.
 pub fn protect_for_save(document: &mut Value, existing: Option<&std::path::Path>) -> Result<bool, String> {
-    let already_sealed = existing.is_some_and(file_has_sealed_values);
+    // F1: only a missing file counts as "not sealed". Any other read error (permissions, transient IO) must
+    // refuse the save rather than risk rewriting an already sealed file as plaintext.
+    let already_sealed = match existing {
+        Some(path) => match std::fs::read_to_string(path) {
+            Ok(text) => text.contains(DPAPI_PREFIX),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => {
+                return Err(format!(
+                    "{} cannot be read ({error}); refusing to risk downgrading a sealed credential file",
+                    path.display()
+                ))
+            }
+        },
+        None => false,
+    };
     if !sealing_enabled() && !already_sealed {
         return Ok(false);
     }

@@ -41,6 +41,7 @@ pub const NON_RETRYABLE_CODES: &[&str] = &[
     "context_length_exceeded",
     "model_not_found",
     "content_policy_violation",
+    "invalid_prompt",
 ];
 
 /// The stream-level failure code meaning the account's plan is spent (`agent.Agent.account`).
@@ -95,6 +96,22 @@ pub fn is_retryable(status: u16, code: Option<&str>) -> bool {
         }
     }
     matches!(status, 408 | 409 | 429) || status >= 500
+}
+
+/// The call layer's exact HTTP-status rule (`agent.Agent.call_model`, F88): 408/409 always; 429 when the
+/// service named rate limiting or sent `Retry-After`; 5xx only when `Retry-After` came with it; any code in
+/// [`NON_RETRYABLE_CODES`] is final regardless of status.
+pub fn call_layer_retryable(status: u16, code: Option<&str>, retry_after: Option<f64>) -> bool {
+    if let Some(code) = code {
+        if NON_RETRYABLE_CODES.contains(&code) {
+            return false;
+        }
+    }
+    let rate_limit = matches!(code, Some("rate_limit_exceeded" | "rate_limit_error"));
+    status == 408
+        || status == 409
+        || (status == 429 && (rate_limit || retry_after.is_some()))
+        || (status >= 500 && retry_after.is_some())
 }
 
 /// `Retry-After` in seconds, from the reply headers (`providers._retry_after`, `providers._retry_after`).
@@ -353,7 +370,7 @@ mod tests {
     #[test]
     fn the_non_retryable_set_is_the_upstream_one() {
         // Verbatim from `agent.NON_RETRYABLE_CODES`: any drift here changes which failures are final.
-        assert_eq!(NON_RETRYABLE_CODES.len(), 18);
+        assert_eq!(NON_RETRYABLE_CODES.len(), 19);
         for code in [
             "subscription_sharing_usage_limit_exceeded",
             "subscription_sharing_user_not_eligible",
@@ -373,6 +390,7 @@ mod tests {
             "context_length_exceeded",
             "model_not_found",
             "content_policy_violation",
+            "invalid_prompt",
         ] {
             assert!(NON_RETRYABLE_CODES.contains(&code), "{code} missing");
         }

@@ -1,20 +1,18 @@
-//! A-M3-12: harbor's flat pricing.
+//! Harbor pricing, upstream 0.1.6 semantics.
 //!
-//! Source of truth is the Python runtime, not the ticket text:
-//! - `harbor.FreehandAgent._config` pins `pricing_per_token={"input": 1e-5, "cached_input": 1e-6, "output": 5e-5}`,
-//!   i.e. `$10 / $1 / $50` per million tokens (the ticket's numbers, confirmed against source).
-//! - `agent.Agent.call_model` only picks a "long" tier when `pr.get("long")` is truthy; harbor's dict has no such key,
-//!   so the threshold is never read and even a 2M-token request is billed flat.
-//! - `agent.Agent.call_model` sets `cost_known = False` only when there is no price list *and* no reported cost;
-//!   with harbor's pinned dict the `if pr:` arm always wins, so `cost_known` is always `true`.
+//! Upstream 0.1.6 (`integrations/harbor.py`) stopped pinning Harbor's flat `pricing_per_token`
+//! (`$10 / $1 / $50` per million tokens): `_config` now leaves `pricing_per_token` at its default `None` unless the
+//! caller overrides it, so `agent.Agent.account` prices each call with the model-specific built-in table (long-context
+//! tier included). A model with no built-in price and no service-reported cost records `meta.cost_usd = 0.0` with
+//! `meta.cost_known = False`; Harbor's `_refresh` then reports `ctx.cost_usd = None` instead of a misleading zero.
 //!
-//! Expected values come from `tests/fixtures/harbor_cost.json`, produced by driving the upstream
-//! `Agent.account()` (see the fixture's `source` block). Nothing here hand-writes a cost.
+//! Expected values come from `tests/fixtures/harbor_cost.json`. Nothing here hand-writes a cost: the fixture carries
+//! the exact IEEE-754 bit patterns of the rounded doubles upstream records.
 
 use std::path::PathBuf;
 
 use freehand_core::pricing::{
-    harbor_cost, table_cost, Cost, Rates, Usage, HARBOR, HARBOR_CACHED_INPUT, HARBOR_CACHE_WRITE, HARBOR_INPUT,
+    harbor_cost, round6, table_cost, Cost, Usage, HARBOR, HARBOR_CACHED_INPUT, HARBOR_CACHE_WRITE, HARBOR_INPUT,
     HARBOR_OUTPUT, LONG_CONTEXT_ABOVE, PRICING,
 };
 use serde_json::{Map, Value};
@@ -82,6 +80,17 @@ fn usage_of(value: &Value, what: &str) -> Usage {
     }
 }
 
+fn reported_cost(entry: &Value) -> Option<f64> {
+    entry.get("reported_cost_usd").and_then(Value::as_f64)
+}
+
+fn model_of<'a>(entry: &'a Value, what: &str) -> &'a str {
+    entry
+        .get("model")
+        .and_then(Value::as_str)
+        .unwrap_or_else(|| panic!("{what}.model must be a string"))
+}
+
 fn case<'a>(doc: &'a Value, list: &str, name: &str) -> &'a Value {
     array(doc.get(list).unwrap_or_else(|| panic!("missing {list}")), list)
         .iter()
@@ -93,168 +102,76 @@ fn harbor_case<'a>(doc: &'a Value, name: &str) -> &'a Value {
     case(doc, "harbor_cases", name)
 }
 
-fn rates() -> Rates {
-    HARBOR.base
-}
-
 #[test]
-fn harbor_rates_are_the_python_literals() {
+fn legacy_harbor_constants_remain_at_their_v0_1_5_values() {
     let doc = fixture();
-    let prices = object(doc.get("pricing_per_token").unwrap(), "pricing_per_token");
-
-    // `$10 / $1 / $50` per million, quoted as per-token doubles, mirroring `harbor.FreehandAgent._config` key for key.
+    let prices = object(
+        doc.get("legacy_flat_pricing_v0_1_5").unwrap(),
+        "legacy_flat_pricing_v0_1_5",
+    );
+    // Kept for source compatibility with the crate's re-exports. 0.1.6 Harbor no longer bills with them.
     assert_eq!(
-        rates().input.to_bits(),
-        float_bits(&prices["input"], "pricing_per_token.input"),
-        "input rate must be the harbour literal"
+        HARBOR_INPUT.to_bits(),
+        float_bits(&prices["input"], "legacy_flat_pricing.input")
     );
     assert_eq!(
-        rates().cached_input.to_bits(),
-        float_bits(&prices["cached_input"], "pricing_per_token.cached_input")
+        HARBOR_CACHED_INPUT.to_bits(),
+        float_bits(&prices["cached_input"], "legacy_flat_pricing.cached_input")
     );
     assert_eq!(
-        rates().output.to_bits(),
-        float_bits(&prices["output"], "pricing_per_token.output")
-    );
-
-    // Values a human can check, independently of the fixture.
-    assert_eq!(HARBOR_INPUT, 10.0 / 1e6);
-    assert_eq!(HARBOR_CACHED_INPUT, 1.0 / 1e6);
-    assert_eq!(HARBOR_OUTPUT, 50.0 / 1e6);
-
-    // Harbor's dict has no `cache_write`; `agent.Agent.sending` falls back to the input rate.
-    assert!(
-        !prices.contains_key("cache_write"),
-        "harbor.py must not pin a cache_write rate"
+        HARBOR_OUTPUT.to_bits(),
+        float_bits(&prices["output"], "legacy_flat_pricing.output")
     );
     assert_eq!(HARBOR_CACHE_WRITE.to_bits(), HARBOR_INPUT.to_bits());
-    assert_eq!(rates().cache_write.to_bits(), rates().input.to_bits());
-}
+    assert!(HARBOR.long.is_none());
 
-#[test]
-fn harbor_charges_ten_one_and_fifty_per_million() {
-    let doc = fixture();
-    for (name, field, expected) in [
-        ("input_1m", "input", 10.0),
-        ("cached_1m", "cached", 1.0),
-        ("output_1m", "output", 50.0),
-    ] {
-        let entry = harbor_case(&doc, name);
-        let usage = usage_of(entry, name);
-        let cost = harbor_cost(&usage);
-        assert_eq!(
-            cost.usd, expected,
-            "{name}: one million {field} tokens must cost ${expected}"
-        );
-        assert_eq!(
-            cost.usd.to_bits(),
-            float_bits(&entry["cost_usd"], name),
-            "{name}: must equal what upstream billed"
-        );
-        assert_eq!(usage.written, 0, "sanity: {name} leaves written at zero");
-    }
-}
-
-#[test]
-fn harbor_ignores_the_long_context_tier() {
-    let doc = fixture();
-    let above = doc["source"]["long_context_above"].as_u64().unwrap();
-    assert_eq!(above, LONG_CONTEXT_ABOVE);
-    assert!(HARBOR.long.is_none(), "harbor must not define a long tier");
-    assert_eq!(
-        HARBOR.long_above, LONG_CONTEXT_ABOVE,
-        "the (inert) threshold is still recorded"
-    );
-
-    for name in [
-        "over_long_threshold",
-        "far_over_long_threshold",
-        "just_over_long_threshold",
-    ] {
-        let entry = harbor_case(&doc, name);
-        let usage = usage_of(entry, name);
-        assert!(usage.input > above, "{name}: fixture must actually exceed {above}");
-        let cost = harbor_cost(&usage);
-        // Flat formula, spelled out: any long-context tier would multiply this by 2x or more.
-        let flat = usage.plain() as f64 * HARBOR_INPUT
-            + usage.cached as f64 * HARBOR_CACHED_INPUT
-            + usage.written as f64 * HARBOR_CACHE_WRITE
-            + usage.output as f64 * HARBOR_OUTPUT;
-        assert_eq!(cost.usd.to_bits(), flat.to_bits(), "{name}: must stay on the flat rate");
-        assert_eq!(
-            freehand_core::pricing::round6(cost.usd).to_bits(),
-            float_bits(&entry["cost_usd"], name),
-            "{name}: upstream agrees"
-        );
-    }
-
-    // A model whose built-in table *does* have a long tier is still priced flat when harbor pins the dict.
-    let entry = harbor_case(&doc, "flat_price_wins_over_table");
-    let usage = usage_of(entry, "flat_price_wins_over_table");
-    assert_eq!(
-        freehand_core::pricing::round6(harbor_cost(&usage).usd).to_bits(),
-        float_bits(&entry["cost_usd"], "flat_price_wins_over_table")
-    );
-
-    // Exactly at the threshold the flat rate also holds (and the fixture proves upstream did not branch).
-    let at = harbor_case(&doc, "exactly_at_long_threshold");
-    let usage = usage_of(at, "exactly_at_long_threshold");
-    assert_eq!(usage.input, above);
-    assert_eq!(harbor_cost(&usage).usd, 2.72);
-}
-
-#[test]
-fn harbor_cost_is_always_known() {
-    let doc = fixture();
-    for entry in array(doc.get("harbor_cases").unwrap(), "harbor_cases") {
-        let name = entry["name"].as_str().unwrap();
-        let cost = harbor_cost(&usage_of(entry, name));
-        assert!(
-            cost.known,
-            "{name}: harbor's pinned price list always yields a known cost"
-        );
-        assert!(
-            entry["cost_known"].as_bool().unwrap(),
-            "{name}: upstream meta.cost_known must be true"
-        );
-    }
-
-    // Even an absurd context: the price list is a constant, so nothing can make the cost unknown.
-    let absurd = Usage {
-        input: u64::from(u32::MAX),
-        cached: 1,
-        written: 0,
-        output: 1,
+    // The removal is behavioural too: 300k gpt-6-astra input is $6 at the model's long tier, not $3 at the old flat
+    // rate ($10/M) and not any other pinned rate.
+    let long = Usage {
+        input: 300_000,
+        ..Usage::default()
     };
-    assert!(harbor_cost(&absurd).known);
-    assert_eq!(harbor_cost(&Usage::default()), Cost { usd: 0.0, known: true });
+    let cost = harbor_cost("gpt-6-astra", &long, None);
+    assert_eq!(round6(cost.usd), 6.0);
+    assert_ne!(round6(cost.usd), 3.0, "must not use the legacy $10/M flat rate");
 }
 
 #[test]
-fn harbor_cost_matches_the_python_fixture_field_by_field() {
+fn harbor_cases_match_upstream_field_by_field() {
     let doc = fixture();
     let cases = array(doc.get("harbor_cases").unwrap(), "harbor_cases");
     assert!(
-        cases.len() >= 6,
-        "the fixture must carry at least the six required scenarios"
+        cases.len() >= 7,
+        "the fixture must cover model, long, unknown and reported-cost cases"
     );
     for entry in cases {
         let name = entry["name"].as_str().unwrap();
+        let model = model_of(entry, name);
         let usage = usage_of(entry, name);
-        let cost = harbor_cost(&usage);
+        let cost = harbor_cost(model, &usage, reported_cost(entry));
 
-        // Money: exact double equality against `meta.cost_usd` (already rounded to 6 dp upstream).
-        let expected = float_bits(&entry["cost_usd"], name);
-        assert_eq!(
-            freehand_core::pricing::round6(cost.usd).to_bits(),
-            expected,
-            "{name}: ${} != upstream {}",
-            freehand_core::pricing::round6(cost.usd),
-            entry["cost_usd"]["repr"].as_str().unwrap_or("?")
-        );
-
-        // `known` and the four running token totals upstream accumulated for this single call.
         assert_eq!(cost.known, entry["cost_known"].as_bool().unwrap(), "{name}.cost_known");
+        if cost.known {
+            let expected = float_bits(&entry["cost_usd"], name);
+            assert_eq!(
+                round6(cost.usd).to_bits(),
+                expected,
+                "{name}: ${} != upstream {}",
+                round6(cost.usd),
+                entry["cost_usd"]["repr"].as_str().unwrap_or("?")
+            );
+        } else {
+            // Unknown cost: the runtime's running total stays at 0.0 while meta.cost_known is false; Harbor's
+            // _refresh replaces cost_usd with None.
+            assert!(
+                entry["cost_usd"].is_null(),
+                "{name}: unknown cost must report null cost_usd"
+            );
+            let meta = float_bits(&entry["meta_cost_usd"], &format!("{name}.meta_cost_usd"));
+            assert_eq!(cost.usd.to_bits(), meta, "{name}: runtime meta cost stays 0.0");
+        }
+
+        // The token totals upstream accumulated for this single call.
         assert_eq!(usage.input, number(entry, "input_tokens", name), "{name}.input_tokens");
         assert_eq!(
             usage.cached,
@@ -281,6 +198,94 @@ fn harbor_cost_matches_the_python_fixture_field_by_field() {
 }
 
 #[test]
+fn harbor_bills_model_specific_rates_including_cache_writes() {
+    let doc = fixture();
+    let entry = harbor_case(&doc, "model_rates_include_cache_writes");
+    let usage = usage_of(entry, "model_rates_include_cache_writes");
+    // claude-opus-5-5: 5000 plain * $4/M + 80000 cached * $0.20/M + 15000 written * $5/M + 2000 out * $20/M = 0.151
+    let cost = harbor_cost("claude-opus-5-5", &usage, reported_cost(entry));
+    assert!(cost.known);
+    assert_eq!(round6(cost.usd), 0.151);
+    // The service-reported $1 is ignored when the model has a built-in price.
+    assert_eq!(reported_cost(entry), Some(1.0));
+    assert_eq!(
+        round6(cost.usd).to_bits(),
+        float_bits(&entry["cost_usd"], "model_rates_include_cache_writes")
+    );
+
+    // Cache writes bill at each model's own cache_write rate ($5/M), never the legacy flat input fallback ($4/M).
+    let per_million_4 = 4.0 / 1e6;
+    assert_ne!(
+        round6(cost.usd),
+        round6(5000.0 * per_million_4 + 80000.0 * (0.20 / 1e6) + 15000.0 * per_million_4 + 2000.0 * (20.0 / 1e6))
+    );
+}
+
+#[test]
+fn harbor_applies_the_long_context_tier_to_the_whole_request() {
+    let doc = fixture();
+    let above = doc["source"]["long_context_above"].as_u64().unwrap();
+    assert_eq!(above, LONG_CONTEXT_ABOVE);
+
+    for name in [
+        "long_context_prices_apply_to_the_whole_request",
+        "over_long_threshold_with_cache",
+    ] {
+        let entry = harbor_case(&doc, name);
+        let model = model_of(entry, name);
+        let usage = usage_of(entry, name);
+        assert!(usage.input > above, "{name}: fixture must actually exceed {above}");
+        let cost = harbor_cost(model, &usage, reported_cost(entry));
+        assert!(cost.known);
+        assert_eq!(
+            round6(cost.usd).to_bits(),
+            float_bits(&entry["cost_usd"], name),
+            "{name}: upstream agrees"
+        );
+    }
+
+    // At the threshold itself nothing is upgraded, matching `inp > long_above` upstream.
+    let at = harbor_case(&doc, "exactly_at_long_threshold");
+    let usage = usage_of(at, "exactly_at_long_threshold");
+    assert_eq!(usage.input, above);
+    assert_eq!(harbor_cost("gpt-6-astra", &usage, None).usd, 2.72);
+}
+
+#[test]
+fn harbor_unpriced_models_distinguish_unknown_from_reported_zero() {
+    let doc = fixture();
+
+    let unknown = harbor_case(&doc, "unpriced_model_unknown_cost");
+    let usage = usage_of(unknown, "unpriced_model_unknown_cost");
+    assert_eq!(
+        harbor_cost(model_of(unknown, "unpriced_model_unknown_cost"), &usage, None),
+        Cost { usd: 0.0, known: false }
+    );
+
+    for (name, expected) in [
+        ("unpriced_model_reported_zero", 0.0),
+        ("unpriced_model_reported_cost", 0.42),
+    ] {
+        let entry = harbor_case(&doc, name);
+        let usage = usage_of(entry, name);
+        let cost = harbor_cost(model_of(entry, name), &usage, reported_cost(entry));
+        assert_eq!(
+            cost,
+            Cost {
+                usd: expected,
+                known: true
+            },
+            "{name}"
+        );
+        assert_eq!(
+            round6(cost.usd).to_bits(),
+            float_bits(&entry["cost_usd"], name),
+            "{name}: upstream agrees"
+        );
+    }
+}
+
+#[test]
 fn ordinary_models_still_use_their_long_tier() {
     let doc = fixture();
     for name in ["table_base", "table_long"] {
@@ -290,13 +295,13 @@ fn ordinary_models_still_use_their_long_tier() {
         let cost = table_cost(model, &usage).unwrap_or_else(|| panic!("{name}: {model} must have a built-in price"));
         assert!(cost.known);
         assert_eq!(
-            freehand_core::pricing::round6(cost.usd).to_bits(),
+            round6(cost.usd).to_bits(),
             float_bits(&entry["cost_usd"], name),
             "{name}: built-in table cost must be unchanged"
         );
     }
 
-    // gpt-6-astra crosses 272_000 in `table_long`: $20/M instead of $10/M (2x), which harbor never does.
+    // gpt-6-astra crosses 272_000 in `table_long`: $20/M instead of $10/M (2x).
     let long_usage = Usage {
         input: 400_000,
         cached: 0,
@@ -305,11 +310,6 @@ fn ordinary_models_still_use_their_long_tier() {
     };
     let long_cost = table_cost("gpt-6-astra", &long_usage).unwrap();
     assert_eq!(long_cost.usd, 8.0, "$20/M x 0.4M");
-    assert_eq!(harbor_cost(&long_usage).usd, 4.0, "harbor keeps $10/M");
-    assert!(
-        long_cost.usd > harbor_cost(&long_usage).usd,
-        "the long tier must be the expensive one"
-    );
 
     // At the threshold itself nothing is upgraded, matching `inp > long_above` upstream.
     let at = Usage {
@@ -319,7 +319,7 @@ fn ordinary_models_still_use_their_long_tier() {
     assert_eq!(table_cost("gpt-6-astra", &at).unwrap().usd, 2.72);
     let entry = case(&doc, "table_cases", "table_at_threshold_stays_base");
     assert_eq!(
-        freehand_core::pricing::round6(table_cost("gpt-6-astra", &usage_of(entry, "at")).unwrap().usd).to_bits(),
+        round6(table_cost("gpt-6-astra", &usage_of(entry, "at")).unwrap().usd).to_bits(),
         float_bits(&entry["cost_usd"], "table_at_threshold_stays_base")
     );
 }
@@ -339,9 +339,12 @@ fn the_pricing_table_itself_is_untouched() {
     assert_eq!(astra_long.input, 20.0 / 1e6);
     assert_eq!(astra.long_above, LONG_CONTEXT_ABOVE);
 
-    // Unknown models still fall through instead of silently borrowing harbor's rates.
+    // Unknown models still fall through instead of silently borrowing the legacy Harbor rates.
     assert!(table_cost("totally-unknown-model", &Usage::default()).is_none());
-    // Harbor reuses the model name but never the long tier, so the two must stay distinct values.
+    assert_eq!(
+        harbor_cost("totally-unknown-model", &Usage::default(), None),
+        Cost { usd: 0.0, known: false }
+    );
+    // The legacy constants stay distinct from the model table they replaced.
     assert_ne!(astra.base, HARBOR.base);
-    assert_ne!(astra.long.is_some(), HARBOR.long.is_some());
 }

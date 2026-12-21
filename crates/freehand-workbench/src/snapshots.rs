@@ -25,7 +25,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
-use std::sync::{Mutex, MutexGuard};
+use std::sync::{Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -128,10 +128,33 @@ pub struct Store {
     consecutive_timeouts: AtomicU32,
     /// `self.lock` (`:58`): one git at a time from this process; see the module note for the cross-process half.
     lock: Mutex<()>,
+    /// Checkpoint call order: `next` is the next ticket handed out, `served` the last one finished. A checkpoint
+    /// started while an earlier one runs waits for it (`snapshots.Snapshots.checkpoint_async`'s `after` event).
+    order: Mutex<CheckpointOrder>,
+    order_ready: Condvar,
     /// The commit [`begin`] recorded, so `finish` has something to close.
     last: Mutex<Option<String>>,
     /// 0.1.4 `overwritten`: `(commit, paths)` a forced rewind replaced, for `put_back()`.
     overwritten: Mutex<Option<(String, Vec<String>)>>,
+}
+
+#[derive(Debug, Default)]
+struct CheckpointOrder {
+    next: u64,
+    served: u64,
+}
+
+/// Releases a checkpoint ticket when the checkpoint returns, so the next queued checkpoint can start.
+struct Ticket<'a> {
+    store: &'a Store,
+}
+
+impl Drop for Ticket<'_> {
+    fn drop(&mut self) {
+        let mut order = self.store.order.lock().unwrap_or_else(|e| e.into_inner());
+        order.served += 1;
+        self.store.order_ready.notify_all();
+    }
 }
 
 impl Store {
@@ -420,6 +443,34 @@ impl Store {
         Ok(keep)
     }
 
+    /// `_remove` (`snapshots.Snapshots._remove`): remove a path a turn added, without following a link, and prune
+    /// the empty parents it leaves behind.
+    fn remove(&self, path: &str) -> Result<(), ExtrasError> {
+        let target = self.workdir.join(path);
+        freehand_core::safepath::remove(&self.workdir, &target)?;
+        let mut parent = target.parent().map(Path::to_path_buf);
+        while let Some(dir) = parent {
+            if dir == self.workdir || is_link_path(&dir) || !dir.is_dir() || dir_has_entries(&dir) {
+                break;
+            }
+            let up = dir.parent().map(Path::to_path_buf);
+            fs::remove_dir(&dir)?;
+            parent = up;
+        }
+        Ok(())
+    }
+
+    /// `_clear_dir` (`snapshots.Snapshots._clear_dir`): remove a directory in place of a file a restore will check out.
+    fn clear_dir(&self, path: &str) -> Result<(), ExtrasError> {
+        let target = self.workdir.join(path);
+        if let Ok(meta) = fs::symlink_metadata(&target) {
+            if meta.is_dir() && !freehand_core::safepath::is_link(&meta) {
+                freehand_core::safepath::remove(&self.workdir, &target)?;
+            }
+        }
+        Ok(())
+    }
+
     /// `_restore` (`snapshots.Snapshots._check_restore.check`): delete what the turn added, check out what it overwrote, 200 at a time.
     fn restore(&self, commit: &str, changes: Option<Vec<Change>>) -> Result<Vec<Change>, ExtrasError> {
         let changes = match changes {
@@ -429,30 +480,16 @@ impl Store {
         self.check_restore(&changes)?;
         let mut to_checkout: Vec<String> = Vec::new();
         for change in &changes {
-            let target = self.workdir.join(&change.path);
             if change.status == "A" {
-                remove_added_path(&target)?;
-                // Prune the empty parents the added file leaves behind (`snapshots.Snapshots.restore`).
-                let mut parent = target.parent();
-                while let Some(dir) = parent {
-                    if dir == self.workdir || !dir.is_dir() || dir_has_entries(dir) {
-                        break;
-                    }
-                    fs::remove_dir(dir)?;
-                    parent = dir.parent();
-                }
+                self.remove(&change.path)?;
             } else {
-                if let Ok(meta) = fs::symlink_metadata(&target) {
-                    if meta.is_dir() && !meta.file_type().is_symlink() {
-                        fs::remove_dir_all(&target)?;
-                    }
-                }
+                self.clear_dir(&change.path)?;
                 to_checkout.push(change.path.clone());
             }
         }
         for chunk in to_checkout.chunks(200) {
             let mut args = vec!["checkout".into(), commit.to_string(), "--".into()];
-            args.extend(chunk.iter().cloned());
+            args.extend(chunk.iter().map(|path| format!(":(literal){path}")));
             self.git(&args, true)?;
         }
         Ok(changes)
@@ -492,13 +529,25 @@ impl Store {
         let mut checked: BTreeSet<PathBuf> = BTreeSet::new();
         for change in changes {
             let target = self.workdir.join(&change.path);
+            // Every path is checked before anything changes: a link on the way would carry the restore out of the
+            // working folder, so the whole restore is refused rather than done in part.
+            if freehand_core::safepath::check_within(&self.workdir, &target, false).is_err() {
+                return Err(refused(format!(
+                    "Cannot restore files: {} is reached through a link or lies outside {}. No files were changed; checkpoints were kept.",
+                    change.path,
+                    self.workdir.display()
+                )));
+            }
             for parent in target.as_path().ancestors().skip(1) {
                 if parent == self.workdir || !checked.insert(parent.to_path_buf()) {
                     break;
                 }
                 check(parent, &self.workdir)?;
             }
-            if target.is_dir() && !target.is_symlink() {
+            let target_is_dir = fs::symlink_metadata(&target)
+                .map(|meta| meta.is_dir() && !freehand_core::safepath::is_link(&meta))
+                .unwrap_or(false);
+            if target_is_dir {
                 let mut stack = vec![target];
                 while let Some(directory) = stack.pop() {
                     check(&directory, &self.workdir)?;
@@ -715,37 +764,14 @@ impl Store {
             let target = self.workdir.join(&step.path);
             match &step.result {
                 None => {
-                    match fs::symlink_metadata(&target) {
-                        Ok(meta) if meta.is_dir() && !meta.file_type().is_symlink() => fs::remove_dir_all(&target)?,
-                        Ok(_) => fs::remove_file(&target)?,
-                        Err(_) => {}
-                    }
-                    let mut parent = target.parent();
-                    while let Some(dir) = parent {
-                        if dir == self.workdir || !dir.is_dir() || dir_has_entries(dir) {
-                            break;
-                        }
-                        fs::remove_dir(dir)?;
-                        parent = dir.parent();
-                    }
+                    self.remove(&step.path)?;
                 }
                 Some(Version::Bytes(data)) => {
-                    if let Ok(meta) = fs::symlink_metadata(&target) {
-                        if meta.is_dir() && !meta.file_type().is_symlink() {
-                            fs::remove_dir_all(&target)?;
-                        }
-                    }
-                    if let Some(parent) = target.parent() {
-                        fs::create_dir_all(parent)?;
-                    }
-                    fs::write(&target, data)?;
+                    self.clear_dir(&step.path)?;
+                    freehand_core::safepath::write_bytes(&self.workdir, &target, data)?;
                 }
                 Some(Version::Object(_, _)) => {
-                    if let Ok(meta) = fs::symlink_metadata(&target) {
-                        if meta.is_dir() && !meta.file_type().is_symlink() {
-                            fs::remove_dir_all(&target)?;
-                        }
-                    }
+                    self.clear_dir(&step.path)?;
                     checkouts
                         .entry(step.source.clone())
                         .or_default()
@@ -756,7 +782,7 @@ impl Store {
         for (source, paths) in checkouts {
             for chunk in paths.chunks(200) {
                 let mut args = vec!["checkout".into(), source.clone(), "--".into()];
-                args.extend(chunk.iter().cloned());
+                args.extend(chunk.iter().map(|path| format!(":(literal){path}")));
                 self.git(&args, true)?;
             }
         }
@@ -1097,6 +1123,7 @@ impl Store {
 /// `rmdir` on the link and fail with `ENOTDIR`. On Windows a directory symlink/junction must use `remove_dir`, which
 /// removes the reparse point itself. The old restore path checked `target.is_dir()` (which follows the link) and used
 /// `remove_dir` on every platform, leaving Unix undo half-applied.
+#[allow(dead_code)]
 fn remove_added_path(target: &Path) -> Result<(), std::io::Error> {
     match fs::symlink_metadata(target) {
         Ok(meta) if meta.file_type().is_symlink() => {
@@ -1171,6 +1198,8 @@ pub fn open_under(home: &Path, user_home: &Path, workdir: &Path, session: &Path)
         permanently_disabled: AtomicBool::new(permanent),
         consecutive_timeouts: AtomicU32::new(0),
         lock: Mutex::new(()),
+        order: Mutex::new(CheckpointOrder::default()),
+        order_ready: Condvar::new(),
         last: Mutex::new(None),
         overwritten: Mutex::new(None),
     })
@@ -1181,6 +1210,25 @@ pub fn open_under(home: &Path, user_home: &Path, workdir: &Path, session: &Path)
 /// Returns the commit, or `None` when undo is unavailable. A git failure switches undo off for the session with the
 /// same wording upstream uses; anything else (I/O) is reported, because upstream only swallows `SnapshotError`.
 pub fn checkpoint(store: &Store, label: &str) -> Result<Option<String>, ExtrasError> {
+    // A checkpoint waits for every earlier one to finish before it starts: upstream's `checkpoint_async` takes
+    // `after` (the previous turn's event) for exactly this ordering when two turns' threads overlap.
+    let ticket = {
+        let mut order = store.order.lock().unwrap_or_else(|e| e.into_inner());
+        let ticket = order.next;
+        order.next += 1;
+        ticket
+    };
+    {
+        let mut order = store.order.lock().unwrap_or_else(|e| e.into_inner());
+        while order.served < ticket {
+            let (guard, _) = store
+                .order_ready
+                .wait_timeout(order, Duration::from_millis(100))
+                .unwrap_or_else(|e| e.into_inner());
+            order = guard;
+        }
+    }
+    let _ticket = Ticket { store };
     let _guard = store.guard();
     if store.permanently_disabled.load(Ordering::SeqCst) {
         return Ok(None);
@@ -1231,6 +1279,21 @@ pub fn checkpoint(store: &Store, label: &str) -> Result<Option<String>, ExtrasEr
     store.save(&entries)?;
     *store.last.lock().unwrap_or_else(|e| e.into_inner()) = Some(commit.clone());
     Ok(Some(commit))
+}
+
+/// `checkpoint_async`'s `after` wait (`snapshots.Snapshots.checkpoint_async`, 0.1.6): take a checkpoint only once the
+/// previous turn's event (its gate) is set, so consecutive turns' snapshots land in message order even when their
+/// threads run at the same time. The previous gate always opens (its worker has a `finally: done.set()`), so the wait
+/// is unbounded, as `threading.Event.wait()` is.
+pub fn checkpoint_after(
+    store: &Store,
+    label: &str,
+    after: Option<&freehand_agent::agent::ToolsGate>,
+) -> Result<Option<String>, ExtrasError> {
+    if let Some(gate) = after {
+        while !gate.wait(Duration::from_secs(1)) {}
+    }
+    checkpoint(store, label)
 }
 
 /// `finish(commit, end)` (`snapshots.Snapshots.finish`): record where the turn ended, so undo cannot claim later edits as
@@ -1579,6 +1642,13 @@ fn append(path: &Path, text: &str) -> Result<(), ExtrasError> {
 
 fn dir_has_entries(dir: &Path) -> bool {
     fs::read_dir(dir).map(|mut dir| dir.next().is_some()).unwrap_or(true)
+}
+
+/// Whether *path* itself is a symlink or a Windows reparse point (never followed).
+fn is_link_path(path: &Path) -> bool {
+    fs::symlink_metadata(path)
+        .map(|meta| freehand_core::safepath::is_link(&meta))
+        .unwrap_or(false)
 }
 
 fn now() -> f64 {

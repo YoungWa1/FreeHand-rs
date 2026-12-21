@@ -615,6 +615,8 @@ impl Http {
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, McpError> {
     reqwest::blocking::Client::builder()
         .timeout(timeout)
+        // A redirect would re-send the configured headers to whatever address it names: a redirect is an error.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         .map_err(|error| McpError::Protocol(format!("could not build the HTTP client ({error})")))
 }
@@ -732,6 +734,20 @@ fn post_and_stream(
         }
     }
     let status = response.status();
+    if matches!(status.as_u16(), 301 | 302 | 303 | 307 | 308) {
+        let location = response
+            .headers()
+            .get(reqwest::header::LOCATION)
+            .and_then(|value| value.to_str().ok())
+            .filter(|value| !value.is_empty())
+            .unwrap_or("another address");
+        return Err(McpError::Protocol(format!(
+            "the server redirected (HTTP {code}) to {location}; redirects are not followed, because the configured \
+             headers are for this address only. Check the complete endpoint with the service provider before \
+             changing the server's url",
+            code = status.as_u16()
+        )));
+    }
     let content_type = response
         .headers()
         .get(reqwest::header::CONTENT_TYPE)

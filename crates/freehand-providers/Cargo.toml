@@ -25,6 +25,11 @@ futures-util = { version = "0.3", default-features = false, features = ["std", "
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 # `CancellationToken` is how a `next_event` is woken without the upstream's `_send_lock` deadlock.
 tokio-util = { version = "0.7", features = ["rt"] }
+# The TLS-over-HTTPS-proxy leg of the WebSocket client (F13): rustls/tokio-rustls/webpki-roots are already in
+# the graph through reqwest and tokio-tungstenite, so no new package is downloaded.
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
+webpki-roots = "0.26"
 # Splitting a URL into scheme/host/port/path and its userinfo. Already in the graph through reqwest.
 url = "2"
 

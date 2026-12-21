@@ -78,6 +78,13 @@ pub fn preset(name: &str) -> Option<Preset> {
             "https://openrouter.ai/api/v1",
             "anthropic/claude-opus-5.5",
         ),
+        "aimlapi" => key(
+            "AI/ML API",
+            "openai-chat",
+            "AIMLAPI_API_KEY",
+            "https://api.aimlapi.com/v1",
+            "anthropic/claude-opus-5.5",
+        ),
         "gemini" => key(
             "Google Gemini",
             "openai-chat",

@@ -1,13 +1,29 @@
-# `cargo deny check` policy: advisories, licences and duplicate crates.
-# Nothing here is enforced by CI yet — the tool is not installed on the build hosts (`AGENTS.md`: do not install
-# software); this file is the policy the moment it is.
+# `cargo deny check` policy: advisories, licences and duplicate crates, enforced by the `deny` CI job
+# (.github/workflows/ci.yml). Locally the tool is optional (`AGENTS.md`: do not install software into the machine);
+# the policy below is kept in sync with the real dependency tree (F104).
 
 [advisories]
 yanked = "deny"
 
 [licenses]
-# The project is MIT; the dependency tree is MIT/Apache-2.0/BSD/ISC/Unicode/Zlib throughout.
-allow = ["MIT", "Apache-2.0", "Apache-2.0 WITH LLVM-exception", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-3.0", "Zlib", "MPL-2.0", "CC0-1.0", "Unlicense"]
+# The project is MIT. The tree is MIT/Apache-2.0/BSD/ISC/Unicode/Zlib plus the two licences that come with
+# Windows clipboard support (`BSL-1.0`: clipboard-win/error-code) and the Mozilla CA bundle (`CDLA-Permissive-2.0`:
+# webpki-roots) — all permissive. Keep this list in step with `Cargo.lock` before adding a dependency.
+allow = [
+    "MIT",
+    "Apache-2.0",
+    "Apache-2.0 WITH LLVM-exception",
+    "BSD-2-Clause",
+    "BSD-3-Clause",
+    "ISC",
+    "Unicode-3.0",
+    "Zlib",
+    "MPL-2.0",
+    "CC0-1.0",
+    "Unlicense",
+    "BSL-1.0",
+    "CDLA-Permissive-2.0",
+]
 
 [bans]
 # Two versions of the same crate are a size and audit cost; `cargo tree -d` is the current manual check.

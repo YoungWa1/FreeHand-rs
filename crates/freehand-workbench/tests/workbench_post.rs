@@ -1473,3 +1473,35 @@ fn an_out_of_order_unload_cannot_replace_a_newer_draft() {
     let drafts: Value = serde_json::from_str(read_back.get("freehand.drafts").expect("drafts")).unwrap();
     assert_eq!(drafts, json!({"B": "other"}), "{read_back:?}");
 }
+
+#[test]
+fn advanced_accepts_and_validates_image_max_bytes() {
+    let scratch = Scratch::new("image-max-bytes");
+    let home = scratch.dir("home");
+    let host = FakeHost::new(home.clone());
+    call(&host, "advanced", json!({"values": {"image_max_bytes": 1024}})).expect("minimum");
+    assert_eq!(json_file(&home.join("config.json"))["image_max_bytes"], 1024);
+    call(&host, "advanced", json!({"values": {"image_max_bytes": 4_000_000}})).expect("maximum");
+    for bad in [json!(1023), json!(4_000_001), json!("1024"), json!(1024.5), json!(true)] {
+        assert_refused(
+            call(&host, "advanced", json!({"values": {"image_max_bytes": bad}})),
+            400,
+            "Invalid image byte limit.",
+        );
+    }
+    call(
+        &host,
+        "advanced",
+        json!({"values": {"model_options": {"gpt-6.1-sol": {"image_max_bytes": 200_000}}}}),
+    )
+    .expect("per-model image limit");
+    assert_refused(
+        call(
+            &host,
+            "advanced",
+            json!({"values": {"model_options": {"gpt-6.1-sol": {"image_max_bytes": 10}}}}),
+        ),
+        400,
+        "Invalid image byte limit.",
+    );
+}

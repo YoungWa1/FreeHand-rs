@@ -309,6 +309,7 @@ fn run_shell_for(
         builder.creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP);
     }
     let mut child = builder.spawn()?;
+    let child_pid = child.id();
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
     let child = Arc::new(Mutex::new(child));
@@ -330,6 +331,7 @@ fn run_shell_for(
     // where the command's own output would.
     let gathered: Arc<Mutex<Captured>> = Arc::new(Mutex::new(Captured::default()));
     let mut readers = Vec::new();
+    let (reader_done_tx, reader_done_rx) = std::sync::mpsc::channel::<()>();
     for source in [
         stdout.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
         stderr.map(|pipe| Box::new(pipe) as Box<dyn Read + Send>),
@@ -338,10 +340,13 @@ fn run_shell_for(
     .flatten()
     {
         let gathered = Arc::clone(&gathered);
+        let done = reader_done_tx.clone();
         readers.push(std::thread::spawn(move || {
             collect(source, &gathered);
+            let _ = done.send(());
         }));
     }
+    drop(reader_done_tx);
     // Poll rather than hold the lock across `wait()`: `stop_shell` must be able to take the same lock and call
     // `kill()` from the request thread, and a blocking `wait()` would keep it out for the command's whole lifetime.
 
@@ -359,7 +364,9 @@ fn run_shell_for(
                     .contains(sid);
                 if stopped {
                     // A Stop that arrived before the pid was published only set the flag; act on it here, under
-                    // the same child lock (X D1).
+                    // the same child lock (X D1). Kill the whole process tree so a background descendant holding
+                    // stdout/stderr cannot keep the pipe-reader threads alive forever (F79/F33).
+                    freehand_agent::bash::kill_tree(child_pid);
                     let _ = child.kill();
                 }
             }
@@ -377,9 +384,21 @@ fn run_shell_for(
             .unwrap_or_else(PoisonError::into_inner)
             .remove(sid)
     });
-    for reader in readers {
-        let _ = reader.join();
+    // Wait for both pipe readers, but only for a bounded time: a descendant that escaped the process tree can keep
+    // a pipe open, and a handler thread must not hang on it forever (F79). The reader threads exit on their own
+    // once the pipes close.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+    let mut done = 0usize;
+    while done < readers.len() {
+        let Some(wait) = deadline.checked_duration_since(std::time::Instant::now()) else {
+            break;
+        };
+        match reader_done_rx.recv_timeout(wait) {
+            Ok(()) => done += 1,
+            Err(_) => break,
+        }
     }
+    drop(readers);
     let bytes = {
         let mut captured = gathered.lock().unwrap_or_else(PoisonError::into_inner);
         captured.finish()

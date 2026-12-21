@@ -7,7 +7,7 @@ pub mod get;
 pub mod post;
 pub(crate) mod safe_path;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
@@ -200,6 +200,7 @@ pub const ADVANCED: &[&str] = &[
     "compaction",
     "context_window",
     "max_output_tokens",
+    "image_max_bytes",
     "model_options",
     "service_tier",
 ];
@@ -237,30 +238,38 @@ fn is_git_program(program: &str) -> bool {
 /// Read the repository's own config key names without executing anything from it. `git config` only parses files;
 /// the hooks/filters found here are then overridden for every Git invocation made by the workbench.
 fn local_git_config_keys(program: &str, cwd: &Path) -> Vec<String> {
-    let mut command = Command::new(program);
-    freehand_core::win::hide_console(&mut command);
-    let Ok(output) = command
-        .args([
-            "config",
-            "--local",
-            "--name-only",
-            "--get-regexp",
-            r"^(filter|merge|remote)\.",
-        ])
-        .current_dir(cwd)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return Vec::new();
-    };
-    String::from_utf8_lossy(&output.stdout)
-        .lines()
-        .map(str::trim)
-        .filter(|line| !line.is_empty())
-        .map(str::to_string)
-        .collect()
+    // `--includes` follows repository-local include.path/includeIf; `--worktree` covers .git/config.worktree when
+    // extensions.worktreeConfig is on (F48/F72). Without both, a repo could hide filter.* / core.* behind an
+    // include or the worktree scope and the overrides below would never see the key.
+    fn collect(program: &str, cwd: &Path, scope: &[&str]) -> Vec<String> {
+        let mut command = Command::new(program);
+        freehand_core::win::hide_console(&mut command);
+        let Ok(output) = command
+            .args(["config"])
+            .args(scope)
+            .args(["--includes", "--name-only", "--get-regexp", r"^(filter|merge|remote)\."])
+            .current_dir(cwd)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .output()
+        else {
+            return Vec::new();
+        };
+        String::from_utf8_lossy(&output.stdout)
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty())
+            .map(str::to_string)
+            .collect()
+    }
+    let mut keys = collect(program, cwd, &["--local"]);
+    for key in collect(program, cwd, &["--worktree"]) {
+        if !keys.contains(&key) {
+            keys.push(key);
+        }
+    }
+    keys
 }
 
 /// Environment overrides that make a workbench Git call ignore executable settings from an untrusted repository.
@@ -294,6 +303,13 @@ fn git_isolation_env(program: &str, cwd: &Path) -> Vec<(String, String)> {
         ("protocol.ext.allow".to_string(), "never".to_string()),
         ("commit.gpgSign".to_string(), "false".to_string()),
         ("tag.gpgSign".to_string(), "false".to_string()),
+        // Executable program names a repository may set (F72): disable them for workbench Git calls regardless
+        // of which config scope (local, included, worktree) defined them.
+        ("core.gitProxy".to_string(), String::new()),
+        ("core.askPass".to_string(), String::new()),
+        ("core.sshCommand".to_string(), "ssh".to_string()),
+        ("core.fsmonitor".to_string(), "false".to_string()),
+        ("http.proxy".to_string(), String::new()),
     ];
     for key in local_git_config_keys(program, cwd) {
         let lower = key.to_ascii_lowercase();
@@ -734,37 +750,11 @@ pub fn write_settings(home: &Path, data: &Map<String, Value>) -> std::io::Result
     freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
 }
 
-/// `workbench.locked()` (`workbench.locked`): a session working in that folder. Python has no `fcntl` on
-/// Windows, so there this is always false — the same answer the source gives.
-#[cfg(not(windows))]
+/// `workbench.locked()` (`workbench.locked`): a session working in that folder. The port uses its own cross-platform
+/// `session.lock` (`LockFileEx` on Windows / `flock` elsewhere), so unlike the Python source this answers on every
+/// platform what `freehand_core::lock::busy` observes (F39).
 pub fn locked_session(dir: &Path) -> bool {
-    use std::os::unix::io::AsRawFd;
-    extern "C" {
-        fn flock(fd: i32, operation: i32) -> i32;
-    }
-    const LOCK_SH: i32 = 1;
-    const LOCK_EX: i32 = 2;
-    const LOCK_NB: i32 = 4;
-    const LOCK_UN: i32 = 8;
-    let Ok(file) = std::fs::File::open(dir.join(".state").join("session.lock")) else {
-        return false;
-    };
-    let fd = file.as_raw_fd();
-    // SAFETY: `file` owns `fd` for the whole call; `flock` only reads it and the result is checked.
-    let result = unsafe { flock(fd, LOCK_SH | LOCK_NB) };
-    if result == 0 {
-        // SAFETY: the same live descriptor; unlocking is best effort.
-        unsafe { flock(fd, LOCK_UN) };
-        false
-    } else {
-        let errno = std::io::Error::last_os_error().raw_os_error().unwrap_or(0);
-        errno == 11 || errno == 35
-    }
-}
-
-#[cfg(windows)]
-pub fn locked_session(_dir: &Path) -> bool {
-    false
+    freehand_core::lock::busy(&dir.join(".state").join("session.lock")).unwrap_or(false)
 }
 
 /// `session.info`.
@@ -1044,29 +1034,110 @@ pub fn run(cwd: &Path, argv: &[String], timeout: Duration) -> Result<String, Act
     Ok(head_chars(&stdout, RUN_STDOUT_LIMIT))
 }
 
-/// `workbench.git`.
+/// `workbench.git`: Git for what the person asked for (commit, push, merge...).
 pub fn git(cwd: &Path, args: &[&str], timeout: Duration) -> Result<String, ActionError> {
     let mut argv: Vec<String> = GIT_PREFIX.iter().map(|part| (*part).to_string()).collect();
     argv.extend(args.iter().map(|part| (*part).to_string()));
     run(cwd, &argv, timeout)
 }
 
+#[cfg(windows)]
+const DEV_NULL: &str = "nul";
+#[cfg(not(windows))]
+const DEV_NULL: &str = "/dev/null";
+
+/// The content filters Git is configured with here (`filter.<name>.clean/smudge/process`), from any config file.
+pub fn filters(cwd: &Path) -> Vec<String> {
+    let mut command = Command::new("git");
+    freehand_core::win::hide_console(&mut command);
+    command
+        .args(&GIT_PREFIX[1..])
+        .args(["config", "-z", "--includes", "--get-regexp", r"^filter\."])
+        .current_dir(cwd)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null());
+    for (key, _) in std::env::vars_os() {
+        if key.to_string_lossy().starts_with("GIT_") {
+            command.env_remove(key);
+        }
+    }
+    let Ok(output) = command.output() else {
+        return Vec::new();
+    };
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    let mut names = BTreeSet::new();
+    for entry in stdout.split('\0') {
+        let key = entry.split('\n').next().unwrap_or("");
+        if key.starts_with("filter.") && key.matches('.').count() >= 2 {
+            if let Some(dot) = key.rfind('.') {
+                names.insert(key["filter.".len()..dot].to_string());
+            }
+        }
+    }
+    names.into_iter().collect()
+}
+
+/// Arguments that turn off every content filter named in `names`.
+pub fn no_filters(names: &[String]) -> Vec<String> {
+    let mut args = Vec::new();
+    for name in names {
+        for (var, value) in [("clean", ""), ("smudge", ""), ("process", ""), ("required", "false")] {
+            args.push("-c".to_string());
+            args.push(format!("filter.{name}.{var}={value}"));
+        }
+    }
+    args
+}
+
+/// Git that only reads, for what the panels show by themselves (opening, switching, refreshing): no command the
+/// repository's config names is run. Content filters are turned off, so a file one of them would have to convert
+/// may look changed; [`status_rows`] marks such files as not checked rather than guess.
+pub fn read_git(cwd: &Path, args: &[&str], timeout: Duration, names: Option<&[String]>) -> Result<String, ActionError> {
+    let computed;
+    let names: &[String] = match names {
+        Some(names) => names,
+        None => {
+            computed = filters(cwd);
+            &computed
+        }
+    };
+    let mut argv: Vec<String> = GIT_PREFIX.iter().map(|part| (*part).to_string()).collect();
+    argv.push("--no-optional-locks".into());
+    argv.push("-c".into());
+    argv.push(format!("core.hooksPath={DEV_NULL}"));
+    argv.push("-c".into());
+    argv.push("log.showSignature=false".into());
+    argv.extend(no_filters(names));
+    argv.extend(args.iter().map(|part| (*part).to_string()));
+    run(cwd, &argv, timeout)
+}
+
 pub fn git_root(cwd: &Path) -> Result<PathBuf, ActionError> {
-    let output = git(
+    let output = read_git(
         cwd,
         &["rev-parse", "--show-toplevel"],
         Duration::from_secs(RUN_TIMEOUT_SECS),
+        Some(&[]),
     )?;
     Ok(py_resolve(Path::new(output.trim())))
 }
 
-/// `workbench.git_status`: `-z` rows, then branch, refs, worktrees and the log.
-pub fn git_status(cwd: &Path) -> Result<Value, ActionError> {
-    let root = git_root(cwd)?;
-    let raw = git(
-        &root,
-        &["status", "--porcelain=v1", "-z", "--untracked-files=normal"],
+/// `workbench.status_rows`: `git status`, read only. Submodules are compared by the commit they are at, not by
+/// running a status in each. A changed file whose attributes name a filter that was turned off is marked
+/// `unchecked`: it may not really have changed.
+pub fn status_rows(root: &Path, names: &[String]) -> Result<Vec<Value>, ActionError> {
+    let raw = read_git(
+        root,
+        &[
+            "status",
+            "--porcelain=v1",
+            "-z",
+            "--untracked-files=normal",
+            "--ignore-submodules=dirty",
+        ],
         Duration::from_secs(RUN_TIMEOUT_SECS),
+        Some(names),
     )?;
     let fields: Vec<&str> = raw.split('\0').collect();
     let mut rows = Vec::new();
@@ -1092,24 +1163,98 @@ pub fn git_status(cwd: &Path) -> Result<Value, ActionError> {
             "from": old,
         }));
     }
-    let branch = git(
-        &root,
-        &["branch", "--show-current"],
-        Duration::from_secs(RUN_TIMEOUT_SECS),
-    )?;
-    let branch = branch.trim().to_string();
-    let refs = git(
-        &root,
-        &["for-each-ref", "--format=%(refname:short)", "refs/heads"],
-        Duration::from_secs(RUN_TIMEOUT_SECS),
-    )?;
+    if !names.is_empty() && !rows.is_empty() {
+        let wanted: BTreeSet<&str> = names.iter().map(String::as_str).collect();
+        let mut filtered: BTreeSet<String> = BTreeSet::new();
+        let paths: Vec<String> = rows
+            .iter()
+            .map(|row| row["path"].as_str().unwrap_or("").to_string())
+            .collect();
+        for chunk in paths.chunks(200) {
+            let mut args: Vec<&str> = vec!["check-attr", "-z", "filter", "--"];
+            args.extend(chunk.iter().map(String::as_str));
+            let out = read_git(root, &args, Duration::from_secs(RUN_TIMEOUT_SECS), Some(names))?;
+            let parts: Vec<&str> = out.split('\0').collect();
+            let mut j = 0usize;
+            while j + 2 < parts.len() {
+                if wanted.contains(parts[j + 2]) {
+                    filtered.insert(parts[j].to_string());
+                }
+                j += 3;
+            }
+        }
+        for row in &mut rows {
+            let path = row["path"].as_str().unwrap_or("");
+            let worktree = row["worktree"].as_str().unwrap_or("");
+            let unchecked = filtered.contains(path) && !matches!(worktree, "?" | "D");
+            if let Some(map) = row.as_object_mut() {
+                map.insert("unchecked".into(), Value::Bool(unchecked));
+            }
+        }
+    }
+    Ok(rows)
+}
+
+/// `workbench.push_target`: `(remote, remote ref)` a push of `branch` that has an upstream goes to. `None` without
+/// an upstream.
+pub fn push_target(
+    root: &Path,
+    branch: &str,
+    _names: Option<&[String]>,
+) -> Result<Option<(String, String)>, ActionError> {
+    if branch.is_empty() || branch.starts_with('-') {
+        return Ok(None);
+    }
+    let config = |key: &str| -> String {
+        read_git(
+            root,
+            &["config", "--get", key],
+            Duration::from_secs(RUN_TIMEOUT_SECS),
+            Some(&[]),
+        )
+        .map(|out| out.trim().to_string())
+        .unwrap_or_default()
+    };
+    let upstream_remote = config(&format!("branch.{branch}.remote"));
+    if upstream_remote.is_empty() || upstream_remote == "." {
+        return Ok(None);
+    }
+    let push_remote = config(&format!("branch.{branch}.pushRemote"));
+    let default_remote = config("remote.pushDefault");
+    let remote = if !push_remote.is_empty() {
+        push_remote
+    } else if !default_remote.is_empty() {
+        default_remote
+    } else {
+        upstream_remote.clone()
+    };
+    let merge = config(&format!("branch.{branch}.merge"));
+    let reference = if remote == upstream_remote && merge.starts_with("refs/heads/") {
+        merge
+    } else {
+        format!("refs/heads/{branch}")
+    };
+    Ok(Some((remote, reference)))
+}
+
+fn ref_branch(reference: &str) -> &str {
+    reference.strip_prefix("refs/heads/").unwrap_or("")
+}
+
+/// `workbench.git_status`: `-z` rows, then branch, refs, worktrees and the log.
+pub fn git_status(cwd: &Path) -> Result<Value, ActionError> {
+    let root = git_root(cwd)?;
+    let names = filters(&root);
+    let rows = status_rows(&root, &names)?;
+    let read = |args: &[&str]| -> Result<String, ActionError> {
+        // refs and history only: no file contents are converted
+        read_git(&root, args, Duration::from_secs(RUN_TIMEOUT_SECS), Some(&[]))
+    };
+    let branch = read(&["branch", "--show-current"])?.trim().to_string();
+    let refs = read(&["for-each-ref", "--format=%(refname:short)", "refs/heads"])?;
     let branches: Vec<String> = refs.lines().map(|line| line.to_string()).collect();
     let mut worktrees = Vec::new();
-    let listing = git(
-        &root,
-        &["worktree", "list", "--porcelain"],
-        Duration::from_secs(RUN_TIMEOUT_SECS),
-    )?;
+    let listing = read(&["worktree", "list", "--porcelain"])?;
     for block in listing.trim().split("\n\n") {
         let mut entry = Map::new();
         for line in block.lines() {
@@ -1126,25 +1271,13 @@ pub fn git_status(cwd: &Path) -> Result<Value, ActionError> {
     let log = if branches.is_empty() {
         String::new()
     } else {
-        git(
-            &root,
-            &["log", "-30", "--format=%h%x09%an%x09%ar%x09%s"],
-            Duration::from_secs(RUN_TIMEOUT_SECS),
-        )?
+        read(&["log", "-30", "--format=%h%x09%an%x09%ar%x09%s"])?
     };
     let mut upstream = String::new();
     let (mut ahead, mut behind) = (0i64, 0i64);
-    if let Ok(value) = git(
-        &root,
-        &["rev-parse", "--abbrev-ref", "@{upstream}"],
-        Duration::from_secs(RUN_TIMEOUT_SECS),
-    ) {
+    if let Ok(value) = read(&["rev-parse", "--abbrev-ref", "@{upstream}"]) {
         upstream = value.trim().to_string();
-        if let Ok(counts) = git(
-            &root,
-            &["rev-list", "--left-right", "--count", "HEAD...@{upstream}"],
-            Duration::from_secs(RUN_TIMEOUT_SECS),
-        ) {
+        if let Ok(counts) = read(&["rev-list", "--left-right", "--count", "HEAD...@{upstream}"]) {
             let parts: Vec<&str> = counts.split_whitespace().collect();
             if parts.len() == 2 {
                 ahead = parts[0].parse().unwrap_or(0);
@@ -1152,8 +1285,17 @@ pub fn git_status(cwd: &Path) -> Result<Value, ActionError> {
             }
         }
     }
-    let remotes = git(&root, &["remote"], Duration::from_secs(RUN_TIMEOUT_SECS))?;
-    let stashes = git(&root, &["stash", "list"], Duration::from_secs(RUN_TIMEOUT_SECS))?;
+    let target = if upstream.is_empty() {
+        None
+    } else {
+        push_target(&root, &branch, Some(&names))?
+    };
+    let push_to = match target {
+        Some((remote, reference)) => format!("{remote}/{}", ref_branch(&reference)),
+        None => String::new(),
+    };
+    let remotes = read(&["remote"])?;
+    let stashes = read(&["stash", "list"])?;
     Ok(json!({
         "root": root.to_string_lossy(),
         "branch": branch,
@@ -1164,6 +1306,7 @@ pub fn git_status(cwd: &Path) -> Result<Value, ActionError> {
         "ahead": ahead,
         "behind": behind,
         "worktrees": worktrees,
+        "push_to": push_to,
         "remotes": lines(&remotes),
         "stashes": lines(&stashes),
     }))
@@ -1233,7 +1376,10 @@ pub trait GetHost: Send + Sync {
         Vec::new()
     }
 
-    fn idle(&self, _cwd: &Path) {}
+    /// `Controller.idle()` (`control.py`): refuse while a turn is running (409). `Ok(())` means nothing is busy.
+    fn idle(&self, _cwd: &Path) -> Result<(), ActionError> {
+        Ok(())
+    }
 
     /// `hub.projects(cwd, 10**6)` as the resolved folder paths the sidebar lists.
     fn projects(&self) -> Vec<PathBuf> {
@@ -1290,7 +1436,8 @@ pub mod flow {
     }
 
     fn try_git(root: &Path, args: &[&str]) -> String {
-        git(root, args, Duration::from_secs(RUN_TIMEOUT_SECS))
+        // names=[]: none of the commands the header reads with converts file contents, so no filter applies
+        read_git(root, args, Duration::from_secs(RUN_TIMEOUT_SECS), Some(&[]))
             .map(|out| out.trim().to_string())
             .unwrap_or_default()
     }
@@ -1357,7 +1504,7 @@ pub mod flow {
 
     /// `gitflow.pull_request`: `gh pr view`, cached for a minute.
     pub fn pull_request(root: &Path, branch: &str) -> Option<Value> {
-        if branch.is_empty() || !which("gh") {
+        if branch.is_empty() || branch.starts_with('-') || !which("gh") {
             return None;
         }
         let key = (root.to_string_lossy().into_owned(), branch.to_string());
@@ -1421,12 +1568,10 @@ pub mod flow {
             Err(_) => return Ok(json!({"repo": false})),
         };
         let branch = try_git(&root, &["branch", "--show-current"]);
-        let status = git(
-            &root,
-            &["status", "--porcelain=v1", "--untracked-files=normal"],
-            Duration::from_secs(RUN_TIMEOUT_SECS),
-        )?;
-        let files: Vec<&str> = status.lines().filter(|line| !line.is_empty()).collect();
+        let files: Vec<String> = status_rows(&root, &filters(&root))?
+            .iter()
+            .map(|row| row["path"].as_str().unwrap_or("").to_string())
+            .collect();
         let remotes: Vec<String> = try_git(&root, &["remote"])
             .lines()
             .map(|line| line.to_string())
@@ -1452,14 +1597,7 @@ pub mod flow {
         };
         let base = default_branch(&root, &remote);
         let main = main_worktree(&root);
-        let changed: Vec<String> = files
-            .iter()
-            .take(20)
-            .map(|line| {
-                let rest: String = line.chars().skip(3).collect();
-                rest.split(" -> ").last().unwrap_or("").trim_matches('"').to_string()
-            })
-            .collect();
+        let changed: Vec<String> = files.iter().take(20).cloned().collect();
         let web = if remote.is_empty() {
             None
         } else {
@@ -1469,6 +1607,18 @@ pub mod flow {
             pull_request(&root, &branch).unwrap_or(Value::Null)
         } else {
             Value::Null
+        };
+        let target = if upstream.is_empty() {
+            None
+        } else {
+            push_target(&root, &branch, None)?
+        };
+        let push_to = match target {
+            Some((remote, reference)) => format!("{remote}/{}", ref_branch(&reference)),
+            None if !remote.is_empty() && !branch.is_empty() && upstream.is_empty() => {
+                format!("{remote}/{branch}")
+            }
+            None => String::new(),
         };
         let quick = crate::gitflow::quick_action(&json!({
             "repo": true,
@@ -1502,8 +1652,9 @@ pub mod flow {
             "worktree": main != root,
             "main": main.to_string_lossy(),
             "gh": which("gh"),
-            "branches": try_git(&root, &["for-each-ref", "--sort=-committerdate", "--count=200",
+            "branches": try_git(&root, &["for-each-ref", "--sort=-committerdate",
                 "--format=%(refname:short)", "refs/heads"]).lines().map(|line| line.to_string()).collect::<Vec<_>>(),
+            "push_to": push_to,
             "pr": pr_value,
             "quick": Value::Object(quick_value),
         }))
@@ -1523,14 +1674,38 @@ pub mod flow {
         )
     }
 
-    /// `gitflow.push`.
-    pub fn push(root: &Path) -> Result<String, ActionError> {
+    /// `gitflow.remote_name`: a remote the repository has configured, by its exact name: never an option, an empty
+    /// or an unknown name.
+    pub fn remote_name(raw: &Value, remotes: &[String]) -> Result<String, ActionError> {
+        let Some(name) = raw.as_str() else {
+            return Err(ActionError::bad("Invalid remote name."));
+        };
+        let mut chars = name.chars();
+        let shape_ok = matches!(chars.next(), Some(first) if first.is_ascii_alphanumeric() || first == '_')
+            && name.chars().count() <= 200
+            && chars.all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '_' | '.' | '/' | '-'))
+            && !name.contains("..");
+        if !shape_ok {
+            return Err(ActionError::bad("Invalid remote name."));
+        }
+        if !remotes.iter().any(|remote| remote == name) {
+            return Err(ActionError::bad("Choose a configured remote."));
+        }
+        Ok(name.to_string())
+    }
+
+    fn valid_branch(root: &Path, name: &str) -> bool {
+        !name.is_empty() && !name.starts_with('-') && try_git(root, &["check-ref-format", "--branch", name]) == name
+    }
+
+    /// `gitflow.push_plan`: where a push of the current branch goes: `(branch, remote, remote branch, set upstream)`.
+    pub fn push_plan(root: &Path, upstream: Option<&Value>) -> Result<(String, String, String, bool), ActionError> {
         let branch = try_git(root, &["branch", "--show-current"]);
         if branch.is_empty() {
             return Err(ActionError::bad("Switch to a branch before pushing."));
         }
-        if !try_git(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_empty() {
-            return git(root, &["push"], Duration::from_secs(GIT_WRITE_TIMEOUT_SECS));
+        if !valid_branch(root, &branch) {
+            return Err(ActionError::bad("Invalid branch name."));
         }
         let remotes: Vec<String> = try_git(root, &["remote"])
             .lines()
@@ -1539,20 +1714,85 @@ pub mod flow {
         if remotes.is_empty() {
             return Err(ActionError::bad("Add a remote in the Git panel before pushing."));
         }
-        let remote = if remotes.iter().any(|name| name == "origin") {
+        if let Some(raw) = upstream.filter(|value| !value.is_null()) {
+            let remote = remote_name(raw, &remotes)?;
+            return Ok((branch.clone(), remote, branch, true));
+        }
+        if !try_git(root, &["rev-parse", "--abbrev-ref", "@{upstream}"]).is_empty() {
+            let Some((remote, reference)) = push_target(root, &branch, None)? else {
+                return Err(ActionError {
+                    status: 409,
+                    message: "Git's configuration does not name one branch this push would update. Push from a \
+                              terminal."
+                        .to_string(),
+                    code: "workbench",
+                });
+            };
+            let remote = remote_name(&Value::String(remote), &remotes)?;
+            return Ok((branch, remote, ref_branch(&reference).to_string(), false));
+        }
+        let default = if remotes.iter().any(|name| name == "origin") {
             "origin".to_string()
         } else {
             remotes[0].clone()
         };
-        git(
-            root,
-            &["push", "--set-upstream", &remote, &branch],
-            Duration::from_secs(GIT_WRITE_TIMEOUT_SECS),
-        )
+        let remote = remote_name(&Value::String(default), &remotes)?;
+        Ok((branch.clone(), remote, branch, true))
+    }
+
+    /// `gitflow.push` with no upstream selection and no confirmation target.
+    pub fn push(root: &Path) -> Result<String, ActionError> {
+        push_with(root, None, None)
+    }
+
+    /// `gitflow.push`: push the current branch to the one remote branch [`push_plan`] names, as one explicit refspec
+    /// after `--`. `expect` (`"remote/branch"`) must still be the target, or nothing is pushed.
+    pub fn push_with(root: &Path, upstream: Option<&Value>, expect: Option<&Value>) -> Result<String, ActionError> {
+        let (branch, remote, into, track) = push_plan(root, upstream)?;
+        if let Some(expect) = expect.filter(|value| !value.is_null()) {
+            let wanted = format!("{remote}/{into}");
+            let matches = expect.as_str().map(|text| text == wanted).unwrap_or(false);
+            if !matches {
+                return Err(ActionError {
+                    status: 409,
+                    message: format!(
+                        "The push target changed to {wanted} after you confirmed. Nothing was pushed; check the \
+                         branch and remote, then push again."
+                    ),
+                    code: "workbench",
+                });
+            }
+        }
+        if !valid_branch(root, &into) {
+            return Err(ActionError::bad("Invalid remote branch name."));
+        }
+        // The repository's config does not choose the program run on the other side of a local or SSH remote (a
+        // command-line --receive-pack wins over remote.<name>.receivepack; a -c one would not), nor an ext:: transport.
+        let mut argv: Vec<String> = GIT_PREFIX.iter().map(|part| (*part).to_string()).collect();
+        argv.extend([
+            "-c".to_string(),
+            "protocol.ext.allow=never".to_string(),
+            "push".to_string(),
+            "--receive-pack=git-receive-pack".to_string(),
+        ]);
+        if track {
+            argv.push("--set-upstream".to_string());
+        }
+        argv.extend([
+            "--".to_string(),
+            remote,
+            format!("refs/heads/{branch}:refs/heads/{into}"),
+        ]);
+        run(root, &argv, Duration::from_secs(GIT_WRITE_TIMEOUT_SECS))
     }
 
     /// `gitflow.create_pr`.
     pub fn create_pr(root: &Path, title: &str, body: &str) -> Result<Value, ActionError> {
+        create_pr_with(root, title, body, None)
+    }
+
+    /// `gitflow.create_pr` with the confirmation target passed to the push it may make.
+    pub fn create_pr_with(root: &Path, title: &str, body: &str, expect: Option<&Value>) -> Result<Value, ActionError> {
         let state = summary(root, false)?;
         let branch = state
             .get("branch")
@@ -1581,7 +1821,7 @@ pub mod flow {
             .to_string();
         let ahead = state.get("ahead").and_then(Value::as_i64).unwrap_or(0);
         if upstream.is_empty() || ahead > 0 {
-            push(root)?;
+            push_with(root, None, expect)?;
         }
         forget_pull_request(root, &branch);
         let gh = state.get("gh").and_then(Value::as_bool).unwrap_or(false);
@@ -1626,9 +1866,22 @@ pub mod flow {
             default
         };
         Ok(json!({
-            "url": format!("{web}/compare/{base}...{branch}?expand=1"),
+            "url": format!("{web}/compare/{}...{}?expand=1", quote_component(&base), quote_component(&branch)),
             "created": false,
         }))
+    }
+
+    fn quote_component(text: &str) -> String {
+        let mut out = String::new();
+        for byte in text.as_bytes() {
+            let ch = *byte as char;
+            if ch.is_ascii_alphanumeric() || matches!(ch, '-' | '_' | '.' | '~') {
+                out.push(ch);
+            } else {
+                out.push_str(&format!("%{byte:02X}"));
+            }
+        }
+        out
     }
 
     /// `gitflow.branch_name`: the name as given, or the two refusals.
@@ -1782,6 +2035,9 @@ pub mod flow {
         let branch = try_git(&root, &["branch", "--show-current"]);
         if branch.is_empty() {
             return Err(ActionError::bad("The worktree is not on a branch."));
+        }
+        if branch.starts_with('-') {
+            return Err(ActionError::bad("Invalid branch name."));
         }
         if !git(
             &root,
@@ -1988,8 +2244,9 @@ pub mod gitops {
                 if matches!(operation.as_str(), "commit-all" | "commit-push") {
                     accumulated = flow::commit_all(&root, params.body.get("message"))?;
                 }
+                let expect = params.body.get("expect").filter(|value| !value.is_null());
                 if matches!(operation.as_str(), "commit-push" | "push-auto") {
-                    accumulated.push_str(&flow::push(&root)?);
+                    accumulated.push_str(&flow::push_with(&root, None, expect)?);
                 }
                 if operation == "create-pr" {
                     if params
@@ -2003,7 +2260,7 @@ pub mod gitops {
                     }
                     let title = params.body.get("title").and_then(Value::as_str).unwrap_or_default();
                     let body = params.body.get("body").and_then(Value::as_str).unwrap_or_default();
-                    let mut result = flow::create_pr(&root, title, body)?;
+                    let mut result = flow::create_pr_with(&root, title, body, expect)?;
                     if let Some(map) = result.as_object_mut() {
                         map.insert("commit".into(), Value::String(accumulated));
                     }
@@ -2074,37 +2331,21 @@ pub mod gitops {
             }
             "fetch" | "pull" | "push" => {
                 require_bool(params, "Confirm the remote operation.")?;
-                let mut extra: Vec<String> = if operation == "pull" {
-                    vec!["--ff-only".into()]
+                if operation == "push" {
+                    let upstream = params.body.get("upstream").filter(|value| py_truthy(Some(*value)));
+                    let expect = params.body.get("expect").filter(|value| !value.is_null());
+                    flow::push_with(&root, upstream, expect)?
                 } else {
-                    Vec::new()
-                };
-                if operation == "push" && py_truthy(params.body.get("upstream")) {
-                    let remote = match params.body.get("upstream") {
-                        Some(Value::String(text)) => text.clone(),
-                        Some(other) => py_str_value(other),
-                        None => String::new(),
+                    let extra: Vec<String> = if operation == "pull" {
+                        vec!["--ff-only".into()]
+                    } else {
+                        Vec::new()
                     };
-                    let remotes = git(&root, &["remote"], Duration::from_secs(RUN_TIMEOUT_SECS))?;
-                    if !remotes.lines().any(|line| line == remote) {
-                        return Err(ActionError::bad("Choose a configured remote."));
-                    }
-                    let branch = git(
-                        &root,
-                        &["branch", "--show-current"],
-                        Duration::from_secs(RUN_TIMEOUT_SECS),
-                    )?
-                    .trim()
-                    .to_string();
-                    if branch.is_empty() {
-                        return Err(ActionError::bad("Switch to a branch before setting its upstream."));
-                    }
-                    extra = vec!["--set-upstream".into(), remote, branch];
+                    let mut args: Vec<String> = vec![operation.clone()];
+                    args.extend(extra);
+                    let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
+                    git(&root, &borrowed, Duration::from_secs(GIT_WRITE_TIMEOUT_SECS))?
                 }
-                let mut args: Vec<String> = vec![operation.clone()];
-                args.extend(extra);
-                let borrowed: Vec<&str> = args.iter().map(String::as_str).collect();
-                git(&root, &borrowed, Duration::from_secs(GIT_WRITE_TIMEOUT_SECS))?
             }
             "switch" | "branch" | "merge" | "worktree-add" => {
                 git(
@@ -2248,7 +2489,7 @@ pub mod gitops {
         }
         for controller in host.controllers() {
             if safe_path::SafePath::resolve(&controller.cwd) == resolved {
-                host.idle(resolved.as_path());
+                host.idle(resolved.as_path())?;
             }
         }
         for record in all_records(&host.home(), false) {

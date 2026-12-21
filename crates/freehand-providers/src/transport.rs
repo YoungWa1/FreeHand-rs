@@ -516,6 +516,11 @@ async fn open(
                 retry_in(log, attempt, status_code, wait).await;
             }
             Err(err) => {
+                // A certificate verification failure is final immediately upstream: SSLCertVerificationError raises
+                // ModelError(0, ...) without retrying (F18).
+                if err.code() == Some("ssl_cert") {
+                    return Err(err);
+                }
                 // `agent.Agent.start`: an address on this machine that refuses is tried three times, then
                 // answered with the sentence that says what to start. Waiting forever cannot start a server.
                 let refused_here = local_address && err.body().starts_with("the connection was refused");
@@ -553,7 +558,34 @@ async fn send(
         .body(body)
         .send()
         .await
-        .map_err(|err| ModelError::new(0, connection_message(&err)))
+        .map_err(|err| {
+            // Transport failures carry a code the retry layer can act on (F18/F7): TLS certificate failures are
+            // terminal, timeouts use the bounded stream budget, and everything else is a lost connection.
+            let code = if is_certificate_error(&err) {
+                Some("ssl_cert")
+            } else if err.is_timeout() {
+                Some("timeout")
+            } else {
+                None
+            };
+            ModelError::transport(connection_message(&err)).with_code(code.map(str::to_string))
+        })
+}
+
+/// Whether reqwest failed because the peer certificate did not verify.
+fn is_certificate_error(err: &reqwest::Error) -> bool {
+    let mut text = err.to_string().to_lowercase();
+    let mut source = std::error::Error::source(err);
+    while let Some(cause) = source {
+        text.push(' ');
+        text.push_str(&cause.to_string().to_lowercase());
+        source = cause.source();
+    }
+    text.contains("certificate")
+        || text.contains("unknown issuer")
+        || text.contains("certvalidity")
+        || text.contains("certnotvalid")
+        || text.contains("invalid peer")
 }
 
 /// The two headers every provider request carries (`providers._post`, `providers._post`, plus `_post`'s UA at
@@ -668,6 +700,8 @@ fn build_client(timeout: Duration) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(timeout)
         .read_timeout(timeout)
+        // 0.1.6: only the configured endpoint may receive the API request and its headers; a 3xx is reported.
+        .redirect(reqwest::redirect::Policy::none())
         .build()
         // A builder failure means the TLS backend could not be set up; the default client is still better
         // than panicking inside a model call.
@@ -784,7 +818,7 @@ mod tests {
         // `agent.user_agent = f"freehand/{VERSION}"` (`agent.VERSION`); VERSION is the workspace version, so the
         // header follows the code, not the session metadata.
         assert_eq!(USER_AGENT, concat!("freehand/", env!("CARGO_PKG_VERSION")));
-        assert_eq!(USER_AGENT, "freehand/0.1.5");
+        assert_eq!(USER_AGENT, "freehand/0.1.6");
     }
 
     #[test]

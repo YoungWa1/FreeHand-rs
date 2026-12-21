@@ -69,6 +69,7 @@ pub fn remember(home: &Path, status: &Value) {
 /// `copilot.invoke(operation, notify=…, timeout=…)`: one operation on a fresh bridge, closed on every path. `login`,
 /// `status` and `logout` write the display metadata their answer carries; `models` deliberately does not (the
 /// operation's result is `{"status", "models"}`, and upstream's callers pass `result["status"]` to `remember`).
+#[allow(dead_code)]
 pub fn invoke(
     home: &Path,
     operation: &str,
@@ -118,6 +119,7 @@ where
 }
 
 /// [`invoke`] in the [`CopilotInvoke`] shape: the production implementation.
+#[allow(dead_code)]
 pub fn real_invoke(
     home: &Path,
     operation: &str,
@@ -130,7 +132,7 @@ pub fn real_invoke(
 /// The production [`CopilotInvoke`]; `real_invoke` is called directly today, and this keeps the trait's
 /// object-safe shape exercised by a concrete type rather than only by the test double.
 #[allow(dead_code)]
-struct RealInvoke;
+pub struct RealInvoke;
 
 impl CopilotInvoke for RealInvoke {
     fn invoke(

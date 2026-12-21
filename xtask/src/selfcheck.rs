@@ -1,7 +1,6 @@
-//! Port of `tools/selfcheck.py` (docs/28 §2/§4): the same static checks, runnable without a Python interpreter.
-//!
-//! Each function mirrors one `check_*` in the Python script; messages and contracts are kept identical so the two
-//! can be compared line for line until `selfcheck.py` is retired.
+//! Static repository checks (docs/28 §2/§4): the Rust port of `tools/selfcheck.py`, runnable without a Python
+//! interpreter. The Python script was archived outside the repository on 2026-12-18 (docs/18 L-87); this module is
+//! the single implementation now.
 
 use crate::util::{read_text, sha256_hex, walk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -115,14 +114,31 @@ fn check_crate_names(root: &Path, members: &BTreeSet<String>, notes: &mut Vec<St
 // ----------------------------------------------------------------------------------------------------------------------
 // 2. test counts written in docs must match the tree
 
+/// Lines that are comments or doc comments are dropped before counting, so prose mentioning a test attribute does
+/// not inflate the count (F99). Parameterised tokio tests (`#[tokio::test(flavor = ...)]`) count too, with the
+/// same spelling as the README check in main.rs.
+pub(crate) fn code_lines(text: &str) -> String {
+    text.lines()
+        .filter(|line| {
+            let trimmed = line.trim_start();
+            !(trimmed.starts_with("//") || trimmed.starts_with("/*") || trimmed.starts_with('*'))
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+pub(crate) fn test_attributes(text: &str) -> usize {
+    let re = Regex::new(r"#\[(?:tokio::)?test(?:\s*\([^]]*\))?\]").unwrap();
+    re.find_iter(&code_lines(text)).count()
+}
+
 fn count_tests(crate_dir: &Path) -> usize {
-    let re = Regex::new(r"#\[(?:tokio::)?test\]").unwrap();
     let mut total = 0;
     let mut files = Vec::new();
     walk(&crate_dir.join("src"), "rs", &mut files);
     walk(&crate_dir.join("tests"), "rs", &mut files);
     for path in files {
-        total += re.find_iter(&read_text(&path)).count();
+        total += test_attributes(&read_text(&path));
     }
     total
 }
@@ -347,9 +363,9 @@ fn upstream_root(root: &Path) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("FREEHAND_UPSTREAM") {
         candidates.push(PathBuf::from(p));
     }
-    candidates.push(root.join("vendor/freehand-0.1.5"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.5"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.5"));
+    candidates.push(root.join("vendor/freehand-0.1.6"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.6"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.6"));
     candidates.push(PathBuf::from(r"E:\Agent\FreeHand"));
     candidates.into_iter().find(|c| c.join("src/freehand").exists())
 }
@@ -375,7 +391,10 @@ fn upstream_py_files(root: &Path) -> BTreeMap<String, PathBuf> {
 fn check_source_refs(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
     let files = upstream_py_files(root);
     if files.is_empty() {
-        notes.push("[source-ref] upstream checkout not found; line references unchecked".to_string());
+        problems.push(
+            "[source-ref] upstream baseline (vendor/freehand-0.1.6) is missing; source references cannot be checked"
+                .to_string(),
+        );
         return;
     }
     let ref_re = Regex::new(r"([A-Za-z0-9_\-]+\.py):(\d+)(?:-(\d+))?").unwrap();
@@ -433,7 +452,10 @@ fn check_source_refs(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<St
 
 fn check_upstream_lock(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
     let Some(up) = upstream_root(root) else {
-        notes.push("[upstream] no baseline checkout; UPSTREAM.lock not checked".to_string());
+        problems.push(
+            "[upstream] baseline checkout (vendor/freehand-0.1.6) is missing; UPSTREAM.lock cannot be checked"
+                .to_string(),
+        );
         return;
     };
     let lock_path = root.join("UPSTREAM.lock");
@@ -489,7 +511,7 @@ const CONSOLE_MARKERS: &[&str] = &[
 fn check_console_windows(root: &Path, problems: &mut Vec<String>) {
     let mut files = crate_src_files(root);
     walk(&root.join("desktop/src-tauri/src"), "rs", &mut files);
-    let re = Regex::new(r"Command::new\(").unwrap();
+    let re = Regex::new(r"\bCommand::new\(").unwrap();
     for path in files {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
             if CONSOLE_SKIP.contains(&name) {

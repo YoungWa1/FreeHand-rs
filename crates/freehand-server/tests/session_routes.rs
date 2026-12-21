@@ -218,11 +218,14 @@ async fn state_overview_has_the_documented_fields_and_nested_shapes() {
             "no_project",
             "home",
             "sessions",
+            "image_input_max",
+            "image_max_bytes",
             "model",
             "reasoning_effort",
             "models_scope",
             "service",
             "connection",
+            "connection_names",
             "projects",
             "projects_total",
             "pinned",
@@ -386,7 +389,14 @@ async fn session_returns_state_and_history() {
     let body = json_of(response).await;
     assert_eq!(
         keys(&body),
-        set(&["state", "history", "seq", "asset_ticket", "asset_ticket_expires_in"])
+        set(&[
+            "state",
+            "history",
+            "said",
+            "seq",
+            "asset_ticket",
+            "asset_ticket_expires_in",
+        ])
     );
     assert!(
         body["seq"].is_u64(),
@@ -408,6 +418,7 @@ async fn session_returns_state_and_history() {
             "elsewhere",
             "pinned",
             "archived",
+            "image_max_bytes",
             "model",
             "reasoning_effort",
             "efforts",

@@ -167,12 +167,17 @@ fn anthropic_parts(content: Option<&Value>) -> Vec<Value> {
                     Some(Value::Object(map)) => map.get("url"),
                     other => other,
                 };
-                match data_url(&py_str_or_empty(url)) {
-                    Some((media_type, data)) => out.push(json!({
-                        "type": "image",
-                        "source": {"type": "base64", "media_type": media_type, "data": data},
-                    })),
-                    None => out.push(json!({"type": "text", "text": OTHER_URL_IMAGE})),
+                let text = py_str_or_empty(url);
+                if text.starts_with(freehand_core::imagefiles::PREFIX) {
+                    out.push(json!({"type": "image", "source": {"type": "url", "url": text}}));
+                } else {
+                    match data_url(&text) {
+                        Some((media_type, data)) => out.push(json!({
+                            "type": "image",
+                            "source": {"type": "base64", "media_type": media_type, "data": data},
+                        })),
+                        None => out.push(json!({"type": "text", "text": OTHER_URL_IMAGE})),
+                    }
                 }
             }
             _ => {}
@@ -337,7 +342,16 @@ fn responses_parts(blocks: Option<&Value>) -> Vec<Value> {
             }
             Some("image") => {
                 let source = py_or(block.get("source"), json!({}));
-                if source.get("type").and_then(Value::as_str) == Some("base64") {
+                if source.get("type").and_then(Value::as_str) == Some("url")
+                    && source
+                        .get("url")
+                        .and_then(Value::as_str)
+                        .is_some_and(|url| url.starts_with(freehand_core::imagefiles::PREFIX))
+                {
+                    out.push(
+                        json!({"type": "input_image", "image_url": source.get("url").cloned().unwrap_or(Value::Null)}),
+                    );
+                } else if source.get("type").and_then(Value::as_str) == Some("base64") {
                     // Missing fields render as `None`, exactly like the upstream f-string.
                     let media_type = py_fstr(source.get("media_type"));
                     let data = py_fstr(source.get("data"));

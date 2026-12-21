@@ -367,6 +367,14 @@ async fn proxy_connect_uses_an_unambiguous_authority() {
 }
 
 #[test]
+fn proxy_credentials_are_percent_decoded_like_urllib_unquote() {
+    assert_eq!(freehand_providers::ws::percent_decode("us%40er"), "us@er");
+    assert_eq!(freehand_providers::ws::percent_decode("p%3Ass%20word"), "p:ss word");
+    assert_eq!(freehand_providers::ws::percent_decode("plus+stays"), "plus+stays");
+    assert_eq!(freehand_providers::ws::percent_decode("bad%2"), "bad%2");
+}
+
+#[test]
 fn connect_authority_brackets_ipv6_and_keeps_dns_names_plain() {
     assert_eq!(
         freehand_providers::ws::connect_authority("2001:db8::1", 443),

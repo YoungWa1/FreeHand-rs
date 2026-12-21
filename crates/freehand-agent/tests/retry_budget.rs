@@ -577,7 +577,8 @@ async fn cancelling_during_the_backoff_returns_immediately() {
 fn three_layers_script() -> Vec<Attempt> {
     vec![
         failed(500, "request", None),
-        failed(503, "stream", None),
+        // A 408 is call-layer retryable without Retry-After (F88); a bare 5xx would be final at this layer.
+        failed(408, "stream", None),
         failed(500, "request", None),
         ok(text_reply("unreachable")),
     ]

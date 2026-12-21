@@ -22,20 +22,19 @@ pwsh -File build.ps1 test -p freehand-core -- --nocapture
 # 3) 全量测试
 pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast
 
-# 4) 文档 / 验收门禁（Python 脚本；默认用仓库内 vendor/freehand-0.1.5 作上游基线）
-$py = $env:FREEHAND_TEST_PYTHON
-cargo xtask check                          # 等价于 tools\selfcheck.py --strict（Python-free 门禁，docs/28 §2）
-cargo xtask acceptance --strict            # 等价于 tools\acceptance.py --strict
-& $py tools\parity_modelcalls.py          # 需要先有 parity_stream 示例（见 §5.4）
-& $py tools\parity_guard.py --strict      # 差分语料防篡改 + 留出隔离 + 反作弊静态检查
-& $py tools\bench.py --samples 7 --json benchmarks\results-2026-12-15.json   # 性能/内存基准（需已编译二进制）
+# 4) 文档 / 验收 / 语料门禁（cargo xtask，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.1.6 作上游基线）
+cargo xtask check                          # 结构/上游/前端清单等静态门禁（原 tools\selfcheck.py，已归档，docs/18 L-87）
+cargo xtask acceptance --strict            # docs/11-acceptance.md 119 条判据（原 tools\acceptance.py，已归档）
+cargo xtask guard --strict                 # 差分语料防篡改 + 留出隔离 + 反作弊静态检查（原 tools\parity_guard.py，已归档）
+#    上游差分台架（parity.py / parity_modelcalls.py / bench.py）与夹具生成器已归档到仓库外
+#    E:\Agent\FreeHand-rs-python-archive\，需要上游 Python 时手动运行（docs/18 L-87）
 
-# 5) 出 NSIS 安装包（版本号默认跟随上游 0.1.5；四段产品版本用 -ProductVersion）
-pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.5.18
+# 5) 出 NSIS 安装包（版本号默认跟随上游 0.1.6；四段产品版本用 -ProductVersion）
+pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.6.0
 ```
 
 2026-12-15 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；全量测试 **1,805 通过 / 0 失败 / 0 ignored**；
-`selfcheck --strict`、`acceptance --strict`、`parity_guard.py --strict` PASS；`parity_modelcalls.py` 58/58（45 录例 + 13 留出）。
+`cargo xtask check`、`cargo xtask acceptance --strict`、`cargo xtask guard --strict` PASS（2026-12-15 记录里的 Python 版脚本已归档，docs/18 L-87）。
 
 ---
 
@@ -49,9 +48,9 @@ pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.
 | Rust 工具链（Medium 副本） | `%LOCALAPPDATA%\rust-env\{cargo-home,rustup}` | **构建/测试实际应使用这份**（见 §2.2）；`cargo-home\registry` 是离线缓存 |
 | Cargo 依赖缓存（原始） | `E:\Agent\.cargo-home\registry` | 573 个包（`Cargo.lock`） |
 | MSVC 环境 | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat` | 只有它提供 `link.exe`；必须由 `build.ps1` / 打包脚本注入 |
-| Python（文档/门禁/测试） | `%LOCALAPPDATA%\runtime-medium\py-embed\python.exe` | 3.13.9；原始副本在 `E:\Agent\fh-audit-parity\pyembed`（Low 树，见 §2.2） |
+| Python（可选，仅归档工具） | 仓库日常不再需要；归档目录 `E:\Agent\FreeHand-rs-python-archive\` 的 parity/夹具工具需要时用 `%LOCALAPPDATA%\runtime-medium\py-embed\python.exe` | 3.13.9；`docs/18` L-87 |
 | NSIS 3.13 | `%LOCALAPPDATA%\runtime-medium\nsis-3.13` | 原始在 `E:\Agent\.tmp-build\nsis\nsis-3.13`（Low）；`makensis.exe` 写不了 Medium target |
-| 上游基线 | `vendor/freehand-0.1.5`（仓库内，46 文件 / 22,141 行） | `UPSTREAM.lock` 钉住；本机 `E:\Agent\FreeHand` 不是原始 0.1.5，门禁不要指它 |
+| 上游基线 | `vendor/freehand-0.1.6`（仓库内，51 文件 / 23,718 行） | `UPSTREAM.lock` 钉住；本机 `E:\Agent\FreeHand` 不是原始 0.1.5，门禁不要指它 |
 | 构建产物 | `%LOCALAPPDATA%\fh-target`（`CARGO_TARGET_DIR`） | 也可用任意 Medium 可写目录；**不要**放在 `E:\Agent` 下 |
 | 安装包归档 | `dist\installer\` + `version.json` | 仓库内 |
 
@@ -94,9 +93,10 @@ robocopy E:\Agent\.tmp-build\nsis\nsis-3.13 "$env:LOCALAPPDATA\runtime-medium\ns
 | `CARGO_TARGET_DIR` | 已有值 → `%LOCALAPPDATA%\fh-target` | 避开 Low 树 |
 | `TMP` / `TEMP` | `E:\Agent\.tmp-build`（仅当可写且**不在任何 `.git` 祖先下**）→ `%LOCALAPPDATA%\fh-tmp` → 原 `TMP`（同样要求） | 临时目录落在 git 仓库里会让测试夹具的 `git rev-parse --show-toplevel` 答出外层仓库（§4.3） |
 | `NSIS_PATH` | `%LOCALAPPDATA%\runtime-medium\nsis-3.13` → 已有值 → `E:\Agent\.tmp-build\nsis\nsis-3.13` → PATH 上的 `makensis.exe` | 只影响打包 |
-| `FREEHAND_TEST_PYTHON` / `FREEHAND_PYTHON` | `FREEHAND_PYTHON` → `%LOCALAPPDATA%\runtime-medium\py-embed\python.exe` → `…\py-embed-parity\python.exe` → `E:\Agent\.py-embed\python.exe` → `E:\Agent\fh-audit-parity\pyembed\python.exe` → `E:\Agent\FreeHand\.venv\Scripts\python.exe` | 逐个试 `python -c "import sys; sys.version_info >= (3,9)"`，坏掉的 venv 会被跳过 |
+| `FREEHAND_TEST_PYTHON` / `FREEHAND_PYTHON` | 已有值 → `FREEHAND_PYTHON` → `%LOCALAPPDATA%\runtime-medium\py-embed\python.exe` → `…py-embed-parity` → `E:\Agent\.py-embed\python.exe` → `E:\Agent\fh-audit-parity\pyembed\python.exe` → `E:\Agent\FreeHand\.venv\Scripts\python.exe` | **可选**：找到才设（找不到不报 problem）；仓库内已无 `.py`，日常构建/测试/门禁不需要；官方 Copilot SDK 适配器（`FREEHAND_COPILOT_PYTHON`）与归档的 parity/夹具工具用 |
+| `COPILOT_CLI_PATH` | 已有值 → `%LOCALAPPDATA%\copilot-sdk\cli\*\prebuilds\win32-x64\copilot.exe`（官方 SDK 缓存布局）→ PATH 上的 `copilot.exe` / `copilot` | **可选**：官方 Copilot CLI runtime（`freehand-copilot-bridge` 直连它）；Copilot provider 还可用 `FREEHAND_COPILOT_PYTHON` 指向官方 Python SDK 适配器 |
 
-脚本最后会打印 `Rust / Python / NSIS / TMP / TARGET` 五行；`-Quiet` 只省掉成功提示。若某行显示的是 `E:\Agent\...`
+脚本最后会打印 `Rust / NSIS / TMP / TARGET / Python / Copilot / Bridge` 七行（后三行为可选组件）；`-Quiet` 只省掉成功提示。若某行显示的是 `E:\Agent\...`
 的 Low 原件而不是 `%LOCALAPPDATA%` 的 Medium 副本，检查对应副本是否存在（§2.2 的 robocopy）。
 
 ---
@@ -172,7 +172,7 @@ server 342、session 75、tui 212、workbench 188（另有桌面壳 15）。改�
 | 要求 | 原因 | 不满足时的现象 |
 |---|---|---|
 | cargo/rustc 与测试可执行文件都在 **Medium** 树 | Low IL 进程 spawn `bash.exe` 会 `0xC0000142`；Low Python 写不了 Medium 文件 | `bash_tool` / `bash_lc_semantics` 报 `left: -1073741502`；`windows_process_tree` 报“tree never reported its pids（gc.txt=None）”；`terminal_routes` 报 `PING.EXE still runs` |
-| `FREEHAND_TEST_PYTHON` 指向 **Medium** 的 Python | 同上（Low Python 写不了 `gc.txt`） | 进程树/终端测试失败 |
+| `FREEHAND_TEST_PYTHON` 指向 **Medium** 的 Python（若使用） | 进程树测试已改 PowerShell（`docs/18` L-87）；仍用 Python 的测试与官方 Copilot SDK 适配器需要 Medium 解释器 | 相关测试/适配器失败 |
 | `TMP/TEMP` **不在任何 git 仓库内** | 若干用例在 `std::env::temp_dir()` 建工作区；外层仓库会让 `git rev-parse --show-toplevel` / `git ls-files` 代答 | `upstream_server`：项目根答成 `E:/Agent`、文件列表分隔符不符；`test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping` 偶发 |
 | PATH 里没有 MSYS 的 `link.exe` 抢在 MSVC 前 | GNU `link` 不认 MSVC 参数 | `link: extra operand …` |
 
@@ -180,7 +180,7 @@ server 342、session 75、tui 212、workbench 188（另有桌面壳 15）。改�
 手工复现时可直接：`$env:TMP = "$env:LOCALAPPDATA\fh-tmp"; $env:TEMP = $env:TMP`。
 
 另有两条常用于排查的约束：`bash` 工具测试会给 Git Bash 串行加锁（`BASH_LOCK`），个别用例超时设到 30 s；
-`test_the_persons_own_command_is_stopped_by_an_interrupt` 已 `#[ignore]`，不要把它当回归门禁。
+`test_the_persons_own_command_is_stopped_by_an_interrupt` 不再 `#[ignore]`（2026-12-21 核实：函数上没有 ignore 属性），应作为常规回归门禁运行。
 
 ### 4.4 常见错误速查
 
@@ -192,38 +192,40 @@ server 342、session 75、tui 212、workbench 188（另有桌面壳 15）。改�
 | `could not create home directory: C:\Users\…\rustup` | 缺 `RUSTUP_HOME` | `. .\env.ps1` |
 | `rustup could not choose a version` | `RUSTUP_HOME` 指向了没有 toolchains 的目录 | 指向 `%LOCALAPPDATA%\rust-env\rustup`（含 `toolchains\1.100.1-x86_64-pc-windows-msvc`） |
 | `makensis: Can't open output file` | Low 的 `makensis.exe` 写不了 Medium 的 `outfile` | NSIS 用 `%LOCALAPPDATA%\runtime-medium\nsis-3.13`（§6.3） |
-| `selfcheck`: `UPSTREAM.lock 与上游不一致` | 显式设了 `FREEHAND_UPSTREAM` 指向非原始 checkout（如 `E:\Agent\FreeHand`） | 不设它（默认用 `vendor/freehand-0.1.5`）或指向 vendor |
+| `selfcheck`: `UPSTREAM.lock 与上游不一致` | 显式设了 `FREEHAND_UPSTREAM` 指向非原始 checkout（如 `E:\Agent\FreeHand`） | 不设它（默认用 `vendor/freehand-0.1.6`）或指向 vendor |
 | `parity.py`: `Freehand does not run natively on Windows yet` | 上游 CLI 在 win32 主动拒绝 | CLI/HTTP parity 只在 POSIX 跑；Windows 上跑 `parity_modelcalls.py` |
 
 ---
 
 ## 5. 门禁与等价性台架
 
-### 5.1 `tools/selfcheck.py --strict`
+> **2026-12-18 去 Python 化**：本节提到的 Python 工具（`tools/selfcheck.py`、`tools/acceptance.py`、`tools/parity*.py`、`tools/bench.py` 等）已归档到仓库外 `E:\Agent\FreeHand-rs-python-archive\`（`docs/18` L-87）。日常等价命令：`cargo xtask check` / `cargo xtask acceptance --strict` / `cargo xtask guard --strict`；以下保留原文供参照。
+
+### 5.1 `cargo xtask check`（原 `tools/selfcheck.py --strict`，已归档）
 
 机械自检：文档里的 crate 名/测试数/路径/上游行引用、死枚举变体/死导出函数、算了没存的数据、未被生产代码调用的模块、
-`web/` 的 SHA256 清单。退出码 1 表示有 problem。默认在仓库内找 `vendor/freehand-0.1.5`；`FREEHAND_UPSTREAM`
+`web/` 的 SHA256 清单。退出码 1 表示有 problem。默认在仓库内找 `vendor/freehand-0.1.6`；`FREEHAND_UPSTREAM`
 可覆盖（CI 缓存或别处 checkout）。输出里的 `reference-copy` 一行在非 GBK 控制台可能显示乱码，不影响结果。
 
-### 5.2 `tools/acceptance.py --strict`
+### 5.2 `cargo xtask acceptance --strict`（原 `tools/acceptance.py --strict`，已归档）
 
-> **Python-free 等价命令**：`cargo xtask acceptance --strict`（`xtask/src/acceptance.rs`，`tools/acceptance.py` + `tools/acceptance/*.py` 的 Rust 移植）。
+> **实现**：`cargo xtask acceptance --strict`（`xtask/src/acceptance.rs`，原 `tools/acceptance.py` + `tools/acceptance/*.py` 的 Rust 移植；Python 版已归档）。
 > 判定、汇总与退出码一致；`A-M0-02` 在 xtask 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
-> Python 版还会跑 `gen_fixtures.py --check`（需要 Python）。`cargo xtask check` 同样覆盖 `tools/selfcheck.py` 的全部 13 项检查。
+> 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo xtask check` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
 119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。auto-pass 70 条左右，其中 existence 档只核对测试/夹具
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 
 ### 5.3 上游基线的两个来源
 
-- 仓库内 `vendor/freehand-0.1.5`：**默认**，随仓库分发，`UPSTREAM.lock` 的指纹（46 文件 / 22,141 行）就是它；
-- `FREEHAND_UPSTREAM=<dir>`：显式覆盖（CI 的 `parity` job 指 `vendor/…`）。指到一个非原始 checkout 会让
+- 仓库内 `vendor/freehand-0.1.6`：**默认**，随仓库分发，`UPSTREAM.lock` 的指纹（51 文件 / 23,718 行）就是它；
+- `FREEHAND_UPSTREAM=<dir>`：显式覆盖（旧 CI 的 `parity` job 曾指 `vendor/…`，该 job 已随 Python 工具归档移除）。指到一个非原始 checkout 会让
   `selfcheck`/`acceptance` 报基线漂移——这不是脚本错，是基线变了。
 
-### 5.4 `tools/parity.py` 与 `tools/parity_modelcalls.py`
+### 5.4 `tools/parity.py` 与 `tools/parity_modelcalls.py`（已归档，需上游 Python 时手动运行）
 
 - `parity.py --all`：CLI / HTTP / session 文件级差分回放（124 条），要求 POSIX + 上游 Python 依赖
-  （`prompt_toolkit`、`rich`、`anthropic`）；Windows 上上游 CLI 拒绝启动，**不可复跑**（CI 的 `parity` job 在 Ubuntu，
+  （`prompt_toolkit`、`rich`、`anthropic`）；Windows 上上游 CLI 拒绝启动，**不可复跑**（旧 CI 的 `parity` job 曾在 Ubuntu，
   只在 tag 或手动触发）。跑法见 `docs/17-parity-strategy.md`。
 - `parity_modelcalls.py`：模型调用层差分（SSE 解析、Responses/Chat 组装、WS 帧、Anthropic relay、失败分类）。
   在 Windows 可用，只需先构建示例：
@@ -238,7 +240,7 @@ server 342、session 75、tui 212、workbench 188（另有桌面壳 15）。改�
   `parity_stream.exe`；`FREEHAND_UPSTREAM` 可覆盖上游。`--report <json>` 写出分 split 的报告（`summary.splits.recorded/heldout`），
   供 `parity_guard.py --strict --report` 校验。
 
-### 5.5 `tools/parity_guard.py`（录制语料 + 留出 + 反作弊门禁）
+### 5.5 `cargo xtask guard --strict`（原 `tools/parity_guard.py`，已归档；录制语料 + 留出 + 反作弊门禁）
 
 差分台架可以被"悄悄改语料"或"实现里塞入录制答案 / 运行时调 Python"架空。`tools/parity_guard.py` 把这三件事变成
 机械检查：
@@ -268,16 +270,16 @@ $py = $env:FREEHAND_TEST_PYTHON
 
 - **两个真源必须一致**：`desktop/src-tauri/tauri.conf.json` 的 `"version"` 与 `desktop/src-tauri/Cargo.toml` 的
   `[package] version`（三段 semver）。打包脚本只改这两行。
-- semver **默认保持上游基准 `0.1.5`**（不要为了出包递增它）；需要连续出包时用四段产品版本：
-  `-ProductVersion 0.1.5.18`（或 `-Bump` 才动三段 semver，口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）。
+- semver **默认保持上游基准 `0.1.6`**（不要为了出包递增它）；需要连续出包时用四段产品版本：
+  `-ProductVersion 0.1.6.0`（或 `-Bump` 才动三段 semver，口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）。
 - `-ProductVersion` 覆盖产物名、NSIS `DisplayVersion`/文件版本、`version.json`，并同步改写
-  `crates/freehand-core/src/lib.rs` 的 `APP_VERSION`（“设置 → 关于”显示的 `Freehand 0.1.5.xx` 与桌面“检查更新”的当前版本）；
+  `crates/freehand-core/src/lib.rs` 的 `APP_VERSION`（“设置 → 关于”显示的 `Freehand 0.1.6.xx` 与桌面“检查更新”的当前版本）；
   Cargo/Tauri 的三段 semver 与 `PRODUCT_VERSION`（与上游一致的线协议/落盘版本 `0.1.5`）不变。
 
 ### 6.2 `desktop/scripts/package-exe.ps1`
 
 ```powershell
-pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.5.18
+pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.6.0
 pwsh -File desktop\scripts\package-exe.ps1 -DryRun          # 只打印会用什么版本
 pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.5.19 -SkipBuild -SkipBackendBuild   # 复用已编译产物
 ```
@@ -288,20 +290,19 @@ pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.
 | `-Method auto\|tauri\|makensis` | `auto` 优先官方 tauri bundler（需 `%LOCALAPPDATA%\tauri` 下缓存齐全，缺则要联网下载 NSIS/插件/WebView2 安装器），否则用本机 `makensis` 离线出包。本机用 `makensis` |
 | `-ProductVersion x.y.z[.w]` | 产品版本（四段或三段），见 §6.1 |
 | `-Bump` / `-NoBump` | 递增/保持三段 semver（默认保持） |
-| `-SkipBackendBuild` | 不重新 `cargo build --release -p freehand-cli`，用 `%CARGO_TARGET_DIR%\release\freehand.exe` |
+| `-SkipBackendBuild` | 不重新 `cargo build --release -p freehand-extras`，用 `%CARGO_TARGET_DIR%\release\freehand-rs.exe` |
 | `-SkipBuild` | 不重新编译桌面壳，直接用 release 产物 bundle |
-| `-LegacySidecar` | 用旧的 Python sidecar（`src-tauri\binaries\freehand-*.exe`）作后端，仅供对照 |
 | `-DryRun` | 只算版本，不写文件不打包 |
 | `-OutputDir` | 归档目录，默认 `dist\installer` |
 
-脚本步骤：读版本 → 编译 release 后端 → 把 `freehand.exe` 与 `crates\freehand-server\web\`（整个 `web/` 目录，26 个文件约
+脚本步骤：读版本 → 编译统一运行时 `freehand-rs.exe` → 把 `freehand-rs.exe` 与 `crates\freehand-server\web\`（整个 `web/` 目录，26 个文件约
 0.99 MB）暂存到 release 目录 → `desktop/build.ps1 build --release` 编译桌面壳（除非 `-SkipBuild`）→ 检查
-`freehand-desktop.exe`、`freehand.exe`、`web\index.html` 三样输入都在 → `makensis` → 归档 + 写 `version.json`。
+`freehand-desktop.exe`、`freehand-rs.exe`、`web\index.html` 三样输入都在 → `makensis` → 归档 + 写 `version.json`。
 
 ### 6.3 `makensis` 路径与 NSIS 脚本
 
 - 脚本：`desktop/src-tauri/nsis/installer.nsi`（MUI2，`RequestExecutionLevel admin`，复制 `${srcdir}` 下的
-  `freehand-desktop.exe`、`freehand.exe`、`web\`，版本由 `/Dversion` `/Dvier` `/Dsrcdir` `/Doutfile` `/Dicon` 注入）。
+  `freehand-desktop.exe`、`freehand-rs.exe`、`web\`，版本由 `/Dversion` `/Dvier` `/Dsrcdir` `/Doutfile` `/Dicon` 注入）。
 - 离线路径的 `makensis.exe` **必须在 Medium 位置**：`%LOCALAPPDATA%\runtime-medium\nsis-3.13`（`env.ps1` 第一候选），
   否则会 `Can't open output file`（Low 写不了 Medium 输出目录）。
 - 产物：`%CARGO_TARGET_DIR%\release\bundle\nsis\FreeHand_<产品版本>_x64-setup.exe`，再复制到 `dist\installer\`，
@@ -391,14 +392,14 @@ freehand update
 ### 7.4 profile 与体积
 
 根 `Cargo.toml` 的 `[profile.release]`：`lto = "thin"`、`codegen-units = 1`、`strip = true`。release 构建因此明显变慢
-（本机 `freehand-cli` 约 2 分钟、桌面壳约 3 分钟），换来更小的 `freehand.exe`（约 21 MB）；debug 构建不受影响。
+（本机 `freehand-extras` 约 2 分钟、桌面壳约 3 分钟），换来更小的 `freehand-rs.exe`（约 22 MB）；debug 构建不受影响。
 
 ### 7.5 规模与审计现状
 
 - `Cargo.lock` **573** 个包；`cargo tree -d` 有 **65** 条重复版本（如 `base64 0.22/0.23`、`bitflags 1/3 与 2`、
   `getrandom 0.2/0.3/0.4`），主要来自 rustls/tauri 两条依赖栈汇合，属于可接受但可清理的范围。
 - `deny.toml` 已写好策略（`yanked = deny`、许可证白名单、`unknown-registry/git = deny`、`multiple-versions = warn`），
-  但**尚未接入 CI**（本机不装新工具）。有 `cargo-deny` 的机器可跑 `cargo deny check`；`cargo tree -d` 是当前的手工替代。
+  且已接入 CI 的 `deny` job（`EmbarkStudios/cargo-deny-action`）。本机未装 cargo-deny 时可用 `cargo tree -d` 手工检查重复版本。
 - 离线：`%LOCALAPPDATA%\rust-env\cargo-home\registry` 就是缓存；断网时在根目录加 `--offline` 即可编译已锁定的依赖。
 
 ---
@@ -408,10 +409,10 @@ freehand update
 | job | 平台 | 内容 |
 |---|---|---|
 | `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --exclude freehand-desktop --no-fail-fast` |
-| `gates` | ubuntu-latest | `cargo xtask check`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo xtask acceptance --strict`；`python tools/parity_guard.py --strict` |
-| `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/i18n.test.mjs`（前端 i18n 逻辑测试，R4） |
+| `gates` | ubuntu-latest | `cargo xtask check`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo xtask acceptance --strict`；`cargo xtask guard --strict` |
+| `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`（前端 i18n 与状态回归测试） |
+| `windows` | windows-latest | `cargo test --workspace --exclude freehand-desktop --no-fail-fast`（Windows 专属路径/进程树测试） |
 | `desktop` | windows-latest | `cargo clippy -p freehand-desktop --all-targets -- -D warnings` |
-| `parity` | ubuntu-latest，仅 tag / 手动 | 装上游 Python 依赖；`cargo build --release -p freehand-cli`；`python tools/parity.py --all`；`cargo build -p freehand-providers --example parity_stream` + `python tools/parity_modelcalls.py` |
 
 注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；
 CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）。
@@ -431,7 +432,7 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 
 ### 6.x 其它分发形态（2026-12-16）
 
-- **Windows 便携 zip**：`pwsh -File tools\package-portable.ps1 -Version 0.1.5.32` → `dist\freehand-rs-portable-<ver>-win-x64.zip`（`freehand.exe`、`freehand-rs.exe`、`web/`、README、LICENSE 与 `.sha256`；不写注册表/开始菜单，数据仍在 `%LOCALAPPDATA%\FreeHand-rs`）。
-- **Linux musl 发布**：`.github/workflows/linux-release.yml`（tag `v*` 或手动）构建 `x86_64-unknown-linux-musl` 的 `freehand` + `freehand-rs` 并打包 `freehand-rs-linux-x86_64.tar.gz`（含 `web/`、`scripts/install.sh`）与 `.sha256`，上传 artifact 并在 tag 时附到 Release。本机 Windows 无 musl target，需由 CI 验证。
-- **一行安装（Linux）**：`curl -fsSL https://raw.githubusercontent.com/YoungWa1/FreeHand-rs/main/scripts/install.sh | sh`；环境变量 `FREEHAND_RS_VERSION`（默认 latest）、`FREEHAND_RS_HOME`（默认 `~/.local/share/freehand-rs`）、`FREEHAND_RS_BIN`（默认 `~/.local/bin`）；脚本做 SHA256 校验并链接 `freehand`/`freehand-rs`。
+- **Windows 便携 zip**：`pwsh -File tools\package-portable.ps1 -Version 0.1.5.32` → `dist\freehand-rs-portable-<ver>-win-x64.zip`（`freehand-rs.exe`、`web/`、README、LICENSE 与 `.sha256`；不写注册表/开始菜单，数据仍在 `%LOCALAPPDATA%\FreeHand-rs`）。
+- **Linux musl 发布**：`.github/workflows/linux-release.yml`（tag `v*` 或手动）构建 `x86_64-unknown-linux-musl` 的 `freehand-rs`（统一运行时）并打包 `freehand-rs-linux-x86_64.tar.gz`（含 `web/`、`scripts/install.sh`）与 `.sha256`，上传 artifact 并在 tag 时附到 Release。本机 Windows 无 musl target，需由 CI 验证。
+- **一行安装（Linux）**：`curl -fsSL https://raw.githubusercontent.com/YoungWa1/FreeHand-rs/main/scripts/install.sh | sh`；环境变量 `FREEHAND_RS_VERSION`（默认 latest）、`FREEHAND_RS_HOME`（默认 `~/.local/share/freehand-rs`）、`FREEHAND_RS_BIN`（默认 `~/.local/bin`）；脚本做 SHA256 校验并软链 `freehand-rs`。
 - **长会话/成对基准**：`node tools\bench-long-session.mjs --bin <freehand> --messages 2000 --samples 3 --json ...`；`node tools\bench-compare.mjs A.json B.json` 输出成对表（见 `docs/benchmarks.md` 末节）。

@@ -902,34 +902,10 @@ where
 /// finish the sign-in by opening the link elsewhere. Also used by `login copilot`, whose device-code notice opens the
 /// verification page unless `--no-browser` was given (`cli.login_copilot`).
 pub fn open_url(url: &str) {
-    #[cfg(windows)]
-    {
-        let mut open = std::process::Command::new("cmd");
-        // `cmd` is a console program: without this the browser hand-off flashes a black window.
-        freehand_core::win::hide_console(&mut open);
-        let _ = open
-            .args(["/C", "start", ""])
-            .arg(url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let _ = std::process::Command::new("open")
-            .arg(url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let _ = std::process::Command::new("xdg-open")
-            .arg(url)
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status();
-    }
+    // ShellExecuteW on Windows (via the shared `shell_open`): a URL with `&` in its query string is one argument,
+    // never a cmd command line (F12/F76). Unix gets `open`/`xdg-open` without waiting. Both ignore failures: the
+    // URL is printed either way.
+    let _ = freehand_core::win::shell_open(std::path::Path::new(url));
 }
 
 fn print_notify(text: &str) {

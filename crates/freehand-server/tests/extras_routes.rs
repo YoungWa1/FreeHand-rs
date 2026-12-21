@@ -4,14 +4,13 @@
 //! The module under test (`freehand-workbench`) already has its own acceptance suite; these tests pin the HTTP
 //! contract this crate adds: which status, which envelope, which header, and the validation order.
 //!
-//! The snapshot tests do run `git` (the private store under the injected home); the MCP test needs a Python
-//! interpreter for its fake stdio server, resolved the same way `freehand-workbench/tests/mcp.rs` resolves it.
+//! The snapshot tests do run `git` (the private store under the injected home); the MCP test runs the Rust fake
+//! MCP server (`freehand-workbench/tests/fake_mcp_server.rs`, `--mode tools-routes`), and prints SKIP when it has not
+//! been built.
 
 use std::fs;
 use std::path::PathBuf;
-use std::process::Command;
 use std::sync::Arc;
-use std::sync::OnceLock;
 use std::time::Duration;
 
 use axum::body::Body;
@@ -38,7 +37,6 @@ struct Fixture {
     workspace: PathBuf,
     home: PathBuf,
     settings: PathBuf,
-    root: PathBuf,
 }
 
 fn page_dir() -> Option<PathBuf> {
@@ -77,7 +75,6 @@ impl Fixture {
             workspace,
             home,
             settings,
-            root,
         }
     }
 
@@ -225,77 +222,78 @@ async fn pdf_route_refuses_a_file_that_is_not_a_pdf() {
 
 // ---- G14 /api/mcp/{name}/tools --------------------------------------------------------------------------------
 
-const FAKE_MCP: &str = r#"
-import json, sys
-
-def send(message):
-    sys.stdout.write(json.dumps(message) + "\n")
-    sys.stdout.flush()
-
-for line in sys.stdin:
-    line = line.strip()
-    if not line:
-        continue
-    message = json.loads(line)
-    method = message.get("method")
-    mid = message.get("id")
-    if method == "initialize":
-        send({"jsonrpc": "2.0", "id": mid, "result": {
-            "protocolVersion": message["params"]["protocolVersion"],
-            "capabilities": {"tools": {}},
-            "serverInfo": {"name": "fake", "version": "1"}}})
-    elif method == "tools/list":
-        send({"jsonrpc": "2.0", "id": mid, "result": {"tools": [
-            {"name": "echo", "description": "  Say it back.  "},
-            {"name": "long", "description": "x" * 500},
-            {"description": "no name, so the route drops it"}]}})
-"#;
-
-fn python() -> &'static PathBuf {
-    static FOUND: OnceLock<PathBuf> = OnceLock::new();
-    FOUND.get_or_init(|| {
-        let mut interpreters: Vec<PathBuf> = Vec::new();
-        if let Ok(path) = std::env::var("FREEHAND_TEST_PYTHON") {
-            // The variable names the interpreter itself, not a virtualenv directory.
-            interpreters.push(PathBuf::from(path));
-        }
-        let crate_dir = PathBuf::from(env!("CARGO_MANIFEST_DIR"));
-        if let Some(workspace) = crate_dir.parent().and_then(|path| path.parent()) {
-            if let Some(sibling) = workspace.parent() {
-                let venv = sibling.join("FreeHand").join(".venv");
-                interpreters.push(venv.join("Scripts").join("python.exe"));
-                interpreters.push(venv.join("bin").join("python"));
-            }
-            let venv = workspace.join(".venv");
-            interpreters.push(venv.join("Scripts").join("python.exe"));
-            interpreters.push(venv.join("bin").join("python"));
-        }
-        interpreters.extend([PathBuf::from("python"), PathBuf::from("python3"), PathBuf::from("py")]);
-        let mut tried = Vec::new();
-        for candidate in interpreters {
-            match Command::new(&candidate).args(["-c", "print(1)"]).output() {
-                Ok(output) if output.status.success() => return candidate,
-                Ok(output) => tried.push(format!("{}: exit {:?}", candidate.display(), output.status.code())),
-                Err(error) => tried.push(format!("{}: {error}", candidate.display())),
+fn fake_mcp_server_exe() -> Option<PathBuf> {
+    // The Rust fake MCP server (`freehand-workbench/tests/fake_mcp_server.rs`, a `harness = false` test target).
+    // With cargo's build-dir layout it lives under `build/freehand-workbench/<hash>/out/`; plain `deps/` layouts keep
+    // it beside this test executable.
+    fn scan(dir: &std::path::Path, best: &mut Option<PathBuf>) {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let is_binary = name.ends_with(".exe") || !name.contains('.');
+            let stem = name.strip_suffix(".exe").unwrap_or(&name);
+            if is_binary && (stem == "fake_mcp_server" || stem.starts_with("fake_mcp_server-")) {
+                *best = Some(entry.path());
             }
         }
-        panic!(
-            "no Python interpreter for the fake MCP server; tried {}; set FREEHAND_TEST_PYTHON",
-            tried.join(", ")
-        );
-    })
+    }
+    let exe = std::env::current_exe().ok()?;
+    let mut best: Option<PathBuf> = None;
+    let mut dir = exe.parent().map(std::path::Path::to_path_buf);
+    for _ in 0..6 {
+        let Some(current) = dir.clone() else { break };
+        scan(&current, &mut best);
+        if let Ok(entries) = std::fs::read_dir(&current) {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if !path.is_dir() {
+                    continue;
+                }
+                scan(&path, &mut best);
+                if let Ok(children) = std::fs::read_dir(&path) {
+                    for child in children.flatten() {
+                        let out = child.path().join("out");
+                        if out.is_dir() {
+                            scan(&out, &mut best);
+                        }
+                    }
+                }
+            }
+        }
+        if best.is_some() {
+            break;
+        }
+        dir = current.parent().map(std::path::Path::to_path_buf);
+    }
+    best
+}
+
+fn skip_without_dependency(test: &str, reason: &str) {
+    // One policy for every optional dependency (F97): skip loudly by default, fail when FREEHAND_REQUIRE_DEPS=1
+    // asks for a run where every test really executes.
+    if std::env::var_os("FREEHAND_REQUIRE_DEPS").is_some() {
+        panic!("{test}: {reason} (FREEHAND_REQUIRE_DEPS is set)");
+    }
+    eprintln!("SKIP {test}: {reason}");
 }
 
 #[tokio::test]
 async fn mcp_tools_lists_a_stdio_server() {
     let fixture = Fixture::new();
-    let script = fixture.root.join("fake_mcp.py");
-    fs::write(&script, FAKE_MCP).expect("fake server");
+    let Some(server) = fake_mcp_server_exe() else {
+        skip_without_dependency(
+            "mcp_tools_lists_a_stdio_server",
+            "the Rust fake MCP server was not built (freehand-workbench tests/fake_mcp_server.rs)",
+        );
+        return;
+    };
     fixture.seed_mcp(
         "fake",
         json!({
-            "command": python().to_string_lossy(),
-            "args": [script.to_string_lossy()],
+            "command": server.to_string_lossy().to_string(),
+            "args": ["--mode", "tools-routes"],
         }),
     );
     let app = fixture.app();

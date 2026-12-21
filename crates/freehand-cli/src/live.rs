@@ -28,13 +28,14 @@ use std::time::Instant;
 use serde_json::{json, Map, Value};
 
 use freehand_agent::agent::{Agent, Control, RunOutcome};
+use freehand_agent::hooks::{self, StatusLineCommand};
 use freehand_agent::send_client::{build_client_with_auth, credentials_problem};
 use freehand_session::{paths, store};
 use freehand_tui::app::{Image, ScreenReset, Turn};
 use freehand_tui::ask::{Answer, Interaction, Question};
 use freehand_tui::commands::{
-    Credential, DiffReport, DiffState, FileChange, Fork, Language, LoginResult, LogoutPick, McpServer, McpTool,
-    Removed, Resumed, RewindPoint, SessionRow, Skill, Status, UndoState,
+    Credential, DiffReport, DiffState, FileChange, Fork, Language, LoginResult, LoginUpdate, LogoutPick, McpServer,
+    McpTool, Removed, Resumed, RewindPoint, SessionRow, Skill, Status, UndoState,
 };
 use freehand_tui::event_kind::EventKind;
 // The interface's trait and the store's session type would both be called `Session`; the alias keeps the two apart.
@@ -75,12 +76,19 @@ pub struct Shared {
     pub started: Option<Instant>,
     /// The next message is this session's first, so it carries the `<context>` block (`ui.Interactive.start_turn`).
     pub fresh: bool,
+    /// `meta["t0"]`: the wall clock the session started at (for the status-line payload's `elapsed_s`).
+    pub t0: Option<f64>,
+    /// `meta["status"]`: `"idle"`, `"running"`, or the last turn's status.
+    pub status: String,
+    /// The user's status-line command (`hooks.StatusLineCommand`); shared by the session and the turn.
+    pub status_cmd: Option<StatusLineCommand>,
 }
 
 impl Shared {
     fn new(dir: PathBuf, cwd: PathBuf, cfg: Map<String, Value>) -> Shared {
         let settings = read_settings();
-        Shared {
+        let meta = read_meta(&dir);
+        let mut shared = Shared {
             model: string_field(&cfg, "model"),
             effort: string_field(&cfg, "reasoning_effort"),
             provider: string_field(&cfg, "provider"),
@@ -113,7 +121,14 @@ impl Shared {
             mouse: settings.get("mouse").and_then(Value::as_bool).unwrap_or(true),
             started: None,
             fresh: false,
+            t0: None,
+            status: "idle".to_string(),
+            status_cmd: None,
+        };
+        if !meta.is_null() {
+            shared.apply_meta(&meta);
         }
+        shared
     }
 
     /// Adopt `meta.json`'s counters and cost, keeping the fields the interface owns untouched.
@@ -129,7 +144,46 @@ impl Shared {
         self.context_used = counter("last_context_tokens");
         self.cost_usd = meta.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
         self.cost_known = meta.get("cost_known").and_then(Value::as_bool).unwrap_or(true);
+        if let Some(t0) = meta.get("t0").and_then(Value::as_f64) {
+            self.t0 = Some(t0);
+        }
+        if let Some(status) = meta.get("status").and_then(Value::as_str) {
+            self.status = status.to_string();
+        }
     }
+}
+
+/// The JSON object the user's status-line command receives on stdin (`ui.Interactive.status_payload`).
+fn status_payload(shared: &Shared) -> Map<String, Value> {
+    let mut payload = Map::new();
+    let session = shared
+        .dir
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    payload.insert("session".into(), Value::String(session));
+    payload.insert("cwd".into(), Value::String(shared.cwd.to_string_lossy().into_owned()));
+    payload.insert("model".into(), shared.cfg.get("model").cloned().unwrap_or(Value::Null));
+    payload.insert(
+        "provider".into(),
+        shared.cfg.get("provider").cloned().unwrap_or(Value::Null),
+    );
+    payload.insert(
+        "effort".into(),
+        shared.cfg.get("reasoning_effort").cloned().unwrap_or(Value::Null),
+    );
+    payload.insert("last_context_tokens".into(), json!(shared.context_used));
+    payload.insert("context_window".into(), json!(shared.context_window));
+    payload.insert("input_tokens".into(), json!(shared.input_tokens));
+    payload.insert("output_tokens".into(), json!(shared.output_tokens));
+    payload.insert("cost_usd".into(), json!(shared.cost_usd));
+    let elapsed = shared.t0.map(|t0| {
+        let seconds = (wall_secs() - t0).max(0.0);
+        (seconds * 10.0).round() / 10.0
+    });
+    payload.insert("elapsed_s".into(), json!(elapsed));
+    payload.insert("status".into(), Value::String(shared.status.clone()));
+    payload
 }
 
 /// The pair the interface is built from: one session, one turn source, one set of numbers.
@@ -149,6 +203,8 @@ pub struct LiveSession {
     interaction: Arc<Interaction>,
     /// Set when `/new`, `/resume` or `/fork` changed the session: the interface clears the screen and replays this.
     screen: Arc<Mutex<Option<ScreenReset>>>,
+    /// Updates from a background sign-in (F32); `App::pump` drains it on every tick.
+    login_rx: Option<mpsc::Receiver<LoginUpdate>>,
 }
 
 impl LiveSession {
@@ -215,6 +271,9 @@ impl LiveSession {
         let mut shared = self.shared();
         shared.cfg = cfg;
         shared.dir = dir.to_path_buf();
+        // ui.Interactive.open: a session with no items yet is fresh, so its first message carries <context>
+        // (F34). /new, /resume and /fork all pass through here.
+        shared.fresh = transcript_items(dir).map(|items| items.is_empty()).unwrap_or(true);
         if let Some(workdir) = shared.cfg.get("workdir").and_then(Value::as_str) {
             if moved {
                 shared.cwd = PathBuf::from(workdir);
@@ -228,6 +287,20 @@ impl LiveSession {
             .get("context_window")
             .and_then(Value::as_u64)
             .filter(|w| *w > 0);
+        shared.context_used = 0;
+        shared.input_tokens = 0;
+        shared.output_tokens = 0;
+        shared.cost_usd = 0.0;
+        shared.status = "idle".to_string();
+        let meta = read_meta(dir);
+        if !meta.is_null() {
+            shared.apply_meta(&meta);
+        }
+        let trigger = shared.status_cmd.clone();
+        drop(shared);
+        if let Some(cmd) = trigger {
+            cmd.trigger();
+        }
     }
 
     /// Hand the interface a cleared screen for `dir` (`start_over`, `ui.Interactive.start_over`).
@@ -283,15 +356,10 @@ impl SessionView for LiveSession {
         Some(self.shared().cwd.clone())
     }
 
-    /// `int(cfg.get("image_max_bytes") or 4_000_000)` (`ui.Interactive.loop`).
+    /// `int(cfg.get("image_max_bytes") or 4_000_000)` through `attachments.budget` (`ui.Interactive.loop`).
     fn image_max_bytes(&self) -> usize {
-        self.shared()
-            .cfg
-            .get("image_max_bytes")
-            .and_then(Value::as_u64)
-            .filter(|value| *value > 0)
-            .map(|value| value as usize)
-            .unwrap_or(4_000_000)
+        let cfg = self.shared().cfg.clone();
+        freehand_core::attachments::budget(&Value::Object(cfg))
     }
 
     fn model(&self) -> String {
@@ -299,12 +367,16 @@ impl SessionView for LiveSession {
     }
 
     fn set_model(&mut self, name: &str) {
-        {
+        let trigger = {
             let mut shared = self.shared();
             shared.model = name.to_string();
             shared.cfg.insert("model".into(), Value::String(name.to_string()));
-        }
+            shared.status_cmd.clone()
+        };
         self.persist_cfg();
+        if let Some(cmd) = trigger {
+            cmd.trigger();
+        }
     }
 
     fn models(&self) -> Vec<String> {
@@ -338,13 +410,14 @@ impl SessionView for LiveSession {
         let token = if plan_signs(&cfg) {
             store.access_token(false).ok()
         } else {
-            crate::auth::resolve_api_key(
+            crate::auth::request_key(
                 &store,
                 freehand_providers::provider::Provider::get(Some(provider))
                     .unwrap_or(freehand_providers::provider::Provider::Responses),
-                None,
-                Some(&env),
+                if env.is_empty() { None } else { Some(&env) },
             )
+            .ok()
+            .flatten()
         };
         if let Some(token) = token {
             if let Ok(found) = crate::auth::list_models(&token, base, provider) {
@@ -388,6 +461,11 @@ impl SessionView for LiveSession {
         }
         shared.provider = target;
         shared.model = name.to_string();
+        let trigger = shared.status_cmd.clone();
+        drop(shared);
+        if let Some(cmd) = trigger {
+            cmd.trigger();
+        }
         Ok(format)
     }
 
@@ -640,14 +718,18 @@ $ {command}
     }
 
     fn set_effort(&mut self, value: &str) {
-        {
+        let trigger = {
             let mut shared = self.shared();
             shared.effort = value.to_string();
             shared
                 .cfg
                 .insert("reasoning_effort".into(), Value::String(value.to_string()));
-        }
+            shared.status_cmd.clone()
+        };
         self.persist_cfg();
+        if let Some(cmd) = trigger {
+            cmd.trigger();
+        }
     }
 
     fn thinking(&self) -> String {
@@ -1045,6 +1127,44 @@ $ {command}
             .collect()
     }
 
+    fn message_commands(&self) -> Vec<(String, String)> {
+        let cwd = self.shared().cwd.clone();
+        let settings = crate::headless::load_settings();
+        let trusted = crate::headless::trust(&settings, &cwd) == Some(true);
+        let taken = crate::headless::taken_commands();
+        crate::usercommands::available(&cwd, trusted, &taken)
+            .into_iter()
+            .map(|command| {
+                let about = if command.kind == "skill" {
+                    format!("{} (skill)", command.description)
+                } else {
+                    command.description
+                };
+                (format!("/{}", command.name), about)
+            })
+            .collect()
+    }
+
+    fn status_line_text(&self) -> Option<String> {
+        let cmd = self.shared().status_cmd.clone();
+        cmd.and_then(|cmd| cmd.line())
+    }
+
+    fn expand_message(&mut self, text: &str) -> Option<String> {
+        let cwd = self.shared().cwd.clone();
+        let settings = crate::headless::load_settings();
+        let trusted = crate::headless::trust(&settings, &cwd) == Some(true);
+        let taken = crate::headless::taken_commands();
+        let literal = text.starts_with(char::is_whitespace);
+        let trimmed = text.trim();
+        if !literal && trimmed.starts_with('/') {
+            // A command of your own, a skill by name, /init or /review: its text is the message.
+            return crate::usercommands::expand(&cwd, trimmed, trusted, &taken);
+        }
+        let expanded = crate::usercommands::expand_inline(&cwd, text, trusted, &taken);
+        (expanded != text).then_some(expanded)
+    }
+
     fn removable_credentials(&self) -> Vec<Credential> {
         // `ui.Interactive.command`: the ChatGPT sign-in and every saved key; an environment variable is not Freehand's.
         let store = crate::auth::Store::new();
@@ -1109,31 +1229,7 @@ $ {command}
         // `ui.Interactive.secret`. The ChatGPT row opens the browser and completes the PKCE sign-in through `auth::oauth`;
         // the other rows save one API key, which the secret prompt never echoes.
         match pick {
-            0 => {
-                let store = crate::auth::Store::new();
-                let mut deps = crate::auth::oauth::Deps::real();
-                // The URL is collected instead of printed over the full screen; the command result carries it into
-                // the interface's own scrollback, where it can be copied (`ui.Interactive.command`).
-                let said = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
-                let sink = std::sync::Arc::clone(&said);
-                let notify = move |line: &str| {
-                    if let Ok(mut lines) = sink.lock() {
-                        lines.extend(line.lines().map(str::to_string));
-                    }
-                };
-                deps.notify = &notify;
-                match crate::auth::oauth::login(&store, &deps) {
-                    Ok((account, first)) => {
-                        let lines = said.lock().map(|lines| lines.clone()).unwrap_or_default();
-                        LoginResult::ChatGpt {
-                            email: account.get("email").and_then(Value::as_str).unwrap_or("").to_string(),
-                            first,
-                            lines,
-                        }
-                    }
-                    Err(error) => LoginResult::Failed(format!("Sign-in failed: {error}")),
-                }
-            }
+            0 => self.start_chatgpt_login(),
             1 | 2 => {
                 let service = if pick == 1 { "openai" } else { "anthropic" };
                 self.login_key(service, false)
@@ -1189,15 +1285,115 @@ $ {command}
                         }
                     }
                 }
-                let (lines, done) = crate::auth::tui_login_copilot();
-                LoginResult::Lines { lines, failed: !done }
+                self.start_copilot_login()
             }
             _ => LoginResult::Cancelled,
         }
     }
+
+    fn poll_login(&mut self) -> Option<LoginUpdate> {
+        let received = self.login_rx.as_ref()?.try_recv();
+        match received {
+            Ok(update) => {
+                if matches!(&update, LoginUpdate::Done(_)) {
+                    self.login_rx = None;
+                }
+                Some(update)
+            }
+            Err(mpsc::TryRecvError::Empty) => None,
+            Err(mpsc::TryRecvError::Disconnected) => {
+                self.login_rx = None;
+                Some(LoginUpdate::Done(LoginResult::Failed(
+                    "Sign-in stopped before it finished.".to_string(),
+                )))
+            }
+        }
+    }
+
+    fn login_pending(&self) -> bool {
+        self.login_rx.is_some()
+    }
 }
 
 impl LiveSession {
+    /// Run the ChatGPT PKCE sign-in on a worker thread (F32): the browser URL is streamed to the interface as soon
+    /// as it exists, and the TUI keeps drawing and accepting keys while the browser flow waits.
+    fn start_chatgpt_login(&mut self) -> LoginResult {
+        let (sender, receiver) = mpsc::channel::<LoginUpdate>();
+        self.login_rx = Some(receiver);
+        let notify_sender = sender.clone();
+        let spawned = std::thread::Builder::new()
+            .name("freehand-login".to_string())
+            .spawn(move || {
+                let store = crate::auth::Store::new();
+                let mut deps = crate::auth::oauth::Deps::real();
+                let notify = move |line: &str| {
+                    let lines: Vec<String> = line.lines().map(str::to_string).collect();
+                    if !lines.is_empty() {
+                        let _ = notify_sender.send(LoginUpdate::Lines(lines));
+                    }
+                };
+                deps.notify = &notify;
+                let result = match crate::auth::oauth::login(&store, &deps) {
+                    Ok((account, first)) => LoginResult::ChatGpt {
+                        email: account.get("email").and_then(Value::as_str).unwrap_or("").to_string(),
+                        first,
+                        // The URL and progress lines were streamed through `notify`; only the final status is new.
+                        lines: Vec::new(),
+                    },
+                    Err(error) => LoginResult::Failed(format!("Sign-in failed: {error}")),
+                };
+                let _ = sender.send(LoginUpdate::Done(result));
+            });
+        if let Err(error) = spawned {
+            self.login_rx = None;
+            return LoginResult::Failed(format!("Sign-in failed: {error}"));
+        }
+        LoginResult::Pending {
+            lines: vec![
+                "Opening your browser to sign in with ChatGPT. You can keep using this window while you finish; the link is printed here as soon as it is ready."
+                    .to_string(),
+            ],
+        }
+    }
+
+    /// Run the GitHub Copilot device sign-in on a worker thread (F32): the device code and URL are printed as soon
+    /// as the runtime hands them over.
+    fn start_copilot_login(&mut self) -> LoginResult {
+        let (sender, receiver) = mpsc::channel::<LoginUpdate>();
+        self.login_rx = Some(receiver);
+        let spawned = std::thread::Builder::new()
+            .name("freehand-login".to_string())
+            .spawn(move || {
+                let stream_sender = sender.clone();
+                let mut notify = |line: &str| {
+                    if !line.is_empty() {
+                        let _ = stream_sender.send(LoginUpdate::Lines(vec![line.to_string()]));
+                    }
+                };
+                let (_lines, done) = crate::auth::tui_login_copilot_notify(&mut notify);
+                let result = LoginResult::Lines {
+                    lines: if done {
+                        Vec::new()
+                    } else {
+                        vec!["Copilot sign-in did not complete.".to_string()]
+                    },
+                    failed: !done,
+                };
+                let _ = sender.send(LoginUpdate::Done(result));
+            });
+        if let Err(error) = spawned {
+            self.login_rx = None;
+            return LoginResult::Failed(format!("Sign-in failed: {error}"));
+        }
+        LoginResult::Pending {
+            lines: vec![
+                "Waiting for GitHub Copilot sign-in. The device code and link are printed here as soon as the official runtime provides them."
+                    .to_string(),
+            ],
+        }
+    }
+
     /// One question through the interface: `None` means it has not answered yet and the command must wait.
     fn ask(&self, question: Question) -> Option<Answer> {
         self.interaction.ask(question)
@@ -1304,6 +1500,7 @@ fn key_services() -> Vec<KeyService> {
         ("openai", "OpenAI", "OPENAI_API_KEY"),
         ("anthropic", "Anthropic", "ANTHROPIC_API_KEY"),
         ("openrouter", "OpenRouter", "OPENROUTER_API_KEY"),
+        ("aimlapi", "AI/ML API", "AIMLAPI_API_KEY"),
         ("gemini", "Google Gemini", "GEMINI_API_KEY"),
         ("deepseek", "DeepSeek", "DEEPSEEK_API_KEY"),
         ("kimi", "Moonshot Kimi", "MOONSHOT_API_KEY"),
@@ -1544,9 +1741,16 @@ async fn run_turn_async(
     // stop; the interface has already drawn its line (the Esc key closed the turn), so nothing is emitted here.
     if matches!(outcome, RunOutcome::Cancelled) {
         let _ = agent.interrupted();
-        let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
-        shared.apply_meta(&agent.meta);
-        shared.started = None;
+        let trigger = {
+            let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
+            shared.apply_meta(&agent.meta);
+            shared.started = None;
+            shared.status = "idle".to_string();
+            shared.status_cmd.clone()
+        };
+        if let Some(cmd) = trigger {
+            cmd.trigger();
+        }
         return;
     }
     let summary = agent.last_summary.clone();
@@ -1581,6 +1785,14 @@ async fn run_turn_async(
         "summary": shown,
         "elapsed_s": elapsed,
     }));
+    let trigger = shared
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .status_cmd
+        .clone();
+    if let Some(cmd) = trigger {
+        cmd.trigger();
+    }
     drop(session_lock);
     // `ui.Interactive.send.record`: after the turn is drawn, observational only.
     if let Some(hooks) = agent.hooks.as_ref() {
@@ -1611,15 +1823,22 @@ impl Turn for LiveTurn {
         let worker = std::thread::spawn(move || {
             let _ = tx.send(json!({"type": "tool_start", "name": "bash", "args": {"command": command}}));
             let shell = freehand_agent::bash::locate_shell(|name| std::env::var_os(name), |path| path.is_file());
-            let mut child = match freehand_core::win::command(&shell)
+            let mut shell_command = freehand_core::win::command(&shell);
+            shell_command
                 .arg("-lc")
                 .arg(&command)
                 .current_dir(&cwd)
                 .stdin(std::process::Stdio::null())
                 .stdout(std::process::Stdio::piped())
-                .stderr(std::process::Stdio::piped())
-                .spawn()
+                .stderr(std::process::Stdio::piped());
+            // Unix: lead a process group so Esc's `kill_tree` reaches the whole tree, exactly like the bash tool
+            // (F33); without it kill(-pid) hit nothing and child.wait() blocked behind surviving descendants.
+            #[cfg(unix)]
             {
+                use std::os::unix::process::CommandExt;
+                shell_command.process_group(0);
+            }
+            let mut child = match shell_command.spawn() {
                 Ok(child) => child,
                 Err(error) => {
                     let _ = tx.send(json!({"type": "tool_end", "name": "bash",
@@ -1732,6 +1951,7 @@ impl Turn for LiveTurn {
         {
             let mut shared = self.shared.lock().unwrap_or_else(|error| error.into_inner());
             shared.started = Some(Instant::now());
+            shared.status = "running".to_string();
         }
         self.begin_turn(text, parts)
     }
@@ -1751,6 +1971,7 @@ impl Turn for LiveTurn {
         Some(Image {
             token: format!("[Image #{}]", self.pasted),
             bytes,
+            label: "clipboard".to_string(),
         })
     }
 }
@@ -1762,6 +1983,28 @@ impl Turn for LiveTurn {
 pub fn live(dir: &Path, cwd: &Path, cfg: Map<String, Value>, fresh: bool) -> Live {
     let shared = Arc::new(Mutex::new(Shared::new(dir.to_path_buf(), cwd.to_path_buf(), cfg)));
     shared.lock().unwrap_or_else(|error| error.into_inner()).fresh = fresh;
+    // `ui.Interactive.__init__`: the status-line command reads the session as it is and updates asynchronously.
+    let weak_payload = Arc::downgrade(&shared);
+    let weak_idle = Arc::downgrade(&shared);
+    let status_cmd = hooks::StatusLineCommand::new(
+        paths::settings_path(),
+        cwd.to_path_buf(),
+        Box::new(move || match weak_payload.upgrade() {
+            Some(shared) => status_payload(&shared.lock().unwrap_or_else(|error| error.into_inner())),
+            None => Map::new(),
+        }),
+        Box::new(|| {}),
+        Box::new(move || match weak_idle.upgrade() {
+            Some(shared) => shared
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .started
+                .is_none(),
+            None => true,
+        }),
+    );
+    shared.lock().unwrap_or_else(|error| error.into_inner()).status_cmd = Some(status_cmd.clone());
+    status_cmd.trigger();
     let width = Arc::new(AtomicUsize::new(80));
     Live {
         session: LiveSession {
@@ -1769,6 +2012,7 @@ pub fn live(dir: &Path, cwd: &Path, cfg: Map<String, Value>, fresh: bool) -> Liv
             width: Arc::clone(&width),
             interaction: Arc::new(Interaction::new()),
             screen: Arc::new(Mutex::new(None)),
+            login_rx: None,
         },
         turn: LiveTurn {
             shared: Arc::clone(&shared),
@@ -1779,6 +2023,18 @@ pub fn live(dir: &Path, cwd: &Path, cfg: Map<String, Value>, fresh: bool) -> Liv
         },
         shared,
         width,
+    }
+}
+
+/// Stop the user's status-line command when the interface leaves (`ui.Interactive.run`'s `finally`).
+pub fn close_status_line(shared: &Arc<Mutex<Shared>>) {
+    let cmd = shared
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .status_cmd
+        .clone();
+    if let Some(cmd) = cmd {
+        cmd.close();
     }
 }
 
@@ -2437,16 +2693,10 @@ fn read_settings() -> Map<String, Value> {
 
 /// Write one settings key, leaving everything else in `config.json` as it was.
 fn save_setting(key: &str, value: Value) {
-    let path = paths::settings_path();
-    let mut settings = read_settings();
-    settings.insert(key.to_string(), value);
-    if let Some(parent) = path.parent() {
-        let _ = std::fs::create_dir_all(parent);
-    }
-    let _ = freehand_core::fsutil::write_atomic_unique(
-        &path,
-        store::py_dumps_indent_ascii(&Value::Object(settings)).as_bytes(),
-    );
+    // The locked read-modify-write shared with the web server and MCP commands (F28/F37).
+    let _ = freehand_session::settings::update_settings(|settings| {
+        settings.insert(key.to_string(), value);
+    });
 }
 
 /// The person's home directory, which `snapshots.rs` compares against to switch undo off in `~`.
@@ -2988,6 +3238,58 @@ mod tests {
         assert_eq!(shared.context_used, 1200);
         assert_eq!(shared.cost_usd, 0.5);
         assert_eq!(shared.model, "m");
+    }
+
+    #[test]
+    fn the_status_payload_carries_the_twelve_documented_fields() {
+        let dir = std::env::temp_dir().join(format!("fh-status-payload-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let cfg = json!({
+            "model": "gpt-6.1-sol",
+            "provider": "openai-responses",
+            "reasoning_effort": "high",
+            "context_window": 400000
+        });
+        let mut shared = Shared::new(dir.clone(), dir.clone(), cfg.as_object().unwrap().clone());
+        shared.context_used = 1234;
+        shared.input_tokens = 11;
+        shared.output_tokens = 22;
+        shared.cost_usd = 0.5;
+        shared.t0 = Some(wall_secs() - 2.0);
+        shared.status = "idle".to_string();
+        let payload = status_payload(&shared);
+        let mut keys: Vec<&str> = payload.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        assert_eq!(
+            keys,
+            vec![
+                "context_window",
+                "cost_usd",
+                "cwd",
+                "effort",
+                "elapsed_s",
+                "input_tokens",
+                "last_context_tokens",
+                "model",
+                "output_tokens",
+                "provider",
+                "session",
+                "status"
+            ]
+        );
+        assert_eq!(payload["session"], json!(dir.file_name().unwrap().to_string_lossy()));
+        assert_eq!(payload["model"], "gpt-6.1-sol");
+        assert_eq!(payload["provider"], "openai-responses");
+        assert_eq!(payload["effort"], "high");
+        assert_eq!(payload["last_context_tokens"], 1234);
+        assert_eq!(payload["context_window"], 400000);
+        assert_eq!(payload["input_tokens"], 11);
+        assert_eq!(payload["output_tokens"], 22);
+        assert_eq!(payload["cost_usd"], 0.5);
+        assert_eq!(payload["status"], "idle");
+        assert!(payload["elapsed_s"].as_f64().unwrap() >= 1.9);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

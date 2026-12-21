@@ -94,8 +94,13 @@ pub fn show(app: &AppHandle, title: &str, body: &str, id: &str, look: &Value) ->
     let built = WebviewWindowBuilder::new(app, "notice", WebviewUrl::App(query.into()))
         .title("FreeHand notice")
         .inner_size(WIDTH, HEIGHT)
-        // The WebView2 profile must be a writable directory this machine allows; the default one fails with os error 5.
-        .data_directory(crate::project_root().join(".webview-data"))
+        // The WebView2 profile lives with the service home (F59): the old compile-time project_root() does not exist
+        // on an installed machine, so creating the card failed there.
+        .data_directory({
+            let dir = crate::service_home().join(".webview-data");
+            let _ = std::fs::create_dir_all(&dir);
+            dir
+        })
         // The card draws its own rounded surface and shadow; a frame or a window shadow would put a box around it.
         .decorations(false)
         .transparent(true)

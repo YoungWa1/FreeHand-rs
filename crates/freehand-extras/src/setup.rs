@@ -90,6 +90,97 @@ pub const PRESETS: &[Preset] = &[
     },
 ];
 
+/// Turn off terminal echo for the duration of one line when standard input is a console (F53). A piped or
+/// in-memory reader is unaffected.
+struct EchoGuard {
+    #[cfg(windows)]
+    handle: *mut std::ffi::c_void,
+    #[cfg(windows)]
+    original: u32,
+    #[cfg(unix)]
+    active: bool,
+}
+
+impl EchoGuard {
+    fn disable() -> Self {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn GetStdHandle(which: u32) -> *mut std::ffi::c_void;
+                fn GetConsoleMode(handle: *mut std::ffi::c_void, mode: *mut u32) -> i32;
+                fn SetConsoleMode(handle: *mut std::ffi::c_void, mode: u32) -> i32;
+            }
+            const STD_INPUT_HANDLE: u32 = 0xFFFF_FFF6;
+            const ENABLE_ECHO_INPUT: u32 = 0x0004;
+            // SAFETY: Win32 console/process calls on process-global handles; every return value is checked.
+            let handle = unsafe { GetStdHandle(STD_INPUT_HANDLE) };
+            let mut original = 0u32;
+            // SAFETY: `original` is a valid out-pointer for the call.
+            let ok = !handle.is_null() && unsafe { GetConsoleMode(handle, &mut original) } != 0;
+            if ok {
+                // SAFETY: the handle and mode came from GetConsoleMode above.
+                unsafe { SetConsoleMode(handle, original & !ENABLE_ECHO_INPUT) };
+            }
+            Self { handle, original }
+        }
+        #[cfg(unix)]
+        {
+            use std::io::IsTerminal as _;
+            let mut active = false;
+            if std::io::stdin().is_terminal() {
+                let _ = std::process::Command::new("stty")
+                    .args(["-echo"])
+                    .stdin(std::process::Stdio::inherit())
+                    .status();
+                active = true;
+            }
+            Self { active }
+        }
+    }
+}
+
+impl Drop for EchoGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        {
+            #[link(name = "kernel32")]
+            extern "system" {
+                fn SetConsoleMode(handle: *mut std::ffi::c_void, mode: u32) -> i32;
+            }
+            if !self.handle.is_null() && self.original != 0 {
+                // SAFETY: the handle and the saved mode came from this process's own console.
+                unsafe { SetConsoleMode(self.handle, self.original) };
+            }
+        }
+        #[cfg(unix)]
+        {
+            if self.active {
+                let _ = std::process::Command::new("stty")
+                    .args(["echo"])
+                    .stdin(std::process::Stdio::inherit())
+                    .status();
+            }
+        }
+    }
+}
+
+/// Read one line without echoing it when the input is a console (F53). Looks the same to the caller as [`ask`]
+/// with an empty default.
+fn ask_secret(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> Result<String, String> {
+    let _ = write!(out, "{prompt}: ");
+    let _ = out.flush();
+    let guard = EchoGuard::disable();
+    let mut line = String::new();
+    let read = input.read_line(&mut line);
+    drop(guard);
+    let _ = writeln!(out);
+    match read {
+        Ok(0) | Err(_) => Err("输入结束，向导已取消（未写入任何配置）".to_string()),
+        Ok(_) => Ok(line.trim().to_string()),
+    }
+}
+
 fn ask(input: &mut dyn BufRead, out: &mut dyn Write, prompt: &str, default: &str) -> Result<String, String> {
     if default.is_empty() {
         let _ = write!(out, "{prompt}: ");
@@ -155,7 +246,7 @@ pub fn run(
         }
     }
     let api_key_env = ask(input, out, "密钥环境变量名", preset.api_key_env)?;
-    let key = ask(input, out, "API key（留空则跳过保存；已存在环境变量也可留空）", "")?;
+    let key = ask_secret(input, out, "API key（留空则跳过保存；已存在环境变量也可留空）")?;
 
     let mut saved_key = false;
 
@@ -180,7 +271,14 @@ pub fn run(
     )?;
     let gate_enabled = !matches!(gate_answer.to_ascii_lowercase().as_str(), "n" | "no");
 
-    let mut extras = config::load(home).unwrap_or_default();
+    // A broken extras.json is an error, never silently reset and overwritten (F51): nothing has been saved yet, so
+    // the person can repair or move the file and run --setup again.
+    let mut extras = config::load(home).map_err(|error| {
+        format!(
+            "无法读取现有配置 {}：{error}。请修复或移走该文件后重新运行 --setup（未写入任何配置）",
+            config::config_path(home).display()
+        )
+    })?;
     let route = Route {
         name: preset.key.to_string(),
         provider: preset.provider.to_string(),

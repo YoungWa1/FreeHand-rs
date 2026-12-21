@@ -29,7 +29,7 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::ask::{Answer, Interaction, Question};
-use crate::commands::{self, Input, Session};
+use crate::commands::{self, Input, LoginUpdate, Session};
 use crate::event_kind::EventKind;
 use crate::input::{self, Action, Context, Finding, Mode};
 use crate::layout::{FooterState, Hint, Layout};
@@ -56,6 +56,8 @@ pub struct Image {
     pub token: String,
     /// The bytes as the clipboard gave them (PNG/JPEG/GIF/WebP, sniffed by the runtime side).
     pub bytes: Vec<u8>,
+    /// What the image is called in an attachment note (`clipboard`, or the file's name; `ui.Interactive.add_image`).
+    pub label: String,
 }
 
 /// The modal question on screen (`tui.select` / `tui.secret`), with the state drawn under it.
@@ -240,6 +242,8 @@ pub struct App {
     ctrl_x_pending: bool,
     busy_since: Option<Instant>,
     menu_dismissed: bool,
+    /// The last status-line output [`App::pump`] saw, so a background update marks the frame dirty.
+    status_line: Option<String>,
 }
 
 impl App {
@@ -317,6 +321,7 @@ impl App {
             ctrl_x_pending: false,
             busy_since: None,
             menu_dismissed: false,
+            status_line: None,
         }
     }
 
@@ -869,8 +874,26 @@ impl App {
                     // Upstream adds the separating space itself (`ui.Interactive.activity`), so a second Ctrl-V does not glue
                     // two tokens together. An empty token means the driver already reported the refusal.
                     Some(image) if !image.token.is_empty() => {
-                        self.insert(&format!("{} ", image.token));
-                        self.images.push(image);
+                        if !image.bytes.is_empty() {
+                            let budget = self.session.image_max_bytes();
+                            match freehand_core::attachments::prepare(&image.bytes, budget) {
+                                Ok(bytes) => {
+                                    let image = Image {
+                                        token: image.token,
+                                        bytes,
+                                        label: image.label,
+                                    };
+                                    self.insert(&format!("{} ", image.token));
+                                    self.images.push(image);
+                                }
+                                Err(error) => {
+                                    self.flash(format!("clipboard was not attached ({error})"));
+                                }
+                            }
+                        } else {
+                            self.insert(&format!("{} ", image.token));
+                            self.images.push(image);
+                        }
                     }
                     Some(_) => {}
                     None => self.flash("No image on the clipboard (Cmd+V pastes text)"),
@@ -974,6 +997,7 @@ impl App {
             crate::history::store(path, cwd, &text);
         }
         // A command runs now; anything else is a message for the model.
+        let literal = text.starts_with(char::is_whitespace);
         match commands::parse_input(&text) {
             Input::Command(command) => {
                 // `BUSY_OK` (`ui.Interactive.BUSY_OK`): only eleven commands run during a turn; the rest go back in the
@@ -991,21 +1015,43 @@ impl App {
                 self.command = Some(Replay { line: text, printed: 0 });
                 return self.run_command();
             }
-            Input::Unknown(_) => {
+            Input::Unknown(_) if !literal => {
+                // A message command (`/skill`, the person's own, `/init`, `/review`): its text is the message.
+                if let Some(expanded) = self.session.expand_message(&text) {
+                    return self.send_message(&text, &expanded);
+                }
                 // An unknown command is not a command: it prints its near miss even while the model works.
+                self.interaction = self.session.interaction();
+                self.command = Some(Replay { line: text, printed: 0 });
+                return self.run_command();
+            }
+            Input::Unknown(_) => {
                 self.interaction = self.session.interaction();
                 self.command = Some(Replay { line: text, printed: 0 });
                 return self.run_command();
             }
             Input::Message => {}
         }
+        // `ui.Interactive.handle`: a skill named in the middle of the message.
+        let model_text = if let Some(expanded) = self.session.expand_message(&text) {
+            expanded
+        } else {
+            text.clone()
+        };
+        self.send_message(&text, &model_text)
+    }
+
+    /// Queue or start an expanded message: `display` is what the conversation shows, `model_text` what the model
+    /// receives (`ui.Interactive.handle`, `model_text or text`).
+    fn send_message(&mut self, display: &str, model_text: &str) -> Option<i32> {
         if self.busy {
             // Queued, sent when the running turn ends (upstream's `queued`).
-            self.queued.push_back(text);
+            self.queued.push_back(model_text.to_string());
+            let _ = display;
             self.flash("Message queued for when the model is done");
             return None;
         }
-        self.start_turn(&text);
+        self.start_turn_with(display, model_text);
         None
     }
 
@@ -1014,6 +1060,9 @@ impl App {
     /// A command is re-run from the start after each answer because its picker is a blocking call upstream. Only the
     /// lines printed before the question are already on screen, so the re-run skips them (`Replay::printed`).
     fn run_command(&mut self) -> Option<i32> {
+        if let Some(interaction) = self.interaction.as_ref() {
+            interaction.reset_replay();
+        }
         loop {
             let replay = self.command.clone()?;
             let outcome = commands::run_line(&replay.line, self.session.as_mut());
@@ -1199,42 +1248,88 @@ impl App {
 
     /// Show the message, start the turn, and take whatever events are already there.
     fn start_turn(&mut self, text: &str) {
-        // The images the text names are this message's attachments; one whose token was deleted is dropped
-        // (`ui.Interactive.compose` keeps them in a map and `compose()` collects the referenced ones).
-        let mut images = Vec::new();
-        self.images.retain(|image| {
-            if text.contains(&image.token) {
-                images.push(image.clone());
-                false
-            } else {
-                true
+        self.start_turn_with(text, text);
+    }
+
+    /// As [`App::start_turn`], with the text the model receives separate from what the conversation shows.
+    fn start_turn_with(&mut self, display: &str, model_text: &str) {
+        let budget = self.session.image_max_bytes();
+        let mut images: Vec<Image> = Vec::new();
+        let mut problems: Vec<String> = Vec::new();
+        // `ui.Interactive.compose`: the referenced pasted images in the order their tokens appear, each prepared for
+        // this session's budget and capped at `attachments.IMAGES_MAX`.
+        let mut referenced: Vec<usize> = Vec::new();
+        for captures in image_token_re().captures_iter(model_text) {
+            if let Some(number) = captures.get(1).and_then(|m| m.as_str().parse::<usize>().ok()) {
+                if !referenced.contains(&number) {
+                    referenced.push(number);
+                }
             }
-        });
-        // `ui.Interactive.start_turn`: a path typed or dragged into the message is an attachment too, with the runtime's own size
-        // and format checks. A file that cannot be attached is said out loud, never silently dropped.
+        }
+        for number in referenced {
+            let token = format!("[Image #{number}]");
+            let Some(stored) = self.images.iter().find(|image| image.token == token).cloned() else {
+                continue;
+            };
+            if images.len() >= freehand_core::attachments::IMAGES_MAX {
+                problems.push(format!(
+                    "Only {} images can be attached per message.",
+                    freehand_core::attachments::IMAGES_MAX
+                ));
+                break;
+            }
+            let bytes = if stored.bytes.is_empty() {
+                stored.bytes.clone()
+            } else {
+                match freehand_core::attachments::prepare(&stored.bytes, budget) {
+                    Ok(bytes) => bytes,
+                    Err(error) => {
+                        let label = if stored.label.is_empty() { &token } else { &stored.label };
+                        problems.push(format!("{label} was not attached ({error})"));
+                        continue;
+                    }
+                }
+            };
+            images.push(Image {
+                token,
+                bytes,
+                label: stored.label,
+            });
+        }
+        // `ui.Interactive.start_turn`: a path typed or dragged into the message is an attachment too, with the
+        // runtime's own size and format checks. A file that cannot be attached is said out loud, never silently
+        // dropped.
         if let Some(cwd) = self.session.files_root() {
-            let (found, problems) = crate::files::find_images(text, &cwd, self.session.image_max_bytes());
+            let remaining = freehand_core::attachments::IMAGES_MAX.saturating_sub(images.len());
+            let (found, notes) = crate::files::find_images(model_text, &cwd, budget, remaining);
             for image in found {
+                let label = image
+                    .path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default();
                 images.push(Image {
                     token: String::new(),
                     bytes: image.data,
+                    label,
                 });
             }
-            for problem in problems {
-                self.notice(&problem);
-            }
+            problems.extend(notes);
+        }
+        for problem in &problems {
+            self.notice(problem);
         }
         let count = images.len();
         let event = if count == 0 {
-            json!({"type": "user", "text": text})
+            json!({"type": "user", "text": display})
         } else {
-            json!({"type": "user", "text": text, "attachments": [format!("{count} image{}", if count == 1 { "" } else { "s" })]})
+            json!({"type": "user", "text": display, "attachments": [format!("{count} image{}", if count == 1 { "" } else { "s" })]})
         };
         self.render_event(&event);
         self.busy = true;
         self.busy_since = Some(Instant::now());
         self.saw_output = false;
-        match self.turn.start_images(text, &images) {
+        match self.turn.start_images(model_text, &images) {
             Ok(()) => {
                 self.running = Some(self.push_running());
                 self.pump();
@@ -1261,15 +1356,48 @@ impl App {
 
     /// Reduce every event the turn has ready. The terminal driver calls this once per loop tick; a test calls it
     /// after pushing events into a scripted [`Turn`].
-    pub fn pump(&mut self) {
+    /// Reduce every event the turn has ready and every update from a background sign-in (F32). Returns whether
+    /// anything changed so the terminal driver knows to redraw.
+    pub fn pump(&mut self) -> bool {
+        let mut changed = false;
+        let status_line = self.session.status_line_text();
+        if status_line != self.status_line {
+            self.status_line = status_line;
+            changed = true;
+        }
+        while let Some(update) = self.session.poll_login() {
+            match update {
+                LoginUpdate::Lines(lines) => {
+                    if !lines.is_empty() {
+                        self.log.push(lines);
+                        changed = true;
+                    }
+                }
+                LoginUpdate::Done(result) => {
+                    let outcome = commands::login_finished(self.session.as_mut(), result);
+                    if !outcome.lines.is_empty() {
+                        self.log.push(outcome.lines);
+                    }
+                    if let Some(prefill) = outcome.prefill {
+                        self.input = prefill;
+                        self.cursor = self.char_len();
+                    }
+                    changed = true;
+                }
+            }
+        }
         // Guard against a turn that keeps producing events without ever ending.
         for _ in 0..100_000 {
             if !self.busy && self.queued.is_empty() {
-                return;
+                return changed;
             }
-            let Some(event) = self.turn.next_event() else { return };
+            let Some(event) = self.turn.next_event() else {
+                return changed;
+            };
             self.apply_event(&event);
+            changed = true;
         }
+        changed
     }
 
     fn apply_event(&mut self, event: &Value) {
@@ -1544,7 +1672,12 @@ impl App {
             typed.clear();
             typed.push(" › Ask anything · / commands · @ files".to_string());
         }
-        let chrome = 1 + menu.len() + help.len() + typed.len() + question.len();
+        let status = if !asking && !self.menu_visible() && !self.help_open {
+            self.status_row()
+        } else {
+            Vec::new()
+        };
+        let chrome = 1 + menu.len() + help.len() + typed.len() + question.len() + status.len();
         let log_height = self.layout.height.saturating_sub(chrome);
         let view = self.log.view(log_height);
         let mut lines = self.painted_lines(view);
@@ -1571,8 +1704,24 @@ impl App {
         lines.extend(help);
         lines.extend(self.painted_lines(typed));
         lines.extend(question);
+        lines.extend(status);
         lines.push(self.footer());
         lines
+    }
+
+    /// The user's status-line command output, one row above the footer (`tui.InputArea._status_row`).
+    fn status_row(&self) -> Vec<String> {
+        match self.session.status_line_text() {
+            Some(line) if !line.is_empty() => {
+                let clipped = status_line_row(&line, self.layout.width);
+                if clipped.is_empty() {
+                    Vec::new()
+                } else {
+                    vec![clipped]
+                }
+            }
+            _ => Vec::new(),
+        }
     }
 
     fn footer(&self) -> String {
@@ -1763,25 +1912,89 @@ impl App {
 
     // ---- the menu and help ------------------------------------------------------------------------------------- //
 
-    /// The menu rows: `/` commands, or `@` files when the word before the cursor starts with `@`.
+    /// The menu rows: `/` commands (Freehand's own, then the skills by name), or `@` files when the word before the
+    /// cursor starts with `@`. In the middle of a message only skills complete (`tui.InputArea._suggest`).
     ///
     /// `(insert, label, description)`, as `tui.InputArea.play_slam.tick` builds them: a folder inserts `@dir/` without a trailing
     /// space so the menu stays open inside it; a file inserts `@path ` and closes.
     fn visible_menu(&self) -> Vec<(String, String, String)> {
-        let table = command_table();
-        let commands = Layout::suggest(&self.input, &table);
-        if !commands.is_empty() {
-            return commands
-                .into_iter()
-                .map(|(insert, about)| (insert.clone(), insert, about))
-                .collect();
-        }
+        let skills = self.session.skills();
+        let skill_rows: Vec<(String, String, String)> = skills
+            .iter()
+            .map(|skill| {
+                let name = format!("/{}", skill.name.to_lowercase());
+                let about = if skill.description.is_empty() {
+                    "a skill".to_string()
+                } else {
+                    skill.description.chars().take(200).collect()
+                };
+                (name.clone(), name, format!("{about} (skill)"))
+            })
+            .collect();
         let before = &self.input[..self.byte_at(self.cursor)];
+        if before.starts_with('/') && !before.contains(' ') && !before.contains('\n') {
+            let table = command_table();
+            let tail = &before[1..];
+            let mut all: Vec<(String, String)> = table
+                .iter()
+                .map(|(name, about)| ((*name).to_string(), (*about).to_string()))
+                .collect();
+            for (name, about) in self.session.message_commands() {
+                if !all.iter().any(|(seen, _)| *seen == name) {
+                    all.push((name, about));
+                }
+            }
+            for (insert, _, desc) in &skill_rows {
+                if !all.iter().any(|(seen, _)| seen == insert) {
+                    all.push((insert.clone(), desc.clone()));
+                }
+            }
+            let mut rows: Vec<(String, String, String)> = Vec::new();
+            for (name, about) in &all {
+                if name.starts_with(before) {
+                    rows.push((name.clone(), name.clone(), about.clone()));
+                }
+            }
+            if !tail.is_empty() {
+                for (name, about) in &all {
+                    let body = name.get(1..).unwrap_or("");
+                    if body.contains(tail) && !rows.iter().any(|(seen, _, _)| seen == name) {
+                        rows.push((name.clone(), name.clone(), about.clone()));
+                    }
+                }
+            }
+            return rows;
+        }
         let word = if before.chars().next_back().is_some_and(|ch| !ch.is_whitespace()) {
             before.split_whitespace().next_back().unwrap_or("")
         } else {
             ""
         };
+        if word.starts_with('/') && before.len() > word.len() && !before.starts_with('!') {
+            // In the middle of a message only skills complete, and one already named is not offered again.
+            let visible = input::prose(before);
+            if !visible.ends_with(word) {
+                return Vec::new();
+            }
+            let prior = &visible[..visible.len() - word.len()];
+            let named: Vec<String> = input::inline_names(prior);
+            let lower = word.to_lowercase();
+            let inner = lower.get(1..).unwrap_or("");
+            let mut starts: Vec<(String, String, String)> = Vec::new();
+            let mut inside: Vec<(String, String, String)> = Vec::new();
+            for (insert, label, desc) in &skill_rows {
+                if named.iter().any(|name| format!("/{name}") == *insert) {
+                    continue;
+                }
+                if insert.starts_with(&lower) {
+                    starts.push((insert.clone(), label.clone(), desc.clone()));
+                } else if !inner.is_empty() && insert.get(1..).unwrap_or("").contains(inner) {
+                    inside.push((insert.clone(), label.clone(), desc.clone()));
+                }
+            }
+            starts.extend(inside);
+            return starts;
+        }
         if !word.starts_with('@') {
             return Vec::new();
         }
@@ -1838,14 +2051,14 @@ impl App {
         else {
             return;
         };
+        let at = self.byte_at(self.cursor);
+        let before = &self.input[..at];
+        let token_start = before
+            .rfind(char::is_whitespace)
+            .map(|index| index + before[index..].chars().next().map_or(1, char::len_utf8))
+            .unwrap_or(0);
         if insert.starts_with('@') {
-            // `tui.InputArea.clear_input`: replace the word before the cursor, not the whole input; a folder keeps the menu.
-            let at = self.byte_at(self.cursor);
-            let before = &self.input[..at];
-            let token_start = before
-                .rfind(char::is_whitespace)
-                .map(|index| index + before[index..].chars().next().map_or(1, char::len_utf8))
-                .unwrap_or(0);
+            // `tui.InputArea._accept_menu`: replace the word before the cursor, not the whole input; a folder keeps the menu.
             self.input.replace_range(token_start..at, &insert);
             self.cursor = self.input[..token_start + insert.len()].chars().count();
             self.menu_dismissed = !insert.ends_with('/');
@@ -1854,11 +2067,15 @@ impl App {
         }
         let mut name = insert;
         if space {
-            name.push(' ');
+            let after = &self.input[at..];
+            if !name.ends_with('/') && !after.starts_with(char::is_whitespace) {
+                name.push(' ');
+            }
         }
-        self.input = name;
-        self.cursor = self.char_len();
+        self.input.replace_range(token_start..at, &name);
+        self.cursor = self.input[..token_start + name.len()].chars().count();
         self.menu_dismissed = true;
+        self.menu_selected = 0;
     }
 
     // ---- small state ------------------------------------------------------------------------------------------- //
@@ -1922,6 +2139,107 @@ fn word_right(text: &str, cursor: usize) -> usize {
         at += 1;
     }
     at
+}
+
+/// `re.findall(r"\[Image #(\d+)\]", text)` as a compiled pattern.
+fn image_token_re() -> &'static regex::Regex {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| regex::Regex::new(r"\[Image #(\d+)\]").expect("the image token regex is valid"))
+}
+
+/// `tui.InputArea._status_row` + `_clip_fragments`: remove OSC and non-SGR controls, keep SGR colours, expand tabs
+/// to stops of four, and cut to *width* terminal cells.
+pub fn status_line_row(line: &str, width: usize) -> String {
+    if width == 0 {
+        return String::new();
+    }
+    let line = line.rsplit('\r').next().unwrap_or("");
+    let chars: Vec<char> = line.chars().collect();
+    let mut out = String::new();
+    let mut used = 0usize;
+    let mut styled = false;
+    let mut col = 0usize;
+    let mut index = 0usize;
+    while index < chars.len() {
+        let ch = chars[index];
+        if ch == '\x1b' {
+            match chars.get(index + 1) {
+                Some(']') => {
+                    // OSC: skip through BEL or ST.
+                    index += 2;
+                    while index < chars.len() {
+                        if chars[index] == '\x07' {
+                            index += 1;
+                            break;
+                        }
+                        if chars[index] == '\x1b' && chars.get(index + 1) == Some(&'\\') {
+                            index += 2;
+                            break;
+                        }
+                        index += 1;
+                    }
+                    continue;
+                }
+                Some('[') => {
+                    let start = index;
+                    index += 2;
+                    while index < chars.len() && !('@'..='~').contains(&chars[index]) {
+                        index += 1;
+                    }
+                    if index < chars.len() {
+                        let final_byte = chars[index];
+                        index += 1;
+                        if final_byte == 'm' {
+                            out.extend(&chars[start..index]);
+                            styled = true;
+                        }
+                    }
+                    continue;
+                }
+                Some('(') | Some(')') => {
+                    index += 2;
+                    continue;
+                }
+                Some(_) => {
+                    index += 2;
+                    continue;
+                }
+                None => {
+                    index += 1;
+                    continue;
+                }
+            }
+        }
+        if ch == '\t' {
+            let spaces = 4 - (col % 4);
+            for _ in 0..spaces {
+                if used + 1 > width {
+                    break;
+                }
+                out.push(' ');
+                used += 1;
+                col += 1;
+            }
+            index += 1;
+            continue;
+        }
+        if (ch as u32) < 0x20 || ch == '\x7f' {
+            index += 1;
+            continue;
+        }
+        let cell = crate::log::cell_width(ch);
+        if used + cell > width {
+            break;
+        }
+        out.push(ch);
+        used += cell;
+        col += cell;
+        index += 1;
+    }
+    if styled {
+        out.push_str("\x1b[0m");
+    }
+    out
 }
 
 /// `ui.Interactive.expand_pastes`: put each collapsed paste's body back where its token stands.

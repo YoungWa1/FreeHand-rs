@@ -357,7 +357,11 @@ fn retry_after_from_body(body: &str) -> Option<f64> {
         FailureScalar::Other(_) => return None,
     };
     let seconds = milliseconds / 1000.0;
-    seconds.is_finite().then(|| seconds.max(0.0))
+    // Same 300 s ceiling as the header path (F8): an unbounded value later becomes inf in the turn loop and
+    // panics Duration::from_secs_f64.
+    seconds
+        .is_finite()
+        .then(|| seconds.clamp(0.0, crate::retry::MAX_RETRY_AFTER_SECS))
 }
 
 fn cut(text: &str, limit: usize) -> String {
@@ -615,7 +619,7 @@ mod tests {
             (r#"{"error":{"retry_after_ms":-0.0}}"#, Some(0.0)),
             (r#"{"error":{"retry_after_ms":1e999}}"#, None),
             (r#"{"error":{"retry_after_ms":1e309}}"#, None),
-            (r#"{"error":{"retry_after_ms":1e308}}"#, Some(1e305)),
+            (r#"{"error":{"retry_after_ms":1e308}}"#, Some(300.0)), // clamped to MAX_RETRY_AFTER_SECS
             (r#"{"error":{"retry_after_ms":null}}"#, None),
             (r#"{"error":{"retry_after_ms":[]}}"#, None),
             (r#"{"error":{"retry_after_ms":{}}}"#, None),

@@ -8,7 +8,7 @@
 |---|---|---|
 | [25-build-test-release.md](25-build-test-release.md) | **环境、构建、测试、打包、依赖手册**：本机工具链与 Low IL、`env.ps1`/`build.ps1` 用法、测试环境与排障、NSIS 打包与版本号、依赖约束、CI 对照 | 要编译/测试/出安装包时 |
 | [26-security.md](26-security.md) | **用户向安全模型**：能力边界（无沙箱）、信任文件夹、凭据与权限、web 鉴权/预览源、桌面导航守卫、更新与外部请求清单 | 部署/使用/评审安全时 |
-| [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.5 的 `file.py:行号`；由 `tools/upstream_symbols.py --write-map` 生成，`--check` 防止注释退回漂移行号 | 追上游升级、定位移植落点时 |
+| [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.5 的 `file.py:行号`；由 `cargo xtask check` 的 `upstream-line-refs` 检查防止注释退回漂移行号（旧 Python 工具已归档） | 追上游升级、定位移植落点时 |
 | [28-optimization-opportunities.md](28-optimization-opportunities.md) | **脱离上游约束后的优化机会清单（建议稿）**：性能热点、parity 包袱清理、产品缺口、工程/CI、安全加固、落地迭代顺序与风险 | 规划下一步优化时 |
 | [audit/Z-review-and-next-iteration-2026-12-18.md](audit/Z-review-and-next-iteration-2026-12-18.md) | **审查测评与下一轮迭代需求（0.1.5.43 之后，2026-12-18）**：实测基线、上轮清单闭合核对、本轮发现 Z1–Z9（含 3 例偶发测试的根因）、R1–R7 迭代需求与执行顺序 | **下一轮开工前 / 接手第一周** |
 | [benchmarks.md](benchmarks.md) | **性能/内存基准**：`tools/bench.py` 方法、2026-12-15 结果表与局限 | 判断性能回归时 |
@@ -215,10 +215,10 @@ Rust 侧预计 2.0–2.6 万行（不含测试），其中 runtime 约 8–9k �
 | 文档 | 对齐日期 | 校验方式 |
 |---|---|---|
 | `00`–`06`（架构/规格/实现手册） | 2026-12-15 | 人工；03/06 的逐行转录件已归档到 `docs/archive/`（原位存根，索引 `archive/README.md`）；行号漂移由 `selfcheck` 提示 |
-| `07`（台账）、`10`（总纲）、`16`（上游跟踪） | 2026-12-15 | `selfcheck --strict`（测试数/基线）；`reanchor.py --check` 锚点体检；台账 233/234、`docs/16` §7.25–§7.30 |
-| `11`（验收） | 2026-12-13 | `python tools/acceptance.py --strict` |
+| `07`（台账）、`10`（总纲）、`16`（上游跟踪） | 2026-12-18 | `selfcheck --strict`（测试数/基线）；`reanchor.py --check` 锚点体检；台账 267、`docs/16` §7.36 |
+| `11`（验收） | 2026-12-18 | `cargo xtask acceptance --strict`（原 Python 版已归档，docs/18 L-87） |
 | `17`（parity 策略）、`19`–`21`（对照/计划） | 2026-12-15 | 历史报告 + 人工；`parity_modelcalls.py` 45/45 + 0 登记 + 0 未解释 |
-| `18`（实现差异） | 2026-12-15 | 人工；L-36 改为“已无差异”、L-55..L-63 新增（每条含上游升级复核点）；`parity_modelcalls.py` 45/45 |
+| `18`（实现差异） | 2026-12-18 | 人工；L-86、L-87 新增（统一运行时 + R3 修复、全量去 Python 化，含上游升级复核点） |
 | `22`（Rust 等价方法论） | 2026-12-13 | 人工（案例来自本仓库实测） |
 | `23`（状态机对照表） | 2026-12-15 | 人工逐条；两天内 67 → 81 分支（新增 §9 锁顺序、§10 终端 PTY） |
 | `24`（重构思路总整理） | 2026-12-15 | 人工；数字均由 `docs/07`/`docs/16` 的实测记录复算 |

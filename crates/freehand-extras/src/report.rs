@@ -81,25 +81,16 @@ pub fn list_routes(home: &Path, out: &mut dyn Write) {
 }
 
 /// Print `--doctor` and return whether every check passed.
-pub fn doctor(home: &Path, freehand: &Path, out: &mut dyn Write) -> bool {
+pub fn doctor(home: &Path, out: &mut dyn Write) -> bool {
     let mut ok = true;
-    let _ = writeln!(out, "FreeHand-rs 可选层自检（不联网、不上报）");
-    // "Some PATH variable exists" is always true and made this check a false positive (X F8): look for the binary.
-    let on_path = std::env::var_os("PATH")
-        .map(|paths| {
-            std::env::split_paths(&paths).any(|dir| {
-                dir.join("freehand.exe").is_file()
-                    || dir.join("freehand").is_file()
-                    || dir.join("freehand-rs.exe").is_file()
-            })
-        })
-        .unwrap_or(false);
-    if freehand.is_file() || on_path {
-        let _ = writeln!(out, "  核心程序 freehand：{}", freehand.display());
-    } else {
-        let _ = writeln!(out, "  [x] 找不到核心程序 freehand（设 FREEHAND_BIN 或放到同目录）");
-        ok = false;
-    }
+    let _ = writeln!(out, "FreeHand-rs 自检（不联网、不上报）");
+    // The core CLI is linked into this executable (the unified runtime): there is no separate `freehand.exe` to
+    // find, so the doctor reports the embedded core instead of probing PATH.
+    let _ = writeln!(
+        out,
+        "  核心：内嵌 FreeHand {}（统一运行时 freehand-rs，无需外部 freehand）",
+        freehand_core::APP_VERSION
+    );
     let extras = match config::load(home) {
         Ok(extras) => extras,
         Err(error) => {
@@ -424,8 +415,6 @@ mod tests {
     #[test]
     fn doctor_passes_when_keys_are_saved_and_fails_when_they_are_missing() {
         let home = home("doctor");
-        let exe = home.join("freehand.exe");
-        std::fs::write(&exe, b"stub").unwrap();
         let extras = Extras {
             setup_version: 1,
             default_route: Some("gw".into()),
@@ -434,7 +423,7 @@ mod tests {
         };
         config::save(&home, &extras).unwrap();
         let mut out = Vec::new();
-        assert!(!doctor(&home, &exe, &mut out), "a missing key is reported");
+        assert!(!doctor(&home, &mut out), "a missing key is reported");
         assert!(String::from_utf8(out).unwrap().contains("缺失"));
         std::fs::write(
             home.join("auth.json"),
@@ -442,7 +431,7 @@ mod tests {
         )
         .unwrap();
         let mut out = Vec::new();
-        assert!(doctor(&home, &exe, &mut out));
+        assert!(doctor(&home, &mut out));
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("全部就绪") && text.contains("已就绪"), "{text}");
     }
@@ -450,12 +439,10 @@ mod tests {
     #[test]
     fn doctor_reports_a_broken_auth_json_without_panicking() {
         let home = home("broken-auth");
-        let exe = home.join("freehand.exe");
-        std::fs::write(&exe, b"stub").unwrap();
         std::fs::write(home.join("auth.json"), "{not json").unwrap();
         config::save(&home, &Extras::default()).unwrap();
         let mut out = Vec::new();
-        assert!(!doctor(&home, &exe, &mut out));
+        assert!(!doctor(&home, &mut out));
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("not valid JSON"), "{text}");
     }

@@ -150,6 +150,10 @@ fn session_action_routes() -> Router<Arc<Hub>> {
         .route("/api/sessions/:sid/revert-files", post(rewind::p_revert_files))
         .route("/api/sessions/:sid/undo", post(rewind::p_undo))
         .route("/api/sessions/:sid/rewind", post(rewind::p_rewind))
+        // 0.1.4 `POST /api/sessions/{sid}/put-back`: restore the person's files a forced rewind replaced. It lived
+        // in `routes_actions::register_suggestion` (only ever called by tests), so the production table served 404
+        // (F44). Register it here with the other rewind routes.
+        .route("/api/sessions/:sid/put-back", post(rewind::p_put_back))
         .route("/api/sessions/:sid/flag", post(extras::p_flag))
         .route("/api/sessions/:sid/branch", post(actions::p_branch))
         .route("/api/sessions/:sid/delete", post(actions::p_delete))

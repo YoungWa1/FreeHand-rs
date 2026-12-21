@@ -1,5 +1,8 @@
 //! Session state, settings and the lists the page reads.
 
+use std::collections::VecDeque;
+use std::io::{Read, Seek, SeekFrom};
+
 use super::*;
 
 pub fn round1(value: f64) -> f64 {
@@ -185,7 +188,20 @@ pub fn read_settings(path: Option<&Path>) -> Result<Map<String, Value>, RouteErr
         ),
     })?;
     match value {
-        Value::Object(map) => Ok(map),
+        Value::Object(map) => {
+            // The same strict compaction validation the CLI and the session loader use (F25).
+            if let Err(error) =
+                freehand_core::config::validate_compaction(map.get("compaction").unwrap_or(&Value::Null))
+            {
+                return Err(RouteError::Settings {
+                    message: format!(
+                        "{} is not valid JSON ({error}). Fix it, or move the file away to start from the defaults.",
+                        path.display()
+                    ),
+                });
+            }
+            Ok(map)
+        }
         other => {
             let kind = match other {
                 Value::Array(_) => "list",
@@ -235,12 +251,12 @@ fn write_settings_unlocked(path: &Path, data: &Map<String, Value>) -> Result<(),
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let text = serde_json::to_string_pretty(&Value::Object(data.clone())).map_err(|error| RouteError::Settings {
-        message: format!("{} cannot be written ({error}).", path.display()),
-    })? + "
-";
-    freehand_core::fsutil::write_atomic_unique(path, text.as_bytes()).map_err(|error| RouteError::Settings {
-        message: format!("{} cannot be written ({error}).", path.display()),
+    // Python `session.write_settings` writes `indent=1` JSON with a trailing newline; reuse the shared writer so a
+    // web save leaves the same bytes as the CLI (F28).
+    freehand_session::store::atomic_write_json(path, &Value::Object(data.clone())).map_err(|error| {
+        RouteError::Settings {
+            message: format!("{} cannot be written ({error}).", path.display()),
+        }
     })
 }
 
@@ -709,6 +725,7 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
         "elsewhere": false,
         "pinned": truthy(info.get("pinned")),
         "archived": truthy(info.get("archived")),
+        "image_max_bytes": freehand_core::attachments::budget(&Value::Object(config.clone())),
         "model": config_value(&config, "model"),
         "reasoning_effort": config_value(&config, "reasoning_effort"),
         "efforts": efforts,
@@ -747,6 +764,296 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
         "queued_messages": [],
         "pending": {},
     })
+}
+
+/// `control.TurnStart`: one turn boundary in the journal index.
+#[derive(Debug, Clone)]
+pub struct TurnStart {
+    pub offset: u64,
+    pub line: usize,
+    pub images: usize,
+    pub preview: String,
+    pub at: Value,
+}
+
+impl Default for TurnStart {
+    fn default() -> Self {
+        Self {
+            offset: 0,
+            line: 0,
+            images: 0,
+            preview: String::new(),
+            at: json!(0),
+        }
+    }
+}
+
+impl TurnStart {
+    fn at_value(&self) -> Value {
+        if self.at.is_null() {
+            json!(0)
+        } else {
+            self.at.clone()
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct IndexState {
+    /// `(size, mtime_ns)` of the journal the cached state describes.
+    stamp: Option<(u64, u64)>,
+    turns: Vec<TurnStart>,
+    tail: VecDeque<(u64, Value)>,
+    lines: usize,
+    images: usize,
+}
+
+/// `control.HistoryIndex`: turn boundaries and a small parsed tail, never the (much larger) command outputs.
+///
+/// Journal writes append, even a rewind. Image files from withdrawn messages still occupy their original slots.
+/// Older pages end at the next visible question, so a queued message and its work always travel together.
+pub struct HistoryIndex {
+    state: std::sync::Mutex<IndexState>,
+}
+
+impl Default for HistoryIndex {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl HistoryIndex {
+    pub const LINES: usize = 420;
+    pub const BYTES: u64 = 512 * 1024;
+    pub const TURNS: usize = 32;
+
+    pub fn new() -> Self {
+        Self {
+            state: std::sync::Mutex::new(IndexState::default()),
+        }
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, IndexState> {
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Extend the cached index from `file`, reading only new bytes when the same file grew.
+    fn extend(&self, file: &mut fs::File, size: u64, mtime: u64) {
+        let mut state = self.lock();
+        let mut position = 0u64;
+        if let Some((previous_size, previous_mtime)) = state.stamp {
+            if previous_size == size && previous_mtime == mtime {
+                return;
+            }
+            if previous_size < size {
+                position = previous_size;
+            }
+        }
+        if position == 0 {
+            state.turns.clear();
+            state.tail.clear();
+            state.lines = 0;
+            state.images = 0;
+        }
+        state.stamp = None;
+        let mut complete = true;
+        if file.seek(SeekFrom::Start(position)).is_err() {
+            return;
+        }
+        let mut bytes = Vec::new();
+        if (&mut *file)
+            .take(size.saturating_sub(position))
+            .read_to_end(&mut bytes)
+            .is_err()
+        {
+            return;
+        }
+        let mut cursor = 0usize;
+        while cursor < bytes.len() {
+            let offset = position + cursor as u64;
+            let end_rel = match bytes[cursor..].iter().position(|byte| *byte == b'\n') {
+                Some(index) => cursor + index + 1,
+                None => bytes.len(),
+            };
+            let raw = &bytes[cursor..end_rel];
+            if !raw.ends_with(b"\n") {
+                // A writer can still be finishing a record. Never cache that boundary.
+                complete = false;
+            }
+            cursor = end_rel;
+            let end_position = position + cursor as u64;
+            let Ok(event) = serde_json::from_slice::<Value>(raw) else {
+                continue;
+            };
+            match event.get("kind").and_then(Value::as_str) {
+                Some("user") => {
+                    if !truthy(event.get("queued")) && !truthy(event.get("context_only")) {
+                        let text = freehand_workbench::export::py_str_or(event.get("text"), "");
+                        let preview: String = freehand_workbench::export::user_text(&text).chars().take(240).collect();
+                        let at = match event.get("ts") {
+                            Some(value) if truthy(Some(value)) => value.clone(),
+                            _ => json!(0),
+                        };
+                        let line = state.lines;
+                        let images = state.images;
+                        state.turns.push(TurnStart {
+                            offset,
+                            line,
+                            images,
+                            preview,
+                            at,
+                        });
+                    }
+                    state.images += freehand_workbench::export::int_or_zero(event.get("images")).max(0) as usize;
+                }
+                Some("rewind") => {
+                    let users = freehand_workbench::export::int_or_zero(event.get("users")).max(0) as usize;
+                    let keep = users.min(state.turns.len());
+                    state.turns.truncate(keep);
+                }
+                _ => {}
+            }
+            state.lines += 1;
+            state.tail.push_back((offset, event));
+            while state.tail.len() > Self::LINES {
+                state.tail.pop_front();
+            }
+            while state
+                .tail
+                .front()
+                .is_some_and(|(first, _)| end_position - *first > Self::BYTES)
+            {
+                state.tail.pop_front();
+            }
+        }
+        if complete {
+            state.stamp = Some((size, mtime));
+        }
+    }
+
+    /// `HistoryIndex.page(d, before="", sent_only=False)`: one page of history, or `None` when the cursor named a
+    /// turn that was rewound.
+    pub fn page(&self, d: &Path, before: &str, sent_only: bool) -> Option<Value> {
+        let journal = d.join("log").join("journal.jsonl");
+        let mut file = match fs::File::open(&journal) {
+            Ok(file) => file,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {
+                return if before.is_empty() {
+                    Some(json!({ "history": [], "older": Value::Null }))
+                } else {
+                    None
+                };
+            }
+            Err(_) => return None,
+        };
+        let stamp = file.metadata().ok()?;
+        let size = stamp.len();
+        let mtime = stamp
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+            .map(|duration| duration.as_nanos() as u64)
+            .unwrap_or(0);
+        self.extend(&mut file, size, mtime);
+        let (records, first, start_images, previews, older) = {
+            let state = self.lock();
+            let mut end = state.turns.len();
+            let mut stop = TurnStart {
+                offset: size,
+                line: state.lines,
+                images: state.images,
+                ..TurnStart::default()
+            };
+            if !before.is_empty() {
+                let (left, _) = before.split_once(':')?;
+                end = left.parse::<usize>().ok()?;
+                if end == 0 || end >= state.turns.len() || before != format!("{end}:{}", state.turns[end].offset) {
+                    return None;
+                }
+                stop = state.turns[end].clone();
+            }
+            let mut first = end.saturating_sub(1);
+            let minimum = end.saturating_sub(Self::TURNS);
+            while first > minimum {
+                let previous = &state.turns[first - 1];
+                if (stop.line as i64 - previous.line as i64) > Self::LINES as i64
+                    || stop.offset.saturating_sub(previous.offset) > Self::BYTES
+                {
+                    break;
+                }
+                first -= 1;
+            }
+            let start = if first > 0 {
+                state.turns[first].clone()
+            } else {
+                TurnStart::default()
+            };
+            let previews: Vec<Value> = if before.is_empty() {
+                state.turns[..first]
+                    .iter()
+                    .map(|turn| json!({ "text": turn.preview, "at": turn.at_value() }))
+                    .collect()
+            } else {
+                Vec::new()
+            };
+            let records: Vec<Value> = if state
+                .tail
+                .front()
+                .is_some_and(|(tail_offset, _)| start.offset >= *tail_offset)
+            {
+                state
+                    .tail
+                    .iter()
+                    .filter(|(position, _)| start.offset <= *position && *position < stop.offset)
+                    .map(|(_, event)| event.clone())
+                    .collect()
+            } else {
+                let mut records = Vec::new();
+                if stop.offset > start.offset && file.seek(SeekFrom::Start(start.offset)).is_ok() {
+                    let mut bytes = Vec::new();
+                    let length = stop.offset - start.offset;
+                    if (&mut file).take(length).read_to_end(&mut bytes).is_ok() {
+                        for raw in bytes.split(|byte| *byte == b'\n') {
+                            if raw.is_empty() {
+                                continue;
+                            }
+                            if let Ok(event) = serde_json::from_slice::<Value>(raw) {
+                                records.push(event);
+                            }
+                        }
+                    }
+                }
+                records
+            };
+            let older = if first > 0 {
+                Value::String(format!("{first}:{}", start.offset))
+            } else {
+                Value::Null
+            };
+            (records, first, start.images, previews, older)
+        };
+        if sent_only {
+            // The composer needs full messages, including queued ones, but not the work between them.
+            let inputs: Vec<Value> = records
+                .iter()
+                .filter(|event| matches!(event.get("kind").and_then(Value::as_str), Some("user") | Some("rewind")))
+                .cloned()
+                .collect();
+            let sent: Vec<String> = freehand_workbench::export::timeline_with(d, &inputs, first)
+                .into_iter()
+                .filter_map(|entry| match entry {
+                    freehand_workbench::export::TimelineEntry::User { text, .. } => Some(text),
+                    _ => None,
+                })
+                .collect();
+            return Some(json!({ "sent": sent, "older": older }));
+        }
+        Some(json!({
+            "history": history_records(d, &records, first, start_images),
+            "previews": previews,
+            "older": older,
+        }))
+    }
 }
 
 /// `control.history` (cached; see [`history`]).
@@ -794,19 +1101,22 @@ pub fn history(dir: &Path) -> Value {
 
 /// `control.history`: the events an interface replays, rebuilt from `log/journal.jsonl`.
 fn build_history(dir: &Path) -> Value {
-    let text = fs::read_to_string(freehand_session::paths::journal_jsonl(dir)).unwrap_or_default();
+    let records = freehand_workbench::export::journal(dir);
+    history_records(dir, &records, 0, 0)
+}
+
+/// `control.history(d, records, first, image_offset)`: the history fold over a slice of journal records.
+///
+/// *first* is the number of the first turn in the slice (its user entry's `n`), *image_offset* how many stored
+/// images belong to earlier turns — the two values [`HistoryIndex`] carries for a page.
+pub fn history_records(dir: &Path, records: &[Value], first: usize, image_offset: usize) -> Value {
     let mut out: Vec<Value> = Vec::new();
     let mut pending: Option<Value> = None;
-    let mut stored = freehand_workbench::export::stored_images(dir).into_iter();
-    let mut asked = 0u64;
-    for line in text.lines() {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
+    let mut stored = freehand_workbench::export::stored_images(dir)
+        .into_iter()
+        .skip(image_offset);
+    let mut asked = first as u64;
+    for event in records {
         let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
         let text_of = |key: &str| event.get(key).cloned().unwrap_or(Value::String(String::new()));
         // The fixture journal writes `ts`, not `at`; upstream's `export.timeline` maps it to `ts` and `history`
@@ -842,9 +1152,10 @@ fn build_history(dir: &Path) -> Value {
                         pictures.push(json!(path.file_name().map(|name| name.to_string_lossy().into_owned())));
                     }
                 }
+                // `export._timeline`: `user_text` strips the <context> block the first message carried (F87).
                 let mut entry = json!({
                     "type": "user",
-                    "text": text_of("text"),
+                    "text": freehand_workbench::export::user_text(text_of("text").as_str().unwrap_or_default()),
                     "queued": queued,
                     "images": images,
                     "at": at,
@@ -862,7 +1173,42 @@ fn build_history(dir: &Path) -> Value {
             // `export.timeline` only makes a `finish` entry from a `tool_call` with `tool == "finish"`.
             // A journal line with `kind: "finish"` (what the headless fixture writes) is not shown as history.
             "finish" => {}
-            "compaction" | "compaction_failed" => out.push(json!({ "type": "compaction", "note": "" })),
+            "compaction" | "compaction_failed" => out.push(json!({
+                "type": "compaction",
+                "note": freehand_workbench::export::compaction_note_with(
+                    event.get("tokens_before"),
+                    event.get("estimated_tokens_after"),
+                    event.get("error"),
+                    truthy(event.get("fallback")),
+                ),
+            })),
+            // `control.edit_event` (F63): a transcript edit is an interface-visible context line, with the same
+            // note text the terminal and the HTML export show.
+            "transcript_edit" => {
+                if let Some(viewed) = event.get("viewed").filter(|value| truthy(Some(value))) {
+                    out.push(json!({
+                        "type": "context_edit",
+                        "viewed": true,
+                        "note": freehand_workbench::export::viewed_note(viewed),
+                    }));
+                } else {
+                    let note = freehand_workbench::export::edit_note(
+                        event.get("tokens_before"),
+                        event.get("tokens_after_est"),
+                        event.get("items_before"),
+                        event.get("items_after"),
+                        event.get("images_before"),
+                        event.get("images_after"),
+                    );
+                    out.push(json!({
+                        "type": "context_edit",
+                        "you": event.get("when").and_then(Value::as_str) == Some("between turns"),
+                        "note": note,
+                        "tokens_before": event.get("tokens_before").cloned().unwrap_or(Value::Null),
+                        "tokens_after": event.get("tokens_after_est").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
             "interrupt" => {
                 if let Some(Value::Object(last)) = out.last_mut() {
                     if last.get("type").and_then(Value::as_str) == Some("assistant") {
@@ -896,8 +1242,18 @@ fn build_history(dir: &Path) -> Value {
                     .map(|(index, _)| index)
                     .collect();
                 let wanted = event.get("users").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
-                let cut = starts.get(wanted).copied().unwrap_or(out.len());
+                let n = wanted.saturating_sub(first);
+                let cut = starts.get(n).copied().unwrap_or(out.len());
                 out.truncate(cut);
+                // `history` assigns `n` from the timeline's *visible* user entries, so a rewind that drops turns
+                // must not leave the counter inflated by their numbers.
+                asked = first as u64
+                    + out
+                        .iter()
+                        .filter(|entry| {
+                            entry.get("type").and_then(Value::as_str) == Some("user") && !truthy(entry.get("queued"))
+                        })
+                        .count() as u64;
             }
             "tool_call" => {
                 // Journals written by the turn engine use `tool_call`/`tool_result`; the headless fixture uses the
@@ -906,14 +1262,22 @@ fn build_history(dir: &Path) -> Value {
                     out.push(tool);
                 }
                 let name = event.get("tool").and_then(Value::as_str).unwrap_or("");
-                if name != "finish" {
-                    let args = match event.get("args") {
-                        Some(Value::String(raw)) => {
-                            serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.clone()))
-                        }
-                        Some(value) => value.clone(),
-                        None => json!({}),
-                    };
+                let args = match event.get("args") {
+                    Some(Value::String(raw)) => {
+                        serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.clone()))
+                    }
+                    Some(value) => value.clone(),
+                    None => json!({}),
+                };
+                if name == "finish" {
+                    // `export.timeline`: a `tool_call` named finish becomes a `finish` entry; `control.history`
+                    // replays it as `{"type": "finish", "summary", "at"}` (F63).
+                    out.push(json!({
+                        "type": "finish",
+                        "summary": args.get("summary").and_then(Value::as_str).unwrap_or(""),
+                        "at": at,
+                    }));
+                } else {
                     pending = Some(json!({
                         "type": "tool",
                         "name": name,
@@ -945,6 +1309,10 @@ fn build_history(dir: &Path) -> Value {
                             } else {
                                 format!("exit {exit} · {took}")
                             });
+                            // `control.history`: `output=clip(export.bash_output(e).rstrip("\n"))` (F63).
+                            let args_map = tool.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
+                            let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
+                            tool["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
                         } else {
                             tool["ok"] = json!(true);
                         }
@@ -979,6 +1347,10 @@ fn build_history(dir: &Path) -> Value {
                     } else {
                         format!("exit {exit} · {took}")
                     });
+                    // `control.history`: the replay carries the command's clipped output from its output file.
+                    let args_map = args.as_object().cloned().unwrap_or_default();
+                    let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
+                    entry["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
                 } else if !done {
                     entry["ok"] = json!(false);
                     entry["status"] = json!(if truthy(event.get("stopped")) {
@@ -1104,6 +1476,29 @@ pub fn context(dir: &Path) -> Value {
         .unwrap_or_default();
     let config = config_of(dir);
     let meta = read_json(&freehand_session::paths::meta_json(dir)).unwrap_or(Value::Null);
+    context_from(dir, &items, &config, &meta)
+}
+
+/// `Controller.context` from the turn loop's live snapshot while a worker owns the Agent (F92).
+pub fn context_from_live(dir: &Path, snapshot: &Value) -> Value {
+    let items: Vec<Value> = snapshot
+        .get("items")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    let mut config = Map::new();
+    if let Some(window) = snapshot.get("context_window").filter(|value| !value.is_null()) {
+        config.insert("context_window".to_string(), window.clone());
+    }
+    let meta = json!({
+        "last_context_tokens": snapshot.get("last_context_tokens").cloned().unwrap_or(json!(0)),
+    });
+    context_from(dir, &items, &config, &meta)
+}
+
+/// `Controller.context` from in-memory pieces (F92): the running/idle Agent's own items, config and
+/// `last_context_tokens`, so an open session does not show a stale snapshot from the last save.
+pub fn context_from(dir: &Path, items: &[Value], config: &Map<String, Value>, meta: &Value) -> Value {
     let tokens = meta.get("last_context_tokens").and_then(Value::as_u64).unwrap_or(0);
     let mut rows: Vec<Value> = items.iter().map(item_summary).collect();
     let total: u64 = rows
@@ -1125,7 +1520,7 @@ pub fn context(dir: &Path) -> Value {
     json!({
         "items": rows,
         "tokens": tokens,
-        "window": config_value(&config, "context_window"),
+        "window": config_value(config, "context_window"),
         "path": freehand_session::paths::transcript_json(dir).to_string_lossy(),
     })
 }

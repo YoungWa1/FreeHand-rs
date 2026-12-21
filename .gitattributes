@@ -7,3 +7,21 @@ desktop/ui-shell/** linguist-vendored
 desktop/probe/** linguist-vendored
 crates/**/tests/fixtures/** linguist-vendored
 tests/fixtures/** linguist-vendored
+
+# Corpus files are pinned by SHA-256 in parity/guard/manifest.json: keep their bytes exact on every checkout
+# (no CRLF conversion), or the guard would read a checkout's line endings as a changed corpus.
+parity/cases/** -text
+parity/guard/** -text
+crates/freehand-providers/tests/replay/streams.json -text
+crates/freehand-providers/tests/replay/manifest.json -text
+crates/freehand-agent/tests/fixtures/headless/record/*.sse -text
+
+# Hash- and byte-sensitive assets (UPSTREAM.lock fingerprints, web MANIFEST.json, patches/web-ui.patch replay and
+# the fixture corpus): keep their bytes exact on every checkout. With Windows' default core.autocrlf=true a fresh
+# clone used to convert LF to CRLF and fail `cargo xtask check` before anything was touched (F106/F66).
+vendor/** -text
+crates/freehand-server/web/** -text
+patches/** -text
+tests/fixtures/** -text
+crates/**/tests/fixtures/** -text
+desktop/ui-shell/** -text

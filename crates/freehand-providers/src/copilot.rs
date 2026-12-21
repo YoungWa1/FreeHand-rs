@@ -359,4 +359,28 @@ mod tests {
             assert_eq!(error.code(), None, "{case}");
         }
     }
+
+    #[test]
+    fn adapter_context_fields_reach_the_send_reply() {
+        // 0.1.6: the bridge reports `_provider_context_window` / `_provider_context_tokens` on completed, incomplete
+        // and refusal results; `send::reply_from_normalised` carries them for the agent layer.
+        for shape in [
+            json!({"output": {"role": "assistant", "content": "ok"}, "usage": {"input_tokens": 1}, "status": "completed"}),
+            json!({"output": {"role": "assistant", "content": "ok"}, "usage": {"input_tokens": 1}, "status": "incomplete", "incomplete_details": {"reason": "max_output_tokens"}}),
+            json!({"output": {}, "usage": {}, "status": "completed", "refusal": {"type": "content_filter"}}),
+        ] {
+            let mut result = shape.clone();
+            result["_provider_context_window"] = json!(200000);
+            result["_provider_context_tokens"] = json!(198000);
+            let reply = crate::send::reply_from_normalised(&result);
+            assert_eq!(reply.provider_context_window, Some(200000), "{shape}");
+            assert_eq!(reply.provider_context_tokens, Some(198000), "{shape}");
+        }
+        // Absent measurements stay None.
+        let plain = crate::send::reply_from_normalised(&json!({
+            "output": {"role": "assistant", "content": "ok"}, "usage": {}, "status": "completed"
+        }));
+        assert_eq!(plain.provider_context_window, None);
+        assert_eq!(plain.provider_context_tokens, None);
+    }
 }

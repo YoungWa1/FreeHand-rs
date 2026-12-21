@@ -176,18 +176,20 @@ pub static PRICING: &[(&str, Pricing)] = &[
     ("grok-4", tier(per_million(3.00, 0.75, 3.00, 15.00))),
 ];
 
-/// Harbor's flat prices, `$10 / $1 / $50` per million tokens (`harbor.FreehandAgent._config`).
+/// Legacy Harbor flat prices from upstream 0.1.5 (`harbor.FreehandAgent._config` pinned `pricing_per_token` to
+/// `$10 / $1 / $50` per million tokens).
 ///
-/// These are the literals of the Python dict, not `per_million(10.0, 1.0, 10.0, 50.0)` re-derived: upstream
-/// multiplies by exactly these doubles, so the bits the benchmark records are the bits here.
+/// Upstream 0.1.6 removed that pin: Harbor now uses the model-specific table (long-context tier included) and marks
+/// an unpriced model's cost unknown. These constants and [`HARBOR`] are kept only so existing re-exports and callers
+/// still compile; [`harbor_cost`] no longer uses them.
 pub const HARBOR_INPUT: f64 = 1e-5;
 pub const HARBOR_CACHED_INPUT: f64 = 1e-6;
 pub const HARBOR_OUTPUT: f64 = 5e-5;
-/// Harbor's dict has no `cache_write` key, and `agent.Agent.sending` falls back to the input rate for it.
+/// The legacy v0.1.5 dict had no `cache_write` key; the input rate was the fallback.
 pub const HARBOR_CACHE_WRITE: f64 = HARBOR_INPUT;
 
-/// Harbor's price list with **no long tier** (`long: None`): every long-context branch in this crate is inert
-/// for it, which is why a 2M-token request is still billed at the flat rate.
+/// The legacy v0.1.5 Harbor price list (flat, no long tier). Kept for source compatibility; not used by
+/// [`harbor_cost`], which prices with the built-in model table in 0.1.6.
 pub const HARBOR: Pricing = Pricing {
     base: Rates {
         input: HARBOR_INPUT,
@@ -230,17 +232,19 @@ pub fn cost_at(rates: &Rates, usage: &Usage) -> f64 {
         + usage.output as f64 * rates.output
 }
 
-/// Harbor's cost: always flat, always known.
+/// One call's cost for a Harbor run (upstream 0.1.6 `harbor.FreehandAgent` + `agent.Agent.account`).
 ///
-/// The long tier cannot apply here, and that is structural rather than a flag: `harbor.FreehandAgent._config` pins
-/// `pricing_per_token` to a dict with no `long` key, and `agent.LONG_CONTEXT_ABOVE` only consults `pr["long"]` when
-/// `pr.get("long")` is truthy. No threshold is read, so even `input > LONG_CONTEXT_ABOVE` stays flat.
-/// `known` is `true` because `pr` is never falsy on this path: `agent.LONG_CONTEXT_ABOVE` takes the `if pr:` arm and
-/// `agent.LONG_CONTEXT_ABOVE` (the only place that clears `cost_known`) is unreachable.
-pub fn harbor_cost(usage: &Usage) -> Cost {
-    Cost {
-        usd: cost_at(&HARBOR.base, usage),
-        known: true,
+/// 0.1.6 stopped pinning flat `pricing_per_token` rates in Harbor's config, so a known model is billed at its
+/// model-specific rates (long tier included, like any other session). A model with no built-in price falls back to
+/// the cost the service reported when `reported_cost` is a number (even `0.0`); without one the runtime records
+/// `cost_usd = 0.0` but sets `meta.cost_known = False`, and the Harbor adapter reports `cost_usd = None`.
+pub fn harbor_cost(model: &str, usage: &Usage, reported_cost: Option<f64>) -> Cost {
+    if let Some(cost) = table_cost(model, usage) {
+        return cost;
+    }
+    match reported_cost {
+        Some(usd) => Cost { usd, known: true },
+        None => Cost { usd: 0.0, known: false },
     }
 }
 
@@ -330,37 +334,58 @@ mod tests {
     }
 
     #[test]
-    fn harbor_is_flat_ten_one_fifty() {
-        // $10 / $1 / $50 per million tokens; cache_write has no entry and falls back to input.
+    fn legacy_harbor_constants_keep_their_v0_1_5_values() {
+        // Exported for source compatibility; 0.1.6 Harbor no longer prices with them.
         assert_eq!(HARBOR_INPUT.to_bits(), 1e-5f64.to_bits());
         assert_eq!(HARBOR_CACHED_INPUT.to_bits(), 1e-6f64.to_bits());
         assert_eq!(HARBOR_OUTPUT.to_bits(), 5e-5f64.to_bits());
         assert_eq!(HARBOR_CACHE_WRITE.to_bits(), HARBOR_INPUT.to_bits());
-        // The table divides, so check the two spellings agree bit-for-bit (10/1e6 == 1e-5).
-        let divided = per_million(10.0, 1.0, 10.0, 50.0);
-        assert_eq!(divided.input.to_bits(), HARBOR_INPUT.to_bits());
-        assert_eq!(divided.cached_input.to_bits(), HARBOR_CACHED_INPUT.to_bits());
-        assert_eq!(divided.output.to_bits(), HARBOR_OUTPUT.to_bits());
+        assert!(HARBOR.long.is_none());
     }
 
     #[test]
-    fn harbor_has_no_long_tier() {
-        assert!(HARBOR.long.is_none());
-        let one_million = Usage {
-            input: 1_000_000,
+    fn harbor_uses_model_specific_prices_with_long_tier() {
+        // claude-opus-5-5: $4 input, $0.20 cached, $5 cache write, $20 output per million.
+        let opus = Usage {
+            input: 100_000,
+            cached: 80_000,
+            written: 15_000,
+            output: 2_000,
+        };
+        let opus_cost = harbor_cost("claude-opus-5-5", &opus, Some(1.0));
+        assert_eq!(round6(opus_cost.usd), 0.151);
+        assert!(opus_cost.known);
+        // 300k input tokens of gpt-6-astra cross 272_000, so the whole request uses the long tier ($20/M input).
+        let long = Usage {
+            input: 300_000,
             ..Usage::default()
         };
-        assert_eq!(harbor_cost(&one_million).usd, 10.0);
-        let big = Usage {
-            input: 4_000_000,
-            cached: 1_000_000,
-            written: 1_000_000,
-            output: 1_000_000,
+        assert_eq!(round6(harbor_cost("gpt-6-astra", &long, None).usd), 6.0);
+        // Gateway prefixes resolve through base_model just like ordinary sessions.
+        assert_eq!(round6(harbor_cost("gw-gpt-6-astra", &long, None).usd), 6.0);
+    }
+
+    #[test]
+    fn harbor_unknown_model_is_unknown_cost_unless_reported() {
+        let usage = Usage {
+            input: 1_000,
+            ..Usage::default()
         };
-        // 2M plain * 1e-5 + 1M cached * 1e-6 + 1M written * 1e-5 + 1M out * 5e-5
-        let expected: f64 = 2_000_000.0 * 1e-5 + 1_000_000.0 * 1e-6 + 1_000_000.0 * 1e-5 + 1_000_000.0 * 5e-5;
-        assert_eq!(harbor_cost(&big).usd.to_bits(), expected.to_bits());
-        assert!(harbor_cost(&big).known);
+        assert_eq!(
+            harbor_cost("unpriced-test-model", &usage, None),
+            Cost { usd: 0.0, known: false }
+        );
+        // A service-reported cost (including 0.0) is known and replaces the table.
+        assert_eq!(
+            harbor_cost("unpriced-test-model", &usage, Some(0.0)),
+            Cost { usd: 0.0, known: true }
+        );
+        assert_eq!(
+            harbor_cost("unpriced-test-model", &usage, Some(0.42)),
+            Cost { usd: 0.42, known: true }
+        );
+        // A known model ignores any reported cost, exactly as the `if rate:` branch precedes `reported_cost`.
+        assert_eq!(harbor_cost("gpt-6-astra", &usage, Some(99.0)).usd, 0.01);
     }
 
     #[test]

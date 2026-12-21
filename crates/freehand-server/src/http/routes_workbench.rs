@@ -91,15 +91,21 @@ impl GetHost for HubHost<'_> {
             .collect()
     }
 
-    /// `hub.idle_folder` (`workbench.Workbench.idle_folder`): every controller in that folder is asked to idle. Nothing here
-    /// runs a turn yet, so the only observable effect is clearing a stale `busy` flag.
-    fn idle(&self, cwd: &Path) {
+    /// `hub.idle_folder` (`workbench.Workbench.idle_folder`): ask every controller in that folder to be idle.
+    /// `control.Controller.idle` refuses while a turn runs ("This waits until the model is done."), which the
+    /// workbench answers as 409; clearing the flag instead let folder actions move a working directory (F39).
+    fn idle(&self, cwd: &Path) -> Result<(), freehand_workbench::workbench::ActionError> {
         let wanted = control::resolve_path(cwd);
-        for controller in self.hub.controller_snapshot().values() {
-            if control::session_workdir(controller.dir(), controller.cwd()) == wanted {
-                controller.set_busy(false);
-            }
+        if self.hub.controller_snapshot().values().any(|controller| {
+            control::session_workdir(controller.dir(), controller.cwd()) == wanted && controller.busy()
+        }) {
+            return Err(freehand_workbench::workbench::ActionError {
+                status: 409,
+                message: "This waits until the model is done.".to_string(),
+                code: "workbench",
+            });
         }
+        Ok(())
     }
 
     /// `hub.projects(cwd, 10**6)` as the resolved project paths the sidebar lists (`workbench.save_scripts`).

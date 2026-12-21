@@ -93,6 +93,7 @@ pub struct PendingMessage {
 pub struct SteerHandle {
     inbox: Arc<Mutex<Vec<PendingMessage>>>,
     client: Arc<Mutex<Option<Arc<dyn ModelClient>>>>,
+    live: Arc<Mutex<Value>>,
 }
 
 impl SteerHandle {
@@ -104,6 +105,11 @@ impl SteerHandle {
     /// `queue_message(text, images)` with the provider's image parts.
     pub fn queue_message_with_images(&self, text: &str, images: Vec<Value>) {
         queue_into(&self.inbox, &self.client, text, images);
+    }
+
+    /// The running Agent's latest live context snapshot (F92), published by the turn loop.
+    pub fn live_context(&self) -> Value {
+        self.live.lock().unwrap_or_else(|error| error.into_inner()).clone()
     }
 
     /// `Agent.unqueue` for a message that went to the live-turn handle: take the newest exact text back.
@@ -384,6 +390,8 @@ pub struct Agent {
     /// delivery order. The turn loop drains it into the transcript (`crate::turn::TurnCtx::env.inbox`); the AGUI
     /// controller and the terminal can both add to it from another thread, which is why it is behind a `Mutex`.
     pub inbox: Arc<Mutex<Vec<PendingMessage>>>,
+    /// Live context snapshot for `GET /api/sessions/{sid}/context` while a worker owns this Agent (F92).
+    pub live_context: Arc<Mutex<Value>>,
     /// `agent.tools_gate` (`agent.Agent`, `control.Controller.messages`): the snapshot gate the controller sets at the start
     /// of a turn and clears in its `finally` (`control.Controller.messages`). Commands wait for it; the model's first call never
     /// does. `None` — a headless run, the CLI, a session with nothing to snapshot — is upstream's `gate is None`,
@@ -394,6 +402,9 @@ pub struct Agent {
     /// interface that does not offer hooks. Only [`Agent::attach_hooks`] sets it, so a temporary agent built for a
     /// title or a suggestion can never fire a user's notification hooks.
     pub hooks: Option<Arc<crate::hooks::Hooks>>,
+    /// `providers.Copilot._ceiling` / `_applied` (0.1.6): the configured window ceiling and the last applied state.
+    copilot_ceiling: Option<u64>,
+    copilot_applied: Option<(String, Option<u64>)>,
 }
 
 impl Agent {
@@ -401,15 +412,24 @@ impl Agent {
     ///
     /// Mirrors `__init__` (`agent.ModelError.__init__`): the three directories, the exact `meta` defaults, then
     /// `load_state()`'s shallow merge and transcript load. `resumed` records what `load_state()` returned.
-    pub fn open(dir: &Path, cfg: Value) -> io::Result<Self> {
+    ///
+    /// `prompt.md` is read into the in-memory config here (`agent.Agent.start` re-reads it every run), so every
+    /// entry point — headless `-p`, the TUI, ACP and the web server — sends the system prompt. Without this the
+    /// callers that forgot to invoke [`load_prompt`] sent `instructions: null` (K-3).
+    pub fn open(dir: &Path, mut cfg: Value) -> io::Result<Self> {
         for part in ["log", "log/outputs", ".state"] {
             std::fs::create_dir_all(dir.join(part))?;
         }
+        load_prompt(dir, &mut cfg);
         let mut meta = initial_meta();
-        let resumed = read_json(&crate::meta_path(dir))
-            .and_then(|meta| meta.as_object().map(|map| !map.is_empty()))
-            .unwrap_or(false);
+        let disk_meta = read_json(&crate::meta_path(dir));
+        let has_meta = disk_meta
+            .as_ref()
+            .and_then(Value::as_object)
+            .is_some_and(|map| !map.is_empty());
         let store = TranscriptStore::load_with_meta(dir, &mut meta);
+        // `agent.Agent.load_state`: True when a previous state existed (meta dict or transcript items).
+        let resumed = has_meta || !store.items.is_empty();
         Ok(Self {
             cfg,
             meta,
@@ -428,9 +448,12 @@ impl Agent {
             clock: None,
             requests: resumed_requests(dir),
             inbox: Arc::new(Mutex::new(Vec::new())),
+            live_context: Arc::new(Mutex::new(Value::Null)),
             observer: None,
             tools_gate: None,
             hooks: None,
+            copilot_ceiling: None,
+            copilot_applied: None,
         })
     }
 
@@ -503,6 +526,38 @@ impl Agent {
     /// Install the client in both places: the agent's own field (used by `submit`) and the slot a [`SteerHandle`]
     /// reads. A caller that sets [`Agent::client`] directly still works, but mid-turn steering cannot see it until
     /// [`Agent::run`] starts; production paths use this method.
+    /// `providers.Copilot.apply_window` (0.1.6): use the active prompt window the runtime reported, capped by the
+    /// configured `context_window` ceiling. A previous measurement is not a permanent ceiling.
+    fn apply_copilot_window(&mut self) {
+        if self.cfg.get("provider").and_then(Value::as_str) != Some(freehand_providers::COPILOT) {
+            return;
+        }
+        let Some(sample) = self.meta.get("copilot_window").and_then(Value::as_object) else {
+            return;
+        };
+        let model = self.cfg.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+        if sample.get("model").and_then(Value::as_str) != Some(model.as_str()) {
+            return;
+        }
+        let limit = sample
+            .get("limit")
+            .and_then(freehand_core::jsonnum::to_u64)
+            .filter(|limit| *limit > 0);
+        let Some(limit) = limit else { return };
+        let current = self.cfg.get("context_window").and_then(freehand_core::jsonnum::to_u64);
+        if self.copilot_applied.as_ref() != Some(&(model.clone(), current)) {
+            self.copilot_ceiling = current;
+        }
+        let window = match self.copilot_ceiling {
+            Some(ceiling) if ceiling > 0 => limit.min(ceiling),
+            _ => limit,
+        };
+        if let Some(map) = self.cfg.as_object_mut() {
+            map.insert("context_window".to_string(), Value::from(window));
+        }
+        self.copilot_applied = Some((model, Some(window)));
+    }
+
     pub fn set_client(&mut self, client: Arc<dyn ModelClient>) {
         self.client = Some(Arc::clone(&client));
         *self.active_client.lock().unwrap_or_else(|error| error.into_inner()) = Some(client);
@@ -513,11 +568,15 @@ impl Agent {
         SteerHandle {
             inbox: Arc::clone(&self.inbox),
             client: Arc::clone(&self.active_client),
+            live: Arc::clone(&self.live_context),
         }
     }
 
     async fn run_loop(&mut self, client: Arc<dyn ModelClient>, interactive: bool) -> RunOutcome {
         self.set_client(Arc::clone(&client));
+        self.apply_copilot_window();
+        // `agent.Agent.run_turn`: a session can move between an interactive interface and a headless script.
+        client.set_interactive(interactive);
         // `Agent.start()` (`agent.Agent.start`): a resumed session repairs calls a crash left unanswered before
         // the first request. Without it the request is invalid (400) and every later turn repeats the failure.
         if self.resumed {
@@ -528,7 +587,7 @@ impl Agent {
                 ));
                 let turn = self.meta_u64(meta::TURN);
                 if journal_event(&self.dir, "tool_result_repair", json!({"added": added, "turn": turn})).is_ok() {
-                    let _ = save_transcript(&mut self.store, &self.dir, &mut self.meta, true);
+                    let _ = self.save_transcript_with_images(true);
                     let t0 = self.t0();
                     let _ = save_meta(&self.dir, &mut self.meta, t0);
                 }
@@ -542,7 +601,7 @@ impl Agent {
             let task =
                 std::fs::read_to_string(self.dir.join("task.md")).unwrap_or_else(|_| "No task given.".to_string());
             self.store.items = vec![client.user(&task)];
-            if save_transcript(&mut self.store, &self.dir, &mut self.meta, true).is_err() {
+            if self.save_transcript_with_images(true).is_err() {
                 self.last_summary = "the first transcript could not be written".to_string();
                 return RunOutcome::Error;
             }
@@ -575,7 +634,7 @@ impl Agent {
             let clock = self.clock.clone();
             let observer = self.observer.clone();
             let tools_gate = self.tools_gate.clone();
-            let end = {
+            let (end, context_est) = {
                 let mut ctx = TurnCtx::new(
                     &mut self.store,
                     &mut self.meta,
@@ -586,20 +645,24 @@ impl Agent {
                 );
                 ctx.io.cancel = Some(cancel);
                 ctx.state.requests = Some(&mut self.requests);
+                ctx.state.context_est = self.context_est;
                 // `agent.tools_gate` (`agent.Agent.__init__`): the controller's snapshot gate. `None` is a run with nothing
                 // to wait for, which is why the loop itself never creates one.
                 ctx.io.tools_gate = tools_gate;
                 // `agent._inbox` (`agent.Agent.__init__`): messages queued while the model worked are consumed by the loop
                 // itself (`agent.Agent.__init__`), not by the caller.
                 ctx.env.inbox = Some(&self.inbox);
+                ctx.env.live = Some(&self.live_context);
                 // `agent.Agent.__init__`: the interface's observer. A turn must not fail because a display did.
                 ctx.io.observer = observer;
                 ctx.io.hooks = self.hooks.clone();
                 if let Some(clock) = clock.as_ref() {
                     ctx.io.clock = Some(&**clock);
                 }
-                turn::run_turn(&mut ctx).await
+                let end = turn::run_turn(&mut ctx).await;
+                (end, ctx.state.context_est)
             };
+            self.context_est = context_est;
             let outcome = match end {
                 Ok(TurnEnd::Replied) => {
                     self.last_summary = last_assistant_text(&self.store.items);
@@ -614,8 +677,8 @@ impl Agent {
                     self.last_summary = format!("max_turns={} reached", py_str(self.cfg.get("max_turns")));
                     RunOutcome::StoppedMaxTurns
                 }
-                Ok(TurnEnd::MaxCost) => {
-                    self.last_summary = format!("max_cost_usd={} reached", py_str(self.cfg.get("max_cost_usd")));
+                Ok(TurnEnd::MaxCost(reason)) => {
+                    self.last_summary = reason;
                     RunOutcome::StoppedMaxCost
                 }
                 Ok(TurnEnd::ContextFull(summary)) => {
@@ -735,7 +798,21 @@ impl Agent {
             json!({"text": text, "images": images.len(), "turn": turn}),
         )?;
         set(&mut self.meta, meta::STATUS, json!("running"));
-        save_transcript(&mut self.store, &self.dir, &mut self.meta, true)?;
+        self.save_transcript_with_images(true)?;
+        // `session.set_preview` (F27): remember the first line of the person's first message in session.json so a
+        // session list or the TUI /resume can name an untitled session without re-reading every transcript.
+        let has_preview = self
+            .meta
+            .get("preview")
+            .and_then(Value::as_str)
+            .is_some_and(|text| !text.is_empty());
+        if !has_preview {
+            let preview = freehand_session::store::transcript_preview(&self.dir);
+            if !preview.is_empty() {
+                let _ = freehand_session::store::set_preview(&self.dir, &preview);
+                set(&mut self.meta, "preview", json!(preview));
+            }
+        }
         self.last_summary.clear();
         Ok(())
     }
@@ -764,7 +841,7 @@ impl Agent {
             self.store.items.push(turn::user_parts_message(text, &[]));
         }
         journal_event(&self.dir, "user", json!({"text": text, "context_only": true}))?;
-        save_transcript(&mut self.store, &self.dir, &mut self.meta, true)
+        self.save_transcript_with_images(true)
     }
 
     /// `agent.observe(kind, **data)` (`agent.Agent.observe`): a display problem must never stop the agent.
@@ -860,6 +937,15 @@ impl Agent {
         Ok(())
     }
 
+    /// Freeze local image references, then save the transcript the way `Agent.save_transcript` does (0.1.6).
+    fn save_transcript_with_images(&mut self, good: bool) -> io::Result<()> {
+        let captured = capture_transcript_images(&self.cfg, &self.dir, &self.store.items);
+        if captured != self.store.items {
+            self.store.items = captured;
+        }
+        save_transcript(&mut self.store, &self.dir, &mut self.meta, good)
+    }
+
     /// `finish()`: the journal's `finish` event, `result.md`, and the final `save_transcript` + `save_meta`.
     ///
     /// The order is `agent.Agent.save_transcript` and it is not interchangeable: `result.md` first, so a failure there
@@ -879,7 +965,7 @@ impl Agent {
             "finish",
             json!({"status": status, "summary": journal_summary, "turn": turn}),
         )?;
-        save_transcript(&mut self.store, &self.dir, &mut self.meta, true)?;
+        self.save_transcript_with_images(true)?;
         let t0 = self.t0();
         save_meta(&self.dir, &mut self.meta, t0)?;
         log_line(
@@ -921,7 +1007,7 @@ impl Agent {
         journal_event(&self.dir, "interrupt", json!({ "turn": turn }))?;
         set(&mut self.meta, meta::STATUS, json!("idle"));
         self.control.reset();
-        save_transcript(&mut self.store, &self.dir, &mut self.meta, true)?;
+        self.save_transcript_with_images(true)?;
         let t0 = self.t0();
         save_meta(&self.dir, &mut self.meta, t0).map(|_| ())
     }
@@ -1050,7 +1136,7 @@ pub fn outcome_of(end: TurnEnd) -> RunOutcome {
     match end {
         TurnEnd::Replied => RunOutcome::Done,
         TurnEnd::TurnsExhausted => RunOutcome::StoppedMaxTurns,
-        TurnEnd::MaxCost => RunOutcome::StoppedMaxCost,
+        TurnEnd::MaxCost(_) => RunOutcome::StoppedMaxCost,
         TurnEnd::ContextFull(_) => RunOutcome::ContextFull,
         TurnEnd::StoppedUsageLimit => RunOutcome::StoppedUsageLimit,
         TurnEnd::StoppedRefusal(_) => RunOutcome::StoppedRefusal,
@@ -1270,6 +1356,11 @@ fn switch_api_state(
         .ok_or_else(|| format!("a session cannot move from {old_provider} to {provider}; start a new one with /new"))?;
     let new_api = freehand_providers::convert::Api::from_provider_name(provider)
         .ok_or_else(|| format!("a session cannot move from {old_provider} to {provider}; start a new one with /new"))?;
+    // `imagefiles.capture(self)` before a format change (0.1.6): local file references become session snapshots.
+    let captured = capture_transcript_images(cfg, dir, &store.items);
+    if captured != store.items {
+        store.items = captured;
+    }
     let Some(items) = freehand_providers::convert::convert(&store.items, old_api, new_api) else {
         return Err(format!(
             "a session cannot move from {old_provider} to {provider}; start a new one with /new"
@@ -1363,6 +1454,30 @@ fn last_assistant_text(items: &[Value]) -> String {
         }
     }
     String::new()
+}
+
+/// `imagefiles.capture(self)` (0.1.6): freeze local file references in the transcript into `<session>/image-blobs`.
+pub(crate) fn capture_transcript_images(cfg: &Value, dir: &Path, items: &[Value]) -> Vec<Value> {
+    let provider = cfg
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(freehand_providers::RESPONSES);
+    let workdir = match cfg
+        .get("workdir")
+        .and_then(Value::as_str)
+        .filter(|text| !text.is_empty())
+    {
+        Some(text) => PathBuf::from(text),
+        None => PathBuf::from("/app"),
+    };
+    let limit = cfg
+        .get("image_max_bytes")
+        .and_then(Value::as_u64)
+        .filter(|value| *value > 0)
+        .map(|value| (value as usize).min(freehand_core::imagefiles::MAX_BYTES))
+        .unwrap_or(freehand_core::imagefiles::MAX_BYTES);
+    freehand_core::imagefiles::capture_items(items, provider, &workdir, dir, limit)
 }
 
 /// `log()`'s file half (`agent.Agent.__init__`); the observer half belongs to the UI, which this crate does not carry.

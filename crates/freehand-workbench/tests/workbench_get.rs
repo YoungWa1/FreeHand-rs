@@ -81,8 +81,9 @@ impl GetHost for FakeHost {
         self.controllers.clone()
     }
 
-    fn idle(&self, cwd: &Path) {
+    fn idle(&self, cwd: &Path) -> Result<(), freehand_workbench::workbench::ActionError> {
         self.events.lock().unwrap().push(format!("idle:{}", cwd.display()));
+        Ok(())
     }
 
     fn projects(&self) -> Vec<PathBuf> {
@@ -230,9 +231,9 @@ fn connections_materializes_the_active_profile_and_presets() {
     assert_eq!(value["items"].as_array().unwrap().len(), 1);
     assert_eq!(value["items"][0]["name"], "OpenAI");
     assert_eq!(value["items"][0]["default_model"], "gpt-6.1-sol");
-    // Five built-in rows (`custom`, `copilot`, `chatgpt`, `ollama`, `lmstudio`) then all 23 `session.SERVICES` rows of
-    // 0.1.3, the six hosted services included.
-    assert_eq!(value["presets"].as_array().unwrap().len(), 28);
+    // Five built-in rows (`custom`, `copilot`, `chatgpt`, `ollama`, `lmstudio`) then all 24 `session.SERVICES` rows of
+    // 0.1.6, the hosted services included.
+    assert_eq!(value["presets"].as_array().unwrap().len(), 29);
     assert_eq!(value["presets"][0]["id"], "custom");
     assert_eq!(value["presets"][1]["id"], "copilot");
     assert_eq!(value["presets"][5]["id"], "openai");

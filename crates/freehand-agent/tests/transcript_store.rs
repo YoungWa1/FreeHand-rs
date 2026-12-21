@@ -419,11 +419,11 @@ fn load_survives_missing_or_broken_last_good() {
     assert_eq!(store.transcript_sha, sha(&raw));
     assert_eq!(store.saved_len, 2);
 
-    // No meta.json: `load_state()` returns False, i.e. a default store.
+    // No meta.json (0.1.6): the transcript still loads, past spending is unknown, and `resumed` is True.
     std::fs::remove_file(dir.meta()).unwrap();
     let (store, meta) = TranscriptStore::load(dir.path());
-    assert!(store.items.is_empty());
-    assert_eq!(meta, json!({}));
+    assert_eq!(store.items, vec![json!({"x": 1}), json!({"x": 2})]);
+    assert_eq!(meta["cost_known"], json!(false));
 }
 
 #[test]

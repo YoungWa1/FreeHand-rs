@@ -14,7 +14,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use freehand_core::copilot::CopilotError;
-use freehand_core::tools::tool_specs;
+use freehand_core::tools::tool_specs_with;
 use freehand_providers::cleanup::Cleanup;
 use freehand_providers::convert::Api;
 use freehand_providers::copilot::{Copilot, INSTALL};
@@ -37,7 +37,12 @@ pub struct SendClient {
     /// route while the plain client (`None`) keeps using the session config untouched.
     overrides: Option<Value>,
     session_id: String,
+    /// The session folder (holds `image-blobs/` snapshot references for the provider layer).
+    session_dir: Option<PathBuf>,
     tools: Vec<Value>,
+    /// The bash schema without the `description` argument, used by headless runs (0.1.6 #795).
+    tools_headless: Vec<Value>,
+    interactive: std::sync::atomic::AtomicBool,
     http: ReqwestHttp,
     /// `auth.json`'s `api_keys[api_key_env]`, read when the client is built. Upstream's order is explicit token,
     /// then the environment, then this (`providers.Anthropic.api_key_env`); leaving it out meant a key saved by `login` was
@@ -69,6 +74,14 @@ pub struct SendClient {
     /// so it survives the per-turn client. The outer lock lets [`ModelClient::set_request_ends`] install the
     /// session's list; a client with no shared session keeps a fresh empty one.
     request_ends: Arc<Mutex<Arc<Mutex<Vec<usize>>>>>,
+    /// The last call went over the WebSocket and did not switch yet (F11).
+    last_ws: Arc<std::sync::atomic::AtomicBool>,
+    /// Set by `fallback_http`; the next request applies `TransportState::fallback` under the WS lock.
+    pending_fallback: Arc<std::sync::atomic::AtomicBool>,
+    /// The exact Anthropic wire body of the last request (0.1.6 cache keep-alive), while a tool call runs.
+    last_wire: Arc<Mutex<Option<Value>>>,
+    /// A service that refused a keep-alive (400/404/422) is not asked again this session.
+    keepalive_off: Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl ModelClient for SendClient {
@@ -101,6 +114,42 @@ impl ModelClient for SendClient {
         self.request(items.to_vec(), cfg.clone(), observer, cancel)
     }
 
+    fn set_interactive(&self, interactive: bool) {
+        self.interactive
+            .store(interactive, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    fn anthropic_wire(&self) -> Option<Value> {
+        if self.keepalive_off.load(std::sync::atomic::Ordering::Relaxed) {
+            return None;
+        }
+        self.last_wire.lock().ok().and_then(|slot| slot.clone())
+    }
+
+    fn cache_keepalive<'a>(
+        &'a self,
+        wire: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, ModelFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            let mut config = self.http.config.clone();
+            if let Some(overrides) = self.overrides.as_ref() {
+                merge_route_overrides(&mut config, Some(overrides));
+            }
+            let mut send_cfg = SendConfig::new(Provider::Anthropic, config);
+            send_cfg.stored_api_key = self.stored_key.clone();
+            send_cfg.copilot_home = Some(self.copilot_home.clone());
+            match freehand_providers::send::anthropic_keepalive(&send_cfg, wire).await {
+                Ok(usage) => Ok(usage),
+                Err(error) => {
+                    if matches!(error.status(), 400 | 404 | 422) {
+                        self.keepalive_off.store(true, std::sync::atomic::Ordering::Relaxed);
+                    }
+                    Err(ModelFailure::from_model_error(error))
+                }
+            }
+        })
+    }
+
     /// `agent._inbox`'s text half for a live call: a message with images is not steered, so it stays in the inbox.
     fn steer(&self, text: &str) {
         self.steers.push(text);
@@ -118,6 +167,16 @@ impl ModelClient for SendClient {
     /// implementation, so the retry skeleton's "the service said when to come back" branches were dead code.
     fn retry_after(&self, failure: &ModelFailure) -> Option<f64> {
         failure.retry_after.map(f64::from)
+    }
+
+    fn fallback_http(&self, detail: &str) -> bool {
+        let _ = detail;
+        if self.last_ws.swap(false, std::sync::atomic::Ordering::SeqCst) {
+            self.pending_fallback.store(true, std::sync::atomic::Ordering::SeqCst);
+            true
+        } else {
+            false
+        }
     }
 
     fn set_turn(&self, turn: i64) {
@@ -288,8 +347,17 @@ impl SendClient {
         cancel: Option<CancellationToken>,
     ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'static>> {
         let provider = self.provider;
+        let last_ws = Arc::clone(&self.last_ws);
+        let pending_fallback = Arc::clone(&self.pending_fallback);
         let session_id = self.session_id.clone();
-        let tools = self.tools.clone();
+        let session_dir = self.session_dir.clone();
+        let last_wire = Arc::clone(&self.last_wire);
+        let keepalive_off = Arc::clone(&self.keepalive_off);
+        let tools = if self.interactive.load(std::sync::atomic::Ordering::Relaxed) {
+            self.tools.clone()
+        } else {
+            self.tools_headless.clone()
+        };
         let http_config = self.http.config.clone();
         let overrides = self.overrides.clone();
         let stored_key = self.stored_key.clone();
@@ -334,9 +402,26 @@ impl SendClient {
                     Arc::clone(&request_ends.lock().unwrap_or_else(|error| error.into_inner()))
                 };
                 send_cfg.session_id = Some(session_id);
+                send_cfg.session_dir = session_dir.clone();
                 send_cfg.stored_api_key = stored_key.clone();
                 send_cfg.turn = turn;
                 send_cfg.trace = Some(trace);
+                // Remember the exact Anthropic wire body for cache keep-alive (0.1.6).
+                if provider == Provider::Anthropic {
+                    let expanded = if let Some(dir) = session_dir.as_deref() {
+                        freehand_core::imagefiles::outgoing_items(&items, "anthropic", dir)
+                    } else {
+                        items.clone()
+                    };
+                    let wire = freehand_providers::send::anthropic_wire_body(&send_cfg, &expanded, &tools);
+                    if keepalive_off.load(std::sync::atomic::Ordering::Relaxed) {
+                        if let Ok(mut slot) = last_wire.lock() {
+                            *slot = None;
+                        }
+                    } else if let Ok(mut slot) = last_wire.lock() {
+                        *slot = Some(wire);
+                    }
+                }
                 let http = ReqwestHttp::new(http_config);
                 let runtime = request_runtime();
                 // `agent._on_stream` (`agent.Agent._on_stream`) wraps the provider's event in the one observer kind the
@@ -411,6 +496,10 @@ impl SendClient {
                     // `spawn_blocking` closure, and upstream serialises the socket the same way (`_send_lock`). The
                     // async mutex keeps the exclusion without holding a standard guard across an await.
                     let mut ws_state = ws_state.lock().await;
+                    if pending_fallback.swap(false, std::sync::atomic::Ordering::SeqCst) {
+                        // `agent.Agent.fallback_http`: sticky HTTPS and a fresh retry budget (F11).
+                        let _ = ws_state.fallback("the WebSocket kept failing; continuing over HTTPS.");
+                    }
                     let retry_stream = stream.clone();
                     let mut result = send::send_with_steer(
                         &items,
@@ -443,6 +532,9 @@ impl SendClient {
                             }
                         }
                     }
+                    let used_ws = matches!(ws_state.last_transport(), freehand_providers::ws::Transport::WebSocket)
+                        && !ws_state.ws_off();
+                    last_ws.store(used_ws, std::sync::atomic::Ordering::SeqCst);
                     drop(ws_state);
                     match result {
                         Ok(reply) => {
@@ -586,17 +678,6 @@ fn merge_route_overrides(config: &mut Value, overrides: Option<&Value>) {
     }
 }
 
-/// One plain client for a session config (no failover overrides).
-fn build_single_client(
-    cfg: &Value,
-    session_id: &str,
-    session_dir: Option<&Path>,
-    auth_json: Option<&Path>,
-    copilot_home: Option<PathBuf>,
-) -> Result<Arc<dyn ModelClient>, String> {
-    build_single_client_with_overrides(cfg, session_id, session_dir, auth_json, copilot_home, None)
-}
-
 /// One client; `overrides` is the full config of a routing-pool route when this client stands for that route.
 fn build_single_client_with_overrides(
     cfg: &Value,
@@ -605,6 +686,7 @@ fn build_single_client_with_overrides(
     auth_json: Option<&Path>,
     copilot_home: Option<PathBuf>,
     overrides: Option<Value>,
+    shared_trace: Option<Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>>,
 ) -> Result<Arc<dyn ModelClient>, String> {
     let name = cfg
         .get("provider")
@@ -615,24 +697,36 @@ fn build_single_client_with_overrides(
     let api = provider.transcript_api();
     // With no server configured the description is used as it is, which is the same bytes the Python
     // `tool_specs` produces.
-    let mut tools = tool_specs(&freehand_core::tools::current_user());
+    let user = freehand_core::tools::current_user();
+    let mut tools = tool_specs_with(&user, true);
+    let mut tools_headless = tool_specs_with(&user, false);
     if crate::subtask::enabled() {
         tools.push(crate::subtask::tool_spec());
+        tools_headless.push(crate::subtask::tool_spec());
     }
     let copilot_home = copilot_home.unwrap_or_else(|| resolve_copilot_home(auth_json));
     let plan = plan_signs(cfg, auth_json);
     // The trace lives beside the session (`calltrace.trace_dir`, `$FREEHAND_HOME/trace/<session folder>`); a caller
     // with no session root (a fixture) gets none, and a trace that cannot be created is simply not written.
-    let trace = session_dir
-        .filter(|_root| !session_id.is_empty())
-        .map(freehand_providers::calltrace::trace_dir)
-        .and_then(|dir| freehand_providers::calltrace::Trace::new(dir).ok());
+    // The trace lives beside the session; a failover build passes the one already opened, because a second
+    // Trace::new on the same directory waits on the exclusive calltrace.lock for 3 s and then silently drops the
+    // trace (F16).
+    let trace = shared_trace.unwrap_or_else(|| {
+        let opened = session_dir
+            .filter(|_root| !session_id.is_empty())
+            .map(freehand_providers::calltrace::trace_dir)
+            .and_then(|dir| freehand_providers::calltrace::Trace::new(dir).ok());
+        Arc::new(Mutex::new(opened))
+    });
     Ok(Arc::new(SendClient {
         provider,
         api,
         overrides,
         session_id: session_id.to_string(),
+        session_dir: session_dir.map(|path| path.to_path_buf()),
         tools,
+        tools_headless,
+        interactive: std::sync::atomic::AtomicBool::new(true),
         http: ReqwestHttp::new(cfg.clone()),
         stored_key: stored_key(cfg, provider, auth_json),
         plan,
@@ -642,9 +736,13 @@ fn build_single_client_with_overrides(
         ws: Arc::new(tokio::sync::Mutex::new(freehand_providers::ws::TransportState::new())),
         steers: freehand_providers::ws::SteerQueue::new(),
         delivered: Arc::new(Mutex::new(Vec::new())),
-        trace: Arc::new(Mutex::new(trace)),
+        trace,
         request_ends: Arc::new(Mutex::new(Arc::new(Mutex::new(Vec::new())))),
         turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
+        last_ws: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        pending_fallback: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        last_wire: Arc::new(Mutex::new(None)),
+        keepalive_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
     }))
 }
 
@@ -658,7 +756,14 @@ fn build_client_full(
     auth_json: Option<&Path>,
     copilot_home: Option<PathBuf>,
 ) -> Result<Arc<dyn ModelClient>, String> {
-    let base = build_single_client(cfg, session_id, session_dir, auth_json, copilot_home.clone())?;
+    // Open the session's trace once and share it with every route client: in failover mode the old code created
+    // the base client (taking calltrace.lock) and then one more Trace per route, each blocking 3 s and ending up
+    // with no trace at all (F16).
+    let trace: Option<Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>> = session_dir
+        .filter(|_root| !session_id.is_empty())
+        .map(freehand_providers::calltrace::trace_dir)
+        .and_then(|dir| freehand_providers::calltrace::Trace::new(dir).ok())
+        .map(|trace| Arc::new(Mutex::new(Some(trace))));
     let make = |route_cfg: &Value| {
         build_single_client_with_overrides(
             route_cfg,
@@ -667,12 +772,13 @@ fn build_client_full(
             auth_json,
             copilot_home.clone(),
             Some(route_cfg.clone()),
+            trace.clone(),
         )
     };
-    match crate::failover::wrap_from_env(cfg, make)? {
-        Some(client) => Ok(client),
-        None => Ok(base),
+    if let Some(client) = crate::failover::wrap_from_env(cfg, make)? {
+        return Ok(client);
     }
+    build_single_client_with_overrides(cfg, session_id, session_dir, auth_json, copilot_home, None, trace)
 }
 
 /// The home whose `copilot-status.json` keys the adapter identity: an explicit value, `$FREEHAND_HOME`, the directory
@@ -1029,20 +1135,15 @@ mod credentials_tests {
 #[cfg(test)]
 #[allow(clippy::await_holding_lock)]
 mod copilot_tests {
-    //! The Copilot branch of the real client: the absent-runtime failure, a whole adapter round trip through a
-    //! [`ModelClient`] (which is the layer this crate owns), adapter reuse, the polled cancel, and the credentials
-    //! words. The fake adapter is the `freehand-providers` fixture, run as a plain script exactly as its own provider
-    //! tests do; every test that needs Python prints `SKIP` when none is available, and fails instead when
-    //! `FREEHAND_REQUIRE_DEPS=1` is set (CI sets it), like the provider tests.
+    //! The Copilot branch of the real client: the absent-runtime failure, the settings rejection and the credentials
+    //! words. There is no fake adapter in this repository; tests that need the real Copilot runtime print `SKIP`
+    //! when the interpreter named by `FREEHAND_COPILOT_PYTHON` cannot import `copilot, freehand.copilot_bridge`.
 
     use super::*;
     use std::ffi::OsString;
     use std::sync::{Mutex, MutexGuard};
-    use std::time::{Duration, Instant};
 
-    use freehand_core::copilot::Bridge;
     use freehand_providers::copilot::INSTALL;
-    use freehand_providers::send::StreamObserver;
 
     /// Environment mutation and the process-wide `available()` cache are shared by every test in this binary.
     static SERIAL: Mutex<()> = Mutex::new(());
@@ -1114,97 +1215,6 @@ mod copilot_tests {
         }
     }
 
-    fn fixture() -> PathBuf {
-        Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("..")
-            .join("freehand-providers")
-            .join("tests")
-            .join("fixtures")
-            .join("fake_copilot_bridge.py")
-    }
-
-    fn find_on_path(name: &str) -> Option<PathBuf> {
-        let path = std::env::var_os("PATH")?;
-        for directory in std::env::split_paths(&path) {
-            for candidate in [directory.join(name), directory.join(format!("{name}.exe"))] {
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-        None
-    }
-
-    /// A test that needs an external dependency skips loudly by default and fails when `FREEHAND_REQUIRE_DEPS=1`
-    /// is set (CI sets it), so a green run there means every case really ran.
-    fn skip_without_dependency(test: &str, reason: &str) {
-        if std::env::var_os("FREEHAND_REQUIRE_DEPS").is_some() {
-            panic!("{test}: {reason} (FREEHAND_REQUIRE_DEPS is set)");
-        }
-        eprintln!("SKIP {test}: {reason}");
-    }
-
-    fn find_python() -> Option<PathBuf> {
-        for key in ["FREEHAND_TEST_PYTHON", "FREEHAND_TEST_PYTHON_BASE"] {
-            if let Some(value) = std::env::var_os(key) {
-                let candidate = PathBuf::from(value);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-        if let Some(found) = find_on_path("python").or_else(|| find_on_path("python3")) {
-            return Some(found);
-        }
-        let bundled = PathBuf::from(r"E:\Agent\.py-embed\python.exe");
-        bundled.is_file().then_some(bundled)
-    }
-
-    /// A client holding the injected fake adapter instead of spawning `FREEHAND_COPILOT_PYTHON`.
-    fn client_with_copilot(cfg: &Value, session_id: &str, copilot: Copilot) -> SendClient {
-        SendClient {
-            provider: Provider::Copilot,
-            overrides: None,
-            api: Provider::Copilot.transcript_api(),
-            session_id: session_id.to_string(),
-            tools: freehand_core::tools::tool_specs(&freehand_core::tools::current_user()),
-            http: ReqwestHttp::new(cfg.clone()),
-            stored_key: None,
-            plan: false,
-            auth_json: None,
-            copilot: Arc::new(Mutex::new(Some(copilot))),
-            copilot_home: std::env::temp_dir(),
-            ws: Arc::new(tokio::sync::Mutex::new(freehand_providers::ws::TransportState::new())),
-            steers: freehand_providers::ws::SteerQueue::new(),
-            delivered: Arc::new(Mutex::new(Vec::new())),
-            trace: Arc::new(Mutex::new(None)),
-            request_ends: Arc::new(Mutex::new(Arc::new(Mutex::new(Vec::new())))),
-            turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
-        }
-    }
-
-    fn recording_observer() -> (StreamObserver, Arc<Mutex<Vec<(String, Value)>>>) {
-        let seen: Arc<Mutex<Vec<(String, Value)>>> = Arc::new(Mutex::new(Vec::new()));
-        let sink = Arc::clone(&seen);
-        let observer: StreamObserver =
-            Arc::new(move |event: &str, data: Value| sink.lock().unwrap().push((event.to_string(), data)));
-        (observer, seen)
-    }
-
-    fn read_log(path: &Path) -> Vec<Value> {
-        let text = std::fs::read_to_string(path).expect("the fake adapter wrote its request log");
-        text.lines()
-            .filter(|line| !line.trim().is_empty())
-            .map(|line| serde_json::from_str(line).expect("a logged request line is JSON"))
-            .collect()
-    }
-
-    fn start_count(path: &Path) -> usize {
-        std::fs::read_to_string(path)
-            .map(|text| text.lines().filter(|line| line == &"start").count())
-            .unwrap_or(0)
-    }
-
     // -----------------------------------------------------------------------------------------------------------------
     // The unavailable runtime branch (no Python required).
 
@@ -1264,140 +1274,6 @@ mod copilot_tests {
 
     // -----------------------------------------------------------------------------------------------------------------
     // A whole turn through the injected fake adapter.
-
-    /// The fake adapter, started the way production starts the real one.
-    ///
-    /// The test's tool list is the real [`freehand_core::tools::tool_specs`], whose descriptions contain `→`/`–`, so
-    /// this also proves the request line survives the child's stdin decoding: the core transport now injects
-    /// `PYTHONUTF8=1` and `PYTHONIOENCODING=utf-8` into the adapter, which is what keeps a non-UTF-8 Windows locale
-    /// from decoding the raw UTF-8 request as GBK.
-    fn injected_bridge(python: &Path, home: &Path) -> Bridge {
-        Bridge::with_command_for_test(
-            home.to_path_buf(),
-            python.to_path_buf(),
-            vec![fixture().to_string_lossy().into_owned()],
-        )
-    }
-
-    #[tokio::test]
-    async fn a_copilot_turn_goes_through_the_adapter_and_reuses_it() {
-        let _guard = serial();
-        let Some(python) = find_python() else {
-            skip_without_dependency(
-                "a_copilot_turn_goes_through_the_adapter_and_reuses_it",
-                "no Python interpreter",
-            );
-            return;
-        };
-        let temp = TempDir::new("round-trip");
-        let log = temp.path().join("requests.log");
-        let counter = temp.path().join("starts.log");
-        let _log_env = EnvGuard::set("FAKE_BRIDGE_LOG", &log);
-        let _counter_env = EnvGuard::set("FAKE_BRIDGE_COUNTER", &counter);
-        let bridge = injected_bridge(&python, temp.path());
-        let cfg = json!({"provider": "copilot", "model": "test-model", "prompt": "__stream__"});
-        let client = client_with_copilot(
-            &cfg,
-            "session-1",
-            Copilot::with_bridge_for_test(temp.path().to_path_buf(), bridge),
-        );
-        let items = [json!({"role": "user", "content": "hello"})];
-
-        let (observer, seen) = recording_observer();
-        let reply = client
-            .call_streaming(&items, &cfg, Some(observer))
-            .await
-            .expect("a completed adapter turn");
-        // The adapter's result is read by the same `reply_from_normalised` the Chat path uses.
-        assert_eq!(reply.items, vec![json!({"text": "ab"})]);
-        assert_eq!(reply.status, "completed");
-        assert_eq!(reply.model.as_deref(), Some("test-model"));
-        // The observer sees the interface's one event shape, with the adapter's own event name inside it.
-        assert_eq!(
-            *seen.lock().unwrap(),
-            vec![
-                (
-                    "stream".to_string(),
-                    json!({"event": "response.output_text.delta", "data": {"delta": "a"}})
-                ),
-                (
-                    "stream".to_string(),
-                    json!({"event": "response.output_text.delta", "data": {"delta": "b"}})
-                ),
-            ]
-        );
-        // The request line carries upstream's five body keys after `operation`, and the Chat-shaped items.
-        let logged = read_log(&log);
-        assert_eq!(logged.len(), 1);
-        let keys: Vec<&str> = logged[0].as_object().unwrap().keys().map(String::as_str).collect();
-        assert_eq!(keys, ["operation", "model", "prompt", "items", "tools", "effort"]);
-        assert_eq!(logged[0]["operation"], json!("call"));
-        assert_eq!(logged[0]["model"], json!("test-model"));
-        assert_eq!(logged[0]["items"], json!(items));
-
-        // The second turn reuses the same child, which is the whole reason `SendClient` holds the provider.
-        let second = client
-            .call_streaming(&items, &cfg, None)
-            .await
-            .expect("a reused adapter turn");
-        assert_eq!(second.items, vec![json!({"text": "ab"})]);
-        assert_eq!(read_log(&log).len(), 2);
-        assert_eq!(start_count(&counter), 1, "the adapter is reused across turns");
-    }
-
-    /// `check=agent._check_cancel` (`providers.Anthropic.send`): a cancelled turn ends the adapter wait early and closes
-    /// the child, so the next turn starts a fresh one instead of talking to a half-answered process.
-    #[tokio::test]
-    async fn cancelling_the_turn_ends_the_adapter_wait_through_the_check_hook() {
-        let _guard = serial();
-        let Some(python) = find_python() else {
-            skip_without_dependency(
-                "cancelling_the_turn_ends_the_adapter_wait_through_the_check_hook",
-                "no Python interpreter",
-            );
-            return;
-        };
-        let temp = TempDir::new("cancel");
-        let counter = temp.path().join("starts.log");
-        let _counter_env = EnvGuard::set("FAKE_BRIDGE_COUNTER", &counter);
-        let bridge = injected_bridge(&python, temp.path());
-        let cfg = json!({"provider": "copilot", "model": "m", "prompt": "__hang__"});
-        let client = client_with_copilot(
-            &cfg,
-            "session-1",
-            Copilot::with_bridge_for_test(temp.path().to_path_buf(), bridge),
-        );
-        let token = CancellationToken::new();
-        let canceller = token.clone();
-        tokio::spawn(async move {
-            tokio::time::sleep(Duration::from_millis(150)).await;
-            canceller.cancel();
-        });
-
-        let started = Instant::now();
-        let failure = match client
-            .call_streaming_cancellable(&[json!({"role": "user", "content": "hi"})], &cfg, None, Some(token))
-            .await
-        {
-            Ok(reply) => panic!("a cancelled call is not a reply, got {:?}", reply.items),
-            Err(failure) => failure,
-        };
-        assert!(
-            started.elapsed() < Duration::from_secs(30),
-            "the check must end the adapter wait, not the 60 s fake sleep"
-        );
-        assert_eq!(failure.status, 499);
-        assert_eq!(failure.body, "the turn was cancelled");
-
-        // The error closed the child; the next turn starts a new one (the fake logged a second start).
-        let next = json!({"provider": "copilot", "model": "m", "prompt": "__stream__"});
-        let reply = client
-            .call_streaming(&[json!({"role": "user", "content": "hi"})], &next, None)
-            .await
-            .expect("a turn after the cancelled one");
-        assert_eq!(reply.items, vec![json!({"text": "ab"})]);
-        assert_eq!(start_count(&counter), 2, "the closed adapter is restarted");
-    }
 
     // -----------------------------------------------------------------------------------------------------------------
     // `credentials_problem` (`session.credentials_problem`).

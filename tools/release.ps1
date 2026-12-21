@@ -21,6 +21,7 @@ param(
     [string]$NotesFile = '',
     [string]$CommitMessage = '',
     [switch]$SkipTests,
+    [switch]$AllowUnsigned,
     [switch]$SkipBuild,
     [switch]$NoPush,
     [string]$Repo = ''
@@ -40,6 +41,8 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
 
 # 1. 静态门禁 + 测试（可跳过）
 Invoke-Checked 'cargo xtask check' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask check }
+Invoke-Checked 'cargo xtask acceptance --strict' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask acceptance --strict }
+Invoke-Checked 'cargo xtask guard --strict' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask guard --strict }
 $installer = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
 $sourceZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
 if ($SkipBuild) {
@@ -48,6 +51,10 @@ if ($SkipBuild) {
     Write-Host '==> 跳过测试与打包，复用已有产物' -ForegroundColor Yellow
 } else {
     if (-not $SkipTests) {
+        # The same gates CI runs (F108): formatting, clippy, the workspace suite and the desktop crates.
+        Invoke-Checked 'cargo fmt --all --check' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') fmt --all --check }
+        Invoke-Checked 'cargo clippy（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks }
+        Invoke-Checked 'cargo test（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test --workspace --exclude freehand-desktop --no-fail-fast }
         Invoke-Checked 'cargo test（desktop-core + desktop）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-desktop-core -p freehand-desktop }
     }
     # 2. 安装包与源码包
@@ -121,7 +128,10 @@ if ($signKey -and (Test-Path -LiteralPath $signKey)) {
     $signed = $true
     Write-Host "  update-manifest.json signed (ed25519, $($sigHex.Length) hex)" -ForegroundColor Green
 } else {
-    Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY（ed25519 私钥 PKCS#8 PEM）：本次发布不带签名清单，桌面壳只提示、不会自动安装更新。' -ForegroundColor Yellow
+    if (-not $AllowUnsigned) {
+        throw '未设置 FREEHAND_UPDATE_SIGN_KEY（ed25519 私钥 PKCS#8 PEM）：默认拒绝发布无签名清单；确需发布请显式加 -AllowUnsigned。'
+    }
+    Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY：按 -AllowUnsigned 发布不带签名清单，桌面壳只提示、不会自动安装更新。' -ForegroundColor Yellow
 }
 
 function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '') {

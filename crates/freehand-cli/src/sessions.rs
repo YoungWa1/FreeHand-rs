@@ -313,6 +313,33 @@ fn export_markdown(dir: &Path) -> String {
                 out.push(FENCE.to_string());
                 out.push(String::new());
             }
+            // `session.export_markdown`: a transcript edit the model made (or the person made between turns) is a
+            // context note in the export (F89).
+            "transcript_edit" => {
+                if let Some(viewed) = event.get("viewed").filter(|value| py_truthy(Some(value))) {
+                    out.push(format!(
+                        "> ◉ The model viewed {}",
+                        freehand_workbench::export::viewed_note(viewed)
+                    ));
+                    out.push(String::new());
+                } else {
+                    let who = if event.get("when").and_then(Value::as_str) == Some("between turns") {
+                        "You edited"
+                    } else {
+                        "The model edited"
+                    };
+                    let note = freehand_workbench::export::edit_note(
+                        event.get("tokens_before"),
+                        event.get("tokens_after_est"),
+                        event.get("items_before"),
+                        event.get("items_after"),
+                        event.get("images_before"),
+                        event.get("images_after"),
+                    );
+                    out.push(format!("> ↺ {who} the context: {note}"));
+                    out.push(String::new());
+                }
+            }
             "interrupt" => {
                 out.push("> ⏹ interrupted".to_string());
                 out.push(String::new());

@@ -340,6 +340,46 @@ pub struct TranscriptEdit {
     pub bytes_after: usize,
 }
 
+/// `agent.Agent._recover_turn` (0.1.6): the largest turn named by `log/outputs/t<n>_c*.txt` or a journal record
+/// with an integer `turn`.
+/// `agent.Agent._recover_turn` (0.1.6): the largest turn named by `log/outputs/t<n>_c*.txt` or a journal record
+/// with an integer `turn`.
+fn recover_turn(dir: &Path) -> i64 {
+    let mut last = 0i64;
+    if let Ok(entries) = std::fs::read_dir(dir.join("log").join("outputs")) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            let Some(rest) = name.strip_prefix('t') else { continue };
+            let Some((turn, tail)) = rest.split_once("_c") else {
+                continue;
+            };
+            let Some(count) = tail.strip_suffix(".txt") else {
+                continue;
+            };
+            if !turn.is_empty()
+                && turn.bytes().all(|b| b.is_ascii_digit())
+                && !count.is_empty()
+                && count.bytes().all(|b| b.is_ascii_digit())
+            {
+                if let Ok(turn) = turn.parse::<i64>() {
+                    last = last.max(turn);
+                }
+            }
+        }
+    }
+    if let Ok(text) = std::fs::read_to_string(dir.join("log").join("journal.jsonl")) {
+        for line in text.lines() {
+            if let Ok(Value::Object(record)) = serde_json::from_str::<Value>(line) {
+                if let Some(turn) = record.get("turn").and_then(Value::as_i64) {
+                    last = last.max(turn);
+                }
+            }
+        }
+    }
+    last
+}
+
 impl TranscriptStore {
     /// `load_state()`: `meta.update(disk)` (shallow), then the transcript, falling back to `last_good`.
     ///
@@ -356,51 +396,65 @@ impl TranscriptStore {
     /// `False` before it touches the transcript.
     pub fn load_with_meta(dir: &Path, meta: &mut Value) -> Self {
         let mut store = Self::default();
-        let Some(disk) = read_json(&paths::meta_json(dir)) else {
-            return store;
-        };
-        if !py_truthy(&disk) {
-            return store;
-        }
-        let Value::Object(disk_map) = disk else {
-            return store;
+        // 0.1.6: a missing, unreadable or non-object meta.json is `{}`; the transcript may still exist.
+        let disk = read_json(&paths::meta_json(dir)).unwrap_or(Value::Null);
+        let disk_map = match disk {
+            Value::Object(map) => map,
+            _ => Map::new(),
         };
         if !meta.is_object() {
             *meta = Value::Object(Map::new());
         }
         if let Some(map) = meta.as_object_mut() {
-            for (key, value) in disk_map {
-                map.insert(key, value);
+            for (key, value) in &disk_map {
+                map.insert(key.clone(), value.clone());
             }
         }
 
         // `edited_pending = bool(meta.get("transcript_edit_pending"))`
         store.edited_pending = py_truthy(meta.get("transcript_edit_pending").unwrap_or(&Value::Null));
 
+        // 0.1.6 `_recover_turn`: a crash can leave the conversation on disk before its counters. A missing or
+        // invalid turn is recovered from output names and journal records; missing spend is not zero spend.
+        let turn_ok = disk_map
+            .get("turn")
+            .and_then(Value::as_i64)
+            .is_some_and(|turn| turn >= 0);
+        if !turn_ok {
+            let recovered = recover_turn(dir);
+            if let Some(map) = meta.as_object_mut() {
+                map.insert("turn".to_string(), Value::from(recovered));
+            }
+        }
+
         let path = paths::transcript_json(dir);
         if path.exists() {
-            match std::fs::read(&path) {
+            let read = match std::fs::read(&path) {
                 Ok(raw) => match parse_transcript_items(&raw) {
                     Ok(items) => {
                         store.items = items;
                         store.transcript_sha = sha256_hex(&raw);
+                        Ok(())
                     }
-                    Err(_) => {
-                        // A broken transcript is recoverable only from `last_good`, and the hash must not claim the
-                        // broken bytes are ours (`agent.Agent.load_state`).
-                        store.items = read_last_good_items(dir).unwrap_or_default();
-                        store.transcript_sha = String::new();
-                    }
+                    Err(_) => Err(()),
                 },
-                // An existing file that cannot be read is not an empty transcript: keep the fallback for this
-                // process but forbid saving over the real bytes (X A3).
                 Err(error) => {
                     store.read_failed = Some(error.to_string());
-                    store.items = read_last_good_items(dir).unwrap_or_default();
-                    store.transcript_sha = String::new();
+                    Err(())
                 }
+            };
+            if read.is_err() {
+                // A broken transcript is recoverable only from `last_good`, and the hash must not claim the
+                // broken bytes are ours (`agent.Agent.load_state`).
+                store.items = read_last_good_items(dir).unwrap_or_default();
+                store.transcript_sha = String::new();
             }
             store.saved_len = store.items.len();
+        }
+        if !store.items.is_empty() && !disk_map.contains_key("cost_usd") {
+            if let Some(map) = meta.as_object_mut() {
+                map.insert("cost_known".to_string(), Value::Bool(false));
+            }
         }
         store
     }

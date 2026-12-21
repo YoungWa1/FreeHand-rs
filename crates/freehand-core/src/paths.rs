@@ -204,6 +204,13 @@ pub fn resolve(path: &Path) -> PathBuf {
     let text = path.to_string_lossy().into_owned();
     let path = if is_drive_relative(&text) {
         absolute_from_drive_relative(&text, std::env::current_dir().ok().as_deref())
+    } else if path.is_relative() {
+        // Python Path.resolve() always returns an absolute path, even when the first component does not exist
+        // (F3); walk up from the cwd instead of returning the bare relative spelling.
+        match std::env::current_dir() {
+            Ok(cwd) => cwd.join(path),
+            Err(_) => path.to_path_buf(),
+        }
     } else {
         path.to_path_buf()
     };

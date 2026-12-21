@@ -5,22 +5,23 @@
 //! on purpose:
 //!
 //! ```text
-//! tokio Command ──> bash -lc (layer 1) ──> python (layer 2, native) ──> ping -n 200 (layer 3, the grandchild)
+//! tokio Command ──> bash -lc (layer 1) ──> powershell (layer 2, native) ──> ping -n 200 (layer 3, the grandchild)
 //! ```
 //!
-//! Why `python` and not a nested `bash -c '…' &`: MSYS2's `fork` does not leave the child shell under its parent in
-//! the Windows process table — the child's `ParentProcessId` points at the MSYS forker, not at the shell that ran
-//! `&`, so `taskkill /T` walking down from the shell cannot reach it (measured: a `bash -c '…' &` child and its
-//! `ping` both survived a `taskkill /F /T` on the outer shell, while this native chain did not). The criterion is
-//! about the tool's process plumbing on Windows, and the command a model runs (`make`, `npm`, `node`, `python`) is a
-//! native program; nesting another MSYS shell is the one shape Windows itself cannot walk, and the test says so
-//! instead of hiding it.
+//! Why a native middle layer and not a nested `bash -c '…' &`: MSYS2's `fork` does not leave the child shell under
+//! its parent in the Windows process table — the child's `ParentProcessId` points at the MSYS forker, not at the
+//! shell that ran `&`, so `taskkill /T` walking down from the shell cannot reach it (measured: a `bash -c '…' &` child
+//! and its `ping` both survived a `taskkill /F /T` on the outer shell, while this native chain did not). The criterion
+//! is about the tool's process plumbing on Windows, and the command a model runs (`make`, `npm`, `node`) is a native
+//! program; nesting another MSYS shell is the one shape Windows itself cannot walk, and the test says so instead of
+//! hiding it.
 //!
-//! `ping` is a native Windows program, so `taskkill /T` can reach it and `tasklist` can see it. `$!` is an MSYS pid
-//! that `tasklist` does not know, so each layer reports its own Windows pid: the shell through
-//! `/proc/$$/winpid`, and `python` writes its own pid plus `ping`'s `Popen` pid to `gc.txt`. The three pids are then
-//! checked against `tasklist` before the kill (they must be alive, or "gone afterwards" proves nothing) and after it
-//! (they must all be gone).
+//! The middle layer used to be `python -c …`; the Python tools were removed (`docs/18` L-87), so it is the built-in
+//! Windows PowerShell now — the same native shape, started from bash. `ping` is a native Windows program, so
+//! `taskkill /T` can reach it and `tasklist` can see it. `$!` is an MSYS pid that `tasklist` does not know, so each
+//! layer reports its own Windows pid: the shell through `/proc/$$/winpid`, and PowerShell writes its own `$PID` plus
+//! `ping`'s `Start-Process -PassThru` pid to `gc.txt`. The three pids are then checked against `tasklist` before the
+//! kill (they must be alive, or "gone afterwards" proves nothing) and after it (they must all be gone).
 //!
 //! The comparison is the one the criterion names: a `tasklist` snapshot of the three pids before and after.
 #![allow(clippy::await_holding_lock)] // the process-wide serial lock (env vars, ports) is held across awaits on purpose
@@ -58,24 +59,16 @@ fn pid_alive(pid: u32) -> bool {
 
 /// The three layers' Windows pids, written by each layer itself.
 ///
-/// The shell writes its own Windows pid. The native `python` middle layer starts `ping` (a real grandchild) and writes
-/// both its own pid and `ping`'s pid: `os.getpid()` is already a Windows pid, and `Popen.pid` is the child's, so no
-/// MSYS translation is needed for those two.
+/// The shell writes its own Windows pid. The native PowerShell middle layer starts `ping` (a real grandchild) through
+/// `Start-Process -PassThru` and writes `$PID` (PowerShell's own Windows pid) plus `ping`'s pid to `gc.txt`; no MSYS
+/// translation is needed for those two.
 fn tree_command() -> String {
-    // The model-visible shape is a bare `python` reached through bash; on a machine whose PATH has no working
-    // `python` (this one has a broken `py.exe` launcher) the test names the interpreter explicitly through the same
-    // variable the other subprocess tests use, so the tree it builds is the real one rather than a failed spawn.
-    let interpreter = std::env::var("FREEHAND_TEST_PYTHON").unwrap_or_else(|_| "python".to_string());
-    let quoted = interpreter.replace('\'', r#"'\''"#);
-    format!(
-        concat!(
-            r#"echo "$(cat /proc/$$/winpid)" > tree.txt; "#,
-            r#"'{interpreter}' -c "import subprocess,os; p=subprocess.Popen(['ping','-n','200','127.0.0.1']); "#,
-            r#"open('gc.txt','w').write('%d %d' % (os.getpid(), p.pid)); p.wait()" & "#,
-            r#"sleep 1; wait"#
-        ),
-        interpreter = quoted
+    concat!(
+        r#"echo "$(cat /proc/$$/winpid)" > tree.txt; "#,
+        r#"powershell -NoProfile -Command '$p = Start-Process ping -ArgumentList "-n 200 127.0.0.1" -PassThru -WindowStyle Hidden; Set-Content -Path gc.txt -Value "$PID $($p.Id)"; $p.WaitForExit()' & "#,
+        r#"sleep 1; wait"#
     )
+    .to_string()
 }
 
 fn read_pids(path: &Path) -> Option<Vec<u32>> {

@@ -52,7 +52,7 @@ pub(crate) async fn p_undo(
     let workdir = control::session_workdir(&session, controller.cwd());
     // `server.Hub.folder`: `idle_folder` idles every conversation in the folder and `c.idle()` raises for a running
     // turn, so this session is refused too — with the sentence `idle()` uses, not the folder one.
-    controller.idle_guard()?;
+    let _idle = controller.idle_guard()?;
     // Another conversation in this folder refuses before anything is restored.
     if let Some(message) = folder_in_use(&hub, &workdir, &sid) {
         return Err(control_error(message));
@@ -79,7 +79,7 @@ pub(crate) async fn p_put_back(
     let controller = hub.controller_async(&sid).await?;
     let session = controller.dir().to_path_buf();
     let workdir = control::session_workdir(&session, controller.cwd());
-    controller.idle_guard()?;
+    let _idle = controller.idle_guard()?;
     if let Some(message) = folder_in_use(&hub, &workdir, &sid) {
         return Err(control_error(message));
     }
@@ -142,7 +142,7 @@ pub(crate) async fn p_rewind(
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
     // `server.Hub.folder`: `c.idle()` before the folder check.
-    controller.idle_guard()?;
+    let _idle = controller.idle_guard()?;
     let session = controller.dir().to_path_buf();
     let workdir = control::session_workdir(&session, controller.cwd());
     let what = data.get("what").and_then(Value::as_str).unwrap_or("").to_string();

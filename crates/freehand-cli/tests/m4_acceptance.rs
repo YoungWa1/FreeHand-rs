@@ -306,6 +306,7 @@ fn settings_merge_sources_are_byte_exact() {
             "reasoning_effort": "high",
             "context_window": null,
             "max_output_tokens": null,
+            "image_max_bytes": null,
             "request_extra": null,
             "service_tier": null
         },
@@ -356,6 +357,7 @@ fn settings_merge_sources_are_byte_exact() {
             "reasoning_effort": "high",
             "context_window": null,
             "max_output_tokens": null,
+            "image_max_bytes": null,
             "request_extra": null,
             "service_tier": null
         },
@@ -399,6 +401,7 @@ fn settings_merge_sources_are_byte_exact() {
             "reasoning_effort": "high",
             "context_window": null,
             "max_output_tokens": null,
+            "image_max_bytes": null,
             "request_extra": null,
             "service_tier": null
         },
@@ -691,6 +694,7 @@ fn a_m4_03_changed_provider_keeps_the_settings_gate_and_the_defaults_fall_back()
             "reasoning_effort": "low",
             "context_window": null,
             "max_output_tokens": null,
+            "image_max_bytes": null,
             "request_extra": null,
             "service_tier": null
         },
@@ -727,6 +731,7 @@ fn a_m4_03_the_default_context_window_comes_from_the_table_then_the_cache() {
             "reasoning_effort": "high",
             "context_window": null,
             "max_output_tokens": null,
+            "image_max_bytes": null,
             "request_extra": null,
             "service_tier": null
         },

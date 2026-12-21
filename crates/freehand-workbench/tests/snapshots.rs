@@ -889,3 +889,92 @@ fn sessions_in_one_folder_share_one_store_and_a_repository_lends_its_objects() {
         "each session keeps its own index"
     );
 }
+
+// ---- 0.1.6: literal pathspecs, links on the way, and checkpoint order ----------------------------------------- //
+
+#[test]
+fn rewind_keeps_edits_to_other_files_when_the_turn_touched_a_bracket_glob_name() {
+    // `git checkout -- [a]b.txt` reads the name as a pattern and would also restore `ab.txt`, which the turn never
+    // touched. The restore passes `:(literal)` pathspecs.
+    let fx = Fixture::new("literal-bracket");
+    fx.write("[a]b.txt", "bracket0\n");
+    fx.write("ab.txt", "ab0\n");
+    let store = fx.begin();
+    let commit = store.last_commit().expect("a commit");
+    fx.write("[a]b.txt", "bracket-agent\n");
+    let end = fx.end_commit(&store, &commit);
+    snapshots::finish(&store, &commit, &end).expect("finish");
+    fx.write("ab.txt", "ab-human\n");
+
+    snapshots::restore_to(&store, &commit, true, false).expect("restore");
+
+    assert_eq!(fx.read("[a]b.txt"), "bracket0\n");
+    assert_eq!(
+        fx.read("ab.txt"),
+        "ab-human\n",
+        "the file the turn never touched keeps the person's edit"
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn rewind_keeps_edits_to_other_files_when_the_turn_touched_a_star_glob_name() {
+    let fx = Fixture::new("literal-star");
+    fx.write("*.txt", "star0\n");
+    fx.write("sub/b.txt", "b0\n");
+    let store = fx.begin();
+    let commit = store.last_commit().expect("a commit");
+    fx.write("*.txt", "star-agent\n");
+    let end = fx.end_commit(&store, &commit);
+    snapshots::finish(&store, &commit, &end).expect("finish");
+    fx.write("sub/b.txt", "b-human\n");
+
+    snapshots::restore_to(&store, &commit, true, false).expect("restore");
+
+    assert_eq!(fx.read("*.txt"), "star0\n");
+    assert_eq!(fx.read("sub/b.txt"), "b-human\n");
+}
+
+#[test]
+fn undo_refuses_when_a_folder_became_a_link_out_of_the_work_tree() {
+    let fx = Fixture::new("link-refusal");
+    fx.write("sub/victim.txt", "inside v1\n");
+    let store = fx.begin();
+    let commit = store.last_commit().expect("a commit");
+    fx.write("sub/victim.txt", "inside v2\n");
+    fx.write("sub/added.txt", "added by the turn\n");
+    let end = fx.end_commit(&store, &commit);
+    snapshots::finish(&store, &commit, &end).expect("finish");
+
+    let outside = fx.tmp.path.join("outside");
+    fs::create_dir_all(&outside).expect("outside dir");
+    fs::write(outside.join("victim.txt"), "outside data\n").expect("outside victim");
+    fs::write(outside.join("added.txt"), "outside file of the same name\n").expect("outside added");
+    fs::rename(fx.workdir.join("sub/victim.txt"), fx.workdir.join("victim-moved.txt")).expect("move victim");
+    fs::remove_file(fx.workdir.join("sub/added.txt")).expect("remove added");
+    fs::remove_dir(fx.workdir.join("sub")).expect("remove sub");
+    let link = fx.workdir.join("sub");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+    #[cfg(windows)]
+    if std::os::windows::fs::symlink_dir(&outside, &link).is_err() {
+        return; // creating a directory link needs a privilege this machine may not grant
+    }
+
+    let entries = store.entries().expect("entries");
+    let error = snapshots::restore_to(&store, &commit, true, true).expect_err("the link is refused");
+    assert!(error.to_string().contains("reached through a link"), "got: {error}");
+    assert_eq!(
+        fs::read_to_string(outside.join("victim.txt")).unwrap(),
+        "outside data\n"
+    );
+    assert_eq!(
+        fs::read_to_string(outside.join("added.txt")).unwrap(),
+        "outside file of the same name\n"
+    );
+    assert_eq!(
+        store.entries().expect("entries").len(),
+        entries.len(),
+        "checkpoints are kept"
+    );
+}

@@ -184,11 +184,11 @@ fn local_image_paths_are_materialized_with_upstreams_words() {
     );
     assert_eq!(
         content[3]["text"],
-        "[harness] image not sent: 'tests/fixtures/images/missing.png' does not exist or is not a regular file."
+        "[harness] image not sent: image does not exist or is not a regular file."
     );
     assert_eq!(
         content[4]["text"],
-        "[harness] image not sent: 'tests/fixtures/images/not_image.txt' is not a supported PNG, JPEG, GIF or WEBP image."
+        "[harness] image not sent: not a supported PNG, JPEG, GIF or WEBP image."
     );
     assert_eq!(
         content[5]["text"],
@@ -239,7 +239,7 @@ fn a_missing_workdir_defaults_to_slash_app() {
     let content = body["messages"][0]["content"].as_array().unwrap();
     assert_eq!(
         content[0]["text"],
-        "[harness] image not sent: 'tests/fixtures/images/one.png' does not exist or is not a regular file."
+        "[harness] image not sent: image does not exist or is not a regular file."
     );
     // An empty path is falsy, so it takes the "no local image path" branch.
     assert_eq!(

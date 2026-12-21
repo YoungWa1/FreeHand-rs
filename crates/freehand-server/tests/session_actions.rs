@@ -700,3 +700,24 @@ async fn config_of_an_unknown_session_is_404() {
         json!({ "error": "No such session.", "code": "error" })
     );
 }
+
+#[test]
+fn an_idle_action_blocks_send_and_delete_closes_the_controller() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    let controller = fixture.hub.controller(SID).expect("controller");
+    let lease = controller.idle_guard().expect("idle");
+    // F86: while undo/rewind/delete-like work holds the idle lease, a send must not start a turn.
+    let refused = controller
+        .send("hello", Vec::new(), "queue")
+        .expect_err("send during an idle action");
+    assert!(format!("{refused:?}").contains("current action"), "{refused:?}");
+    drop(lease);
+    // Deleting closes the controller; an in-flight Arc cannot start a turn in the moved folder.
+    fixture.hub.remove(SID).expect("remove");
+    assert!(controller.closed());
+    let closed = controller
+        .send("again", Vec::new(), "queue")
+        .expect_err("send after delete");
+    assert!(format!("{closed:?}").contains("deleted"), "{closed:?}");
+}

@@ -292,7 +292,7 @@ fn live_models(provider: Option<&str>) -> Result<Vec<crate::auth::ModelEntry>, S
                 .map_err(|error| crate::auth::discovery_message(&error));
         }
     }
-    let key = crate::auth::resolve_api_key(&store, prov, None, Some(&env));
+    let key = crate::auth::request_key(&store, prov, if env.is_empty() { None } else { Some(&env) })?;
     if key.is_none() && base.trim_end_matches('/') == prov.api_base().trim_end_matches('/') {
         return Err(credentials_problem(&settings, &store).unwrap_or_else(|| format!("Set {env}.")));
     }
@@ -454,12 +454,13 @@ fn setting_str(settings: &Map<String, Value>, key: &str) -> Option<String> {
     settings.get(key).filter(|value| py_truthy(value)).map(py_str)
 }
 
-/// `providers.api_key(env)` (`providers.api_key`): the environment first, then the saved key.
+/// `providers.api_key(env)` (`providers.api_key`): the environment first, then the saved key; surrounding whitespace
+/// is trimmed (0.1.6).
 fn api_key(env_name: &str, store: &Store) -> Option<String> {
     if let Some(value) = env::var_os(env_name).filter(|value| !value.is_empty()) {
-        return Some(value.to_string_lossy().into_owned());
+        return Some(value.to_string_lossy().trim().to_string());
     }
-    store.api_keys().get(env_name).cloned()
+    store.api_keys().get(env_name).map(|value| value.trim().to_string())
 }
 
 /// `session.credentials_problem`: the exact sentence for a present Copilot runtime with no signed-in identity.
@@ -499,7 +500,7 @@ fn credentials_problem(settings: &Map<String, Value>, store: &Store) -> Option<S
     if name == Provider::Responses.name() && (mode == "auto" || mode == "chatgpt") && store.has_login() {
         return None;
     }
-    if (mode == "auto" || mode == "api_key") && api_key(&env_name, store).is_some() {
+    if (mode == "auto" || mode == "api_key") && api_key(&env_name, store).is_some_and(|key| !key.is_empty()) {
         return None;
     }
     if name == Provider::Anthropic.name() {
@@ -992,6 +993,13 @@ pub async fn check(args: CheckArgs) -> Result<i32, String> {
         }
         let base = py_str(cfg.get("api_base").unwrap_or(&Value::Null));
         let env = py_str(cfg.get("api_key_env").unwrap_or(&Value::Null));
+        let key = match resolved_key(&cfg, &env) {
+            Ok(key) => key,
+            Err(message) => {
+                eprintln!("{message}");
+                return Ok(1);
+            }
+        };
         let _ = writeln!(out, "Freehand {PRODUCT_VERSION} check: {prov_name} at {base}");
         let mut slugs: Vec<String> = Vec::new();
         let listed = if prov_name == crate::copilot::PROVIDER {
@@ -1021,7 +1029,6 @@ pub async fn check(args: CheckArgs) -> Result<i32, String> {
                 }
             }
         } else {
-            let key = resolved_key(&cfg, &env);
             match crate::auth::list_models(key.as_deref().unwrap_or(""), &base, &prov_name) {
                 Ok(listed) => listed,
                 Err(error) => {
@@ -1219,8 +1226,9 @@ fn headless_settings() -> Map<String, Value> {
     crate::headless::load_settings()
 }
 
-/// The API key this config would send: the explicit `api_key_env` first, then the provider's own variable.
-fn resolved_key(cfg: &Map<String, Value>, env: &str) -> Option<String> {
+/// The API key this config would send: the explicit `api_key_env` first, then the provider's own variable, validated
+/// like `providers.request_key`.
+fn resolved_key(cfg: &Map<String, Value>, env: &str) -> Result<Option<String>, String> {
     let provider = freehand_providers::provider::Provider::parse(
         cfg.get("provider")
             .and_then(Value::as_str)
@@ -1238,22 +1246,12 @@ fn resolved_key(cfg: &Map<String, Value>, env: &str) -> Option<String> {
     } else {
         env.to_string()
     };
-    let _ = provider;
     if name.is_empty() {
-        return None;
+        return Ok(None);
     }
     let store = Store::new();
-    crate::auth::resolve_api_key(
-        &store,
-        freehand_providers::provider::Provider::parse(
-            cfg.get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or(freehand_providers::RESPONSES),
-        )
-        .unwrap_or(freehand_providers::provider::Provider::Responses),
-        None,
-        Some(&name),
-    )
+    let key = crate::auth::resolve_api_key(&store, provider, None, Some(&name));
+    crate::auth::validate_api_key(key, &name)
 }
 
 /// `f"{n:,}"`.

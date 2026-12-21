@@ -224,13 +224,29 @@ impl Subscription {
 
     /// The live half of the stream, holding the guard so dropping the response unregisters the listener.
     pub fn live(self) -> impl Stream<Item = Result<Event, Infallible>> {
+        self.live_after(0)
+    }
+
+    /// [`Subscription::live`], dropping events whose seq is at or below `min_seq` — those already belong to the
+    /// `hello.snapshot` a replacement connection was opened with.
+    pub fn live_after(self, min_seq: u64) -> impl Stream<Item = Result<Event, Infallible>> {
         let Subscription { receiver, guard, .. } = self;
-        stream::unfold((receiver, guard), |(mut receiver, guard)| async move {
-            receiver
-                .recv()
-                .await
-                .map(|event| (Ok(frame(&event)), (receiver, guard)))
-        })
+        stream::unfold(
+            (receiver, guard, min_seq),
+            |(mut receiver, guard, min_seq)| async move {
+                loop {
+                    let event = receiver.recv().await?;
+                    if event
+                        .get("seq")
+                        .and_then(Value::as_u64)
+                        .is_some_and(|seq| seq <= min_seq)
+                    {
+                        continue;
+                    }
+                    return Some((Ok(frame(&event)), (receiver, guard, min_seq)));
+                }
+            },
+        )
     }
 }
 
@@ -311,19 +327,59 @@ impl Session {
 /// The `hello` frame's `seq` and `state` are read under the subscription lock itself
 /// ([`EventLog::subscribe_hello`]): Python's `state()` takes the same `RLock` again a moment later, and Rust's `Mutex`
 /// is not reentrant, so the natural port would either deadlock or pair a `seq` with a state from a later event.
-pub fn response(session: &Arc<Session>, after: Option<u64>, ping: Duration) -> Response {
-    let (mut subscription, state) = session.subscribe_hello(after);
+pub fn response(
+    session: &Arc<Session>,
+    after: Option<u64>,
+    ping: Duration,
+    shutdown: tokio::sync::watch::Receiver<bool>,
+) -> Response {
+    let (subscription, state) = session.subscribe_hello(after);
+    response_with(subscription, state, None, ping, shutdown)
+}
+
+/// `events()` reply for an already-subscribed stream: optionally carries a recent-history replacement `snapshot` in
+/// `hello`, and skips any queued live event up to the snapshot's sequence number.
+pub fn response_with(
+    mut subscription: Subscription,
+    state: Value,
+    snapshot: Option<Value>,
+    ping: Duration,
+    mut shutdown: tokio::sync::watch::Receiver<bool>,
+) -> Response {
     let resumed = subscription.resumed();
-    let hello = json!({
+    let hello_seq = snapshot
+        .as_ref()
+        .and_then(|value| value.get("seq").and_then(Value::as_u64))
+        .unwrap_or(subscription.seq);
+    let mut hello = json!({
         "type": "hello",
         "state": state,
         "resumed": resumed,
-        "seq": subscription.seq,
+        "seq": hello_seq,
     });
+    if let Some(snapshot) = snapshot {
+        if let Value::Object(map) = &mut hello {
+            map.insert("snapshot".to_string(), snapshot);
+        }
+    }
     let mut head: Vec<Event> = Vec::with_capacity(1 + BUFFER);
     head.push(frame(&hello));
     head.extend(subscription.take_missed().iter().map(frame));
-    let body = stream::iter(head.into_iter().map(Ok)).chain(subscription.live());
+    // End the stream when the server starts its graceful shutdown (F45/F83): an open SSE connection never
+    // finishes on its own, so axum's `with_graceful_shutdown` would otherwise wait forever.
+    let stop = async move {
+        if *shutdown.borrow() {
+            return;
+        }
+        while shutdown.changed().await.is_ok() {
+            if *shutdown.borrow() {
+                return;
+            }
+        }
+    };
+    let body = stream::iter(head.into_iter().map(Ok))
+        .chain(subscription.live_after(hello_seq))
+        .take_until(stop);
     let sse = Sse::new(body).keep_alive(KeepAlive::new().interval(ping).text("ping"));
     let mut response = sse.into_response();
     let headers = response.headers_mut();

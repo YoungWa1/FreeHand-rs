@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use std::rc::Rc;
 
 use freehand_tui::app::{App, EmptySession, Image, Turn};
+use freehand_tui::commands::{LoginResult, LoginUpdate, Session};
 use freehand_tui::input::{self, action_for_ctx, Action, Key, Mode};
 use freehand_tui::layout::Layout;
 use freehand_tui::log::cells;
@@ -80,6 +81,54 @@ fn lines(app: &App) -> &[String] {
 fn footer_width(app: &mut App) -> usize {
     let frame = app.frame();
     cells(frame.last().expect("a frame always has a footer"))
+}
+
+/// A session whose background sign-in the test drives by hand (F32).
+struct LoginScript {
+    updates: VecDeque<LoginUpdate>,
+    pending: bool,
+}
+
+impl Session for LoginScript {
+    fn poll_login(&mut self) -> Option<LoginUpdate> {
+        let update = self.updates.pop_front();
+        if matches!(update, Some(LoginUpdate::Done(_))) {
+            self.pending = false;
+        }
+        update
+    }
+
+    fn login_pending(&self) -> bool {
+        self.pending
+    }
+}
+
+#[test]
+fn background_login_lines_and_final_result_reach_the_log() {
+    let mut updates = VecDeque::new();
+    updates.push_back(LoginUpdate::Lines(vec!["Open https://example.test/auth".to_string()]));
+    updates.push_back(LoginUpdate::Done(LoginResult::KeySaved {
+        label: "OpenAI".to_string(),
+        path: "auth.json".to_string(),
+        env_name: None,
+    }));
+    let session = LoginScript { updates, pending: true };
+    let mut app = App::with_parts(
+        80,
+        24,
+        Mode::FullScreen,
+        Box::new(session),
+        Box::new(Scripted(Script::default())),
+    );
+    assert!(app.pump(), "the streamed line and final result are updates");
+    assert!(lines(&app)
+        .iter()
+        .any(|line| line.contains("Open https://example.test/auth")));
+    assert!(lines(&app)
+        .iter()
+        .any(|line| line.contains("API key saved in auth.json")));
+    assert!(!app.session.login_pending());
+    assert!(!app.pump(), "nothing left to do");
 }
 
 #[test]
@@ -466,6 +515,7 @@ fn driver_harness(token: Option<&str>) -> (App, DriverTurn) {
     let image = token.map(|token| Image {
         token: token.to_string(),
         bytes: Vec::new(),
+        label: "clipboard".to_string(),
     });
     let turn = DriverTurn {
         image: Rc::new(RefCell::new(image)),

@@ -68,6 +68,10 @@ pub struct ModelReply {
     pub stop_reason: Option<String>,
     /// `resp["model"]`: the model the service says answered, which may differ from the requested one.
     pub model: Option<String>,
+    /// `resp["_provider_context_window"]` (0.1.6 Copilot): the active prompt window the runtime reported.
+    pub provider_context_window: Option<u64>,
+    /// `resp["_provider_context_tokens"]` (0.1.6 Copilot): the imported context size the runtime reported.
+    pub provider_context_tokens: Option<u64>,
 }
 
 impl Default for ModelReply {
@@ -80,6 +84,8 @@ impl Default for ModelReply {
             refusal: None,
             stop_reason: None,
             model: None,
+            provider_context_window: None,
+            provider_context_tokens: None,
         }
     }
 }
@@ -99,6 +105,8 @@ impl From<SendReply> for ModelReply {
             refusal: reply.refusal,
             stop_reason: reply.stop_reason,
             model: reply.model.as_ref().map(model_name),
+            provider_context_window: reply.provider_context_window,
+            provider_context_tokens: reply.provider_context_tokens,
         }
     }
 }
@@ -174,8 +182,10 @@ impl ModelFailure {
     /// A failure that retrying cannot fix and that no recovery branch recognises; `run_turn` returns it to the
     /// caller, which turns it into the person-facing `error` status.
     pub fn new(message: impl Into<String>) -> Self {
+        let message = message.into();
         Self {
-            message: message.into(),
+            body: message.clone(),
+            message,
             ..Default::default()
         }
     }
@@ -233,7 +243,9 @@ impl ModelFailure {
             body: error.body().to_string(),
             code: error.code().map(str::to_string),
             layer: layer.to_string(),
-            retry_after: error.retry_after().map(|seconds| seconds as f32),
+            retry_after: error
+                .retry_after()
+                .map(|seconds| seconds.clamp(0.0, freehand_providers::retry::MAX_RETRY_AFTER_SECS) as f32),
             retried_s: 0.0,
         }
     }
@@ -299,6 +311,18 @@ fn schema_error_regex() -> &'static regex::Regex {
 /// `image_input_error(body)` (`agent.image_input_error`): some gateways report image validation as an HTTP 200 stream with
 /// an unknown error code, so the text is the only signal. Verbatim regex, `re.I`.
 fn image_input_error(body: &str) -> bool {
+    // 0.1.6: a generic processing failure can be transient; only an explicit input rejection is permanent.
+    let code = freehand_providers::error::error_code(body);
+    if code.as_deref() == Some("invalid_request_error") {
+        static DETAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+        let detail_re = DETAIL.get_or_init(|| {
+            regex::Regex::new(r"(?i)^could not process (?:the )?image[.!]?$").expect("image detail regex")
+        });
+        let detail = freehand_core::text::error_detail(body);
+        if detail_re.is_match(detail.trim()) {
+            return true;
+        }
+    }
     static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
     let regex = RE.get_or_init(|| {
         regex::Regex::new(
@@ -321,7 +345,9 @@ fn body_mentions_image(body: &str) -> bool {
 /// The whole condition of `agent.image_input_error`: this failure is about an attached image. The 400/422 branch reads
 /// the body's words; the 200 branch reads [`image_input_error`].
 fn image_rejected(failure: &ModelFailure) -> bool {
-    (matches!(failure.status, 400 | 422) && body_mentions_image(&failure.body))
+    // Upstream includes `image_input_error` in the 400/422 branch too (F17): gateways report `invalid_image`
+    // on a 400 without the word "image" on a word boundary, and the strip-images recovery must still run.
+    (matches!(failure.status, 400 | 422) && (body_mentions_image(&failure.body) || image_input_error(&failure.body)))
         || (failure.status == 200 && image_input_error(&failure.body))
 }
 
@@ -422,6 +448,12 @@ pub trait ModelClient: Send + Sync {
 
     /// A message typed while the call is in flight (`agent.queue_message` into a live socket). The default drops it:
     /// a scripted double has no mid-turn transport, so the turn loop's inbox keeps the message for the next call.
+    /// `agent.Agent.fallback_http` (F11): after a WebSocket call exhausted its retry budget, switch this session to
+    /// HTTPS and reset the budget. Returns true when the fallback was taken; the default is no WebSocket transport.
+    fn fallback_http(&self, _detail: &str) -> bool {
+        false
+    }
+
     fn steer(&self, _text: &str) {}
 
     /// Text the transport steered into the response that just finished; the loop journals it as delivered.
@@ -442,6 +474,23 @@ pub trait ModelClient: Send + Sync {
 
     /// `agent.trace.note(self._req, kind, **fields)` (`agent.Agent._on_stream`, agent.Agent.handle_refusal): a summary or refusal note attached
     /// to the request that produced it. A scripted client has no trace, so the default is a no-op.
+    /// `agent.Agent._interactive` (0.1.6): headless runs omit the bash `description` argument from the tool
+    /// schema; interactive runs keep it.
+    fn set_interactive(&self, _interactive: bool) {}
+
+    /// The exact Anthropic wire body of the last call, when cache keep-alive may refresh it (0.1.6).
+    fn anthropic_wire(&self) -> Option<Value> {
+        None
+    }
+
+    /// Refresh the Anthropic prompt cache with a zero-output request; returns the normalised usage object.
+    fn cache_keepalive<'a>(
+        &'a self,
+        _wire: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, ModelFailure>> + Send + 'a>> {
+        Box::pin(async { Err(ModelFailure::new("cache keep-alive is not supported by this client")) })
+    }
+
     fn trace_note(&self, _kind: &str, _fields: Map<String, Value>) {}
 
     /// `agent.trace.edit(...)` (`agent.Agent.handle_refusal`, agent.Agent.compact_context): the transcript before and after a context edit.
@@ -534,7 +583,7 @@ pub enum TurnEnd {
     TurnsExhausted,
     /// The cost limit was reached. Separate from [`TurnEnd::TurnsExhausted`] so the caller can report which limit
     /// fired (`agent.Agent.submit`/`1688` says `stopped_max_cost`, `agent.Agent.submit` says `stopped_max_turns`).
-    MaxCost,
+    MaxCost(String),
     /// `context_full` (`agent.Agent.submit`/`1751`): the conversation no longer fits the model's window and compaction
     /// either was not enabled or could not make it smaller. The text is the person-facing summary upstream returns.
     ContextFull(String),
@@ -605,6 +654,14 @@ pub struct TurnState<'a> {
     /// `self._compacting`: true while a summary request runs. It suppresses stream events (`agent.Agent.run_turn`) and
     /// marks the `model_call` journal line with `purpose: "compaction"` (`agent.Agent.run_turn`).
     pub compacting: bool,
+    /// `self.context_est` (`agent.Agent`): the estimate after an edit until the next request reports usage (F93).
+    pub context_est: Option<u64>,
+    /// 0.1.6 cache keep-alive state: when the last request began, its wire body and cached prefix size.
+    pub request_started: Option<f64>,
+    pub cache_tokens: u64,
+    pub keepalive_wire: Option<Value>,
+    pub keepalive_t0: Option<f64>,
+    pub keepalive_tokens: u64,
 }
 
 /// Where a turn runs: its directory, the config it obeys, the model client it asks, and the queue of messages typed
@@ -620,6 +677,8 @@ pub struct TurnEnv<'a> {
     /// `agent._inbox` (`agent.Agent.__init__`): messages typed while a turn runs, with their image parts, in delivery
     /// order. The loop drains it at the top of every iteration (`agent.Agent.__init__`), before `turn += 1`.
     pub inbox: Option<&'a Mutex<Vec<PendingMessage>>>,
+    /// Where the turn loop publishes its live context snapshot for the web controller (F92).
+    pub live: Option<&'a Arc<Mutex<Value>>>,
 }
 
 /// Everything a turn needs that is not the model.
@@ -652,12 +711,19 @@ impl<'a> TurnCtx<'a> {
                 last_request: None,
                 last_latency_s: 0.0,
                 compacting: false,
+                context_est: None,
+                request_started: None,
+                cache_tokens: 0,
+                keepalive_wire: None,
+                keepalive_t0: None,
+                keepalive_tokens: 0,
             },
             env: TurnEnv {
                 dir,
                 cfg,
                 client,
                 inbox: None,
+                live: None,
             },
             io: TurnIo {
                 cancel: None,
@@ -708,9 +774,24 @@ impl From<ModelFailure> for RunErr {
     }
 }
 
+/// Publish what `GET /api/sessions/{sid}/context` shows while a turn runs (F92): the live items, the last
+/// reported context size and the configured window.
+pub fn publish_live(ctx: &TurnCtx<'_>) {
+    let Some(sink) = ctx.env.live else { return };
+    let snapshot = json!({
+        "items": ctx.state.store.items,
+        "last_context_tokens": meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS),
+        "context_window": ctx.env.cfg.get("context_window").cloned().unwrap_or(Value::Null),
+    });
+    if let Ok(mut slot) = sink.lock() {
+        *slot = snapshot;
+    }
+}
+
 /// Run one turn. The caller loops until this returns something other than [`TurnEnd::Replied`].
 pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
     ensure_meta(ctx);
+    publish_live(ctx);
     // `agent.Agent.journal`: "Keep session-wide turn numbers while giving each run its own loop budget." `meta["turn"]`
     // keeps accumulating across runs (the status line, `meta.json` and the journal name the session-wide number);
     // only the stop condition below is a difference. A resumed session therefore gets a fresh budget, which is the
@@ -721,37 +802,50 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
     let mut progress = progress_enabled(ctx.env.cfg).then(|| progress::Reminder::new(ctx.io.monotonic.clone()));
     // `agent.Agent.start`: after an overflow retry, that turn must not try to compact a second time.
     let mut overflow_compacted = false;
+    // `rollback` (0.1.6): the pre-compaction items and edit flag while a summary is in effect.
+    let mut rollback: Option<(Vec<Value>, bool)> = None;
     'turn: loop {
         // `agent.Agent.start` — the stop conditions are checked *before* the turn counter moves, and the turn
         // limit compares against this run's first turn, not the session's.
         if meta_u64(ctx.state.meta, meta::TURN).saturating_sub(start_turn) >= max_turns(ctx.env.cfg) {
             return Ok(TurnEnd::TurnsExhausted);
         }
-        if max_cost_hit(ctx.state.meta, ctx.env.cfg) {
-            return Ok(TurnEnd::MaxCost);
+        if let Some(reason) = budget_stop(ctx.state.meta, ctx.env.cfg) {
+            return Ok(TurnEnd::MaxCost(reason));
         }
         if is_cancelled(ctx) {
             return Ok(TurnEnd::Cancelled);
         }
         // `agent.Agent.run_turn` — another process or the person may have edited the transcript between turns.
         adopt_edits(ctx, "before the call")?;
+        // Older histories and offline edits may still refer to local files. Freeze them before the first send.
+        let frozen = crate::agent::capture_transcript_images(ctx.env.cfg, ctx.env.dir, &ctx.state.store.items);
+        if frozen != ctx.state.store.items {
+            ctx.state.store.items = frozen;
+            save_transcript_now(ctx, true)?;
+        }
         // `agent.Agent.run_turn`: notes belong *before* the coming request, never after it.
         flush_notes(ctx);
         // `agent.Agent.run_turn`: queued/steered messages enter the transcript here, before the counter moves.
         consume_pending(ctx)?;
         bump(ctx.state.meta, meta::TURN, 1);
+        publish_live(ctx);
 
         // `agent.Agent.run_turn`: threshold compaction, unless this turn already compacted for an overflow.
-        if !overflow_compacted {
+        // 0.1.6: remember the list before a summary; a service rejecting the compacted history restores it.
+        if rollback.is_none() {
+            let before_items = ctx.state.store.items.clone();
+            let before_pending = ctx.state.store.edited_pending;
             match compact_context(ctx, false).await {
-                Ok(_) => {}
+                Ok(true) => rollback = Some((before_items, before_pending)),
+                Ok(false) => {}
                 Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
                 Err(RunErr::Failed(failure)) => return Err(failure),
             }
         }
         // `agent.Agent.run_turn`: the summary call may have spent money, so the limit is checked a second time.
-        if max_cost_hit(ctx.state.meta, ctx.env.cfg) {
-            return Ok(TurnEnd::MaxCost);
+        if let Some(reason) = budget_stop(ctx.state.meta, ctx.env.cfg) {
+            return Ok(TurnEnd::MaxCost(reason));
         }
         // `agent.Agent.run_turn`: the reminder is appended straight to the provider, not through `notes`, then
         // journaled and saved so the transcript on disk is what the next request sends.
@@ -764,6 +858,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
 
         observe(ctx, "model_call", json!({"turn": meta_u64(ctx.state.meta, meta::TURN)}));
+        ctx.state.request_started = Some(now(ctx));
         // `agent.Agent.run_turn`: with compaction enabled, remember what this request is made of. After the call the
         // service's reported `input_tokens` become the anchor `context_tokens` reuses.
         let provider = compaction::provider_name(ctx.env.cfg);
@@ -785,12 +880,38 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                         overflow_compacted,
                     },
                 );
+                // 0.1.6: the service rejected the compacted history; restoring the original avoids paying for the
+                // same summary again.
+                if rollback.is_some() && failure.rejects_transcript_edit() {
+                    let (items, edited) = rollback.take().unwrap();
+                    ctx.state.store.items = items;
+                    ctx.state.store.edited_pending = edited;
+                    ctx.state.context_est = Some(compaction::context_tokens_with(
+                        ctx.env.cfg,
+                        &ctx.state.store.items,
+                        ctx.state.meta,
+                        &compaction::provider_name(ctx.env.cfg),
+                    ));
+                    journal_event(
+                        ctx,
+                        "transcript_revert",
+                        json!({"reason": "compaction", "error": truncate_chars(&failure.body, 1500)}),
+                    );
+                    save_transcript_now(ctx, true)?;
+                    save_meta_now(ctx)?;
+                    return Err(ModelFailure::new(format!(
+                        "The service rejected the compacted conversation. Restored the original and stopped to avoid repeated summary charges. {}",
+                        failure.message
+                    )));
+                }
                 for recovery in candidates {
                     match recovery {
                         // `agent.Agent.run_turn`: an effort validation error cannot be repaired by rewriting.
                         Recovery::EffortInvalid => return Err(failure),
                         // `agent.Agent.run_turn`: one forced compaction; if it cannot help, `context_full`.
                         Recovery::OverflowCompaction => {
+                            let before_items = ctx.state.store.items.clone();
+                            let before_pending = ctx.state.store.edited_pending;
                             let compacted = match compact_context(ctx, true).await {
                                 Ok(compacted) => compacted,
                                 Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
@@ -799,6 +920,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                             if !compacted {
                                 return Ok(TurnEnd::ContextFull(context_full_message(ctx)));
                             }
+                            rollback = Some((before_items, before_pending));
                             overflow_compacted = true;
                             continue 'turn;
                         }
@@ -882,6 +1004,9 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         // `agent.Agent.run_turn`: the API accepted what we sent, so an edit is no longer "pending".
         ctx.state.store.edited_pending = false;
         account(ctx, &reply);
+        prepare_keepalive(ctx, &reply);
+        rollback = None;
+        publish_live(ctx);
         // `agent.Agent.run_turn`: the request was accepted, so its real input count anchors the next estimate.
         if let Some(mut checkpoint) = checkpoint {
             if let Some(map) = checkpoint.as_object_mut() {
@@ -985,7 +1110,9 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             reminder.observe(&text);
         }
 
+        let response_start = ctx.state.store.items.len();
         ctx.state.store.items.extend(new_items);
+        publish_live(ctx);
         if reply.status == "incomplete" {
             // `agent.now`: `json.dumps(resp.get("incomplete_details"))`. The value now travels from the client
             // (it used to be absent, so this line always wrote `null`); a client that genuinely had none still
@@ -1090,6 +1217,11 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         // ---- the teardown order of docs §2.2; do not move a line of this block ------------------------------ //
         // `agent.Agent.save_transcript` ★ adopt an edit made through bash during this turn. `saved_len` stays where the last
         // `save_transcript` left it, so the tail is the current turn's items and nothing is appended twice.
+        // 0.1.6: the next disposable Copilot session imports the new tool output too; keep this estimate out of billing.
+        if !calls.is_empty() && compaction::provider_name(ctx.env.cfg) == "copilot" {
+            let extra = compaction::estimate(&Value::Array(ctx.state.store.items[response_start..].to_vec()));
+            ctx.state.context_est = Some(meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS) + extra);
+        }
         adopt_edits(ctx, "mid-turn")?;
         // `agent.Agent.save_transcript` ★ notes become one provider message, then the status line goes last.
         flush_notes(ctx);
@@ -1354,6 +1486,13 @@ fn classify_recovery(failure: &ModelFailure, inputs: RecoveryInputs) -> Vec<Reco
 /// * everything else is an HTTP status plus the service's code: every 5xx, 408/409/429, unless the code is one of
 ///   the 18 that retrying cannot fix (`agent.StreamFailure`, `agent.StreamFailure`).
 fn retryable(failure: &ModelFailure, layer: Layer, retry_after: Option<f64>) -> bool {
+    // Auth and TLS failures are final (F7/F18): retrying cannot refresh a missing sign-in or trust a bad certificate.
+    if matches!(
+        failure.code.as_deref(),
+        Some("need_login" | "auth_refresh" | "ssl_cert")
+    ) {
+        return false;
+    }
     // `agent.StreamFailure`: the transport already spent its three local attempts and wrote the sentence that says
     // what to start. Retrying it at the call layer would undo that limit and hide the answer.
     if failure.status == 0 && failure.code.as_deref() == Some(freehand_providers::transport::LOCAL_REFUSED_CODE) {
@@ -1364,9 +1503,15 @@ fn retryable(failure: &ModelFailure, layer: Layer, retry_after: Option<f64>) -> 
         return false;
     }
     match layer {
-        Layer::Connection if failure.status == 0 => true,
-        Layer::Stream => provider_retry::stream_failure_parts_retryable(failure.code.as_deref(), retry_after),
-        _ => provider_retry::is_retryable(failure.status, failure.code.as_deref()),
+        // The request layer only ever re-sends 5xx (`_send_request`: `exc.status < 500` raises, F19).
+        Layer::Request => freehand_providers::retry::request_retryable(failure.status, failure.code.as_deref()),
+        // Call-layer failures: a stream/transport event uses StreamFailure's rule; a real HTTP status uses
+        // call_model's stricter advice rule (408/409, rate-limit or Retry-After 429, Retry-After 5xx — F88).
+        Layer::Stream if failure.status == 0 || failure.status == 200 => {
+            provider_retry::stream_failure_parts_retryable(failure.code.as_deref(), retry_after)
+        }
+        Layer::Stream => provider_retry::call_layer_retryable(failure.status, failure.code.as_deref(), retry_after),
+        Layer::Connection => failure.status == 0,
     }
 }
 
@@ -1555,6 +1700,14 @@ async fn call_model_with(
         // `_gave_up` stamps how long the call had already waited, whether or not this attempt retries again.
         failure.retried_s = waited;
         let mut layer = Layer::of(&failure);
+        // Call-layer classification (F88/F19/F18): the request layer owns 5xx only; 408/409/429 use the stream
+        // budget; timeouts are bounded like stream failures; 4xx validation errors fail immediately.
+        if layer == Layer::Request && failure.status < 500 {
+            layer = Layer::Stream;
+        }
+        if layer == Layer::Connection && failure.code.as_deref() == Some("timeout") {
+            layer = Layer::Stream;
+        }
         // The client is the only part that sees reply headers: ask it before judging, because a stream failure's
         // retryability depends on whether the service said when to come back (`agent.Agent._gave_up`).
         let retry_after = ctx.env.client.retry_after(&failure);
@@ -1581,10 +1734,18 @@ async fn call_model_with(
                 let stream_limit = policy.limit(Layer::Stream);
                 let stream_used = attempts.get(&Layer::Stream).copied().unwrap_or(0);
                 if stream_limit.is_some_and(|limit| stream_used >= limit) {
+                    if ctx.env.client.fallback_http(&failure.message) {
+                        attempts.clear();
+                        continue;
+                    }
                     return Err(RunErr::Failed(failure));
                 }
                 layer = Layer::Stream;
                 used = stream_used;
+            } else if ctx.env.client.fallback_http(&failure.message) {
+                // The WebSocket budget is spent: the next attempt goes over HTTPS with a fresh budget (F11).
+                attempts.clear();
+                continue;
             } else {
                 return Err(RunErr::Failed(failure));
             }
@@ -1769,7 +1930,7 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     let original_sha = ctx.state.store.transcript_sha.clone();
     // `last_context, context_est = meta["last_context_tokens"], self.context_est` (`agent.Agent.account`). The summary
     // call's `account()` overwrites the first; `finally` puts the real value back and persists it.
-    let saved = compaction::snapshot_accounting(ctx.state.meta, None);
+    let saved = compaction::snapshot_accounting(ctx.state.meta, ctx.state.context_est);
     observe(
         ctx,
         "compaction_start",
@@ -1787,6 +1948,7 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     // `finally` (`agent.Agent.cancel`): restore the real counters and save `meta` on success, failure and cancel
     // alike — the summary request leaves its own input size behind otherwise.
     compaction::restore_on_failure(ctx.state.meta, saved);
+    ctx.state.context_est = saved.context_est;
     if let Err(error) = save_meta_now(ctx) {
         return Err(RunErr::Failed(error));
     }
@@ -1801,7 +1963,14 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     };
 
     // `agent.Agent.compact_context`: a summary that is empty or does not shrink the context must not be kept.
-    let replacement = Value::Array(compaction::apply(&ctx.state.store.items, &summary, &plan));
+    let mut replacement_items = compaction::apply(&ctx.state.store.items, &summary, &plan);
+    if compaction::provider_name(ctx.env.cfg) == "anthropic" && replacement_items.len() > 1 {
+        // Thinking is bound to the old prefix; strip it only on the replacement copies.
+        let mut kept: Vec<Value> = replacement_items.split_off(1);
+        ctx.env.client.strip_reasoning(&mut kept);
+        replacement_items.extend(kept);
+    }
+    let replacement = Value::Array(replacement_items);
     let original = Value::Array(ctx.state.store.items.clone());
     if summary.is_empty() || compaction::estimate(&replacement) >= compaction::estimate(&original) {
         compaction_event(
@@ -1867,17 +2036,20 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     save_meta_now(ctx)?;
     // `agent.Agent.compact_context`: the accepted summary resets the prompt-cache history (`self.request_ends = []`).
     ctx.env.client.clear_request_ends();
+    // `agent.Agent.compact_context`: `self.context_est = _compaction.context_tokens(self)` (F93).
+    let estimated_after = compaction::context_tokens_with(
+        ctx.env.cfg,
+        &ctx.state.store.items,
+        ctx.state.meta,
+        &compaction::provider_name(ctx.env.cfg),
+    );
+    ctx.state.context_est = Some(estimated_after);
     compaction_event(
         ctx,
         "compaction",
         json!({
             "tokens_before": before,
-            "estimated_tokens_after": compaction::context_tokens_with(
-                ctx.env.cfg,
-                &ctx.state.store.items,
-                ctx.state.meta,
-                &compaction::provider_name(ctx.env.cfg),
-            ),
+            "estimated_tokens_after": estimated_after,
             "old_items": old_items,
             "new_items": new_items,
             "archive": archive.display().to_string(),
@@ -1885,6 +2057,7 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
             "fallback": !enabled,
         }),
     );
+    publish_live(ctx);
     Ok(true)
 }
 
@@ -1912,6 +2085,10 @@ async fn summarize(ctx: &mut TurnCtx<'_>, plan: &compaction::Plan) -> Result<Str
             .cloned()
             .unwrap_or_default();
         let request_cfg = wired.get("cfg").cloned().unwrap_or_else(|| json!({}));
+        // 0.1.6: a split summary can have spent the budget on its first part.
+        if let Some(reason) = budget_stop(ctx.state.meta, ctx.env.cfg) {
+            return Err(RunErr::Failed(ModelFailure::new(reason)));
+        }
         // `agent.Agent.compact_context`: the same retry skeleton as a normal call, with the summary request's config.
         let reply = call_model_with(ctx, CallItems::External(&request_items), &request_cfg, None).await?;
         account(ctx, &reply);
@@ -2014,7 +2191,16 @@ async fn run_one_call(
         Some(text) => text,
         None if name == "bash" => match run_bash(ctx, &args, k).await {
             Ok(text) => text,
-            Err(bash::BashFailure::Cancelled) => return Err(RunErr::Cancelled),
+            Err(bash::BashFailure::Cancelled) => {
+                // Tell the interface the running step is stopped before the turn ends cancelled: without it the
+                // server black-box still thinks a tool is live (F85).
+                observe(
+                    ctx,
+                    "tool_end",
+                    json!({"name": name, "args": args, "result": "", "stopped": true}),
+                );
+                return Err(RunErr::Cancelled);
+            }
             // `agent.Agent.run_turn`: a tool that raises is the model's to see, not a crash — the error text becomes
             // the result and the turn goes on.
             Err(bash::BashFailure::Tool(message)) => {
@@ -2109,8 +2295,17 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
 
     // `agent.Agent.tool_bash`: before the shell is started, a configured `pre_bash` hook may refuse the command.
     // Its reason is the source's text (`bash: blocked by hook: …`) and is answered as tool output, not a failed turn.
+    // `agent.Agent.tool_bash`: before the shell is started, a configured `pre_bash` hook may refuse the command.
+    // Hooks spawn a child and wait on it (up to their timeout); run them on the blocking pool so they do not
+    // stall the async runtime thread (F84).
     if let Some(hooks) = ctx.io.hooks.as_ref() {
-        if let Some(reason) = hooks.pre_bash(&command) {
+        let hooks = Arc::clone(hooks);
+        let hook_command = command.clone();
+        let reason = tokio::task::spawn_blocking(move || hooks.pre_bash(&hook_command))
+            .await
+            .ok()
+            .flatten();
+        if let Some(reason) = reason {
             return Ok(format!("bash: blocked by hook: {reason}"));
         }
     }
@@ -2144,19 +2339,114 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
             .map(|value| value as usize)
             .unwrap_or(bash::DEFAULT_OUTPUT_MAX_CHARS),
     };
-    let outcome = bash::run(
-        &command,
-        &cwd,
-        &outfile,
-        Duration::from_secs(timeout as u64),
-        token,
-        &options,
-    )
-    .await?;
+    let mut keepalive_events: Vec<KeepaliveEvent> = Vec::new();
+    let outcome = {
+        let client = ctx.env.client;
+        let cfg_ka = ctx.env.cfg.clone();
+        let model_ka = freehand_core::py::py_str(cfg_ka.get("model").unwrap_or(&Value::Null));
+        let interval = keepalive_interval(&cfg_ka);
+        let last_tokens = ctx.state.keepalive_tokens;
+        let rates = interval
+            .and_then(|_| keepalive_rates(&cfg_ka, &model_ka, meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS)));
+        let max_refreshes = match cfg_ka.get("cache_keepalive_max") {
+            Some(Value::Number(number)) => number.as_i64().unwrap_or(200).max(0) as usize,
+            _ => 200usize,
+        };
+        let mut wire = ctx.state.keepalive_wire.clone();
+        let mut start = ctx.state.keepalive_t0;
+        let mut cost_now = meta_f64(ctx.state.meta, meta::COST_USD);
+        let stop_at = cost_now + last_tokens as f64 * rates.map(|(read, write)| write - read).unwrap_or(0.0);
+        let budget = cfg_ka.get("max_cost_usd").and_then(Value::as_f64);
+        let mut refreshes = 0usize;
+        let run = bash::run(
+            &command,
+            &cwd,
+            &outfile,
+            Duration::from_secs(timeout as u64),
+            token.clone(),
+            &options,
+        );
+        tokio::pin!(run);
+        let deadline = tokio::time::Instant::now() + Duration::from_secs_f64(timeout as f64);
+        'keep: loop {
+            let can_refresh =
+                interval.is_some() && rates.is_some() && wire.is_some() && start.is_some() && refreshes < max_refreshes;
+            if !can_refresh {
+                break 'keep run.await;
+            }
+            let interval_s = interval.unwrap();
+            let (read, _) = rates.unwrap();
+            let due = start.unwrap() + interval_s - now(ctx);
+            let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
+            if Duration::from_secs_f64(due.max(0.0)) >= remaining {
+                break 'keep run.await;
+            }
+            if due > 0.0 {
+                tokio::select! {
+                    result = &mut run => break 'keep result,
+                    _ = tokio::time::sleep(Duration::from_secs_f64(due)) => {}
+                }
+            }
+            let now_s = now(ctx);
+            let after = cost_now + last_tokens as f64 * read;
+            if after >= stop_at || budget.is_some_and(|limit| after > limit) {
+                break 'keep run.await;
+            }
+            if now_s - start.unwrap() >= 300.0 || token.is_cancelled() {
+                break 'keep run.await;
+            }
+            let request_wire = wire.clone().unwrap();
+            let mut refresh = Box::pin(client.cache_keepalive(&request_wire));
+            let result = tokio::select! {
+                result = &mut run => break 'keep result,
+                result = &mut refresh => result,
+            };
+            refreshes += 1;
+            match result {
+                Ok(usage) => {
+                    let reported = ReportedUsage::from_wire(usage.as_object());
+                    let (cost, known) = usage_cost(&cfg_ka, &model_ka, &reported, usage.get("cost_usd"));
+                    if known {
+                        cost_now += cost;
+                    }
+                    let hit =
+                        reported.cached.max(0) as u64 >= last_tokens && reported.written == 0 && reported.output == 0;
+                    keepalive_events.push(KeepaliveEvent::Ok {
+                        usage,
+                        hit,
+                        cost,
+                        known,
+                    });
+                    if !hit {
+                        wire = None;
+                    }
+                    start = Some(now(ctx));
+                }
+                Err(failure) => {
+                    let status = if failure.status == 0 {
+                        None
+                    } else {
+                        Some(failure.status)
+                    };
+                    keepalive_events.push(KeepaliveEvent::Failed { status });
+                    wire = None;
+                }
+            }
+        }
+    };
+    for event in keepalive_events {
+        apply_keepalive(ctx, event);
+    }
+    ctx.state.keepalive_wire = None;
+    ctx.state.keepalive_t0 = None;
+    let outcome = outcome?;
 
     // `agent.Agent.tool_bash`: observational, after the command has finished; a hook failure never fails the turn.
     if let Some(hooks) = ctx.io.hooks.as_ref() {
-        hooks.post_bash(&command, outcome.rc, outcome.duration_s);
+        let hooks = Arc::clone(hooks);
+        let hook_command = command.clone();
+        let (rc, duration_s) = (outcome.rc, outcome.duration_s);
+        let _ = tokio::task::spawn_blocking(move || hooks.post_bash(&hook_command, rc, duration_s)).await;
     }
 
     // `agent.Agent.tool_bash`: the counter and the journal line live inside `tool_bash`.
@@ -2246,7 +2536,31 @@ fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
     if !known {
         set(ctx.state.meta, meta::COST_KNOWN, Value::Bool(false));
     }
-    set(ctx.state.meta, meta::LAST_CONTEXT_TOKENS, json!(reported.input));
+    // `agent.Agent.account` (0.1.6): Copilot reports its active prompt window and the imported context size.
+    if compaction::provider_name(ctx.env.cfg) == "copilot" {
+        if let Some(limit) = reply.provider_context_window.filter(|limit| *limit > 0) {
+            if let Some(model) = ctx.env.cfg.get("model").cloned() {
+                set(
+                    ctx.state.meta,
+                    "copilot_window",
+                    json!({"model": model, "limit": limit}),
+                );
+            }
+        }
+    }
+    ctx.state.cache_tokens = (reported.cached.max(0) + reported.written.max(0)) as u64;
+    let context = if compaction::provider_name(ctx.env.cfg) == "copilot" {
+        let reported = reply
+            .provider_context_tokens
+            .filter(|tokens| *tokens > 0)
+            .map(|tokens| tokens as f64);
+        reported.unwrap_or(reported_input(reply))
+    } else {
+        reported_input(reply)
+    };
+    set(ctx.state.meta, meta::LAST_CONTEXT_TOKENS, json!(context as u64));
+    // `agent.Agent.account`: real usage replaces the post-edit estimate.
+    ctx.state.context_est = None;
     // `agent.Agent.account`: the session accumulator is rounded to one decimal after every call, like `latency_s`.
     let latency = round1(ctx.state.last_latency_s);
     set_f64(
@@ -2255,19 +2569,11 @@ fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
         round1(meta_f64(ctx.state.meta, meta::MODEL_LATENCY_S) + latency),
     );
 
-    // `agent.Agent.journal`: the journal records the model the *service* answered with (`resp.get("model")`) — `null` when
-    // it reported none, exactly like Python — while `request_model` is `str(cfg["model"])`, the name this call
-    // priced, `"None"` included.
     let answered = reply.model.clone().map(Value::String).unwrap_or(Value::Null);
-    // `agent.Agent.journal` with `calltrace.Trace.request/102`: the session's request number, allocated when the request
-    // went out (`turn.rs::TurnState::next_request`). Upstream reaches `1` on the first call, never `null`,
-    // once a provider actually sent something.
     let mut fields = Map::new();
     fields.insert("request".to_string(), json!(ctx.state.last_request.unwrap_or(0)));
     fields.insert("model".to_string(), answered);
     fields.insert("request_model".to_string(), Value::String(priced.clone()));
-    // `({"purpose": "compaction"} if self._compacting else {})` (`agent.Agent.journal`, `journal.rs` key order): the
-    // summary call is accounted like any other, but a replay must be able to tell it from the turn's own call.
     if ctx.state.compacting {
         fields.insert("purpose".to_string(), json!("compaction"));
     }
@@ -2282,12 +2588,152 @@ fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
         if known { json!(round6(cost)) } else { Value::Null },
     );
     fields.insert("latency_s".to_string(), json!(latency));
-    // `agent.Agent.account`: `incomplete=resp.get("incomplete_details")` — the reason, not a boolean.
     fields.insert(
         "incomplete".to_string(),
         reply.incomplete_details.clone().unwrap_or(Value::Null),
     );
     journal_event(ctx, "model_call", Value::Object(fields));
+}
+
+/// The input size the service reported for this call (`usage.input_tokens`), as the Python float `int(...)`.
+fn reported_input(reply: &ModelReply) -> f64 {
+    reply
+        .usage
+        .get("input_tokens")
+        .and_then(freehand_core::jsonnum::to_u64)
+        .unwrap_or(0) as f64
+}
+
+/// `cfg["cache_keepalive_s"]` when it is a usable interval (`0 < value < 300`, not a bool).
+fn keepalive_interval(cfg: &Value) -> Option<f64> {
+    match cfg.get("cache_keepalive_s") {
+        Some(Value::Number(number)) => number.as_f64().filter(|seconds| *seconds > 0.0 && *seconds < 300.0),
+        _ => None,
+    }
+}
+
+/// The read/write cache rates for a model at this input size, from the same tables `usage_cost` uses.
+fn keepalive_rates(cfg: &Value, model: &str, input: u64) -> Option<(f64, f64)> {
+    let (rates, _) = rates_for(cfg, model, input as i64)?;
+    (rates.cached_input > 0.0 && rates.cached_input < rates.cache_write)
+        .then_some((rates.cached_input, rates.cache_write))
+}
+
+fn rates_for(cfg: &Value, model: &str, input: i64) -> Option<(freehand_core::pricing::Rates, bool)> {
+    if let Some(pricing) = cfg.get("pricing_per_token").and_then(Value::as_object) {
+        let mut rates = rates_from(pricing);
+        if let Some(long) = pricing.get("long").and_then(Value::as_object) {
+            let above = pricing
+                .get("long_above")
+                .and_then(Value::as_f64)
+                .map(|v| v as i64)
+                .unwrap_or(LONG_CONTEXT_ABOVE as i64);
+            if input > above {
+                rates = rates_from(long);
+            }
+        }
+        return Some((rates, true));
+    }
+    if let Some(pricing) = lookup_pricing(&base_model(model)) {
+        let rates = match pricing.long {
+            Some(long) if input > pricing.long_above as i64 => long,
+            _ => pricing.base,
+        };
+        return Some((rates, true));
+    }
+    if let Some(pricing) = cached_pricing(model) {
+        let mut rates = rates_from(&pricing);
+        if let Some(long) = pricing.get("long").and_then(Value::as_object) {
+            let above = pricing
+                .get("long_above")
+                .and_then(Value::as_f64)
+                .map(|v| v as i64)
+                .unwrap_or(LONG_CONTEXT_ABOVE as i64);
+            if input > above {
+                rates = rates_from(long);
+            }
+        }
+        return Some((rates, true));
+    }
+    None
+}
+
+/// After a call: remember the exact Anthropic prefix for cache keep-alive while tools run (0.1.6).
+fn prepare_keepalive(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
+    ctx.state.keepalive_wire = None;
+    ctx.state.keepalive_t0 = None;
+    if compaction::provider_name(ctx.env.cfg) != "anthropic" {
+        return;
+    }
+    if keepalive_interval(ctx.env.cfg).is_none() || reply.stop_reason.as_deref() != Some("tool_use") {
+        return;
+    }
+    let usage = ReportedUsage::from_wire(reply.usage.as_object());
+    let tokens = (usage.cached.max(0) + usage.written.max(0)) as u64;
+    ctx.state.cache_tokens = tokens;
+    if tokens == 0 {
+        return;
+    }
+    if let Some(wire) = ctx.env.client.anthropic_wire() {
+        ctx.state.keepalive_wire = Some(wire);
+        ctx.state.keepalive_t0 = ctx.state.request_started.or_else(|| Some(now(ctx)));
+        ctx.state.keepalive_tokens = tokens;
+    }
+}
+
+/// One keep-alive outcome collected while a command ran; applied to the session counters after it finishes.
+enum KeepaliveEvent {
+    Ok {
+        usage: Value,
+        hit: bool,
+        cost: f64,
+        known: bool,
+    },
+    Failed {
+        status: Option<u16>,
+    },
+}
+
+fn apply_keepalive(ctx: &mut TurnCtx<'_>, event: KeepaliveEvent) {
+    match event {
+        KeepaliveEvent::Ok {
+            usage,
+            hit,
+            cost,
+            known,
+        } => {
+            let reported = ReportedUsage::from_wire(usage.as_object());
+            bump(ctx.state.meta, meta::INPUT_TOKENS, reported.input);
+            bump(ctx.state.meta, meta::CACHED_TOKENS, reported.cached);
+            bump(ctx.state.meta, meta::CACHE_WRITE_TOKENS, reported.written);
+            bump(ctx.state.meta, meta::OUTPUT_TOKENS, reported.output);
+            bump(ctx.state.meta, meta::REASONING_TOKENS, reported.reasoning);
+            let total = round6(meta_f64(ctx.state.meta, meta::COST_USD) + if known { cost } else { 0.0 });
+            set_f64(ctx.state.meta, meta::COST_USD, total);
+            if !known {
+                set(ctx.state.meta, meta::COST_KNOWN, Value::Bool(false));
+            }
+            bump(ctx.state.meta, "cache_keepalives", 1);
+            let cp = round6(meta_f64(ctx.state.meta, "cache_keepalive_cost_usd") + if known { cost } else { 0.0 });
+            set_f64(ctx.state.meta, "cache_keepalive_cost_usd", cp);
+            if !hit {
+                ctx.state.keepalive_wire = None;
+            }
+            journal_event(
+                ctx,
+                "cache_keepalive",
+                json!({
+                    "ok": true, "hit": hit, "input_tokens": reported.input, "cached_tokens": reported.cached,
+                    "cache_write_tokens": reported.written, "output_tokens": reported.output,
+                    "cost_usd": if known { json!(round6(cost)) } else { Value::Null },
+                }),
+            );
+        }
+        KeepaliveEvent::Failed { status } => {
+            ctx.state.keepalive_wire = None;
+            journal_event(ctx, "cache_keepalive", json!({"ok": false, "status": status}));
+        }
+    }
 }
 
 /// The cost of one call: `pricing_per_token` if configured, else the built-in table, else the price the service
@@ -2330,10 +2776,51 @@ fn usage_cost(cfg: &Value, model: &str, usage: &ReportedUsage, reported_cost: Op
         };
         return (cost_at(&rates, &tokens), true);
     }
+    // `agent.cached_pricing`: the price the catalogue cache (models.json, filled by `freehand models --sync`)
+    // carries for a model that is not in the built-in table (F21). Without it such a model has no cost and
+    // max_cost_usd never fires.
+    if let Some(pricing) = cached_pricing(model) {
+        let rates = rates_from(&pricing);
+        let rates = match pricing.get("long").and_then(Value::as_object) {
+            Some(long) => {
+                let above = pricing
+                    .get("long_above")
+                    .and_then(Value::as_f64)
+                    .map(|value| value as i64)
+                    .unwrap_or(LONG_CONTEXT_ABOVE as i64);
+                if usage.input > above {
+                    rates_from(long)
+                } else {
+                    rates
+                }
+            }
+            None => rates,
+        };
+        return (cost_at(&rates, &tokens), true);
+    }
     if let Some(cost) = reported_cost.and_then(Value::as_f64) {
         return (cost, true);
     }
     (0.0, false)
+}
+
+/// `agent.cached_pricing`: per-token pricing from `$FREEHAND_HOME/models.json`, looked up by the exact model, its
+/// base name, then the lower-cased base name.
+fn cached_pricing(model: &str) -> Option<Map<String, Value>> {
+    let text = std::fs::read_to_string(freehand_session::paths::models_json()).ok()?;
+    let data: Value = serde_json::from_str(&text).ok()?;
+    let models = data.get("models")?.as_object()?;
+    let base = base_model(model);
+    for key in [model.to_string(), base.clone(), base.to_lowercase()] {
+        if let Some(pricing) = models
+            .get(&key)
+            .and_then(|entry| entry.get("pricing"))
+            .and_then(Value::as_object)
+        {
+            return Some(pricing.clone());
+        }
+    }
+    None
 }
 
 fn rates_from(map: &Map<String, Value>) -> Rates {
@@ -2369,9 +2856,15 @@ pub(crate) fn adopt_edits(ctx: &mut TurnCtx<'_>, when: &str) -> Result<(), Model
         return Ok(());
     };
 
-    let t0 = meta_f64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS) as i64;
+    // `agent.Agent.load_transcript_if_edited`: `t0 = self.context_est or int(self.meta.get("last_context_tokens") or 0)`
+    // and the edit's estimate becomes `self.context_est` until the next request reports usage (F93).
+    let t0 = ctx
+        .state
+        .context_est
+        .unwrap_or_else(|| meta_f64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS).max(0.0) as u64) as i64;
     let (estimate, images_before, images_after) =
         tokens::estimate_tokens(t0, &Value::Array(edit.old.clone()), &Value::Array(edit.edited.clone()));
+    ctx.state.context_est = estimate.map(|value| value.max(0) as u64).or(Some(t0.max(0) as u64));
     // `agent.Agent.sync`: "the model viewing images (adding them, as the prompt says to) rather than editing what it has
     // seen". `between turns` is a sync, never a view, so it stays null.
     let viewed = if when == "between turns" {
@@ -2418,6 +2911,7 @@ pub(crate) fn adopt_edits(ctx: &mut TurnCtx<'_>, when: &str) -> Result<(), Model
             "viewed": viewed,
         }),
     );
+    publish_live(ctx);
     Ok(())
 }
 
@@ -2493,6 +2987,13 @@ fn status_line(ctx: &TurnCtx<'_>) -> String {
     };
     let model = ctx.env.cfg.get("model").and_then(Value::as_str).unwrap_or("");
     let provider = ctx.env.cfg.get("provider").and_then(Value::as_str).unwrap_or("");
+    let mut meter = meter;
+    // 0.1.6: Copilot shows its tool-loop estimate until the next call reports usage.
+    if provider == freehand_providers::COPILOT {
+        if let Some(estimate) = ctx.state.context_est {
+            meter.context_tokens = estimate;
+        }
+    }
     statusline::status_line(&meter, model, provider)
 }
 
@@ -2515,12 +3016,21 @@ fn max_turns(cfg: &Value) -> u64 {
 }
 
 /// `if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(...)` (`agent.Agent.submit`).
-fn max_cost_hit(meta: &Value, cfg: &Value) -> bool {
-    let cost = crate::meta::snapshot(meta).cost_usd;
-    cfg.get("max_cost_usd")
-        .and_then(Value::as_f64)
-        .filter(|limit| *limit != 0.0)
-        .is_some_and(|limit| cost >= limit)
+/// `agent.Agent._budget_stop` (0.1.6): the person-facing reason to stop for `max_cost_usd`, if any.
+fn budget_stop(meta: &Value, cfg: &Value) -> Option<String> {
+    let limit = cfg.get("max_cost_usd").filter(|value| !value.is_null())?;
+    let limit_text = freehand_core::py::py_str(limit);
+    if !meta.get("cost_known").map(py_truthy).unwrap_or(true) {
+        return Some(format!(
+            "Cannot enforce max_cost_usd={limit_text}: past spending is unknown. Start a new session with known pricing (pricing_per_token) and a remaining budget. Setting prices now cannot recover past costs."
+        ));
+    }
+    let limit_value = limit.as_f64().unwrap_or(0.0);
+    let cost = meta.get("cost_usd").and_then(Value::as_f64).unwrap_or(0.0);
+    if cost >= limit_value {
+        return Some(format!("max_cost_usd={limit_text} reached"));
+    }
+    None
 }
 
 fn out_path(ctx: &TurnCtx<'_>, k: usize) -> PathBuf {
@@ -2542,6 +3052,11 @@ fn workdir(ctx: &TurnCtx<'_>) -> PathBuf {
 }
 
 fn save_transcript_now(ctx: &mut TurnCtx<'_>, good: bool) -> Result<(), ModelFailure> {
+    // `Agent.save_transcript` (0.1.6): freeze local image references before writing the transcript.
+    let captured = crate::agent::capture_transcript_images(ctx.env.cfg, ctx.env.dir, &ctx.state.store.items);
+    if captured != ctx.state.store.items {
+        ctx.state.store.items = captured;
+    }
     transcript::save_transcript(ctx.state.store, ctx.env.dir, ctx.state.meta, good)
         .map_err(|error| io_failure("save transcript", error))
 }
@@ -2931,8 +3446,12 @@ mod tests {
             incomplete_details: Some(json!({"reason": "max_tokens"})),
             refusal: Some(json!({"type": "refusal"})),
             steered: Vec::new(),
+            provider_context_window: Some(200000),
+            provider_context_tokens: Some(1234),
         };
         let reply: ModelReply = sent.into();
+        assert_eq!(reply.provider_context_window, Some(200000));
+        assert_eq!(reply.provider_context_tokens, Some(1234));
         assert_eq!(reply.model.as_deref(), Some("served-model"));
         assert_eq!(reply.stop_reason.as_deref(), Some("max_tokens"));
         assert_eq!(reply.incomplete_details, Some(json!({"reason": "max_tokens"})));

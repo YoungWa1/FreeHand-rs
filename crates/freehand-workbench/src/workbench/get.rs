@@ -15,11 +15,11 @@ use crate::metadata;
 use super::flow;
 use super::safe_path::SafePath;
 use super::{
-    all_records, config_of, disk_free, git, git_root, git_status, head_chars, inside, inventory, label, load_settings,
-    locked_session, provider_defaults, read_json, read_settings, ui_state_read, ui_state_size, which, ActionError,
-    GetHost, Params, SessionCtx, ADVANCED, CSV_BYTES_LIMIT, CSV_COLUMNS_LIMIT, CSV_ROWS_LIMIT, DEFAULT_MODELS,
-    DEFAULT_REASONING_EFFORT, FILES_LIMIT, PATCH_LIMIT, PLAN_SERVICES, PROVIDER_NAMES, RUN_TIMEOUT_SECS,
-    SKILL_BYTES_LIMIT,
+    all_records, config_of, disk_free, git_root, git_status, head_chars, inside, inventory, label, load_settings,
+    locked_session, provider_defaults, read_git, read_json, read_settings, ui_state_read, ui_state_size, which,
+    ActionError, GetHost, Params, SessionCtx, ADVANCED, CSV_BYTES_LIMIT, CSV_COLUMNS_LIMIT, CSV_ROWS_LIMIT,
+    DEFAULT_MODELS, DEFAULT_REASONING_EFFORT, FILES_LIMIT, PATCH_LIMIT, PLAN_SERVICES, PROVIDER_NAMES,
+    RUN_TIMEOUT_SECS, SKILL_BYTES_LIMIT,
 };
 
 /// The nineteen GET actions, in source order (`workbench.Workbench.__init__`).
@@ -1040,10 +1040,11 @@ fn git_commit<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, A
         return Err(ActionError::bad("Invalid commit ID."));
     }
     let root = git_root(&ctx.cwd)?;
-    let patch = git(
+    let patch = read_git(
         &root,
         &["show", "--no-ext-diff", "--no-textconv", "--no-color", revision, "--"],
         std::time::Duration::from_secs(RUN_TIMEOUT_SECS),
+        None,
     )?;
     let cut = patch.chars().count() > PATCH_LIMIT;
     Ok(json!({"patch": head_chars(&patch, PATCH_LIMIT), "cut": cut}))
@@ -1080,12 +1081,13 @@ fn git_diff<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Act
         }
     } else {
         let mut args: Vec<&str> = vec!["diff", "--no-ext-diff", "--no-textconv", "--no-color"];
+        args.push("--ignore-submodules=dirty");
         if staged {
             args.push("--cached");
         }
         args.push("--");
         args.push(&path);
-        git(&root, &args, std::time::Duration::from_secs(RUN_TIMEOUT_SECS))?
+        read_git(&root, &args, std::time::Duration::from_secs(RUN_TIMEOUT_SECS), None)?
     };
     let cut = patch.chars().count() > PATCH_LIMIT;
     Ok(json!({"patch": head_chars(&patch, PATCH_LIMIT), "cut": cut, "path": path}))

@@ -1,6 +1,6 @@
 # 28 · 脱离上游约束后的优化机会清单
 
-> 面向：决定“不再以逐字节等价上游 Python 0.1.5 为硬约束”之后，下一步做什么。
+> 面向：决定“不再以逐字节等价上游 Python 0.1.6 为硬约束”之后，下一步做什么。
 > 性质：**建议稿，未实施**。每条给出证据（文件/数字）、方案、收益、代价与风险，便于逐条拍板。
 > 范围外：**超长文件与高注释密度不动**（需求方已明确保留）；上游等价相关文档、符号映射表本次仅作为可选清理对象列出。
 
@@ -8,12 +8,12 @@
 
 | 优先级 | 主题 | 代表项 | 投入 | 收益 |
 |---|---|---|---|---|
-| P0 | 工具链去 Python 依赖 | `tools/selfcheck.py`、`acceptance.py` 等 10k 行脚本依赖 Python，本机无 Python 时门禁跑不了 | 中 | 本地/CI 无条件可跑，去掉 setup-python |
-| P0 | 测试与 CI 结构 | 1,822 用例/118 个测试二进制、热构建约 3 分钟；桌面纯逻辑只能在 Windows 测 | 中 | CI 加速、跨平台覆盖 |
+| 已完成 | 工具链去 Python 依赖 | 2026-12-18 已由 `cargo xtask`（check/acceptance/guard）取代旧 Python 门禁 | 中 | 本地/CI 无条件可跑，去掉 setup-python |
+| P0 | 测试与 CI 结构 | 1,959 用例/130 个测试结果集、热构建约 3 分钟；桌面纯逻辑只能在 Windows 测 | 中 | CI 加速、跨平台覆盖 |
 | P1 | 拆掉 parity 包袱 | `vendor/` 7.9 MB、`parity/` 1.6 MB、行号→符号映射、`patches/`+MANIFEST 字节门禁 | 中 | 仓库/维护成本显著下降，前端可直接改 |
-| P1 | 运行时热点 | 每次模型调用新建 current_thread runtime + 阻塞线程；transcript 整份重写 | 小~中 | 长会话/多工具轮次更快、写放大更低 |
-| P1 | 产品缺口 | Web 端 ChatGPT 登录、Windows MCP/ACP、后台自动更新与签名 | 中~大 | 用户可见功能补齐 |
-| P2 | 安全与桌面体验 | 凭据加密、更新签名、token 不落 URL、shell.log 轮转 | 中 | 更稳的发布与隐私 |
+| P1 | 运行时热点 | transcript 整份重写（§1.1 常驻 runtime 已完成） | 小~中 | 长会话/多工具轮次更快、写放大更低 |
+| 已完成 | 产品缺口 | Web 端 ChatGPT 登录、Windows MCP/ACP、后台自动更新与 ed25519 签名清单（2026-12-18 R2–R6） | 中~大 | 用户可见功能补齐 |
+| 已完成 | 安全与桌面体验 | 凭据 DPAPI、更新签名、token 不落 URL（日志脱敏）、shell.log 轮转（2026-12-18/21） | 中 | 更稳的发布与隐私 |
 | P2 | 文档与仓库治理 | `docs/` 3.1 MB / 33k 行（含大量历史审计与上游对照） | 小 | 新人上手成本下降 |
 
 ---
@@ -192,7 +192,7 @@
 - **§4 发布流程脚本化**：新增 `tools/release.ps1`：`-Version 0.1.5.26` 一条命令完成 xtask 检查 →（可选）测试 → NSIS 安装包 → 源码 zip → git 提交/推送（重试）→ GitHub Release（已存在则复用）→ 上传资产 → 打印 SHA256。凭据优先 `$env:GITHUB_TOKEN`，否则读 Git Credential Manager。
 - **§2/§4 Python-free 门禁起步**：新增 `xtask` crate（`cargo xtask check`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py` 的 13 项检查已全部移植进 `xtask check`（`xtask/src/selfcheck.rs`）；`tools/acceptance.py` 与 `tools/acceptance/*.py`（18 个检查器、119 条判据，约 2900 行）也已移植为 `cargo xtask acceptance`（`xtask/src/acceptance.rs`）：`--strict` 通过，汇总 69 auto-pass / 0 auto-fail / 47 manual / 3 unknown（原 Python 版 70/0/46/3，差的 1 条是 `A-M0-02` 需要 Python 跑 `gen_fixtures.py --check`）。`parity*.py`、`gen_fixtures.py`、`contract_extract.py` 仍需上游 Python 作参照，保留 Python。
 
-尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引（先量后改：`docs/benchmarks.md` 长会话 2026-12-18 结论为暂不实施）、§1.4 前端构建/去 patch、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 产品缺口（Web 端 ChatGPT 登录、i18n key-based 等）、§4 的 cargo-nextest/rust-cache/文档治理、§5 安全项（§5.2/§5.4/§5.5 已做，见下）。
+尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引（先量后改：`docs/benchmarks.md` 长会话 2026-12-18 结论为暂不实施）、§1.4 前端构建/去 patch、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 的 i18n key-based 等（Web 端 ChatGPT 登录已完成）、§4 的 cargo-nextest/rust-cache/文档治理。§5 安全项已按 2026-12-18（R2–R7）与 2026-12-21 全量审查修复落地。
 
 > 2026-12-18（R2–R7）：§5.1 凭据 DPAPI 信封（`freehand_core::secrets`，默认关闭，`FREEHAND_ENCRYPT_AUTH=1` 启用）；§5.2 桌面更新链 ed25519 签名清单（`update-manifest.json` + `.sig`，无签名只提示不自动安装）；§5.4 calltrace 保留期/上限（14 天 / 512 MiB）与 `freehand-rs --clear-trace`；§5.5 `withGlobalTauri: false`（shim 改用 `__TAURI_INTERNALS__`，对话框文案双语）；前端 i18n 逻辑测试（`tools/web-tests`）+ CI `js` job；P0-BE-01..07 验收自动化（`web_boot` + `bash_boot`，acceptance 76 auto-pass / 40 manual）。
 

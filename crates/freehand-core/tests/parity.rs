@@ -202,18 +202,18 @@ fn default_config_fixture_matches_the_documented_shape() {
         return;
     };
     let config = object(&fixture["config"], "default_config.config");
-    assert_eq!(config.len(), 34, "33 settings plus _doc");
+    assert_eq!(config.len(), 36, "35 settings plus _doc");
     let doc = object(&config["_doc"], "default_config._doc");
-    assert_eq!(doc.len(), 32, "_doc has 32 entries");
+    assert_eq!(doc.len(), 34, "_doc has 34 entries");
     assert_eq!(
         fixture["compact"].as_str().unwrap().chars().count(),
-        4744,
-        "json.dumps(DEFAULT_CONFIG) is 4744 characters"
+        5208,
+        "json.dumps(DEFAULT_CONFIG) is 5208 characters"
     );
     assert_eq!(
         fixture["indented"].as_str().unwrap().chars().count(),
-        4858,
-        "json.dumps(DEFAULT_CONFIG, indent=1, ensure_ascii=False) is 4858 characters"
+        5329,
+        "json.dumps(DEFAULT_CONFIG, indent=1, ensure_ascii=False) is 5329 characters"
     );
     assert_eq!(config["model"], "gpt-6-astra");
     assert_eq!(config["provider"], "openai-responses");
@@ -409,7 +409,7 @@ fn default_config_matches_exactly() {
     let actual_object = object(&actual, "default_config()");
     let expected_object = object(expected, "default_config.config");
     assert_eq!(actual_object.len(), expected_object.len(), "default_config() key count");
-    assert_eq!(actual_object.len(), 34, "33 settings plus _doc");
+    assert_eq!(actual_object.len(), 36, "35 settings plus _doc");
     assert_eq!(
         actual_object.keys().collect::<Vec<_>>(),
         expected_object.keys().collect::<Vec<_>>(),
@@ -422,8 +422,8 @@ fn default_config_matches_exactly() {
     );
     assert_eq!(
         object(&actual["_doc"], "default_config()._doc").len(),
-        32,
-        "_doc has 32 entries"
+        34,
+        "_doc has 34 entries"
     );
 
     // Deep equality: keys, values and the nested compaction/_doc objects.

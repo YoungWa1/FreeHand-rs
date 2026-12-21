@@ -1,0 +1,502 @@
+//! `session.skills` / `session.skill_dirs` / `session.front_matter` / `session.git_root` and the `<context>`
+//! block that lists them (moved here from `freehand-cli` so the CLI, the web server and ACP share one
+//! implementation; F87/F111).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+use serde_json::Value;
+
+use crate::paths;
+
+/// `GIT` (`session.GIT`): the repository's own config must not name a program to run (`core.fsmonitor=false`).
+const GIT: [&str; 3] = ["git", "-c", "core.fsmonitor=false"];
+
+/// How much of a `SKILL.md` the front matter is read from (`session.GIT`).
+const FRONT_MATTER_CHARS: usize = 8000;
+
+/// The description kept per skill (`session.GIT`), and the part of it the listing prints (`cli.parse`).
+pub const DESCRIPTION_CHARS: usize = 500;
+const LISTED_CHARS: usize = 100;
+
+/// `PROJECT_FILES` (`session.PROJECT_FILES`): the instruction files looked for from the repository root to cwd.
+pub const PROJECT_FILES: (&str, &str) = ("AGENTS.md", "CLAUDE.md");
+
+/// `session.INSTRUCTION_FALLBACKS`: read when a directory has no `AGENTS.md` (0.1.6).
+pub const INSTRUCTION_FALLBACKS: [&str; 1] = ["CLAUDE.md"];
+
+/// One installed skill, as the listing prints it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Skill {
+    pub name: String,
+    pub description: String,
+    pub path: PathBuf,
+    /// `session._model_invocation` (`session._model_invocation`, 0.1.4): `disable-model-invocation: true|yes|1` keeps a
+    /// skill out of the model's `<context>` block while leaving it available to the person.
+    pub model_invocation: bool,
+}
+
+/// `session.skills`: one entry per name, later directories replacing earlier ones in place.
+pub fn skills(cwd: &Path, project: bool) -> Vec<Skill> {
+    let mut order: Vec<String> = Vec::new();
+    let mut found: Vec<Skill> = Vec::new();
+    for root in skill_dirs(cwd, project) {
+        if !root.is_dir() {
+            continue;
+        }
+        let mut files: Vec<PathBuf> = match std::fs::read_dir(&root) {
+            Ok(entries) => entries
+                .flatten()
+                .map(|entry| entry.path().join("SKILL.md"))
+                .filter(|path| path.is_file())
+                .collect(),
+            Err(_) => continue,
+        };
+        // `sorted(root.glob("*/SKILL.md"))`: `Path` orders case-insensitively on Windows, which is where this
+        // command normally runs (`PurePath._str_normcase`).
+        files.sort_by_key(|path| path_text(path).to_lowercase());
+        for file in files {
+            let bytes = match std::fs::read(&file) {
+                Ok(bytes) => bytes,
+                Err(_) => continue,
+            };
+            let text = decode_head(&bytes, FRONT_MATTER_CHARS);
+            let meta = front_matter(&text);
+            let name = match meta.get("name").filter(|name| !name.is_empty()) {
+                Some(name) => name.clone(),
+                // `meta.get("name") or f.parent.name`
+                None => file
+                    .parent()
+                    .and_then(Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+            };
+            let description = collapse(
+                meta.get("description").map(String::as_str).unwrap_or(""),
+                DESCRIPTION_CHARS,
+            );
+            let model_invocation = meta
+                .get("disable-model-invocation")
+                .map(|value| !matches!(value.trim().to_lowercase().as_str(), "true" | "yes" | "1"))
+                .unwrap_or(true);
+            let skill = Skill {
+                name: name.clone(),
+                description,
+                path: file,
+                model_invocation,
+            };
+            match order.iter().position(|known| *known == name) {
+                Some(index) => found[index] = skill,
+                None => {
+                    order.push(name);
+                    found.push(skill);
+                }
+            }
+        }
+    }
+    found
+}
+
+/// `session.skill_dirs`: the person's own, then (in a folder they trust) the repository's
+/// and cwd's. `dict.fromkeys` dedupes the two bases before both subdirectories are added for each.
+pub fn skill_dirs(cwd: &Path, project: bool) -> Vec<PathBuf> {
+    let mut dirs = vec![paths::home().join("skills")];
+    if !project {
+        return dirs;
+    }
+    let resolve = |path: &Path| -> PathBuf {
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        match resolved.to_string_lossy().strip_prefix(r"\\?\") {
+            Some(stripped) => PathBuf::from(stripped.to_string()),
+            None => resolved,
+        }
+    };
+    let resolved = resolve(cwd);
+    let mut bases: Vec<PathBuf> = Vec::new();
+    for base in [git_root(&resolved).unwrap_or_else(|| resolved.clone()), resolved] {
+        if !bases.contains(&base) {
+            bases.push(base);
+        }
+    }
+    for base in bases {
+        dirs.push(base.join(".agents").join("skills"));
+        dirs.push(base.join(".freehand").join("skills"));
+    }
+    dirs
+}
+
+/// `session.front_matter`: `key: value` lines between the two `---` lines that open the file.
+/// A value may be quoted, or run over the indented lines after `>` or `|`. Nothing else of YAML is read.
+pub fn front_matter(text: &str) -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    let mut lines = text.split('\n').map(strip_carriage);
+    match lines.next() {
+        Some(first) if first.trim() == "---" => {}
+        _ => return out,
+    }
+    let mut key: Option<String> = None;
+    for line in lines {
+        if line.trim() == "---" {
+            break;
+        }
+        if let Some(open) = key.clone() {
+            if line.starts_with(' ') || line.starts_with('\t') {
+                let joined = format!("{} {}", out.get(&open).cloned().unwrap_or_default(), line.trim());
+                out.insert(open, joined.trim().to_string());
+                continue;
+            }
+        }
+        let Some((name, value)) = line.split_once(':') else {
+            continue;
+        };
+        if name.trim().is_empty() || name.trim_start().starts_with('#') {
+            continue;
+        }
+        let name = name.trim().to_string();
+        let value = value.trim();
+        let stored = if matches!(value, ">" | "|" | ">-" | "|-") {
+            String::new()
+        } else {
+            value.trim_matches(['"', '\'']).to_string()
+        };
+        key = Some(name.clone());
+        out.insert(name, stored);
+    }
+    out
+}
+
+/// `session.trust`: `Some(true/false)` once the person said so for this project, else
+/// `None`. A value edited by hand into something else reads as "not asked yet".
+pub fn trust(settings: &serde_json::Map<String, Value>, cwd: &Path) -> Option<bool> {
+    let projects = settings.get("projects")?.as_object()?;
+    match projects.get(&project_key(cwd))?.as_str()? {
+        "trusted" => Some(true),
+        "untrusted" => Some(false),
+        _ => None,
+    }
+}
+
+fn project_key(cwd: &Path) -> String {
+    let resolved = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let root = git_root(&resolved).unwrap_or(resolved);
+    path_text(&root)
+}
+
+/// `session.git_root`: the repository a folder is in, when it is in one.
+pub fn git_root(cwd: &Path) -> Option<PathBuf> {
+    let out = freehand_core::win::command(GIT[0])
+        .args(&GIT[1..])
+        .args(["rev-parse", "--show-toplevel"])
+        .current_dir(cwd)
+        .output()
+        .ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let mut text = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if text.is_empty() {
+        return None;
+    }
+    // `Path(out.stdout.strip())` under CPython spells the result with backslashes on Windows; git prints forward
+    // slashes there, so the separator is normalised before the path is ever joined and printed.
+    if cfg!(windows) {
+        text = text.replace('/', "\\");
+    }
+    Some(PathBuf::from(text))
+}
+
+/// `str(path)` as Python spells it: no `\\?\` prefix, forward slashes turned back on Windows.
+pub fn path_text(path: &Path) -> String {
+    // Separators are only rewritten on Windows (X C3): on Unix a backslash is a legal file-name character, and
+    // replacing '/' broke /commands, context blocks and trust keys.
+    let text = path.to_string_lossy();
+    let stripped = freehand_core::paths::strip_verbatim(&text);
+    if cfg!(windows) {
+        stripped.replace('/', "\\")
+    } else {
+        stripped
+    }
+}
+
+fn strip_carriage(line: &str) -> &str {
+    line.strip_suffix('\r').unwrap_or(line)
+}
+
+/// `f.read_text(encoding="utf-8", errors="replace")[:8000]`: the decoded head, never splitting a replacement.
+fn decode_head(bytes: &[u8], limit: usize) -> String {
+    String::from_utf8_lossy(bytes).chars().take(limit).collect()
+}
+
+/// `" ".join(text.split())[:500]`: whitespace collapsed, then cut to a character count, not a byte count.
+pub fn collapse(text: &str, limit: usize) -> String {
+    let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
+    first_chars(&joined, limit)
+}
+
+/// The listing's 100-character cut (`cli.parse`), kept public for `freehand-cli skills`.
+pub fn first_chars(text: &str, limit: usize) -> String {
+    text.chars().take(limit).collect()
+}
+
+/// `LISTED_CHARS` (`100`), exported for the CLI listing.
+pub const LISTED_CHARS_EXPORT: usize = LISTED_CHARS;
+
+/// The visible `<context>` block (`session.context_block`): environment, user/project
+/// instruction files, skills and the MCP server names. `mcp_names` is what the caller knows (the person's settings
+/// plus, for ACP, the session's private servers); `own_command` is how the model's bash reaches them.
+pub fn context_block(
+    cwd: &Path,
+    max_chars: usize,
+    project: bool,
+    mcp_names: Option<&[String]>,
+    own_command: &str,
+) -> String {
+    let mut parts = vec![format!("<environment>\n{}\n</environment>", environment(cwd))];
+    let mut files: Vec<(PathBuf, &str)> = Vec::new();
+    if let Some(user) = user_file() {
+        files.push((user, "user_instructions"));
+    }
+    if project {
+        files.extend(
+            project_files(cwd)
+                .into_iter()
+                .map(|path| (path, "project_instructions")),
+        );
+    }
+    for (path, tag) in files {
+        let shown = path_text(&path);
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        // `len(text)` is a Python character count, so the cut is by `char`, never by byte.
+        let text = if text.chars().count() > max_chars {
+            let kept: String = text.chars().take(max_chars).collect();
+            format!("{kept}\n…[truncated; full file: {shown}]")
+        } else {
+            text
+        };
+        parts.push(format!("<{tag} path=\"{shown}\">\n{}\n</{tag}>", text.trim()));
+    }
+    parts.extend(skills_section(cwd, project));
+    let names: Vec<String> = match mcp_names {
+        Some(names) => names.to_vec(),
+        None => mcp_server_names(&crate::settings::load_settings()),
+    };
+    if !names.is_empty() {
+        parts.push(mcp_note(&names, own_command));
+    }
+    format!("<context>\n{}\n</context>\n\n", parts.join("\n"))
+}
+
+fn skills_section(cwd: &Path, project: bool) -> Vec<String> {
+    // `session.skills` (0.1.4): a skill with `disable-model-invocation` stays out of the model's context.
+    let listed: Vec<_> = skills(cwd, project)
+        .into_iter()
+        .filter(|skill| skill.model_invocation)
+        .collect();
+    if listed.is_empty() {
+        return Vec::new();
+    }
+    let rows = listed
+        .iter()
+        .map(|skill| format!("- {}: {} ({})", skill.name, skill.description, path_text(&skill.path)))
+        .collect::<Vec<_>>()
+        .join("\n");
+    vec![format!(
+        "<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a file when your \
+         task matches its description.\n{rows}\n</skills>"
+    )]
+}
+
+/// `mcp.note`: the names and how bash reaches each server.
+pub fn mcp_note(names: &[String], command: &str) -> String {
+    format!(
+        "<mcp_servers>\nMCP servers the person has set up, reached from bash: `{command} tools <server>` lists a \
+         server's tools, `{command} tools <server> <tool>` shows one with its input schema, and `{command} call \
+         <server> <tool> '<JSON arguments>'` calls it.\n{}\n</mcp_servers>",
+        names
+            .iter()
+            .map(|name| format!("- {name}"))
+            .collect::<Vec<_>>()
+            .join("\n")
+    )
+}
+
+fn environment(cwd: &Path) -> String {
+    let shell = std::env::var("SHELL")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .and_then(|value| {
+            Path::new(&value)
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+        })
+        .unwrap_or_else(|| "sh".to_string());
+    let now = crate::store::LocalTime::now();
+    let mut lines = vec![
+        format!("cwd: {}", path_text(cwd)),
+        format!("os: {} ({})", os_name(), machine()),
+        format!("shell: {shell} (commands run in bash -lc)"),
+        format!("date: {:04}-{:02}-{:02}", now.year, now.month, now.day),
+    ];
+    if let Some(root) = git_root(cwd) {
+        lines.push(format!("git repository: {}", path_text(&root)));
+    }
+    lines.join("\n")
+}
+
+fn os_name() -> String {
+    if cfg!(windows) {
+        // `platform.release()` on Windows 10 and 11 is "10" (`platform.system()` is "Windows").
+        "Windows 10".to_string()
+    } else if cfg!(target_os = "macos") {
+        "macOS".to_string()
+    } else {
+        "Linux".to_string()
+    }
+}
+
+fn machine() -> String {
+    // `platform.machine()`: the Windows spelling is the environment's, the Unix one is `uname -m`.
+    std::env::var("PROCESSOR_ARCHITECTURE")
+        .ok()
+        .filter(|value| !value.is_empty())
+        .unwrap_or_else(|| std::env::consts::ARCH.to_string())
+}
+
+/// `session.user_file`: the person's own AGENTS.md in `$FREEHAND_HOME`.
+fn user_file() -> Option<PathBuf> {
+    let path = paths::home().join("AGENTS.md");
+    path.is_file().then_some(path)
+}
+
+/// `session.project_files`: AGENTS.md (or CLAUDE.md) from the repository root to cwd.
+pub fn project_files(cwd: &Path) -> Vec<PathBuf> {
+    let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+    let root = git_root(&cwd).unwrap_or_else(|| cwd.clone());
+    let mut dirs: Vec<PathBuf> = vec![cwd.clone()];
+    for parent in cwd.ancestors().skip(1) {
+        if parent == root {
+            dirs.push(parent.to_path_buf());
+            break;
+        }
+        if root.starts_with(parent) {
+            // A parent of the repository root is not part of it.
+            break;
+        }
+        dirs.push(parent.to_path_buf());
+    }
+    let settings = crate::settings::load_settings();
+    let mut names: Vec<String> = vec!["AGENTS.md".to_string()];
+    let fallbacks = settings
+        .get("instruction_fallbacks")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_else(|| {
+            INSTRUCTION_FALLBACKS
+                .iter()
+                .map(|name| Value::String((*name).to_string()))
+                .collect()
+        });
+    for fallback in fallbacks {
+        let Some(name) = fallback.as_str() else { continue };
+        let plain = !name.is_empty()
+            && !name.starts_with('.')
+            && !name.contains('\\')
+            && !name.contains('/')
+            && Path::new(name).file_name().and_then(|value| value.to_str()) == Some(name)
+            && !names.iter().any(|existing| existing == name);
+        if plain {
+            names.push(name.to_string());
+        }
+    }
+    let mut found = Vec::new();
+    for dir in dirs.into_iter().rev() {
+        for name in &names {
+            let candidate = dir.join(name);
+            if candidate.is_file() {
+                found.push(candidate);
+                break;
+            }
+        }
+    }
+    found
+}
+
+/// `shlex.quote`: bare when every character is safe, otherwise single-quoted with `'\''`.
+pub fn shlex_quote(text: &str) -> String {
+    let safe = |ch: char| ch.is_alphanumeric() || "@%+=:,./-_".contains(ch);
+    if !text.is_empty() && text.chars().all(safe) {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len() + 2);
+    out.push('\'');
+    for ch in text.chars() {
+        if ch == '\'' {
+            out.push_str("'\\''");
+        } else {
+            out.push(ch);
+        }
+    }
+    out.push('\'');
+    out
+}
+
+/// `shutil.which` (`cli._dir_bytes`) for one name: `PATH`, plus `PATHEXT` suffixes on Windows.
+fn which(program: &str) -> Option<PathBuf> {
+    let path = std::env::var_os("PATH")?;
+    let mut extensions = vec![String::new()];
+    if cfg!(windows) {
+        let pathext = std::env::var("PATHEXT").unwrap_or_else(|_| ".COM;.EXE;.BAT;.CMD".to_string());
+        extensions.extend(pathext.split(';').filter(|part| !part.is_empty()).map(str::to_string));
+    }
+    for directory in std::env::split_paths(&path) {
+        for extension in &extensions {
+            let candidate = directory.join(format!("{program}{extension}"));
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+    }
+    None
+}
+
+/// `session.own_command`: `freehand` when that name on PATH is this installation, else the
+/// quoted executable (upstream: the interpreter plus `-m freehand`).
+pub fn own_command() -> String {
+    if let Some(found) = which("freehand") {
+        if let (Some(found_dir), Ok(exe)) = (found.parent(), std::env::current_exe()) {
+            if exe.parent().is_some_and(|dir| dir == found_dir) {
+                return "freehand".to_string();
+            }
+        }
+    }
+    match std::env::current_exe() {
+        Ok(exe) => shlex_quote(&exe.to_string_lossy()),
+        Err(_) => "freehand".to_string(),
+    }
+}
+
+/// `mcp.servers`: the settings entries that say how to start (an object with `command` or `url`), in order.
+pub fn mcp_server_names(settings: &serde_json::Map<String, Value>) -> Vec<String> {
+    let truthy = |value: Option<&Value>| match value {
+        Some(Value::String(text)) => !text.is_empty(),
+        Some(Value::Bool(flag)) => *flag,
+        Some(Value::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
+        Some(Value::Array(items)) => !items.is_empty(),
+        Some(Value::Object(map)) => !map.is_empty(),
+        _ => false,
+    };
+    settings
+        .get("mcp_servers")
+        .and_then(Value::as_object)
+        .map(|servers| {
+            servers
+                .iter()
+                .filter(|(_, spec)| {
+                    spec.as_object()
+                        .is_some_and(|object| truthy(object.get("command")) || truthy(object.get("url")))
+                })
+                .map(|(name, _)| name.clone())
+                .collect()
+        })
+        .unwrap_or_default()
+}

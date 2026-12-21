@@ -33,6 +33,11 @@ exec "$H/src/freehand" -p "$(cat "$H/task.md")" --harbor-root "$H" 2>>"$H/log/st
 `prompt.md` in place, and writes `transcript.json`, `log/` and `.state/meta.json` there. Harbor's existing metadata
 poller then reads `input_tokens` / `cached_tokens` / `output_tokens` / `cost_usd` exactly as before.
 
+Upstream 0.1.6 no longer pins Harbor's flat `pricing_per_token`: a checkout without an override uses the built-in
+model-specific prices (long-context tier included). A host shim that accepts a `pricing_per_token` agent kwarg must
+parse it as a JSON object or `null` and reject anything else; an unpriced model records `cost_known: false` in
+`meta.json`, and the shim reports `ctx.cost_usd = None` rather than zero.
+
 ## Host shim
 
 Keep the upstream `FreehandAgent` class for `setup`/`run`/`_poll_meta`/`download_dir`, but replace the uploaded tree:

@@ -234,10 +234,12 @@ fn dedent(text: &str) -> String {
     if lines.len() <= 1 {
         return text.to_string();
     }
+    // Character counts, not bytes (F61): Unicode whitespace such as U+3000 is 3 bytes, and slicing at a byte
+    // offset panics when it lands inside a character.
     let indent = lines
         .iter()
         .filter(|line| !line.trim().is_empty())
-        .map(|line| line.len() - line.trim_start().len())
+        .map(|line| line.chars().take_while(|ch| ch.is_whitespace()).count())
         .min()
         .unwrap_or(0);
     if indent == 0 {
@@ -246,10 +248,10 @@ fn dedent(text: &str) -> String {
     lines
         .iter()
         .map(|line| {
-            if line.len() >= indent {
-                &line[indent..]
+            if line.trim().is_empty() {
+                String::new()
             } else {
-                line.trim_start()
+                line.chars().skip(indent).collect()
             }
         })
         .collect::<Vec<_>>()

@@ -53,9 +53,9 @@ impl Default for ServerConfig {
 
 /// `Hub.signin` (`server.Hub`, `528-549`): the ChatGPT sign-in under way, as `settings()` shows it.
 ///
-/// Upstream keeps a plain dict and starts a browser flow in a worker thread. This build does not sign in to
-/// ChatGPT, so the state is only ever the refusal [`crate::http::routes_settings::sign_in`] records; it lives on the
-/// hub because `GET /api/settings` must show the same one `POST /api/login` returned.
+/// Upstream keeps a plain dict and starts a browser flow in a worker thread. This build does the same through
+/// [`crate::http::routes_settings::sign_in`] (shared OAuth with the CLI); the state lives on the hub because
+/// `GET /api/settings` must show the same one `POST /api/login` returned.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct SignInState {
     pub url: Option<String>,
@@ -118,6 +118,9 @@ pub struct Hub {
     /// `Hub.tickets` (`server.Hub`, 0.1.4): `value -> (scope, expiry)`. URLs the browser loads itself carry one
     /// of these instead of the session token.
     tickets: Mutex<HashMap<String, (String, f64)>>,
+    /// Shutdown broadcast for long-lived SSE responses (F45/F83): once the server begins its graceful shutdown,
+    /// every event stream ends so axum does not wait forever on idle keep-alive connections.
+    shutdown_tx: tokio::sync::watch::Sender<bool>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -171,12 +174,23 @@ impl Hub {
             port: AtomicU16::new(0),
             controllers: Mutex::new(HashMap::new()),
             tickets: Mutex::new(HashMap::new()),
+            shutdown_tx: tokio::sync::watch::channel(false).0,
         }
     }
 
     /// `secrets.token_urlsafe(24)`: 24 random bytes, base64url without padding — exactly 32 characters.
     pub fn token() -> String {
         base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(rand::random::<[u8; 24]>())
+    }
+
+    /// A receiver that resolves `true` when this server begins shutting down.
+    pub fn shutdown_receiver(&self) -> tokio::sync::watch::Receiver<bool> {
+        self.shutdown_tx.subscribe()
+    }
+
+    /// Tell every SSE stream to end (called when the graceful shutdown starts).
+    pub fn begin_shutdown(&self) {
+        let _ = self.shutdown_tx.send(true);
     }
 
     /// `Hub.issue_ticket` (`server.Hub.issue_ticket`, 0.1.4): a value for one GET scope.
@@ -213,7 +227,8 @@ impl Hub {
             return path == scope;
         }
         if scope.starts_with("/api/sessions/") && scope.ends_with('/') && path.starts_with(&scope) {
-            // A ticket that ends up in a copied image URL must not read the whole session.
+            // A ticket that ends up in a copied image URL is limited to one of the five read-only GET categories of that session
+            // (images, queued-images, file, pdf, events), like upstream TICKET_ROUTES (F78).
             return path[scope.len()..]
                 .split('/')
                 .next()
@@ -387,7 +402,9 @@ impl Hub {
     /// folder moved. The in-process terminal check has no counterpart because this build starts no terminal.
     pub fn remove(&self, sid: &str) -> Result<(), crate::control::RouteError> {
         let controller = self.controller(sid)?;
-        controller.idle_guard()?;
+        let _idle = controller.idle_guard()?;
+        // A completed text reply can still be writing to the directory about to move (`c._wait_snapshot()`).
+        controller.wait_snapshot(true);
         let lock = freehand_session::paths::session_lock(controller.dir());
         if freehand_session::lock::busy(&lock).map_err(io_failure)? {
             return Err(crate::control::RouteError::api(

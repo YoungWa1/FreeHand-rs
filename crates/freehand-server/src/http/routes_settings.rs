@@ -213,17 +213,22 @@ pub(crate) async fn p_settings(
         let location = body_location(&hub, &data)?;
         return Ok(reply::json(StatusCode::OK, settings_body(&hub, location.as_deref())));
     };
-    let written = if value.is_null() {
-        control::read_settings(Some(&path)).and_then(|mut kept| {
-            kept.remove(&key);
-            control::write_settings(&path, &kept)
-        })
-    } else {
-        control::save_setting(&path, &key, value)
-    };
-    written?;
-    let location = body_location(&hub, &data)?;
-    Ok(reply::json(StatusCode::OK, settings_body(&hub, location.as_deref())))
+    // Writing takes config.lock (up to a 10 s wait) and reads/writes JSON on disk: keep it off the async worker.
+    let body = blocking::run(move || {
+        let written = if value.is_null() {
+            control::read_settings(Some(&path)).and_then(|mut kept| {
+                kept.remove(&key);
+                control::write_settings(&path, &kept)
+            })
+        } else {
+            control::save_setting(&path, &key, value)
+        };
+        written?;
+        let location = body_location(&hub, &data)?;
+        Ok(settings_body(&hub, location.as_deref()))
+    })
+    .await?;
+    Ok(reply::json(StatusCode::OK, body))
 }
 
 /// `POST /api/login` (P8, `server.Handler.get`): an API key typed into the page, or the ChatGPT sign-in.
@@ -233,18 +238,37 @@ pub(crate) async fn p_login(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     if data.get("service").and_then(Value::as_str) == Some("chatgpt") {
-        return Ok(reply::json(StatusCode::OK, json!({ "signin": sign_in(&hub) })));
+        // `sign_in` waits up to 20 s for the authorize URL on a channel; keep that off the async worker (F41/F82).
+        let worker = Arc::clone(&hub);
+        let signin = blocking::run(move || Ok(sign_in(&worker))).await?;
+        return Ok(reply::json(StatusCode::OK, json!({ "signin": signin })));
     }
     if data.get("service").and_then(Value::as_str) == Some(COPILOT) {
         let allow_plaintext = data.get("allow_plaintext") == Some(&Value::Bool(true));
-        let state = sign_in_copilot(Arc::clone(&hub), allow_plaintext)?;
+        let worker = Arc::clone(&hub);
+        let state = blocking::run(move || sign_in_copilot(worker, allow_plaintext)).await?;
         return Ok(reply::json(StatusCode::OK, json!({ "signin": state })));
     }
     let service = py_str(data.get("service"));
     let key = py_str_or_empty(data.get("key"));
-    save_key(&hub, &service, &key, truthy(data.get("default")))?;
-    let location = body_location(&hub, &data)?;
-    Ok(reply::json(StatusCode::OK, settings_body(&hub, location.as_deref())))
+    let make_default = truthy(data.get("default"));
+    {
+        // Saving a key reads models.json, takes auth.lock and may write settings (up to its 10 s lock wait).
+        let worker_hub = Arc::clone(&hub);
+        let worker_service = service.clone();
+        let worker_key = key.clone();
+        blocking::run(move || {
+            save_key(&worker_hub, &worker_service, &worker_key, make_default)?;
+            Ok(())
+        })
+        .await?;
+    }
+    let body = blocking::run(move || {
+        let location = body_location(&hub, &data)?;
+        Ok(settings_body(&hub, location.as_deref()))
+    })
+    .await?;
+    Ok(reply::json(StatusCode::OK, body))
 }
 
 /// `POST /api/provider` (P9, `server.Handler.get`): make a configured service the default for new sessions.
@@ -254,9 +278,13 @@ pub(crate) async fn p_provider(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let service = py_str_or_empty(data.get("service"));
-    use_service(&hub, &service)?;
-    let location = body_location(&hub, &data)?;
-    Ok(reply::json(StatusCode::OK, settings_body(&hub, location.as_deref())))
+    let body = blocking::run(move || {
+        use_service(&hub, &service)?;
+        let location = body_location(&hub, &data)?;
+        Ok(settings_body(&hub, location.as_deref()))
+    })
+    .await?;
+    Ok(reply::json(StatusCode::OK, body))
 }
 
 /// `POST /api/logout` (P10, `server.Handler.get`): drop one saved credential, then show the whole document.
@@ -266,9 +294,14 @@ pub(crate) async fn p_logout(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let service = py_str(data.get("service"));
-    sign_out(&hub, &service)?;
-    let location = body_location(&hub, &data)?;
-    Ok(reply::json(StatusCode::OK, settings_body(&hub, location.as_deref())))
+    // The ChatGPT branch revokes the refresh token over the network; keep it off the async worker.
+    let body = blocking::run(move || {
+        sign_out(&hub, &service)?;
+        let location = body_location(&hub, &data)?;
+        Ok(settings_body(&hub, location.as_deref()))
+    })
+    .await?;
+    Ok(reply::json(StatusCode::OK, body))
 }
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -853,7 +886,15 @@ fn sign_out(hub: &Hub, service: &str) -> Result<(), RouteError> {
         };
     }
     if service == "chatgpt" {
-        return store.clear_tokens();
+        // `server.Hub.sign_out`: `auth.logout(store)` revokes the refresh token, then clears the tokens (C8).
+        let chatgpt = ServerAuthStore::new(&hub.freehand_home());
+        return freehand_providers::oauth::logout(
+            &chatgpt,
+            &freehand_providers::oauth::REAL_HTTP,
+            &freehand_providers::oauth::SYSTEM_CLOCK,
+        )
+        .map(|_| ())
+        .map_err(|error| RouteError::api(StatusCode::BAD_REQUEST, error.to_string()));
     }
     Err(RouteError::api(StatusCode::BAD_REQUEST, "There is no such credential."))
 }
@@ -1046,6 +1087,13 @@ impl freehand_providers::oauth::LoginStore for ServerAuthStore {
                 )))
             }
         };
+        freehand_core::secrets::reveal_document(&mut data);
+        if freehand_core::secrets::has_unrevealed_secrets(&data) {
+            return Err(freehand_providers::oauth::AuthError::new(format!(
+                "{} contains a DPAPI-sealed credential that this Windows user cannot unseal; sign in again",
+                path.display()
+            )));
+        }
         let Some(object) = data.as_object_mut() else {
             return Err(freehand_providers::oauth::AuthError::new(format!(
                 "{} must hold a JSON object ({{...}}). Fix it, or move the file away.",
@@ -1061,8 +1109,13 @@ impl freehand_providers::oauth::LoginStore for ServerAuthStore {
 
     fn save(&self, data: &Value) -> Result<(), freehand_providers::oauth::AuthError> {
         let _ = std::fs::create_dir_all(&self.root);
-        let text = freehand_session::store::py_dumps_indent_ascii(data);
         let path = self.auth_path();
+        // Sealed like the CLI `Store` (`secrets::protect_for_save`): with FREEHAND_ENCRYPT_AUTH=1 a new token is
+        // sealed (and a sealed file is never downgraded to plaintext) — F75.
+        let mut stored = data.clone();
+        freehand_core::secrets::protect_for_save(&mut stored, Some(&path))
+            .map_err(freehand_providers::oauth::AuthError::new)?;
+        let text = freehand_session::store::py_dumps_indent_ascii(&stored);
         freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
             .map_err(freehand_providers::oauth::AuthError::from)?;
         private_permissions(&path);
@@ -1650,6 +1703,14 @@ fn now_secs() -> f64 {
 /// sign in again, which is the only fix.
 fn plan_access_token(auth_json: &Path) -> Result<String, DiscoveryFailure> {
     let signed_out = || DiscoveryFailure::credentials("not signed in with ChatGPT; run `freehand login`".to_string());
+    // Hold `auth.lock` across the read, the network refresh and the write-back: the CLI `Store` and another request
+    // may rotate the same refresh token meanwhile (F42).
+    let lock_path = auth_json.with_file_name("auth.lock");
+    if let Some(parent) = lock_path.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    let _guard = freehand_core::lock::acquire_path(&lock_path, 10_000)
+        .map_err(|_| DiscoveryFailure::credentials("the credential file is busy; try again".to_string()))?;
     let text = std::fs::read_to_string(auth_json).map_err(|_| signed_out())?;
     let mut data: Value = serde_json::from_str(&text).map_err(|_| signed_out())?;
     freehand_core::secrets::reveal_document(&mut data);
@@ -2379,6 +2440,21 @@ impl AuthStore {
         }
     }
 
+    /// `auth.Store._locked()`: the same `auth.lock` the CLI `Store` takes, held across every read-modify-write
+    /// of `auth.json` so a refresh or key save cannot overwrite another writer's rotated tokens (F42).
+    fn lock(&self) -> Result<freehand_core::lock::Guard, RouteError> {
+        let lock_path = self.path.with_file_name("auth.lock");
+        if let Some(parent) = lock_path.parent() {
+            let _ = std::fs::create_dir_all(parent);
+        }
+        freehand_core::lock::acquire_path(&lock_path, 10_000).map_err(|error| {
+            RouteError::api(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                format!("{} cannot be locked ({error}).", self.path.display()),
+            )
+        })
+    }
+
     /// `Store.load` (`auth.Store.load`): a missing file is an empty document; one that is not an object is an error,
     /// because carrying on would overwrite credentials it could not read.
     fn load(&self) -> Result<Map<String, Value>, RouteError> {
@@ -2457,6 +2533,7 @@ impl AuthStore {
     /// 0.1.5 (`connections.mutate`) requires a named variable: a key saved under `""` can never be read back, and
     /// the person is told what to do instead of losing it silently.
     fn set_api_key(&self, name: &str, value: Option<&str>) -> Result<(), RouteError> {
+        let _guard = self.lock()?;
         if name.trim().is_empty() {
             return Err(RouteError::api(
                 StatusCode::BAD_REQUEST,
@@ -2478,36 +2555,6 @@ impl AuthStore {
             }
         }
         data.insert("api_keys".into(), Value::Object(keys));
-        self.save(&data)
-    }
-
-    /// `auth.logout` (`auth.py:...`): clear the tokens, keeping the issued client ID and the host ID. No account (or
-    /// no token in it) is already logged out: nothing is written.
-    fn clear_tokens(&self) -> Result<(), RouteError> {
-        let mut data = self.load()?;
-        let subject = data.get("active").and_then(Value::as_str).map(str::to_string);
-        let Some(subject) = subject else {
-            return Ok(());
-        };
-        let has_token = data
-            .get("accounts")
-            .and_then(Value::as_object)
-            .and_then(|accounts| accounts.get(&subject))
-            .map(|account| truthy(account.get("refresh_token")))
-            .unwrap_or(false);
-        if !has_token {
-            return Ok(());
-        }
-        if let Some(account) = data
-            .get_mut("accounts")
-            .and_then(Value::as_object_mut)
-            .and_then(|accounts| accounts.get_mut(&subject))
-            .and_then(Value::as_object_mut)
-        {
-            for token in ["access_token", "refresh_token", "id_token", "expires_at"] {
-                account.remove(token);
-            }
-        }
         self.save(&data)
     }
 
@@ -2542,7 +2589,14 @@ impl AuthStore {
                 StatusCode::INTERNAL_SERVER_ERROR,
                 format!("{} cannot be written ({error}).", self.path.display()),
             )
-        })
+        })?;
+        // `auth.Store._write_private`: only this user reads the credential file (F75).
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
+        }
+        Ok(())
     }
 }
 

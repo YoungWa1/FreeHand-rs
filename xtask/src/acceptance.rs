@@ -1,5 +1,5 @@
-//! Port of `tools/acceptance.py` (docs/11-acceptance.md criteria). Incremental: checks that have been ported run
-//! exactly as the Python version did; criteria whose checker is not ported yet stay `manual` with a clear reason.
+//! Repository acceptance gates (docs/11-acceptance.md criteria), the Rust port of the archived `tools/acceptance.py`
+//! (docs/18 L-87). Every criterion runs here; ones without a mechanical check stay `manual` with a clear reason.
 //!
 //! Run: `cargo xtask acceptance [--strict] [--json] [--out FILE]`
 //! Exit codes: 0 no auto-fail, 1 `--strict` with auto-fail, 2 modelling does not match the document.
@@ -168,14 +168,13 @@ fn check_auth_403(repo: &mut Repo) -> Outcome {
     )
 }
 
-/// Top-level keys of `fixtures` in tools/gen_fixtures.py (depth-1 string keys).
 /// P0-BE-01/02/03/07 (2026-12-18, R7): boot the real `freehand web --background` against a throwaway home and
 /// check the criterion on the wire. P0-BE-05/06 (real bash execution, process tree) stay manual.
 fn check_web_boot(root: &Path, which: &str) -> Outcome {
     let Some(bin) = freehand_binary(root) else {
-        return manual(
+        return bad(
             "未找到 freehand 二进制（先 `cargo build -p freehand-cli`，或设 FREEHAND_BIN 指向它）",
-            "",
+            "runtime",
         );
     };
     let stamp = std::time::SystemTime::now()
@@ -186,7 +185,7 @@ fn check_web_boot(root: &Path, which: &str) -> Outcome {
     let home = sandbox.join("home");
     let work = sandbox.join("work");
     if let Err(error) = std::fs::create_dir_all(&home).and_then(|_| std::fs::create_dir_all(&work)) {
-        return manual(format!("无法创建临时目录：{error}"), "");
+        return bad(format!("无法创建临时目录：{error}"), "runtime");
     }
     let output = std::process::Command::new(&bin)
         .args(["web", "--background"])
@@ -200,7 +199,7 @@ fn check_web_boot(root: &Path, which: &str) -> Outcome {
         Ok(output) => output,
         Err(error) => {
             let _ = std::fs::remove_dir_all(&sandbox);
-            return manual(format!("无法启动 {}: {error}", bin.display()), "");
+            return bad(format!("无法启动 {}: {error}", bin.display()), "runtime");
         }
     };
     let result = (|| -> Option<Outcome> {
@@ -430,9 +429,9 @@ fn decode_chunked(mut body: &[u8]) -> Vec<u8> {
 /// P0-BE-05/06 (2026-12-18, R7 follow-up): real `bash -lc` execution and the process-tree kill on timeout.
 fn check_bash_boot(which: &str) -> Outcome {
     let Some(bash) = bash_binary() else {
-        return manual(
+        return bad(
             "未找到 bash（设 FREEHAND_BASH，或安装 Git for Windows / 让 bash 在 PATH 中）",
-            "",
+            "runtime",
         );
     };
     match which {
@@ -442,16 +441,16 @@ fn check_bash_boot(which: &str) -> Outcome {
             let output = std::process::Command::new(&bash).args(["-lc", script]).output();
             let output = match output {
                 Ok(output) => output,
-                Err(error) => return manual(format!("无法启动 {}: {error}", bash.display()), ""),
+                Err(error) => return bad(format!("无法启动 {}: {error}", bash.display()), "runtime"),
             };
             if !output.status.success() {
                 let code = output.status.code().unwrap_or(0);
                 let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
                 // 0xC0000142 / 0xC0000022: MSYS bash cannot start in an elevated (administrator) session.
                 if matches!(code, -1073741502 | -1073741790) || stderr.contains("NtCreateDirectoryObject") {
-                    return manual(
+                    return bad(
                         format!("bash 在本会话无法启动（退出码 {code}，提权/MSYS 限制）：{stderr}"),
-                        "",
+                        "runtime",
                     );
                 }
                 return bad(
@@ -490,7 +489,7 @@ fn check_process_tree_kill(_bash: &Path) -> Outcome {
         .spawn()
     {
         Ok(child) => child,
-        Err(error) => return manual(format!("无法启动 powershell: {error}"), ""),
+        Err(error) => return bad(format!("无法启动 powershell: {error}"), "runtime"),
     };
     let parent_pid = child.id();
     let mut line = String::new();
@@ -503,7 +502,7 @@ fn check_process_tree_kill(_bash: &Path) -> Outcome {
     }
     let Ok(grandchild) = line.trim().parse::<u32>() else {
         let _ = child.kill();
-        return manual(format!("powershell 没有输出子进程 PID：{line:?}"), "");
+        return bad(format!("powershell 没有输出子进程 PID：{line:?}"), "runtime");
     };
     // Alive before the kill: otherwise "gone afterwards" proves nothing.
     let alive_before = pid_alive(grandchild);
@@ -545,7 +544,7 @@ fn check_process_tree_kill(bash: &Path) -> Outcome {
         .spawn()
     {
         Ok(child) => child,
-        Err(error) => return manual(format!("无法启动 {}: {error}", bash.display()), ""),
+        Err(error) => return bad(format!("无法启动 {}: {error}", bash.display()), "runtime"),
     };
     let pgid = child.id();
     let mut line = String::new();
@@ -558,7 +557,7 @@ fn check_process_tree_kill(bash: &Path) -> Outcome {
     }
     let Ok(grandchild) = line.trim().parse::<u32>() else {
         let _ = child.kill();
-        return manual(format!("bash 没有输出子进程 PID：{line:?}"), "");
+        return bad(format!("bash 没有输出子进程 PID：{line:?}"), "runtime");
     };
     let alive_before = pid_alive(grandchild);
     let _ = std::process::Command::new("kill")
@@ -665,61 +664,30 @@ fn bash_binary() -> Option<std::path::PathBuf> {
 }
 
 fn fixture_names(repo: &mut Repo) -> Result<Vec<String>, String> {
-    let text = repo.text("tools/gen_fixtures.py");
-    let anchor = text
-        .find("fixtures: dict[str, Any] = {")
-        .ok_or_else(|| "gen_fixtures.py 缺少 fixtures 字典".to_string())?;
-    let bytes = text.as_bytes();
-    let start = text[anchor..]
-        .find('{')
-        .map(|i| anchor + i)
-        .ok_or_else(|| "gen_fixtures.py: fixtures 字典未闭合".to_string())?;
-    let mut depth = 0i32;
-    let mut end = None;
-    for (i, &ch) in bytes.iter().enumerate().skip(start) {
-        if ch == b'{' {
-            depth += 1;
-        } else if ch == b'}' {
-            depth -= 1;
-            if depth == 0 {
-                end = Some(i);
-                break;
-            }
-        }
-    }
-    let end = end.ok_or_else(|| "gen_fixtures.py: fixtures 字典未闭合".to_string())?;
-    let mut names = Vec::new();
-    let mut depth = 0i32;
-    let mut i = start;
-    while i < end {
-        let ch = bytes[i];
-        if ch == b'{' {
-            depth += 1;
-        } else if ch == b'}' {
-            depth -= 1;
-        } else if ch == b'"' {
-            let close = text[i + 1..end]
-                .find('"')
-                .map(|j| i + 1 + j)
-                .ok_or_else(|| "未闭合字符串".to_string())?;
-            let token = &text[i + 1..close];
-            if depth == 1 && token.ends_with(".json") {
-                names.push(token.to_string());
-            }
-            i = close;
-        }
-        i += 1;
-    }
-    Ok(names)
+    // The fixture generator (`tools/gen_fixtures.py`) is archived outside the repository (`docs/18` L-87); the JSON
+    // fixture names it declared are kept in `tests/fixtures/GENERATORS.json` (harbor_cost.json is not one of them).
+    let text = repo.text("tests/fixtures/GENERATORS.json");
+    let value: Value = serde_json::from_str(&text)
+        .map_err(|error| format!("tests/fixtures/GENERATORS.json 不是合法 JSON：{error}"))?;
+    Ok(value
+        .get("fixtures")
+        .and_then(Value::as_array)
+        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_string)).collect())
+        .unwrap_or_default())
 }
 
 fn check_fixtures_present(repo: &mut Repo) -> Outcome {
     let declared = match fixture_names(repo) {
         Ok(names) => names,
-        Err(error) => return bad(format!("无法解析 gen_fixtures.py 的夹具清单：{error}"), "static"),
+        Err(error) => {
+            return bad(
+                format!("无法读取 tests/fixtures/GENERATORS.json 的夹具清单：{error}"),
+                "static",
+            )
+        }
     };
     if declared.is_empty() {
-        return bad("gen_fixtures.py 的 fixtures 字典为空", "static");
+        return bad("tests/fixtures/GENERATORS.json 的 fixtures 列表为空", "static");
     }
     let missing: Vec<&String> = declared
         .iter()
@@ -788,9 +756,9 @@ fn upstream_root(root: &Path) -> Option<PathBuf> {
     if let Ok(p) = std::env::var("FREEHAND_UPSTREAM") {
         candidates.push(PathBuf::from(p));
     }
-    candidates.push(root.join("vendor/freehand-0.1.5"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.5"));
-    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.5"));
+    candidates.push(root.join("vendor/freehand-0.1.6"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand-main\FreeHand-0.1.6"));
+    candidates.push(PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.6"));
     candidates.push(PathBuf::from(r"E:\Agent\FreeHand"));
     candidates.into_iter().find(|c| c.join("src/freehand").is_dir())
 }
@@ -843,10 +811,12 @@ fn check_upstream_baseline(root: &Path, repo: &mut Repo) -> Outcome {
         );
     }
     // `UPSTREAM.lock` 与上游 fingerprint 一致即可判 auto-pass（static 证据）。Python 版在这里还会跑
-    // `gen_fixtures.py --check`（需要 Python，xtask 不执行）；夹具契约由 fixture_contract 等检查独立覆盖。
+    // 夹具生成器 `gen_fixtures.py` 已归档到仓库外（docs/18 L-87）；夹具契约由 fixture_contract 等检查独立覆盖。
     // 2026-12-18 review Z7：不再因为那半段是 Python 就把这条整体记 manual（Python 版本就是 auto）。
     ok(
-        format!("UPSTREAM.lock 与上游一致（{files} 文件 / {lines} 行，tree_sha256 匹配；`gen_fixtures.py --check` 由 Python 版执行）"),
+        format!(
+            "UPSTREAM.lock 与上游一致（{files} 文件 / {lines} 行，tree_sha256 匹配；夹具生成器已归档，docs/18 L-87）"
+        ),
         "static",
     )
 }
@@ -872,13 +842,12 @@ fn workspace_members(repo: &mut Repo) -> BTreeMap<String, PathBuf> {
 }
 
 fn count_tests(crate_dir: &Path) -> usize {
-    let re = Regex::new(r"#\[(?:tokio::)?test\]").unwrap();
     let mut total = 0;
     let mut files = Vec::new();
     walk(&crate_dir.join("src"), "rs", &mut files);
     walk(&crate_dir.join("tests"), "rs", &mut files);
     for path in files {
-        total += re.find_iter(&read_text(&path)).count();
+        total += crate::selfcheck::test_attributes(&read_text(&path));
     }
     total
 }
@@ -1111,10 +1080,10 @@ fn check_fixture_contract(repo: &mut Repo, which: &str) -> Outcome {
             }
             let doc = config.and_then(|c| c.get("_doc"));
             let doc_len = doc.and_then(|d| d.as_object()).map(|o| o.len());
-            if doc_len != Some(32) {
+            if doc_len != Some(34) {
                 return bad(
                     format!(
-                        "default_config.json `_doc` {} 条，判据要求 32 条",
+                        "default_config.json `_doc` {} 条，判据要求 34 条",
                         doc_len.map(|n| n.to_string()).unwrap_or_else(|| "缺".into())
                     ),
                     "static",
@@ -1132,7 +1101,7 @@ fn check_fixture_contract(repo: &mut Repo, which: &str) -> Outcome {
                 return bad("default_config.json 缺 compact_sha256", "static");
             }
             ok(
-                "DEFAULT_CONFIG 含 32 条 _doc；indented 文本与 compact_sha256 均在（compact 字节可比）",
+                "DEFAULT_CONFIG 含 34 条 _doc；indented 文本与 compact_sha256 均在（compact 字节可比）",
                 "static",
             )
         }
@@ -1363,12 +1332,6 @@ fn check_tui_golden(repo: &mut Repo) -> Outcome {
     if !text.contains("manifest.json") || !text.contains("read_lines") {
         return bad("golden.rs 没有读取 manifest.json / golden 文本", "existence");
     }
-    if !fixtures.join("gen_golden.py").is_file() {
-        return bad(
-            "fixtures/gen_golden.py 缺失（无法证明 golden 由上游 rich export_text 生成）",
-            "existence",
-        );
-    }
     let manifest: Value = serde_json::from_str(&read_text(&fixtures.join("manifest.json"))).unwrap_or(Value::Null);
     let rows = manifest
         .get("fixtures")
@@ -1415,7 +1378,7 @@ fn check_tui_golden(repo: &mut Repo) -> Outcome {
     }
     ok(
         format!(
-            "{} 组 golden（{nonempty} 组非空、{} 组空期望如 empty_session，共 {total} 字节）由 gen_golden.py 生成，golden.rs 逐行 replay",
+            "{} 组 golden（{nonempty} 组非空、{} 组空期望如 empty_session，共 {total} 字节）生成器已归档，docs/18 L-87），golden.rs 逐行 replay",
             rows.len(),
             rows.len() - nonempty
         ),
@@ -1754,11 +1717,14 @@ fn check_error_codes(repo: &Repo) -> Outcome {
 fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
     let web = repo.root.join("crates/freehand-server/web");
     let Some(up) = upstream_root(root) else {
-        return manual("本机没有上游 checkout，无法比对 vendored web/ 与上游的 SHA256", "");
+        return bad(
+            "上游 baseline（vendor/freehand-0.1.6）缺失，无法比对 vendored web/ 与上游的 SHA256",
+            "static",
+        );
     };
     let upstream_web = up.join("src/freehand/web");
     if !upstream_web.is_dir() {
-        return manual(format!("上游 web/ 不存在：{}", upstream_web.display()), "");
+        return bad(format!("上游 web/ 不存在：{}", upstream_web.display()), "static");
     }
     let list = |dir: &Path, skip_manifest: bool| -> BTreeMap<String, PathBuf> {
         std::fs::read_dir(dir)
@@ -1823,7 +1789,7 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
         let tmp = std::env::temp_dir().join(format!("freehand-xtask-webparity-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         if std::fs::create_dir_all(&tmp).is_err() {
-            return manual("无法创建临时目录重放 patches/web-ui.patch", "");
+            return bad("无法创建临时目录重放 patches/web-ui.patch", "runtime");
         }
         for name in &patched {
             if !theirs.contains_key(name) {
@@ -1875,7 +1841,7 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
             }
             Err(_) => {
                 let _ = std::fs::remove_dir_all(&tmp);
-                return manual("无法运行 git apply 校验 patches/web-ui.patch", "");
+                return bad("无法运行 git apply 校验 patches/web-ui.patch", "runtime");
             }
         }
         let _ = std::fs::remove_dir_all(&tmp);
@@ -2180,7 +2146,7 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
         }));
         return match checked {
             Ok(outcome) => outcome,
-            Err(_) => manual(format!("检查器 {name} 执行失败（panic），未判定"), ""),
+            Err(_) => bad(format!("检查器 {name} 执行失败（panic），按失败处理"), "runtime"),
         };
     }
     manual(manual_reason(cid), "")
@@ -2387,11 +2353,140 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
 // ----------------------------------------------------------------------------------------------------------------------
 // M2：记录/重放对账台（tools/acceptance/m2.py）
 
+/// Drop \`//\` line comments and \`/* ... */\` block comments outside string literals, so prose in a comment cannot
+/// satisfy an existence check (F98).
+fn strip_comments(text: &str) -> String {
+    // One pass over chars that knows string and char literals: a `//` inside "https://..." is not a comment (F98).
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '/' && chars.get(i + 1) == Some(&'/') {
+            i += 2;
+            while i < chars.len() && chars[i] != '\n' {
+                i += 1;
+            }
+            continue;
+        }
+        if ch == '/' && chars.get(i + 1) == Some(&'*') {
+            i += 2;
+            let mut block = 1usize;
+            while i < chars.len() && block > 0 {
+                if chars[i] == '*' && chars.get(i + 1) == Some(&'/') {
+                    block -= 1;
+                    i += 2;
+                } else if chars[i] == '/' && chars.get(i + 1) == Some(&'*') {
+                    block += 1;
+                    i += 2;
+                } else {
+                    i += 1;
+                }
+            }
+            out.push(' ');
+            continue;
+        }
+        if ch == '"' {
+            out.push(ch);
+            i += 1;
+            let mut escaped = false;
+            while i < chars.len() {
+                let current = chars[i];
+                out.push(current);
+                i += 1;
+                if escaped {
+                    escaped = false;
+                } else if current == '\\' {
+                    escaped = true;
+                } else if current == '"' {
+                    break;
+                }
+            }
+            continue;
+        }
+        if ch == '\'' && is_char_literal(&chars, i) {
+            out.push(ch);
+            i += 1;
+            let mut escaped = false;
+            while i < chars.len() {
+                let current = chars[i];
+                out.push(current);
+                i += 1;
+                if escaped {
+                    escaped = false;
+                } else if current == '\\' {
+                    escaped = true;
+                } else if current == '\'' {
+                    break;
+                }
+            }
+            continue;
+        }
+        out.push(ch);
+        i += 1;
+    }
+    out
+}
+
+/// Whether a `'` at `i` opens a Rust char literal (`'x'`, `'\\n'`, `'\\u{..}'`), not a lifetime.
+fn is_char_literal(chars: &[char], i: usize) -> bool {
+    match chars.get(i + 1) {
+        Some('\\') => true,
+        Some(_) => chars.get(i + 2) == Some(&'\''),
+        None => false,
+    }
+}
+
+/// Replace the contents of string and char literals with spaces, so `assert!` text inside a string does not count
+/// as an assertion (F98).
+fn strip_strings(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len());
+    let mut i = 0usize;
+    while i < chars.len() {
+        let ch = chars[i];
+        if ch == '"' || (ch == '\'' && is_char_literal(&chars, i)) {
+            let quote = ch;
+            out.push(' ');
+            i += 1;
+            let mut escaped = false;
+            while i < chars.len() {
+                let current = chars[i];
+                i += 1;
+                if escaped {
+                    escaped = false;
+                } else if current == '\\' {
+                    escaped = true;
+                } else if current == quote {
+                    break;
+                }
+            }
+            out.push(' ');
+        } else {
+            out.push(ch);
+            i += 1;
+        }
+    }
+    out
+}
+
+fn assert_count(body: &str) -> usize {
+    Regex::new(r"\bassert(?:_eq|_ne)?!")
+        .unwrap()
+        .find_iter(&strip_strings(body))
+        .count()
+}
+
 fn function_body(text: &str, name: &str) -> Option<String> {
     let start_re = Regex::new(&format!(r"(?m)^(?:async )?fn {}\s*\(", regex::escape(name))).ok()?;
     let m = start_re.find(text)?;
+    // A test carrying #[ignore] is not run by cargo test, so it cannot be evidence (F98).
+    let before = &text[m.start().saturating_sub(400)..m.start()];
+    if before.contains("#[ignore") {
+        return None;
+    }
     let end = Regex::new(r"(?m)^\}").unwrap().find(&text[m.start()..])?;
-    Some(text[m.start()..m.start() + end.start() + 1].to_string())
+    Some(strip_comments(&text[m.start()..m.start() + end.start() + 1]))
 }
 
 fn squash(text: &str) -> String {
@@ -2436,8 +2531,7 @@ fn fixture_ok(repo: &mut Repo, rel: &str) -> Option<String> {
 fn m2_preamble(repo: &mut Repo) -> Option<String> {
     let manifest_rel = "crates/freehand-providers/tests/replay/manifest.json";
     let replay_rel = "crates/freehand-providers/tests/replay.rs";
-    let builder_rel = "crates/freehand-providers/tests/replay/build_fixtures.py";
-    for rel in [manifest_rel, replay_rel, builder_rel] {
+    for rel in [manifest_rel, replay_rel] {
         if !repo.exists(rel) {
             return Some(format!("回放台文件缺失：{rel}"));
         }
@@ -2500,7 +2594,6 @@ fn check_m2(repo: &mut Repo, cid: &str) -> Outcome {
             .to_lowercase()
             .replace('-', "_")
     );
-    let assert_re = Regex::new(r"\bassert(?:_eq|_ne)?!").unwrap();
     let mut problems: Vec<String> = Vec::new();
     let mut details: Vec<String> = Vec::new();
     let mut asserts = 0usize;
@@ -2518,7 +2611,7 @@ fn check_m2(repo: &mut Repo, cid: &str) -> Outcome {
             problems.push(format!("replay.rs 没有测试 {name}"));
             continue;
         };
-        let count = assert_re.find_iter(&body).count();
+        let count = assert_count(&body);
         asserts += count;
         if count < min_asserts {
             problems.push(format!("{name} 只有 {count} 条 assert，判据要求 ≥ {min_asserts}"));
@@ -2612,17 +2705,16 @@ fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
                     ("\"state\": state", "hello 带 state"),
                     ("subscribe_hello(", "hello 的 seq 与 state 同锁读取"),
                     ("\"resumed\": resumed", "hello 带 resumed"),
-                    ("\"seq\": subscription.seq", "hello 带 seq"),
+                    ("\"seq\": hello_seq", "hello 带 seq"),
                 ],
             );
             gaps.extend(missing_literals(
                 &routes,
                 &[
                     ("controller.refresh_state();", "hello 前刷新会话状态"),
-                    (
-                        "sse::response(&controller.session(), after, hub.config.ping)",
-                        "events 路由接上 SSE 响应",
-                    ),
+                    ("sse::response_with(", "events 路由接上 SSE 响应"),
+                    ("subscription,", "events 路由传入订阅"),
+                    ("hub.shutdown_receiver(),", "events 路由传入关闭信号"),
                 ],
             ));
             let (missing, body) = m6_anchor_gaps(&tests, name);
@@ -2999,13 +3091,54 @@ fn check_m9_rest(repo: &mut Repo, cid: &str) -> Outcome {
                     (name.starts_with("parity-") && name.ends_with(".json")).then(|| format!("parity/reports/{name}"))
                 })
                 .collect();
-            reports.sort();
+            // Sort by parsed (version, date), not lexicographically (F95): "0.1.10" must sort after "0.1.5".
+            let key = |path: &str| -> (Vec<u64>, String) {
+                let name = path.rsplit('/').next().unwrap_or(path);
+                let stem = name.trim_start_matches("parity-").trim_end_matches(".json");
+                let mut parts = stem.splitn(2, '-');
+                let version = parts
+                    .next()
+                    .unwrap_or("")
+                    .split('.')
+                    .filter_map(|part| part.parse::<u64>().ok())
+                    .collect::<Vec<_>>();
+                (version, parts.next().unwrap_or("").to_string())
+            };
+            reports.sort_by_key(|path| key(path));
             let Some(latest) = reports.last() else {
-                return manual("仓库里没有 Windows 上的 parity 全量报告（`parity/reports/parity-*.json` 不存在），无法生成「L1–L4 与上游零差异」的证据。判据已按需求方 2026-12-09 的决定改为 **Windows 原生**（不再要求 WSL2）：跑 `python tools/parity.py --all --json` 并保存报告即可判定。", "");
+                return manual(
+                    "仓库里没有 parity 报告（parity/reports/parity-*.json 不存在）；需要真实上游重录后才能判定",
+                    "",
+                );
             };
             let Ok(report) = serde_json::from_str::<Value>(&repo.text(latest)) else {
                 return bad(format!("{latest} 不是合法 JSON"), "runtime");
             };
+            let lock: Value = serde_json::from_str(&repo.text("UPSTREAM.lock")).unwrap_or(Value::Null);
+            let lock_tree = lock.get("tree_sha256").and_then(Value::as_str).unwrap_or_default();
+            let lock_version = lock.get("version").and_then(Value::as_str).unwrap_or_default();
+            // Provenance (F95): a report only proves anything if it names when it ran, which upstream baseline it
+            // ran against, and a digest of the tree that produced it. The pre-2026-12-18 report is a byte copy of the
+            // 0.1.4 report and carries none of these, so it can no longer auto-pass.
+            let generated_at = report.get("generated_at").and_then(Value::as_str).unwrap_or_default();
+            let upstream = report.get("upstream").cloned().unwrap_or(Value::Null);
+            let report_tree = upstream.get("tree_sha256").and_then(Value::as_str).unwrap_or_default();
+            let report_version = upstream.get("version").and_then(Value::as_str).unwrap_or_default();
+            let source_digest = report.get("source_digest").and_then(Value::as_str).unwrap_or_default();
+            if generated_at.is_empty()
+                || source_digest.is_empty()
+                || report_tree != lock_tree
+                || report_version != lock_version
+            {
+                return manual(
+                    format!(
+                        "{latest} 缺少可校验的来源信息（generated_at / upstream.version / upstream.tree_sha256 / \
+                         source_digest 必须与 UPSTREAM.lock 一致：锁为 {lock_version} / {lock_tree}）；需用真实 \
+                         {lock_version} 上游重录基线并重新生成报告后，A-M9-06 才能自动判定（F95，见 docs/17、docs/16 §6.3）"
+                    ),
+                    "",
+                );
+            }
             let totals = report.get("totals").cloned().unwrap_or(Value::Null);
             let suites = report
                 .get("suites")
@@ -3033,7 +3166,10 @@ fn check_m9_rest(repo: &mut Repo, cid: &str) -> Outcome {
             let drift = totals.get("baseline_drift").and_then(|v| v.as_u64()).unwrap_or(0);
             let total = totals.get("total").map(|v| v.to_string()).unwrap_or_else(|| "?".into());
             if fail != 0 || drift != 0 {
-                return bad(format!("{latest}：fail={fail} / baseline_drift={drift}（共 {total} 条），Windows 上的 L1–L4 与上游并非零差异"), "runtime");
+                return bad(
+                    format!("{latest}：fail={fail} / baseline_drift={drift}（共 {total} 条），Windows 上的 L1–L4 与上游并非零差异"),
+                    "runtime",
+                );
             }
             let n = |s: &str| {
                 get_suite(s)
@@ -3041,7 +3177,13 @@ fn check_m9_rest(repo: &mut Repo, cid: &str) -> Outcome {
                     .unwrap_or_else(|| "?".into())
             };
             ok(
-                format!("{latest}：Windows 上 L1–L4 全量 {total} 条、0 fail / 0 drift（cli {} / http {} / session {} / fuzz {}）；上游为 `UPSTREAM.lock` 锁定的 0.1.3（其 tree 由 selfcheck 独立校验）", n("cli"), n("http"), n("session"), n("fuzz")),
+                format!(
+                    "{latest}（generated_at {generated_at}）：Windows 上 L1–L4 全量 {total} 条、0 fail / 0 drift（cli {} / http {} / session {} / fuzz {}）；上游为 UPSTREAM.lock 锁定的 {lock_version}（tree {lock_tree}）",
+                    n("cli"),
+                    n("http"),
+                    n("session"),
+                    n("fuzz")
+                ),
                 "runtime",
             )
         }
@@ -3326,7 +3468,6 @@ fn check_m4(repo: &mut Repo, cid: &str) -> Outcome {
             .to_lowercase()
             .replace('-', "_")
     );
-    let assert_re = Regex::new(r"\bassert(?:_eq|_ne)?!").unwrap();
     let mut problems: Vec<String> = Vec::new();
     let mut details: Vec<String> = Vec::new();
     let mut asserts = 0usize;
@@ -3352,7 +3493,7 @@ fn check_m4(repo: &mut Repo, cid: &str) -> Outcome {
             problems.push(format!("{} 带 `#[ignore]`，gate 不会执行它", test.name));
             continue;
         }
-        let count = assert_re.find_iter(&body).count();
+        let count = assert_count(&body);
         asserts += count;
         if count < test.min_asserts {
             problems.push(format!(
@@ -3498,7 +3639,7 @@ fn m3_criteria_more() -> Vec<(&'static str, M3Entry)> {
             file_literals: &[],
             tests: &[
                 M3Test { rel: M3_TURN_LOOP, name: "mid_turn_edit_puts_the_edit_first_and_keeps_the_tail", min_asserts: 8, literals: &[
-                    "transcript_edits\"]", "edited-b", "saved_len", "loaded your edited transcript.json", "flush_notes must precede",
+                    "transcript_edits\"]", "edited-b", "two adopted edits", "loaded your edited transcript.json", "flush_notes must precede",
                 ]},
             ],
         }),
@@ -3527,7 +3668,7 @@ fn m3_criteria_last() -> Vec<(&'static str, M3Entry)> {
                     "RunOutcome::Cancelled", "wait_until_dead", "bash_calls\"]", "function_call_output", "returned_after",
                 ]},
                 M3Test { rel: M3_BASH_TOOL, name: "cancelling_kills_the_whole_tree_and_returns_no_text", min_asserts: 4, literals: &[
-                    "BashFailure::Cancelled", "pid_alive", "taskkill",
+                    "BashFailure::Cancelled", "pid_alive", "a pid survived the cancel",
                 ]},
             ],
         }),
@@ -3615,7 +3756,6 @@ fn check_m3(repo: &mut Repo, cid: &str) -> Outcome {
     let Some((_, entry)) = m3_criteria().into_iter().find(|(c, _)| *c == cid) else {
         return bad(format!("未知的 M3 判据：{cid}"), "existence");
     };
-    let assert_re = Regex::new(r"\bassert(?:_eq|_ne)?!").unwrap();
     let attr_re = Regex::new(r"#\[(?:tokio::)?test[^\]]*\]").unwrap();
     let mut gaps: Vec<String> = Vec::new();
     let mut details: Vec<String> = Vec::new();
@@ -3651,7 +3791,7 @@ fn check_m3(repo: &mut Repo, cid: &str) -> Outcome {
             gaps.push(format!("{} 没有测试 `{}`", test.rel, test.name));
             continue;
         };
-        let count = assert_re.find_iter(&body).count();
+        let count = assert_count(&body);
         if count < test.min_asserts {
             gaps.push(format!(
                 "`{}` 只有 {count} 条 assert，判据要求 ≥ {}",

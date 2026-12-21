@@ -337,7 +337,9 @@ fn cleanup<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Act
         ));
     }
     gitops::idle_folder(host, &path, true)?;
-    std::fs::remove_dir_all(&path).map_err(unexpected_io)?;
+    // By its own name under the folder, not the resolved path: a link there is removed, never followed.
+    let target = root.join(path_name(&path));
+    freehand_core::safepath::remove(&root, &target).map_err(unexpected_io)?;
     Ok(json!({"ok": true}))
 }
 
@@ -350,11 +352,19 @@ fn purge<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Actio
     if !confirmed {
         return Err(py_bad("Type the session ID to permanently delete it."));
     }
-    let path = inside(&host.home().join("trash"), &name, true)?;
+    let trash = host.home().join("trash");
+    let path = inside(&trash, &name, true)?;
     if !path.join("session.json").is_file() {
         return Err(py_bad("Not a session."));
     }
-    std::fs::remove_dir_all(&path).map_err(unexpected_io)?;
+    let entry = trash.join(&name);
+    if std::fs::symlink_metadata(&entry)
+        .map(|meta| freehand_core::safepath::is_link(&meta))
+        .unwrap_or(false)
+    {
+        return Err(py_bad("Not a session."));
+    }
+    freehand_core::safepath::remove(&trash, &entry).map_err(unexpected_io)?;
     Ok(json!({"ok": true}))
 }
 
@@ -629,6 +639,19 @@ fn validate_advanced(values: &Map<String, Value>) -> Result<(), ActionError> {
                     return Err(py_bad(format!("Invalid {key} token limit.")));
                 }
             }
+            "image_max_bytes" => {
+                let valid = value
+                    .as_i64()
+                    .filter(|number| {
+                        (freehand_core::attachments::OUTPUT_MIN as i64..=freehand_core::attachments::OUTPUT_MAX as i64)
+                            .contains(number)
+                    })
+                    .is_some()
+                    && !value.is_boolean();
+                if !valid {
+                    return Err(py_bad("Invalid image byte limit."));
+                }
+            }
             "model_options" => {
                 let Some(options) = value.as_object().filter(|map| map.len() <= 200) else {
                     return Err(py_bad("Model options must be an object of model IDs."));
@@ -637,6 +660,7 @@ fn validate_advanced(values: &Map<String, Value>) -> Result<(), ActionError> {
                     let allowed = [
                         "context_window",
                         "max_output_tokens",
+                        "image_max_bytes",
                         "reasoning_effort",
                         "request_extra",
                         "service_tier",

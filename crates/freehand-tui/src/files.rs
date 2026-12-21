@@ -317,12 +317,13 @@ fn image_re() -> &'static Regex {
     })
 }
 
-/// `inputs.find_images`: the images a message names, and a note for each one that could not be attached.
+/// `inputs.find_images`: the images a message names, prepared through `attachments`, and a note for each one that
+/// could not be attached. *remaining* is the number of slots left after pasted images (`attachments.IMAGES_MAX`).
 ///
 /// The three spellings are the source's: single-quoted, double-quoted, and bare (a terminal escapes the spaces of a
-/// dragged-in path but not the narrow no-break space macOS puts before AM/PM). A file is only attached when its bytes
-/// pass the runtime's own sniffing ([`freehand_core::tokens::image_part`]) and fit `max_bytes`.
-pub fn find_images(text: &str, cwd: &Path, max_bytes: usize) -> (Vec<NamedImage>, Vec<String>) {
+/// dragged-in path but not the narrow no-break space macOS puts before AM/PM).
+pub fn find_images(text: &str, cwd: &Path, max_bytes: usize, remaining: usize) -> (Vec<NamedImage>, Vec<String>) {
+    use freehand_core::attachments;
     let mut images = Vec::new();
     let mut problems = Vec::new();
     let mut seen = std::collections::HashSet::new();
@@ -340,18 +341,23 @@ pub fn find_images(text: &str, cwd: &Path, max_bytes: usize) -> (Vec<NamedImage>
         if !seen.insert(path.clone()) {
             continue;
         }
-        let Ok(data) = std::fs::read(&path) else {
-            continue;
+        if images.len() >= remaining {
+            problems.push(format!(
+                "Only {} images can be attached per message.",
+                attachments::IMAGES_MAX
+            ));
+            break;
+        }
+        let data = match attachments::read(&path) {
+            Ok(data) => data,
+            Err(error) => {
+                problems.push(format!("{} was not attached ({error})", path.display()));
+                continue;
+            }
         };
-        if data.len() <= max_bytes && freehand_core::tokens::image_part(&data).is_some() {
-            images.push(NamedImage { path, data });
-        } else {
-            let why = if data.len() > max_bytes {
-                "too large"
-            } else {
-                "not a valid image"
-            };
-            problems.push(format!("{} was not attached ({why})", path.display()));
+        match attachments::prepare(&data, max_bytes) {
+            Ok(data) => images.push(NamedImage { path, data }),
+            Err(error) => problems.push(format!("{} was not attached ({error})", path.display())),
         }
     }
     (images, problems)
@@ -479,7 +485,12 @@ mod image_tests {
         let dir = root("find");
         std::fs::write(dir.join("a.png"), png()).unwrap();
         std::fs::write(dir.join("space name.png"), png()).unwrap();
-        let (found, problems) = find_images("look at a.png and 'space name.png' and a.png", &dir, 4_000_000);
+        let (found, problems) = find_images(
+            "look at a.png and 'space name.png' and a.png",
+            &dir,
+            4_000_000,
+            freehand_core::attachments::IMAGES_MAX,
+        );
         let names: Vec<String> = found
             .iter()
             .map(|image| image.path.file_name().unwrap().to_string_lossy().into_owned())
@@ -494,7 +505,7 @@ mod image_tests {
         let dir = root("problems");
         std::fs::write(dir.join("big.png"), png()).unwrap();
         std::fs::write(dir.join("fake.png"), b"not an image").unwrap();
-        let (found, problems) = find_images("big.png fake.png", &dir, 16);
+        let (found, problems) = find_images("big.png fake.png", &dir, 16, freehand_core::attachments::IMAGES_MAX);
         assert!(found.is_empty());
         assert_eq!(problems.len(), 2);
         assert!(problems[0].ends_with("was not attached (too large)"), "{problems:?}");
@@ -502,6 +513,21 @@ mod image_tests {
             problems[1].ends_with("was not attached (not a valid image)"),
             "{problems:?}"
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn named_images_respect_the_slots_left_and_the_attachment_limit() {
+        let dir = root("slots");
+        for index in 0..3 {
+            std::fs::write(dir.join(format!("{index}.png")), png()).unwrap();
+        }
+        let (found, problems) = find_images("0.png 1.png 2.png", &dir, freehand_core::attachments::OUTPUT_MAX, 2);
+        assert_eq!(found.len(), 2);
+        assert_eq!(problems.len(), 1);
+        assert!(problems[0].contains("8 images"), "{problems:?}");
+        let (found, _) = find_images("0.png 1.png 2.png", &dir, freehand_core::attachments::OUTPUT_MAX, 1);
+        assert_eq!(found.len(), 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

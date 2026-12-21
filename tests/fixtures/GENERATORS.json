@@ -1,0 +1,17 @@
+{
+  "note": "JSON fixtures declared by the archived fixture generator (tools/gen_fixtures.py, docs/18 L-87). xtask acceptance reads this list instead of parsing the generator.",
+  "fixtures": [
+    "version.json",
+    "long_context_above.json",
+    "pricing.json",
+    "base_model.json",
+    "tool_specs.json",
+    "default_config.json",
+    "prompt.json",
+    "truncate_middle.json",
+    "invalid_arguments.json",
+    "error_detail.json",
+    "estimate.json",
+    "image_size.json"
+  ]
+}

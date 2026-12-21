@@ -2,15 +2,31 @@
 
 use super::*;
 
+/// An in-flight idle-required action (F86). Dropping it releases the `send` gate.
+pub struct IdleLease<'a> {
+    controller: &'a Controller,
+}
+
+impl Drop for IdleLease<'_> {
+    fn drop(&mut self) {
+        let mut runtime = self.controller.lock_runtime();
+        runtime.idle_ops = runtime.idle_ops.saturating_sub(1);
+    }
+}
+
 impl Controller {
     /// `idle()` (`control.Controller.turn`): a turn in flight refuses every one of these with the same sentence.
-    pub fn idle_guard(&self) -> Result<(), RouteError> {
-        if self.busy() {
+    ///
+    /// The returned lease keeps `idle_ops` raised until the action finishes, so a `send` that arrives in the window
+    /// between the check and the disk work is refused instead of starting a turn under it (F86).
+    pub fn idle_guard(&self) -> Result<IdleLease<'_>, RouteError> {
+        let mut runtime = self.lock_runtime();
+        if runtime.busy {
             return Err(control_error("This waits until the model is done."));
         }
-        Ok(())
+        runtime.idle_ops += 1;
+        Ok(IdleLease { controller: self })
     }
-
     /// `self.agent.notes.append(...)`: what the model is told with the next message.
     pub(super) fn note(&self, text: String) {
         if let Some(agent) = self.lock_runtime().agent.as_mut() {
@@ -23,7 +39,7 @@ impl Controller {
     /// `require_end` is on: a checkpoint whose turn never recorded `end` cannot prove the files are its work, so it is
     /// refused rather than restored (`A-M8-03`).
     pub fn undo(&self, store: &snapshots::Store) -> Result<Value, RouteError> {
-        self.idle_guard()?;
+        let _idle = self.idle_guard()?;
         // `control.Controller.work`: an unfinished snapshot means the entries below are not the turn's yet.
         self.wait_snapshot(true);
         if let Some(reason) = store.disabled_reason() {
@@ -53,7 +69,7 @@ impl Controller {
 
     /// `revert_files()` (`control.Controller.revert_files`): put back only `paths`, keeping the checkpoint.
     pub fn revert_files(&self, store: &snapshots::Store, paths: &[String]) -> Result<Value, RouteError> {
-        self.idle_guard()?;
+        let _idle = self.idle_guard()?;
         if let Some(reason) = store.disabled_reason() {
             return Err(control_error(reason));
         }
@@ -88,7 +104,7 @@ impl Controller {
         what: &str,
         force: bool,
     ) -> Result<Value, RouteError> {
-        self.idle_guard()?;
+        let _idle = self.idle_guard()?;
         // `control.Controller.rewind`: rewind reads the same snapshot entries, so it waits the same way.
         self.wait_snapshot(true);
         let asked = asked_messages(&self.dir);
@@ -200,7 +216,7 @@ impl Controller {
 
     /// `put_back()` (`control.Controller.put_back`): restore only the person's files a forced rewind overwrote.
     pub fn put_back(&self, store: &snapshots::Store) -> Result<Value, RouteError> {
-        self.idle_guard()?;
+        let _idle = self.idle_guard()?;
         let done = snapshots::put_back(store)
             .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
         if !done.is_empty() {
@@ -225,7 +241,7 @@ impl Controller {
     /// The new folder is left to be opened lazily by the next request, exactly like `session.create`'s: nothing is
     /// registered on the hub here, and this session and the files in its folder are left alone.
     pub fn branch(&self, root: &Path, n: i64) -> Result<PathBuf, RouteError> {
-        self.idle_guard()?;
+        let _idle = self.idle_guard()?;
         let shown = asked_messages(&self.dir);
         if n < 0 || n as usize >= shown.len() {
             return Err(control_error("There is no such reply to branch from."));
@@ -300,7 +316,7 @@ impl Controller {
                 fs::copy(&from, fresh.join(name)).map_err(io_refusal)?;
             }
         }
-        for name in ["images", "snapshots.git"] {
+        for name in ["images", freehand_core::imagefiles::DIRECTORY, "snapshots.git"] {
             let from = self.dir.join(name);
             if from.is_dir() {
                 copy_dir(&from, &fresh.join(name)).map_err(io_refusal)?;

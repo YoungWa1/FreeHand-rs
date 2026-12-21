@@ -37,7 +37,8 @@ fn state_file() -> PathBuf {
 /// output has no such file. Guessing from the path alone would be wrong for a packaged debug build.
 fn installed_layout() -> Option<PathBuf> {
     let dir = std::env::current_exe().ok()?.parent()?.to_path_buf();
-    if dir.join("uninstall.exe").exists() || dir.join("freehand.exe").exists() && dir.join("Uninstall.exe").exists() {
+    let has_runtime = dir.join("freehand-rs.exe").exists() || dir.join("freehand.exe").exists();
+    if dir.join("uninstall.exe").exists() || has_runtime && dir.join("Uninstall.exe").exists() {
         Some(dir)
     } else {
         None
@@ -47,7 +48,7 @@ fn installed_layout() -> Option<PathBuf> {
 /// `project_root()` is a compile-time constant, which is right for a checkout and wrong for anything installed:
 /// it would point at the machine that built the package. An installed copy keeps its state under the user's local
 /// app data instead, and adopts a checkout's home the first time it runs so existing sessions do not vanish.
-fn service_home() -> PathBuf {
+pub(crate) fn service_home() -> PathBuf {
     if let Some(explicit) = std::env::var_os("FREEHAND_HOME") {
         return PathBuf::from(explicit);
     }
@@ -119,23 +120,31 @@ fn adopt_checkout_home(target: &Path) {
     }
 }
 
-/// The FreeHand command line: packaged next to the shell, or the checkout's venv during development.
+/// The FreeHand runtime binary the shell drives with `web --background`.
+///
+/// The installer ships one unified runtime, `freehand-rs.exe` (core CLI plus the productization layer), so that
+/// name is preferred next to the shell. A separate `freehand.exe` is still accepted as a fallback for checkouts and
+/// pre-unification installations; the Python venv remains the last resort for side-by-side comparison only.
 fn freehand_bin() -> PathBuf {
     if let Ok(explicit) = std::env::var("FREEHAND_BIN") {
         return PathBuf::from(explicit);
     }
     if let Ok(exe) = std::env::current_exe() {
         if let Some(dir) = exe.parent() {
-            let candidate = dir.join("freehand.exe");
-            if candidate.exists() {
-                return candidate;
+            for name in ["freehand-rs.exe", "freehand.exe"] {
+                let candidate = dir.join(name);
+                if candidate.exists() {
+                    return candidate;
+                }
             }
         }
     }
-    // Developing in this workspace: use the Rust backend cargo just built, release before debug. The Python
-    // checkout is the last resort and exists only for comparing the two implementations side by side.
+    // Developing in this workspace: use the runtime cargo just built, release before debug. `freehand-rs.exe`
+    // first (the unified runtime), then the plain core binary.
     let root = project_root();
     for candidate in [
+        root.join("target").join("release").join("freehand-rs.exe"),
+        root.join("target").join("debug").join("freehand-rs.exe"),
         root.join("target").join("release").join("freehand.exe"),
         root.join("target").join("debug").join("freehand.exe"),
     ] {
@@ -157,6 +166,8 @@ const SHELL_LOG_MAX_BYTES: u64 = 1024 * 1024;
 /// it repeatedly or the page is repainting itself, and neither is visible from a terminal — so the shell records
 /// what it does and the question becomes a file to read instead of a description to interpret.
 fn shell_log(message: &str) {
+    // The service URL carries the bearer token as `?token=...`; never write it to the log (F77).
+    let message = &redact_tokens(message);
     let home = service_home();
     let _ = std::fs::create_dir_all(&home);
     // Keep the log bounded: rotate to `shell.log.1` once it passes 1 MiB (docs/28 §1.5).
@@ -173,6 +184,40 @@ fn shell_log(message: &str) {
     {
         let _ = writeln!(file, "{stamp:.3} {message}");
     }
+}
+
+/// Replace the value of every `token=` / `ticket=` query parameter with `***` (F77).
+fn redact_tokens(message: &str) -> String {
+    let mut out = String::with_capacity(message.len());
+    let bytes = message.as_bytes();
+    let mut index = 0;
+    while index < bytes.len() {
+        let rest = &message[index..];
+        let key = if rest.starts_with("token=") {
+            Some("token=")
+        } else if rest.starts_with("ticket=") {
+            Some("ticket=")
+        } else {
+            None
+        };
+        if let Some(key) = key {
+            out.push_str(key);
+            out.push_str("***");
+            index += key.len();
+            while index < bytes.len() {
+                let ch = message[index..].chars().next().unwrap_or(' ');
+                if matches!(ch, '&' | ' ' | '"' | '\'' | ')' | ']' | '\n' | '\r') {
+                    break;
+                }
+                index += ch.len_utf8();
+            }
+            continue;
+        }
+        let ch = message[index..].chars().next().unwrap_or(' ');
+        out.push(ch);
+        index += ch.len_utf8();
+    }
+    out
 }
 
 /// `freehand web --background` prints one JSON line and exits; the daemon keeps serving.
@@ -463,8 +508,8 @@ async fn restart_service_impl() -> Value {
 }
 
 fn restart_blocking() -> Value {
-    // The service is stopped through its own endpoint: `freehand web --stop` does not exist (the CLI only has
-    // `--background` and `--daemon`), which is why the first version of this command never changed the pid.
+    // The service is stopped through its own `/api/shutdown` endpoint: the CLI also has a hidden `web --stop`, but
+    // it removes `web.json` after an authenticated ping, so the shell drives the shutdown directly instead.
     if let Ok(raw) = std::fs::read(service_home().join("web.json")) {
         if let Ok(state) = serde_json::from_slice::<Value>(&raw) {
             let url = state["url"].as_str().unwrap_or_default();
@@ -822,6 +867,19 @@ fn verified_update_digest(feed: &Value, asset_name: &str) -> Result<Option<Strin
     let signature =
         fetch_text(signature_url).ok_or_else(|| "the update manifest signature could not be downloaded".to_string())?;
     let verified = verify_manifest(manifest.as_bytes(), &signature, &update_public_key())?;
+    // A signed manifest for an older version is refused: a downgrade must never be installed automatically (F103).
+    if let Some(version) = verified
+        .get("version")
+        .and_then(Value::as_str)
+        .filter(|version| !version.is_empty())
+    {
+        if !version_newer(version, freehand_core::APP_VERSION) {
+            return Err(format!(
+                "the signed update manifest is for version {version}, which is not newer than {}.",
+                freehand_core::APP_VERSION
+            ));
+        }
+    }
     manifest_sha256(&verified, asset_name)
         .map(Some)
         .ok_or_else(|| format!("the signed update manifest has no SHA-256 for {asset_name}"))
@@ -829,7 +887,10 @@ fn verified_update_digest(feed: &Value, asset_name: &str) -> Result<Option<Strin
 
 pub(crate) fn install_update_impl(url: String) -> Value {
     shell_log(&format!("update: install requested for {url}"));
-    let explicit = std::env::var_os("FREEHAND_ALLOW_UNSIGNED_UPDATE").is_some();
+    // Only the exact value "1" turns the signature requirement off (F73); any other value keeps it on.
+    let explicit = std::env::var("FREEHAND_ALLOW_UNSIGNED_UPDATE")
+        .map(|value| value == "1")
+        .unwrap_or(false);
     let remote = url.starts_with("http://") || url.starts_with("https://");
     if !explicit && remote && !is_release_asset_url(&url) {
         return json!({
@@ -876,6 +937,15 @@ pub(crate) fn install_update_impl(url: String) -> Value {
         shell_log("update: installer downloaded");
         path
     } else {
+        // A local installer is unsigned by construction; refuse it unless the person explicitly turned the
+        // signature requirement off, so a page can never hand the shell an arbitrary executable (F103).
+        if !explicit {
+            shell_log("update: local installer refused without FREEHAND_ALLOW_UNSIGNED_UPDATE=1");
+            return json!({
+                "ok": false,
+                "error": "A local installer is unsigned; set FREEHAND_ALLOW_UNSIGNED_UPDATE=1 to install it anyway."
+            });
+        }
         let path = std::path::PathBuf::from(&url);
         if !installer_path_allowed_in(&path, &service_home(), &std::env::temp_dir()) {
             return json!({
@@ -1049,6 +1119,33 @@ fn trusted_caller(window: &tauri::WebviewWindow) -> bool {
     }
 }
 
+/// An owned extractor for the `Origin` header of an IPC call: it names the frame that made the request, so a
+/// nested frame from another local port or page is refused even when the top-level window shows the trusted
+/// service (F71/K-2). Owned so async commands can take it without borrowing the invoke message.
+struct TrustedOrigin(bool);
+
+impl<'de, R: tauri::Runtime> tauri::ipc::CommandArg<'de, R> for TrustedOrigin {
+    fn from_command(command: tauri::ipc::CommandItem<'de, R>) -> Result<Self, tauri::ipc::InvokeError> {
+        let port = SERVICE_PORT.load(std::sync::atomic::Ordering::Relaxed);
+        let trusted = if port == 0 {
+            false
+        } else {
+            command
+                .message
+                .headers()
+                .get("origin")
+                .and_then(|value| value.to_str().ok())
+                .and_then(|origin| origin.parse::<tauri::Url>().ok())
+                .is_some_and(|url| {
+                    url.scheme() == "http"
+                        && matches!(url.host_str(), Some("127.0.0.1") | Some("localhost"))
+                        && url.port() == Some(port)
+                })
+        };
+        Ok(TrustedOrigin(trusted))
+    }
+}
+
 fn refused_json() -> Value {
     json!({"ok": false, "error": "This request did not come from the FreeHand-rs page."})
 }
@@ -1064,8 +1161,8 @@ fn focus_caller_allowed(label: &str, main_trusted: bool) -> bool {
 macro_rules! guarded_command {
     ($name:ident($($arg:ident : $ty:ty),*) -> $ret:ty, $refuse:expr, $inner:ident) => {
         #[tauri::command]
-        fn $name(window: tauri::WebviewWindow, $($arg: $ty),*) -> $ret {
-            if !trusted_caller(&window) {
+        fn $name(window: tauri::WebviewWindow, origin: TrustedOrigin, $($arg: $ty),*) -> $ret {
+            if !trusted_caller(&window) || !origin.0 {
                 return $refuse;
             }
             $inner($($arg),*)
@@ -1073,9 +1170,9 @@ macro_rules! guarded_command {
     };
     (async $name:ident($($arg:ident : $ty:ty),*) -> $ret:ty, $refuse:expr, $inner:ident) => {
         #[tauri::command]
-        async fn $name(window: tauri::WebviewWindow, $($arg: $ty),*) -> $ret {
+        async fn $name(window: tauri::WebviewWindow, origin: TrustedOrigin, $($arg: $ty),*) -> $ret {
             // Drop the window handle before awaiting so the future stays `Send`.
-            let trusted = trusted_caller(&window);
+            let trusted = trusted_caller(&window) && origin.0;
             drop(window);
             if !trusted {
                 return $refuse;
@@ -1085,8 +1182,8 @@ macro_rules! guarded_command {
     };
     (unit $name:ident($($arg:ident : $ty:ty),*), $inner:ident) => {
         #[tauri::command]
-        fn $name(window: tauri::WebviewWindow, $($arg: $ty),*) {
-            if !trusted_caller(&window) {
+        fn $name(window: tauri::WebviewWindow, origin: TrustedOrigin, $($arg: $ty),*) {
+            if !trusted_caller(&window) || !origin.0 {
                 return;
             }
             $inner($($arg),*)
@@ -1104,8 +1201,8 @@ guarded_command!(
 );
 guarded_command!(async restart_service() -> Value, refused_json(), restart_service_impl);
 #[tauri::command]
-async fn check_updates(window: tauri::WebviewWindow) -> Value {
-    if !trusted_caller(&window) {
+async fn check_updates(window: tauri::WebviewWindow, origin: TrustedOrigin) -> Value {
+    if !trusted_caller(&window) || !origin.0 {
         return refused_json();
     }
     // The GitHub round trip runs on the blocking pool, not the UI/async worker (X F2).
@@ -1120,8 +1217,8 @@ async fn check_updates(window: tauri::WebviewWindow) -> Value {
 /// shell so the installer can replace it), and the page shows that error as a toast. A second click while an install
 /// is in flight is a no-op.
 #[tauri::command]
-async fn install_update(window: tauri::WebviewWindow, url: String) -> Value {
-    if !trusted_caller(&window) {
+async fn install_update(window: tauri::WebviewWindow, origin: TrustedOrigin, url: String) -> Value {
+    if !trusted_caller(&window) || !origin.0 {
         return refused_json();
     }
     static INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);

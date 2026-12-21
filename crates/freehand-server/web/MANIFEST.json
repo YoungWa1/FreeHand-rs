@@ -1,16 +1,16 @@
 {
-  "note": "上游 web/ 原样拷贝（0.1.5）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html、app.css 外，其余文件与上游 SHA256 全等。这些文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68/L-69/L-78，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表。",
+  "note": "上游 web/ 原样拷贝（0.1.6）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js 外，其余文件与上游 SHA256 全等。这些文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68/L-69/L-78，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表。",
   "files": [
     {
       "path": "app.css",
-      "sha256": "a6a8736c7634611e15335632e5107f3d35fea89edf66ca8a42ed71c56c5c0a07",
-      "bytes": 135939,
+      "sha256": "28702aaeb42c6c621b2ca8b62f983a991109141d8b2e26d0f2d283f3a239461e",
+      "bytes": 136723,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "app.js",
-      "sha256": "cbe966a61ddc9bdb9e5f74a58ae95465317d0adaf97e3c62f8269b92338e9b7e",
-      "bytes": 309760,
+      "sha256": "bcf3b217d86cedd10456a02a0537ccbb76915c7d43162747e1cc7b9c814fc15c",
+      "bytes": 327318,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -40,14 +40,14 @@
     },
     {
       "path": "i18n.js",
-      "sha256": "513f8dd433cb07079d39f919e3d10906b81e588d1c4741653442ac968c5861a8",
-      "bytes": 49570,
+      "sha256": "8bfe95b936b2ca93fbbc852e7cb87058888b2a6a82a634f2df48cee8747a997c",
+      "bytes": 51637,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "index.html",
-      "sha256": "af9944a7c0ccb62f29917592fd8b90d95ae9279fecefaf8410a864bb65e4fafb",
-      "bytes": 6661,
+      "sha256": "965e09c2cd39d87a78be0e399fe6beca9a7127ff5c6f0569a78b4aaa38812b67",
+      "bytes": 6764,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -72,8 +72,8 @@
     },
     {
       "path": "panels.js",
-      "sha256": "540373ec88f1d46894b6082bbf07578160635f7899ff9575b635d4f47f8b82b2",
-      "bytes": 39467
+      "sha256": "24291de1498927667026519fe1d14c77bb37e716e75d1b6f6c1cbb22b3c9df70",
+      "bytes": 39673
     },
     {
       "path": "pen.js",
@@ -97,8 +97,9 @@
     },
     {
       "path": "suggestions.js",
-      "sha256": "d19e9e6140ca436d844ae7fd0d7f04db321159afff3a0add47acc034e59b3f4c",
-      "bytes": 3901
+      "sha256": "2acafbd5ee5b9ee0ce0711779257047fc165947d74bc1270fe96beff35e0220c",
+      "bytes": 4029,
+      "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "terminal.js",
@@ -107,8 +108,8 @@
     },
     {
       "path": "timeline.js",
-      "sha256": "093397f81aab3e393ac92d19a872ddbdb4813781f83ec3c4ad958150032b2c68",
-      "bytes": 10077
+      "sha256": "44b8142c3f6d995047d24a1018a3e915917c529b7166cd90d5c53c5ca6a0aab2",
+      "bytes": 11397
     },
     {
       "path": "welcome-motion.js",
@@ -122,13 +123,13 @@
     },
     {
       "path": "workbench.css",
-      "sha256": "e193ff0fe895bb2be9d6fa229f7b03ea786fe71a7b969fb02b6d8ae92413e43f",
-      "bytes": 14229
+      "sha256": "4120a561ff70578a82dcd7b8fa501a958e1895a675da7c5d56fe519167457b7e",
+      "bytes": 14335
     },
     {
       "path": "workbench.js",
-      "sha256": "5d0ac607daa0dc3af754bc16653750562f5d4ebc2dee45718cdf9892685ee939",
-      "bytes": 171327,
+      "sha256": "764378c5e10a07cb94ced81f07f116aec870ecd466a2d96477797ece053d5668",
+      "bytes": 172598,
       "local_patch": "patches/web-ui.patch"
     }
   ]

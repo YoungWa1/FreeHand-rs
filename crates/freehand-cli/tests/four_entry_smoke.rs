@@ -342,6 +342,15 @@ fn wait_for_ping(url: &str) -> Value {
 // ----------------------------------------------------------------------------------------------------------------------
 // A-M7-02 and the web entry of A-M9-01
 
+fn skip_without_dependency(test: &str, reason: &str) {
+    // One policy for every optional dependency (F97): skip loudly by default, fail when FREEHAND_REQUIRE_DEPS=1
+    // asks for a run where every test really executes.
+    if std::env::var_os("FREEHAND_REQUIRE_DEPS").is_some() {
+        panic!("{test}: {reason} (FREEHAND_REQUIRE_DEPS is set)");
+    }
+    eprintln!("SKIP {test}: {reason}");
+}
+
 #[test]
 fn m7_startup_contract_background_line_loopback_and_token() {
     let sandbox = Sandbox::new("m7-contract");
@@ -670,7 +679,10 @@ fn entry_tui_runs_in_a_conpty_and_restores_the_screen() {
     );
     if status != 200 {
         // A machine without a usable ConPTY (old Windows, a container) cannot judge this entry; say why and stop.
-        eprintln!("SKIP entry_tui_runs_in_a_conpty_and_restores_the_screen: terminal start answered {status}: {value}");
+        skip_without_dependency(
+            "entry_tui_runs_in_a_conpty_and_restores_the_screen",
+            &format!("terminal start answered {status}: {value}"),
+        );
         return;
     }
     let id = value["id"].as_str().expect("a terminal id").to_string();
@@ -830,20 +842,23 @@ fn entry_desktop_window_opens_and_the_backend_outlives_it() {
     let exe = match desktop_exe() {
         Ok(path) => path,
         Err(reason) => {
-            eprintln!("SKIP entry_desktop_window_opens_and_the_backend_outlives_it: {reason}");
+            skip_without_dependency("entry_desktop_window_opens_and_the_backend_outlives_it", &reason);
             return;
         }
     };
     #[cfg(not(windows))]
     {
         let _ = exe;
-        eprintln!("SKIP entry_desktop_window_opens_and_the_backend_outlives_it: windows-only shell");
+        skip_without_dependency(
+            "entry_desktop_window_opens_and_the_backend_outlives_it",
+            "windows-only shell",
+        );
         return;
     }
     #[cfg(windows)]
     {
         if let Err(reason) = desktop_session_available() {
-            eprintln!("SKIP entry_desktop_window_opens_and_the_backend_outlives_it: {reason}");
+            skip_without_dependency("entry_desktop_window_opens_and_the_backend_outlives_it", &reason);
             return;
         }
         let sandbox = Sandbox::new("desktop");

@@ -689,7 +689,7 @@
                 "source": {
                   "type": "base64",
                   "media_type": "image/png",
-                  "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
                 }
               },
               {
@@ -697,7 +697,7 @@
                 "source": {
                   "type": "base64",
                   "media_type": "image/png",
-                  "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
                 },
                 "cache_control": {
                   "type": "ephemeral"
@@ -709,11 +709,11 @@
               },
               {
                 "type": "text",
-                "text": "[harness] image not sent: 'tests/fixtures/images/missing.png' does not exist or is not a regular file."
+                "text": "[harness] image not sent: image does not exist or is not a regular file."
               },
               {
                 "type": "text",
-                "text": "[harness] image not sent: 'tests/fixtures/images/not_image.txt' is not a supported PNG, JPEG, GIF or WEBP image."
+                "text": "[harness] image not sent: not a supported PNG, JPEG, GIF or WEBP image."
               },
               {
                 "type": "text",
@@ -744,18 +744,18 @@
                     "source": {
                       "type": "base64",
                       "media_type": "image/png",
-                      "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                      "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
                     }
                   },
                   {
                     "type": "text",
-                    "text": "[harness] image not sent: 'tests/fixtures/images/not_image.txt' is not a supported PNG, JPEG, GIF or WEBP image."
+                    "text": "[harness] image not sent: not a supported PNG, JPEG, GIF or WEBP image."
                   }
                 ]
               },
               {
                 "type": "text",
-                "text": "[harness] image not sent: 'tests/fixtures/images/missing.png' does not exist or is not a regular file."
+                "text": "[harness] image not sent: image does not exist or is not a regular file."
               }
             ]
           }
@@ -778,7 +778,7 @@
       "cfg": {
         "model": "claude-sonnet-5-5",
         "prompt": "You are a coding agent.",
-        "workdir": "ignored-because-the-path-is-absolute"
+        "workdir": "E:\\Agent\\freehand-rs\\crates\\freehand-providers"
       },
       "items": [
         {
@@ -805,7 +805,7 @@
                 "source": {
                   "type": "base64",
                   "media_type": "image/png",
-                  "data": "iVBORw0KGgoAAQIDBAUGBwgJCgsMDQ4PZml4dHVyZS1wbmctcGF5bG9hZA=="
+                  "data": "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAACklEQVR4nGMAAQAABQABDQottAAAAABJRU5ErkJggg=="
                 }
               }
             ]
@@ -856,7 +856,7 @@
             "content": [
               {
                 "type": "text",
-                "text": "[harness] image not sent: 'tests/fixtures/images/one.png' does not exist or is not a regular file."
+                "text": "[harness] image not sent: image does not exist or is not a regular file."
               },
               {
                 "type": "text",

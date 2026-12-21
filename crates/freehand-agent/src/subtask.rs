@@ -22,6 +22,10 @@ use tokio_util::sync::CancellationToken;
 
 pub const ENV_ENABLE: &str = "FREEHAND_SUBTASKS";
 pub const ENV_DEPTH: &str = "FREEHAND_SUBTASK_DEPTH";
+/// Marks the child process of a subtask. The unified runtime (`freehand-rs`) reads it and does not pick the
+/// routing pool again: the child already inherits the parent's failover environment, and a pool route would
+/// override the connection flags passed below.
+pub const ENV_CHILD: &str = "FREEHAND_SUBTASK_CHILD";
 pub const ENV_MAX_DEPTH: &str = "FREEHAND_SUBTASK_MAX_DEPTH";
 pub const ENV_CONCURRENCY: &str = "FREEHAND_SUBTASK_CONCURRENCY";
 pub const ENV_TIMEOUT: &str = "FREEHAND_SUBTASK_TIMEOUT_S";
@@ -92,7 +96,8 @@ pub fn tool_spec() -> Value {
 }
 
 /// The core executable used for children: `FREEHAND_SUBTASK_BIN` / `FREEHAND_BIN`, this executable when it is the
-/// `freehand` binary itself, else a sibling `freehand(.exe)` (e.g. beside `freehand-desktop.exe`).
+/// `freehand` core binary or the unified runtime (`freehand-rs`), else a sibling `freehand-rs(.exe)` / `freehand(.exe)`
+/// (e.g. beside `freehand-desktop.exe`).
 pub fn resolve_binary() -> Option<PathBuf> {
     for key in ["FREEHAND_SUBTASK_BIN", "FREEHAND_BIN"] {
         if let Some(value) = std::env::var_os(key) {
@@ -104,21 +109,30 @@ pub fn resolve_binary() -> Option<PathBuf> {
     }
     let exe = std::env::current_exe().ok()?;
     let stem = exe.file_stem()?.to_string_lossy().to_ascii_lowercase();
-    if stem == "freehand" {
+    if is_core_or_runtime(&stem) {
         return Some(exe);
     }
     let dir = exe.parent()?;
-    for name in if cfg!(windows) {
-        ["freehand.exe", "freehand"]
+    sibling_names()
+        .iter()
+        .map(|name| dir.join(name))
+        .find(|candidate| candidate.is_file())
+}
+
+/// `freehand` is the core CLI itself; `freehand-rs` is the unified runtime that links the core in-process, so a
+/// subtask can spawn this same executable and still reach the core through it.
+fn is_core_or_runtime(stem: &str) -> bool {
+    matches!(stem, "freehand" | "freehand-rs")
+}
+
+/// Sibling executables searched when this process is neither the core nor the unified runtime (the desktop shell):
+/// the unified runtime first, matching the shell's own preference, then the pre-unification core binary.
+fn sibling_names() -> &'static [&'static str] {
+    if cfg!(windows) {
+        &["freehand-rs.exe", "freehand.exe", "freehand"]
     } else {
-        ["freehand", "freehand.exe"]
-    } {
-        let candidate = dir.join(name);
-        if candidate.is_file() {
-            return Some(candidate);
-        }
+        &["freehand-rs", "freehand", "freehand.exe"]
     }
-    None
 }
 
 /// The child's argv: a headless JSON run of the task with the session's connection settings as normal flags.
@@ -209,6 +223,11 @@ pub async fn run(
         .stdout(std::process::Stdio::piped())
         .stderr(std::process::Stdio::piped())
         .env(ENV_DEPTH, (parent_depth + 1).to_string())
+        .env(ENV_CHILD, "1")
+        // The child already carries the parent's connection flags; inheriting the wrapper's failover plan would
+        // make the core wrap it in a second routing pool, which fails when the pool is out of budget (C9).
+        .env_remove(crate::failover::ROUTING_ENV)
+        .env_remove(crate::failover::PRIMARY_ENV)
         .kill_on_drop(true);
     #[cfg(unix)]
     {
@@ -310,6 +329,23 @@ fn forward_progress(progress: &(dyn Fn(&str, Value) + Send + Sync), event: &Valu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_subtask_spawns_the_unified_runtime_and_accepts_it_as_its_own_binary() {
+        assert!(is_core_or_runtime("freehand"));
+        assert!(is_core_or_runtime("freehand-rs"));
+        assert!(!is_core_or_runtime("freehand-desktop"));
+        let expected = if cfg!(windows) {
+            "freehand-rs.exe"
+        } else {
+            "freehand-rs"
+        };
+        assert_eq!(
+            sibling_names()[0],
+            expected,
+            "the unified runtime is the first sibling looked up"
+        );
+    }
 
     #[test]
     fn the_tool_is_only_offered_when_enabled_and_below_the_depth_limit() {

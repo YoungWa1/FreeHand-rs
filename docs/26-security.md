@@ -61,14 +61,16 @@
 
 ## 4. 本地 Web 服务（`freehand web`）
 
+- **0.1.6 加固（2026-12-21 升级）**：API/Anthropic SDK/HTTP MCP 不再跟随 3xx 重定向（防止把 Bearer/Auth 头转发到重定向目标）；自定义 `api_base` 只继承该 provider 自己的环境变量；选中的 API key 去首尾空白并校验 ASCII 可打印，非法值以 `Invalid API key for <env>; check the value for unexpected characters.` 拒绝且不重试；本地图片只能来自工作目录、临时目录或 `$HOME/images`，校验 PNG/JPEG/GIF/WEBP 完整帧结构，冻结进会话 `image-blobs` 前校验大小（20MB/张、8 张/消息）；git 只读面板禁用仓库 hooks/filters、push 使用显式 refspec 并校验确认目标与 remote/分支名（拒绝 `-` 开头）；快照恢复/清理走 `safepath` 拒绝符号链接与 Windows reparse point 穿越，checkout 使用 `:(literal)`；长命令期间 Anthropic cache keep-alive 为可关闭、受成本上限约束的独立请求。详见 `docs/audit/upstream-update-0.1.6.md` 与 `docs/18` L-93。
+-
 - **只监听环回** `127.0.0.1:<随机端口>`；终端/桌面壳打印的地址带一次性 `token`。页面从地址栏拿到 token 后存入
   该 origin 的存储并改用 `Authorization: Bearer`。运行期间**谁知道这个地址谁就能以你的权限执行命令**。
 - **写请求四重校验**（顺序固定）：`Host` 必须是本机这个端口的 `127.0.0.1:<port>`/`localhost:<port>` → `Origin`
   （若存在）必须是同一本机 origin → `Content-Type` 去掉 `;` 后严格等于 `application/json` → `Bearer` token 与
   服务端 token 常量时间比较。被拒的 POST 不读请求体并直接关闭连接（防请求走私式的复用）。
-- **GET 的 ticket 是路径作用域**：图片/文件等只读资源可带 `?ticket=`，且只对生成它时指定的路径前缀（如
-  `/api/sessions/<sid>/images/`）有效，不能拿一张图的 URL 读整个会话。模型图标等公共品牌资源可匿名读取（仍需
-  正确 Host）。ticket 有过期时间。
+- **GET 的 ticket 是路径作用域**：图片/文件等只读资源可带 `?ticket=`。ticket 绑定一个路径前缀：页面拿到的
+  `asset_ticket` 作用域是 `/api/sessions/<sid>/`，只放行该会话下的 `images`、`queued-images`、`file`、`pdf`、`events`
+  五类 GET（与上游 `TICKET_ROUTES` 一致），不能跨会话、不能读设置或执行写请求；模型图标等公共品牌资源可匿名读取（仍需正确 Host）。ticket 有过期时间。
 - **静态文件**是启动时的快照，只服务 4 种后缀（html/js/css/svg）；`index.html` 只在 `/`，`GET /index.html` 是 404。
 - **文件访问**：`file`、`file-info`、`file-preview`、`download` 先做与 Python `Path.resolve()` 等价的解析
   （展开 `..`、跟随符号链接、去掉 Windows 的 `\?\` 前缀），再要求结果位于**会话工作目录、会话目录或临时目录**
@@ -160,24 +162,26 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
 ```powershell
 . .\env.ps1
 pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast   # 含鉴权、路径、权限、进程树用例
-$py = $env:FREEHAND_TEST_PYTHON
-& $py tools\selfcheck.py --strict
-& $py tools\acceptance.py --strict
-& $py tools\parity_guard.py --strict                                             # 差分语料与反作弊静态检查
+pwsh -File build.ps1 xtask check                                                 # 结构与静态检查
+pwsh -File build.ps1 xtask acceptance --strict                                   # 验收矩阵
+pwsh -File build.ps1 xtask guard --strict                                        # 差分语料与反作弊静态检查
 ```
+
+说明：旧的 Python 工具已于 2026-12-18 归档到仓库外，以上门禁由 `cargo xtask` 单一实现（`docs/18` L-87）。
 
 相关文档：`docs/25-build-test-release.md`（环境与发布）、`docs/18-implementation-differences.md`（与上游的差异登记）、
 `docs/audit/` 下的独立审计。
 
 ## 10. 可选产品化层（`freehand-rs`）
 
-- `freehand-rs` 是随安装包附带的**可选包装器**（`crates/freehand-extras`）：核心 `freehand` 的命令面、协议、落盘格式与本仓库等价测试均不受影响；没有 `$FREEHAND_HOME/extras.json` 时参数原样转给 `freehand`。
+- `freehand-rs` 是随安装包附带的**统一运行时**（`crates/freehand-extras`）：核心 CLI 在进程内链接（`freehand-cli` 库），安装器只发 `freehand-rs.exe`（不再附带单独的 `freehand.exe`）；`freehand` 二进制仍由源码构建产出，供开发/测试/验收使用。核心命令面、协议、落盘格式与本仓库等价测试均不受影响；没有 `$FREEHAND_HOME/extras.json` 时参数由内嵌核心原样解析。核心子命令（`web`、`sessions`、`login` 等，包括 `--json sessions` 这类全局选项前置写法）不进路由池；`FREEHAND_SUBTASK_CHILD=1` 的子任务也不再次参与路由池（只继承 failover 环境）。
 - **审批门**（`approval.enabled=true, mode="deny"`）：通过 `FREEHAND_BASH` 钩子把 bash 工具的每次 `-lc` 调用交给 `freehand-rs`，对内置子串规则（`rm -rf`、`mkfs`、`dd if=`、`git push --force`、`Remove-Item -Recurse`、`reg delete`、`shutdown` 等）与自定义 `extra_patterns` 命中时**拒绝执行**（退出 126，输出说明）；`--yolo`（或 `FREEHAND_EXTRAS_YOLO=1`、`mode:"yolo"/"off"`）对本次/配置放行。它**不提问**（bash 工具 stdin 为空）。这是“安全带”而非沙箱：可通过变量、编码、脚本绕过；处理不可信代码请用容器/虚拟机。
-- **路由池 + 请求级故障转移**（`routes[]`）：优先级 / 成功率降级（≥5 次且 <40%）/ 冷却 / 每日预算；`freehand-rs` 启动时设 `FREEHAND_EXTRAS_ROUTING` 让核心 `freehand-agent::failover` 按**每次模型请求**分类：401/402/403/404 与额度/认证码立即冷却并同一调用内换路由，429/5xx/连接交给 turn 重试且连续 2 次失败后冷却换路由，400/413/415/422 与上下文/内容码原样交回核心恢复分支（stream 层失败不换路）；每次尝试计日预算、状态只存 `extras-state.json`，不联网、不上报。只混用同一 transcript API 的路由，Copilot 不参与；显式 `--provider/--api-base/--api-key-env/--model` 时不用池；网络/路由失败可重放同一请求（在工具执行前的请求层），不会整任务重跑。
+- **路由池 + 请求级故障转移**（`routes[]`）：优先级 / 成功率降级（≥5 次且 <40%）/ 冷却 / 每日预算；`freehand-rs` 启动时设 `FREEHAND_EXTRAS_ROUTING` 让核心 `freehand-agent::failover` 按**每次模型请求**分类：401/402/403/404 与额度/认证码立即冷却并同一调用内换路由，429/5xx/连接交给 turn 重试且连续 2 次失败后冷却换路由，400/413/415/422 与上下文/内容码原样交回核心恢复分支（stream 层失败不换路）；每次尝试计日预算、状态只存 `extras-state.json`，不联网、不上报。只混用同一 transcript API 的路由，Copilot 不参与；显式 `--provider/--api-base/--api-key-env/--model` 时不用池；网络/路由失败可重放同一请求（在工具执行前的请求层），不会整任务重跑。子任务子进程带 `FREEHAND_SUBTASK_CHILD=1`，不再次 pick 路由池（只继承父进程的 failover 环境）。
 - **密钥**：`--setup` 通过既有 `freehand login <service> --key-env <NAME>` 保存到 `auth.json`（沿用 0600/ACL）；`extras.json` 只存**环境变量名**，不存密钥。
+- **Python 边界**：Copilot 是唯一需要外部 Python 解释器的**可选** provider（`FREEHAND_COPILOT_PYTHON` 指向能 `import copilot, freehand.copilot_bridge` 的解释器，`uv tool install --python 3.12 "freehand-ai[copilot]"`）。不启用 Copilot 时，产品本身（安装包、CLI/TUI/Web/桌面、其余三个 provider）不需要 Python；仓库内不再有 Python 工具与假适配器，Copilot 的测试走真实适配器（`FREEHAND_COPILOT_PYTHON`；缺环境或未登录时 SKIP）。适配器默认自动发现本仓库的 **Rust 原生适配器 `freehand-copilot-bridge`**（stdio JSON-RPC 2.0 直连官方 Copilot CLI runtime，无需 Python；`FREEHAND_COPILOT_BIN` 可覆盖）；`FREEHAND_COPILOT_PYTHON` 仍可指向官方 Python SDK 适配器（`freehand-ai[copilot]`）。两者都要求本机有官方 Copilot CLI 运行时/凭据（`docs/18` L-87）。
 - **审批门模式**：默认 `deny`（直接拒绝，不提问）；`mode:"ask"` 与 `deny` 一样会安装门，命中规则时在真实控制终端**完整显示整条命令**并提示 y/N（60 秒无应答/没有终端一律拒绝；过长无法完整显示的脚本直接拒绝，不截断展示）。`yolo` 或 `--yolo`/`FREEHAND_EXTRAS_YOLO=1` 放行本次；未知 mode 或启用门却找不到真实 shell 时启动失败（fail closed）。`mode:"ask"` 的放行只认一次明确 `y`，不记忆、不批量授权。`--force-with-lease` 的豁免只对“本次 git push 仅带 lease 选项、没有 `--force`/`-f`”成立；注释或另一条命令里出现该字符串不会关闭保护。`--setup` 新增的免费渠道预设只写 `extras.json` 的路由/日预算与 `auth.json` 的密钥（经 `freehand login`），不保存明文密钥到 extras。`--report` 只读本地 `extras-state.json` 与 `sessions/*/.state/meta.json` 聚合，不联网、不上报。
 
 ### 10.1 `--serve` 只读状态页与 `subtask` 并行子任务（2026-12-16）
 
 - **`freehand-rs --serve [PORT]`**：只绑定 `127.0.0.1`（默认 8787）；只接受 GET/HEAD，其他方法 405；`Host` 必须是 `127.0.0.1:<port>` 或 `localhost:<port>`，否则 403（阻止 DNS rebinding 读页面）；响应带 `Cache-Control: no-store`、`X-Content-Type-Options: nosniff`、`Content-Security-Policy: default-src 'none'; style-src 'unsafe-inline'`、`Referrer-Policy: no-referrer`；HTML 所有动态字段做 HTML 转义；`/api/status` 只含路由名/provider/model/api_base/api_key_env 名/预算/计数/冷却/最近错误、审批模式、会话汇总，不读取 `auth.json`、不输出密钥值、prompt、transcript 或命令输出。该页面无写操作、无鉴权，只应在单用户本机使用（同机其他用户可按端口访问该只读信息）。
-- **`subtask` 工具（`FREEHAND_SUBTASKS=1`，默认关闭）**：关闭时模型工具表与上游一致（仅 bash），调用名为 `subtask` 的未知工具仍返回 `unknown tool subtask`。开启后子代理运行 `freehand -p <task> --json` 新进程：同 workdir、同 `FREEHAND_HOME`（新建独立会话目录）、继承审批门（`FREEHAND_BASH`）与路由 failover 环境；连接设置以 CLI flags 传给子进程，不会读取父会话 transcript。递归由 `FREEHAND_SUBTASK_DEPTH` 与 `FREEHAND_SUBTASK_MAX_DEPTH`（默认 2）限制，同一 turn 并发由信号量 `FREEHAND_SUBTASK_CONCURRENCY`（默认 4，上限 16）限制，单次超时默认 600s（`FREEHAND_SUBTASK_TIMEOUT_S` / `timeout_s` 1–3600）；超时或取消用 `taskkill /F /T`（Windows）/ 进程组 `kill(-pid)`（Unix，子进程 `process_group(0)`）终止整棵进程树。子进程输出只取最后一条 `result` 的 summary 作为工具结果交回父模型，错误/超时文本同样只是工具结果，不会使父 turn 崩溃。并发写同一工作区文件仍需模型自行分工；子任务不额外隔离文件系统或凭据（与 bash 工具同权限）。
+- **`subtask` 工具（`FREEHAND_SUBTASKS=1`，默认关闭）**：关闭时模型工具表与上游一致（仅 bash），调用名为 `subtask` 的未知工具仍返回 `unknown tool subtask`。开启后子代理运行 `freehand-rs -p <task> --json` 新进程（`FREEHAND_SUBTASK_CHILD=1`，不再次参与包装层路由池）：同 workdir、同 `FREEHAND_HOME`（新建独立会话目录）、继承审批门（`FREEHAND_BASH`）与路由 failover 环境；连接设置以 CLI flags 传给子进程，不会读取父会话 transcript。递归由 `FREEHAND_SUBTASK_DEPTH` 与 `FREEHAND_SUBTASK_MAX_DEPTH`（默认 2）限制，同一 turn 并发由信号量 `FREEHAND_SUBTASK_CONCURRENCY`（默认 4，上限 16）限制，单次超时默认 600s（`FREEHAND_SUBTASK_TIMEOUT_S` / `timeout_s` 1–3600）；超时或取消用 `taskkill /F /T`（Windows）/ 进程组 `kill(-pid)`（Unix，子进程 `process_group(0)`）终止整棵进程树。子进程输出只取最后一条 `result` 的 summary 作为工具结果交回父模型，错误/超时文本同样只是工具结果，不会使父 turn 崩溃。并发写同一工作区文件仍需模型自行分工；子任务不额外隔离文件系统或凭据（与 bash 工具同权限）。

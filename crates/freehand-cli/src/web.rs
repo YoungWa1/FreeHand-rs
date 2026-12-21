@@ -90,6 +90,8 @@ async fn foreground(port: u16, no_open: bool, json: bool) -> Result<i32, String>
         .await
         .map_err(|error| format!("Could not listen on 127.0.0.1:{port} ({error})."))?;
     let url = server.url();
+    // `control.Controller.watch`: follow turns another Freehand process runs on the same session (F43).
+    server.hub().start_watch();
     if json {
         // `cli.cmd_mcp`: one line for the program that started us; nothing is opened.
         println!(
@@ -213,6 +215,17 @@ fn spawn_idle_watchdog(hub: Arc<Hub>, stop: Arc<dyn Fn() + Send + Sync>) {
 fn background_server() -> Result<i32, String> {
     let home = ensure_home()?;
     let build = build_id();
+    // Serialise concurrent `web --background` starts (F36): the second caller waits for the first to write
+    // web.json, then re-reads and reuses that daemon instead of spawning an orphan of its own.
+    let _start_lock = freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Custom("web-start.lock"),
+        &home.join("web-start.lock"),
+        freehand_core::lock::LockTimeouts {
+            wait: Duration::from_secs(60),
+            ..freehand_core::lock::DEFAULT_TIMEOUTS
+        },
+    )
+    .map_err(|error| format!("could not lock the web start: {error}"))?;
 
     // `daemon.ensure`: reuse, keep a busy older build, else replace it.
     if let Some(state) = read_state(&home) {

@@ -17,8 +17,8 @@
 //! * `remember` ignores I/O errors instead of raising `OSError` (the signature in the spec is infallible). It writes
 //!   compact JSON (`json.dump` in Python writes `{"authenticated": true, "login": ""}`), and the temporary suffix is
 //!   `pid.sequence` rather than `pid.thread_ident`; the atomic rename and the "only two keys" rule are the same.
-//! * `close()` on Unix kills only the direct child, not the whole process group (`killpg` needs `libc`, which this
-//!   crate does not depend on). The child is still spawned as a process-group leader so a future `libc` feature can
+//! * `close()` kills the process tree through the system tools (`taskkill /T` on Windows, `kill -KILL -<pgid>` on Unix);
+//!   the child is spawned as a process-group leader so the negative-pid kill reaches the Copilot CLI it started.
 //!   finish the job; on Windows `Child::kill` is exactly `proc.kill()`.
 //! * There is no `atexit` hook. `Bridge` closes in `Drop`, and [`invoke`] closes in every path, which covers the same
 //!   lifetime; a process that leaks a `Bridge` past all callers still gets its child reaped by `Drop`.
@@ -120,7 +120,9 @@ impl std::error::Error for CopilotError {}
 /// "effort": str|null}`. **Responses** are one JSON object per line on stdout: `{"result": <obj>}` or
 /// `{"error": str, "status": int}`. During `call`, stream events are `{"event": str, "data": {...}}` without
 /// `result`/`error` (the parent forwards them through `notify`); during `login` the device code arrives as
-/// `{"login": {"url": str, "code": str}}`. Everything else the adapter prints goes to stderr or `/dev/null`.
+/// `{"login": {"url": str, "code": str}}`. A `call` result may carry `_provider_context_window` and
+/// `_provider_context_tokens` (0.1.6, positive integers: the active prompt window and imported context size reported
+/// by the runtime). Everything else the adapter prints goes to stderr or `/dev/null`.
 pub mod wire {
     use serde_json::{Map, Value};
 
@@ -365,14 +367,34 @@ fn find_on_path(name: &str) -> Option<PathBuf> {
 ///
 /// This is the honest test the spec requires. It never returns true because a wheel was installed somewhere; it
 /// returns true only when the exact interpreter this process would spawn can import both modules right now.
-pub fn probe_available() -> bool {
-    let Some(interpreter) = env_interpreter() else {
-        return false;
-    };
-    let Some(program) = resolve_interpreter(&interpreter) else {
-        return false;
-    };
-    let mut command = win::command(&program);
+/// The native Rust Copilot adapter (`freehand-copilot-bridge`, built by `cargo build -p freehand-extras`): an
+/// optional `FREEHAND_COPILOT_BIN` override, else a binary beside this executable or in one of its ancestor
+/// directories (cargo keeps binaries in `target/<profile>/` and test executables under
+/// `target/<profile>/build/<crate>/<hash>/out/`).
+pub fn bridge_path() -> Option<PathBuf> {
+    if let Some(explicit) = std::env::var_os("FREEHAND_COPILOT_BIN") {
+        let path = PathBuf::from(explicit);
+        if path.is_file() {
+            return Some(path);
+        }
+    }
+    let exe = std::env::current_exe().ok()?;
+    let mut dir = exe.parent().map(Path::to_path_buf);
+    while let Some(current) = dir {
+        for name in ["freehand-copilot-bridge.exe", "freehand-copilot-bridge"] {
+            let candidate = current.join(name);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        dir = current.parent().map(Path::to_path_buf);
+    }
+    None
+}
+
+/// Run `<program> -c <PROBE_CODE>`: an adapter or interpreter is available when this exits 0.
+fn probe_program(program: &Path) -> bool {
+    let mut command = win::command(program);
     command
         .args(["-c", PROBE_CODE])
         .stdin(Stdio::null())
@@ -384,6 +406,19 @@ pub fn probe_available() -> bool {
     wait_timeout(&mut child, PROBE_TIMEOUT)
         .map(|status| status.success())
         .unwrap_or(false)
+}
+
+pub fn probe_available() -> bool {
+    if let Some(interpreter) = env_interpreter() {
+        let Some(program) = resolve_interpreter(&interpreter) else {
+            return false;
+        };
+        return probe_program(&program);
+    }
+    if let Some(bridge) = bridge_path() {
+        return probe_program(&bridge);
+    }
+    false
 }
 
 /// Cached [`probe_available`]: the probe runs once per process.
@@ -543,15 +578,22 @@ impl Bridge {
                 if !available() {
                     return Err(CopilotError::new(INSTALL));
                 }
-                let interpreter = env_interpreter().unwrap_or_default();
-                (
-                    PathBuf::from(interpreter),
-                    vec![
-                        "-u".to_string(),
-                        "-m".to_string(),
-                        "freehand.copilot_bridge".to_string(),
-                    ],
-                )
+                if let Some(interpreter) = env_interpreter() {
+                    (
+                        PathBuf::from(interpreter),
+                        vec![
+                            "-u".to_string(),
+                            "-m".to_string(),
+                            "freehand.copilot_bridge".to_string(),
+                        ],
+                    )
+                } else if let Some(bridge) = bridge_path() {
+                    // The native Rust adapter (`freehand-copilot-bridge`): it talks JSON-RPC to the official
+                    // Copilot CLI runtime itself, so no interpreter arguments are needed.
+                    (bridge, Vec::new())
+                } else {
+                    return Err(CopilotError::new(INSTALL));
+                }
             }
         };
 
@@ -827,6 +869,26 @@ fn close_process(state: &mut ProcessState) {
         return;
     };
     if matches!(child.try_wait(), Ok(None)) {
+        // Kill the whole tree (F81): the bridge starts the Copilot CLI as its own child, and on Windows a
+        // TerminateProcess of the bridge alone leaves the CLI behind because its Drop never runs.
+        let pid = child.id();
+        #[cfg(windows)]
+        {
+            let _ = crate::win::command("taskkill")
+                .args(["/PID", &pid.to_string(), "/T", "/F"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
+        #[cfg(unix)]
+        {
+            // The bridge is a process-group leader (`process_group(0)`), so a negative pid reaches its children.
+            let _ = std::process::Command::new("kill")
+                .args(["-KILL", &format!("-{pid}")])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status();
+        }
         let _ = child.kill();
     }
     wait_timeout(&mut child, Duration::from_secs(5));

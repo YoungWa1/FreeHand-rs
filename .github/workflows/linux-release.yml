@@ -1,6 +1,6 @@
 name: linux-release
 
-# Static Linux (musl) build of the two command-line binaries + install.sh, attached to a GitHub release for tags. The
+# Static Linux (musl) build of the unified runtime (freehand-rs) + install.sh, attached to a GitHub release for tags. The
 # Windows installer/portable zip stay in tools/package-exe.ps1 / tools/package-portable.ps1 (docs/25).
 on:
   workflow_dispatch:
@@ -19,18 +19,19 @@ jobs:
       - name: musl tools
         run: sudo apt-get update && sudo apt-get install -y musl-tools
       - name: build
-        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p freehand-cli -p freehand-extras
+        run: cargo build --release --locked --target x86_64-unknown-linux-musl -p freehand-extras --bins
       - name: stage
         run: |
           set -euo pipefail
           name=freehand-rs-linux-x86_64
           stage=dist/$name
           rm -rf "$stage" && mkdir -p "$stage/web"
-          cp target/x86_64-unknown-linux-musl/release/freehand "$stage/freehand"
           cp target/x86_64-unknown-linux-musl/release/freehand-rs "$stage/freehand-rs"
+          # The Copilot bridge ships beside the runtime (C2); without it Copilot sign-in cannot start.
+          cp target/x86_64-unknown-linux-musl/release/freehand-copilot-bridge "$stage/freehand-copilot-bridge"
           cp -r crates/freehand-server/web/. "$stage/web/"
           cp scripts/install.sh LICENSE README.md "$stage/"
-          chmod +x "$stage/freehand" "$stage/freehand-rs" "$stage/install.sh"
+          chmod +x "$stage/freehand-rs" "$stage/freehand-copilot-bridge" "$stage/install.sh"
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
           ls -l dist

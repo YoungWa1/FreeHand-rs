@@ -22,8 +22,10 @@
 //! leaves `status: "running"` on disk and no `result.md`, which is exactly the half-finished state
 //! `docs/06-impl-agentloop.md` §2.3 warns about.
 
+use std::future::Future;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
@@ -34,6 +36,7 @@ use std::time::Duration;
 use freehand_agent::agent::{Agent, RunOutcome};
 use freehand_agent::save_transcript;
 use freehand_agent::send_client::{build_client_for_session, credentials_problem};
+use freehand_agent::turn::{Digest, ModelClient, ModelFailure, ModelReply};
 use freehand_core::prompt;
 use freehand_core::py::truthy;
 use freehand_providers::calltrace;
@@ -73,9 +76,6 @@ const NO_TASK: &str = "No task: give it after -p, or use `-p -` and write it to 
 /// bare opener was taken as the session's first message.
 pub(crate) const TERMINAL_NEEDED: &str =
     "The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.";
-
-/// `session.RETRY_BUDGET_S`: per directory, the first file of these names that exists.
-const PROJECT_FILES: (&str, &str) = ("AGENTS.md", "CLAUDE.md");
 
 /// `ui.Renderer.result`: the summary and the `result.md` body a ^C leaves behind.
 const INTERRUPTED_BY_USER: &str = "interrupted by the user";
@@ -185,7 +185,7 @@ fn select_session(options: &Options, cwd: &Path) -> Result<Selected, String> {
 async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, options: &Options) -> Result<i32, String> {
     let settings = load_settings();
     let trusted = trust(&settings, cwd) == Some(true);
-    if !trusted && !project_files(cwd).is_empty() {
+    if !trusted && !freehand_session::skills::project_files(cwd).is_empty() {
         // Nobody is asked here, so without this line the project's instructions would just quietly be missing
         // (`cli.cmd_check.report`).
         eprintln!("{UNTRUSTED_HEADLESS}");
@@ -237,7 +237,8 @@ async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, opt
 
     // `cli.run_print`: a slash command that is a message (the person's, a trusted project's, a skill, `/init`,
     // `/review`) is sent as the text it stands for, as the terminal sends it.
-    let task = crate::usercommands::expand(cwd, task, trusted, &taken_commands()).unwrap_or_else(|| task.to_string());
+    let task =
+        crate::usercommands::expand(cwd, task, trusted, &taken_commands()).unwrap_or_else(|| task.trim().to_string());
     let context = context_block(cwd, 40000, trusted);
     freehand_core::fsutil::write_atomic_unique(&dir.join("task.md"), format!("{context}{task}\n").as_bytes())
         .map_err(|error| format!("could not write task.md: {error}"))?;
@@ -247,7 +248,7 @@ async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, opt
 
 /// `ui.COMMANDS`: the page command names, which keep their meaning and are never expanded as
 /// messages. Taken from the terminal interface's own table so the two cannot drift.
-fn taken_commands() -> Vec<String> {
+pub(crate) fn taken_commands() -> Vec<String> {
     freehand_tui::commands::COMMAND_GROUPS
         .iter()
         .flat_map(|(_, commands)| commands.iter().map(|(name, _)| (*name).to_string()))
@@ -397,6 +398,15 @@ async fn drive_turn(
         .to_string();
     let auth_json = freehand_session::paths::auth_json();
     let client = build_client_for_session(&cfg, &session_id, &agent.dir, Some(&auth_json))?;
+    // `ui.run_headless(message=...)` calls `agent.submit(message, interactive=False)`: the message runs a headless
+    // turn (the bash tool schema omits `description`) inside a resumable session. The client is wrapped so the
+    // interactive outcome (`replied`, no result.md) and the headless tool schema coexist until `run_loop` can take
+    // both flags directly.
+    let client: Arc<dyn ModelClient> = if interactive {
+        Arc::new(HeadlessSpecClient::new(client))
+    } else {
+        client
+    };
     let _session_lock = agent.lock_session().map_err(|error| format!("not started: {error}"))?;
     if interactive {
         agent.client = Some(Arc::clone(&client));
@@ -471,6 +481,109 @@ async fn drive_turn(
         }
     }
     Ok(code)
+}
+
+/// A client wrapper that keeps `set_interactive(false)` for a resumable `-p --resume` message: upstream's
+/// `agent.submit(message, interactive=False)` runs the headless tool schema (no bash `description`) while the turn
+/// still reports `replied` and leaves `result.md` alone.
+struct HeadlessSpecClient(Arc<dyn ModelClient>);
+
+impl HeadlessSpecClient {
+    fn new(inner: Arc<dyn ModelClient>) -> Self {
+        inner.set_interactive(false);
+        Self(inner)
+    }
+}
+
+impl ModelClient for HeadlessSpecClient {
+    fn call<'a>(
+        &'a self,
+        items: &'a [Value],
+        cfg: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.0.call(items, cfg)
+    }
+
+    fn call_streaming<'a>(
+        &'a self,
+        items: &'a [Value],
+        cfg: &'a Value,
+        observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.0.call_streaming(items, cfg, observer)
+    }
+
+    fn fallback_http(&self, detail: &str) -> bool {
+        self.0.fallback_http(detail)
+    }
+
+    fn steer(&self, text: &str) {
+        self.0.steer(text)
+    }
+
+    fn take_steered(&self) -> Vec<String> {
+        self.0.take_steered()
+    }
+
+    fn set_turn(&self, turn: i64) {
+        self.0.set_turn(turn)
+    }
+
+    fn set_request_ends(&self, ends: Arc<std::sync::Mutex<Vec<usize>>>) {
+        self.0.set_request_ends(ends)
+    }
+
+    fn clear_request_ends(&self) {
+        self.0.clear_request_ends()
+    }
+
+    fn set_interactive(&self, _interactive: bool) {
+        self.0.set_interactive(false)
+    }
+
+    fn trace_note(&self, kind: &str, fields: Map<String, Value>) {
+        self.0.trace_note(kind, fields)
+    }
+
+    fn trace_edit(&self, turn: u64, when: &str, old: &[Value], new: &[Value]) {
+        self.0.trace_edit(turn, when, old, new)
+    }
+
+    fn digest(&self, reply: &ModelReply, keep_reasoning: bool) -> Digest {
+        self.0.digest(reply, keep_reasoning)
+    }
+
+    fn tool_result(&self, call_id: Option<&str>, output: &str) -> Value {
+        self.0.tool_result(call_id, output)
+    }
+
+    fn note(&self, text: &str) -> Value {
+        self.0.note(text)
+    }
+
+    fn user(&self, text: &str) -> Value {
+        self.0.user(text)
+    }
+
+    fn user_parts(&self, text: &str, images: &[Value]) -> Value {
+        self.0.user_parts(text, images)
+    }
+
+    fn retry_after(&self, failure: &ModelFailure) -> Option<f64> {
+        self.0.retry_after(failure)
+    }
+
+    fn strip_images(&self, items: &mut [Value]) -> usize {
+        self.0.strip_images(items)
+    }
+
+    fn pair_calls(&self, items: &mut Vec<Value>, text: &str) -> usize {
+        self.0.pair_calls(items, text)
+    }
+
+    fn strip_reasoning(&self, items: &mut Vec<Value>) -> usize {
+        self.0.strip_reasoning(items)
+    }
 }
 
 /// The ^C watcher for the duration of one run.
@@ -904,190 +1017,18 @@ fn git_root(cwd: &Path) -> Option<PathBuf> {
 /// The `<context>` block a headless run puts in front of its task in `task.md`.
 ///
 /// The block ends with `\n</context>\n\n`, so the task text follows it with no extra blank line. `project` false
-/// leaves the project's AGENTS.md out, which is what an untrusted folder means.
+/// leaves the project's AGENTS.md out, which is what an untrusted folder means. The shared implementation lives in
+/// `freehand_session::skills::context_block` so the web server and ACP render the same bytes (F87/F111).
 pub fn context_block(cwd: &Path, max_chars: usize, project: bool) -> String {
-    let mut parts = vec![format!("<environment>\n{}\n</environment>", environment(cwd))];
-    let mut files: Vec<(PathBuf, &str)> = Vec::new();
-    if let Some(user) = user_file() {
-        files.push((user, "user_instructions"));
-    }
-    if project {
-        files.extend(
-            project_files(cwd)
-                .into_iter()
-                .map(|path| (path, "project_instructions")),
-        );
-    }
-    for (path, tag) in files {
-        // `str(Path)` as Python spells it: `project_files` resolves the folder, and on Windows canonicalisation adds
-        // the `\\?\` verbatim prefix that `Path.resolve()` does not print. The tag and the truncation note are both
-        // byte-compared against upstream, so both go through `path_text`.
-        let shown = path_text(&path);
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        // `len(text)` is a Python character count, so the cut is by `char`, never by byte (`session.context_block`).
-        let text = if text.chars().count() > max_chars {
-            let kept: String = text.chars().take(max_chars).collect();
-            format!("{kept}\n…[truncated; full file: {shown}]")
-        } else {
-            text
-        };
-        parts.push(format!("<{tag} path=\"{shown}\">\n{}\n</{tag}>", text.trim()));
-    }
-    parts.extend(skills_section(cwd, project));
     let settings = load_settings();
     let names: Vec<String> = crate::mcp::servers(&settings).keys().cloned().collect();
-    if !names.is_empty() {
-        parts.push(mcp_note(&names, &format!("{} mcp", own_command())));
-    }
-    format!("<context>\n{}\n</context>\n\n", parts.join("\n"))
-}
-
-/// `session.skills` filtered to what the context block lists: a row per skill.
-fn skills_section(cwd: &Path, project: bool) -> Vec<String> {
-    // `session.skills` (0.1.4): a skill with `disable-model-invocation` stays out of the model's context.
-    let listed: Vec<_> = crate::skills::skills(cwd, project)
-        .into_iter()
-        .filter(|skill| skill.model_invocation)
-        .collect();
-    if listed.is_empty() {
-        return Vec::new();
-    }
-    let rows = listed
-        .iter()
-        .map(|skill| format!("- {}: {} ({})", skill.name, skill.description, path_text(&skill.path)))
-        .collect::<Vec<_>>()
-        .join("\n");
-    vec![format!(
-        "<skills>\nInstructions the person keeps for particular kinds of task, one file each. Read a file when your \
-         task matches its description.\n{rows}\n</skills>"
-    )]
-}
-
-/// `mcp.note` (`mcp.py:...`): the names and how bash reaches each server.
-fn mcp_note(names: &[String], command: &str) -> String {
-    format!(
-        "<mcp_servers>\nMCP servers the person has set up, reached from bash: `{command} tools <server>` lists a \
-         server's tools, `{command} tools <server> <tool>` shows one with its input schema, and `{command} call \
-         <server> <tool> '<JSON arguments>'` calls it.\n{}\n</mcp_servers>",
-        names
-            .iter()
-            .map(|name| format!("- {name}"))
-            .collect::<Vec<_>>()
-            .join("\n")
+    freehand_session::skills::context_block(
+        cwd,
+        max_chars,
+        project,
+        Some(&names),
+        &format!("{} mcp", freehand_session::skills::own_command()),
     )
-}
-
-/// `session.own_command`: `freehand` when that name on PATH is this installation, else the
-/// quoted executable (upstream: the interpreter plus `-m freehand`).
-fn own_command() -> String {
-    if let Some(found) = crate::update::which("freehand") {
-        if let (Some(found_dir), Ok(exe)) = (found.parent(), std::env::current_exe()) {
-            if exe.parent().is_some_and(|dir| dir == found_dir) {
-                return "freehand".to_string();
-            }
-        }
-    }
-    match std::env::current_exe() {
-        Ok(exe) => shlex_quote(&exe.to_string_lossy()),
-        Err(_) => "freehand".to_string(),
-    }
-}
-
-/// `shlex.quote` (`shlex.py:quote`): bare when every character is safe, otherwise single-quoted with `'\''`.
-fn shlex_quote(text: &str) -> String {
-    let safe = |ch: char| ch.is_alphanumeric() || "@%+=:,./-_".contains(ch);
-    if !text.is_empty() && text.chars().all(safe) {
-        return text.to_string();
-    }
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('\'');
-    for ch in text.chars() {
-        if ch == '\'' {
-            out.push_str("'\\''");
-        } else {
-            out.push(ch);
-        }
-    }
-    out.push('\'');
-    out
-}
-
-/// `session.environment`.
-fn environment(cwd: &Path) -> String {
-    let shell = std::env::var("SHELL")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .and_then(|value| {
-            Path::new(&value)
-                .file_name()
-                .map(|name| name.to_string_lossy().into_owned())
-        })
-        .unwrap_or_else(|| "sh".to_string());
-    let now = LocalTime::now();
-    let mut lines = vec![
-        format!("cwd: {}", path_text(cwd)),
-        format!("os: {} ({})", os_name(), machine()),
-        format!("shell: {shell} (commands run in bash -lc)"),
-        format!("date: {:04}-{:02}-{:02}", now.year, now.month, now.day),
-    ];
-    if let Some(root) = git_root(cwd) {
-        lines.push(format!("git repository: {}", path_text(&root)));
-    }
-    lines.join("\n")
-}
-
-fn os_name() -> String {
-    if cfg!(windows) {
-        // `platform.release()` on Windows 10 and 11 is "10" (`platform.system()` is "Windows").
-        "Windows 10".to_string()
-    } else if cfg!(target_os = "macos") {
-        "macOS".to_string()
-    } else {
-        "Linux".to_string()
-    }
-}
-
-fn machine() -> String {
-    // `platform.machine()`: the Windows spelling is the environment's, the Unix one is `uname -m`.
-    std::env::var("PROCESSOR_ARCHITECTURE")
-        .ok()
-        .filter(|value| !value.is_empty())
-        .unwrap_or_else(|| std::env::consts::ARCH.to_string())
-}
-
-/// `session.user_file`: the person's own AGENTS.md in `$FREEHAND_HOME`.
-fn user_file() -> Option<PathBuf> {
-    let path = freehand_session::home().join("AGENTS.md");
-    path.is_file().then_some(path)
-}
-
-/// `session.project_files`: AGENTS.md (or CLAUDE.md) from the repository root to cwd.
-fn project_files(cwd: &Path) -> Vec<PathBuf> {
-    let cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
-    let root = git_root(&cwd).unwrap_or_else(|| cwd.clone());
-    let mut dirs: Vec<PathBuf> = vec![cwd.clone()];
-    for parent in cwd.ancestors().skip(1) {
-        if parent == root {
-            dirs.push(parent.to_path_buf());
-            break;
-        }
-        if root.starts_with(parent) {
-            // A parent of the repository root is not part of it.
-            break;
-        }
-        dirs.push(parent.to_path_buf());
-    }
-    let mut found = Vec::new();
-    for dir in dirs.into_iter().rev() {
-        for name in [PROJECT_FILES.0, PROJECT_FILES.1] {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                found.push(candidate);
-                break;
-            }
-        }
-    }
-    found
 }
 
 // The credentials check (`session.credentials_problem`) lives in `freehand_agent::send_client::credentials_problem`,
@@ -1313,6 +1254,7 @@ mod tests {
                 "model_defaults",
                 "context_window",
                 "max_output_tokens",
+                "image_max_bytes",
                 "request_extra",
                 "service_tier",
                 "project_instructions",
@@ -1446,6 +1388,7 @@ mod tests {
                 "reasoning_effort",
                 "context_window",
                 "max_output_tokens",
+                "image_max_bytes",
                 "request_extra",
                 "service_tier"
             ]

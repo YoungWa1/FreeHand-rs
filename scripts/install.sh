@@ -4,7 +4,7 @@
 #   curl -fsSL https://raw.githubusercontent.com/YoungWa1/FreeHand-rs/main/scripts/install.sh | sh
 #
 # 环境变量：FREEHAND_RS_VERSION=<tag> 固定版本；FREEHAND_RS_HOME=<dir> 安装目录（默认 ~/.local/share/freehand-rs）；
-# FREEHAND_RS_BIN=<dir> 软链接目录（默认 ~/.local/bin）。安装包内含 freehand / freehand-rs / web/ / LICENSE / README。
+# FREEHAND_RS_BIN=<dir> 软链接目录（默认 ~/.local/bin）。安装包内含 freehand-rs（统一运行时，内嵌核心 CLI）/ web/ / LICENSE / README。
 set -eu
 REPO="${FREEHAND_RS_REPO:-YoungWa1/FreeHand-rs}"
 VERSION="${FREEHAND_RS_VERSION:-latest}"
@@ -22,15 +22,17 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT INT TERM
 echo "下载 $BASE/$ASSET ..."
 curl -fsSL "$BASE/$ASSET" -o "$tmp/$ASSET"
-if curl -fsSL "$BASE/$ASSET.sha256" -o "$tmp/$ASSET.sha256" 2>/dev/null; then
-  (cd "$tmp" && sha256sum -c "$ASSET.sha256") || { echo "install.sh: SHA256 校验失败" >&2; exit 1; }
-else
-  echo "install.sh: 未找到 SHA256 文件，跳过校验" >&2
-fi
+# 校验文件是安装的一部分（C15）：下载不到或不匹配就拒绝安装，不再静默跳过。
+curl -fsSL "$BASE/$ASSET.sha256" -o "$tmp/$ASSET.sha256" || { echo "install.sh: 缺少 $ASSET.sha256，拒绝安装（无法校验完整性）" >&2; exit 1; }
+(cd "$tmp" && sha256sum -c "$ASSET.sha256") || { echo "install.sh: SHA256 校验失败" >&2; exit 1; }
+# 先解包到临时目录并确认可执行文件存在，再替换旧前缀（C15）：中途失败不会留下半个安装。
+mkdir -p "$tmp/stage"
+tar -xzf "$tmp/$ASSET" -C "$tmp/stage" --strip-components=1 || { echo "install.sh: 解压失败，保留现有安装" >&2; exit 1; }
+[ -x "$tmp/stage/freehand-rs" ] || { echo "install.sh: 安装包里没有 freehand-rs，保留现有安装" >&2; exit 1; }
+mkdir -p "$BINDIR"
 rm -rf "$PREFIX"
-mkdir -p "$PREFIX" "$BINDIR"
-tar -xzf "$tmp/$ASSET" -C "$PREFIX" --strip-components=1
-ln -sf "$PREFIX/freehand" "$BINDIR/freehand"
+mkdir -p "$PREFIX"
+cp -a "$tmp/stage/." "$PREFIX/"
 ln -sf "$PREFIX/freehand-rs" "$BINDIR/freehand-rs"
 echo "已安装到 $PREFIX（软链接在 $BINDIR）"
 echo "加入 PATH 后即可使用： export PATH=\"$BINDIR:\$PATH\""

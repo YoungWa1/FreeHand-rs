@@ -50,6 +50,11 @@ pub const RULES: &[(&str, &str)] = &[
 
 /// First matching danger rule for `command` (case-insensitive), including the person's extra substrings.
 pub fn danger(command: &str, extra: &[String]) -> Option<String> {
+    // Quote- and option-aware classification first (F49): catches flag orderings, bundled short flags and quoted
+    // arguments that the literal substring table below cannot.
+    if let Some(reason) = segment_danger(command) {
+        return Some(reason.to_string());
+    }
     let lower = command.to_ascii_lowercase();
     // Matching runs on the raw text and on a whitespace-collapsed copy (X F11): `rm  -rf` with a double space or a
     // tab used to slip through.
@@ -82,29 +87,297 @@ pub fn danger(command: &str, extra: &[String]) -> Option<String> {
 /// the command or after whitespace starts a comment to end of line, so `git push --force # --force-with-lease` keeps
 /// its force. Other rules still inspect the original text.
 fn strip_shell_comments(text: &str) -> String {
+    // Quote-aware (F49): a `#` inside single/double quotes is an ordinary character, not a comment, so
+    // `echo "a # b" && git push --force` can no longer hide the force push from the check.
     let mut out = String::with_capacity(text.len());
-    let mut comment = false;
+    let mut quote: Option<char> = None;
     let mut previous_is_space = true;
-    for ch in text.chars() {
-        if ch == '\n' {
-            comment = false;
-            out.push('\n');
-            previous_is_space = true;
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(open) = quote {
+            out.push(ch);
+            if open == '"' && ch == '\\' {
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+            } else if ch == open {
+                quote = None;
+            }
             continue;
         }
-        if comment {
-            out.push(' ');
-            continue;
+        match ch {
+            '\'' | '"' => {
+                quote = Some(ch);
+                out.push(ch);
+                previous_is_space = false;
+            }
+            '\\' => {
+                out.push(ch);
+                if let Some(next) = chars.next() {
+                    out.push(next);
+                }
+                previous_is_space = false;
+            }
+            '#' if previous_is_space => {
+                // Comment to end of line; keep the newline so later commands stay separate.
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        out.push('\n');
+                        break;
+                    }
+                    out.push(' ');
+                }
+                previous_is_space = true;
+            }
+            _ => {
+                out.push(ch);
+                previous_is_space = ch.is_whitespace();
+            }
         }
-        if ch == '#' && previous_is_space {
-            comment = true;
-            out.push(' ');
-            continue;
-        }
-        out.push(ch);
-        previous_is_space = ch.is_whitespace();
     }
     out
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// Option-aware classification (F49)
+
+fn flush_word(word: &mut String, in_word: &mut bool, words: &mut Vec<String>) {
+    if *in_word {
+        words.push(std::mem::take(word));
+        *in_word = false;
+    }
+}
+
+/// Split a command line into simple-command segments and shell-unquoted words (quotes, backslash escapes,
+/// operators `;` `&&` `||` `|` `&` and newlines, `#` comments at word start). Only what is needed to name a
+/// command and its options; expansions are left as written.
+fn shell_segments(command: &str) -> Vec<Vec<String>> {
+    let mut segments: Vec<Vec<String>> = Vec::new();
+    let mut words: Vec<String> = Vec::new();
+    let mut word = String::new();
+    let mut in_word = false;
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if let Some(open) = quote {
+            if open == '\'' {
+                if ch == '\'' {
+                    quote = None;
+                } else {
+                    word.push(ch);
+                }
+            } else if ch == '\\' {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                }
+            } else if ch == '"' {
+                quote = None;
+            } else {
+                word.push(ch);
+            }
+            in_word = true;
+            continue;
+        }
+        match ch {
+            '\'' | '"' => {
+                quote = Some(ch);
+                in_word = true;
+            }
+            '\\' => {
+                if let Some(next) = chars.next() {
+                    word.push(next);
+                    in_word = true;
+                }
+            }
+            '#' if !in_word => {
+                for next in chars.by_ref() {
+                    if next == '\n' {
+                        break;
+                    }
+                }
+            }
+            ';' | '\n' => {
+                flush_word(&mut word, &mut in_word, &mut words);
+                if !words.is_empty() {
+                    segments.push(std::mem::take(&mut words));
+                }
+            }
+            '|' | '&' => {
+                if chars.peek() == Some(&ch) {
+                    chars.next();
+                }
+                flush_word(&mut word, &mut in_word, &mut words);
+                if !words.is_empty() {
+                    segments.push(std::mem::take(&mut words));
+                }
+            }
+            c if c.is_whitespace() => flush_word(&mut word, &mut in_word, &mut words),
+            c => {
+                word.push(c);
+                in_word = true;
+            }
+        }
+    }
+    flush_word(&mut word, &mut in_word, &mut words);
+    if !words.is_empty() {
+        segments.push(words);
+    }
+    segments
+}
+
+fn command_name(word: &str) -> String {
+    let base = word.rsplit(['/', '\\']).next().unwrap_or(word);
+    base.trim_end_matches(".exe").to_ascii_lowercase()
+}
+
+/// First real command token of a segment: skip leading `VAR=value` assignments, wrappers (`env`, `sudo`,
+/// `command`, `nohup`, `time`) and wrapper options.
+fn command_index(words: &[String]) -> Option<usize> {
+    let mut index = 0;
+    while index < words.len() {
+        let word = &words[index];
+        let name = command_name(word);
+        if index == 0 && word.contains('=') && !word.starts_with('-') {
+            index += 1;
+            continue;
+        }
+        if matches!(name.as_str(), "env" | "sudo" | "command" | "nohup" | "time") {
+            index += 1;
+            while index < words.len()
+                && (words[index].starts_with('-') || (name == "env" && words[index].contains('=')))
+            {
+                index += 1;
+            }
+            continue;
+        }
+        return Some(index);
+    }
+    None
+}
+
+fn rm_forced_recursive(args: &[String]) -> bool {
+    let mut recursive = false;
+    let mut force = false;
+    let mut options = true;
+    for arg in args {
+        if options && arg == "--" {
+            options = false;
+            continue;
+        }
+        if options && arg.starts_with("--") {
+            match arg.as_str() {
+                "--recursive" => recursive = true,
+                "--force" => force = true,
+                _ => {}
+            }
+        } else if options && arg.starts_with('-') && arg.len() > 1 {
+            for ch in arg[1..].chars() {
+                match ch {
+                    'r' | 'R' => recursive = true,
+                    'f' => force = true,
+                    _ => {}
+                }
+            }
+        }
+    }
+    recursive && force
+}
+
+fn git_push_forced(args: &[String]) -> bool {
+    // Skip git global options before the subcommand (`-C dir`, `-c k=v`, `--git-dir=...`, ...).
+    let mut index = 0;
+    while index < args.len() {
+        let arg = &args[index];
+        if arg == "--" {
+            index += 1;
+            break;
+        }
+        if !arg.starts_with('-') {
+            break;
+        }
+        let takes_value = matches!(
+            arg.as_str(),
+            "-C" | "-c" | "--git-dir" | "--work-tree" | "--namespace" | "--super-prefix" | "--config-env"
+        );
+        index += if takes_value { 2 } else { 1 };
+    }
+    if args.get(index).map(|s| s.as_str()) != Some("push") {
+        return false;
+    }
+    let mut after_dash = false;
+    for token in &args[index + 1..] {
+        if token == "--" {
+            after_dash = true;
+            continue;
+        }
+        if !after_dash && token.starts_with("--") {
+            if token == "--force" || token.starts_with("--force=") {
+                return true;
+            }
+            continue;
+        }
+        if !after_dash && token.starts_with('-') && token.len() > 1 {
+            if token[1..].contains('f') {
+                return true;
+            }
+            continue;
+        }
+        // `git push origin +main`: a `+` refspec forces the update.
+        if token.starts_with('+') {
+            return true;
+        }
+    }
+    false
+}
+
+fn segment_danger(command: &str) -> Option<&'static str> {
+    for words in shell_segments(command) {
+        let Some(index) = command_index(&words) else { continue };
+        let name = command_name(&words[index]);
+        let args = &words[index + 1..];
+        match name.as_str() {
+            "rm" => {
+                if rm_forced_recursive(args) {
+                    return Some("recursive forced delete");
+                }
+            }
+            "git" => {
+                if git_push_forced(args) {
+                    return Some("force push (publishes history)");
+                }
+            }
+            "remove-item" => {
+                let recurse = args.iter().any(|a| {
+                    let low = a.to_ascii_lowercase();
+                    low == "-recurse" || low.starts_with("-recurse:") || low == "-r"
+                });
+                let force = args.iter().any(|a| {
+                    let low = a.to_ascii_lowercase();
+                    low == "-force" || low.starts_with("-force:") || low == "-f"
+                });
+                if recurse && force {
+                    return Some("PowerShell recursive delete");
+                }
+                if recurse {
+                    return Some("PowerShell recursive delete");
+                }
+            }
+            "rd" | "rmdir" => {
+                if args.iter().any(|a| a.eq_ignore_ascii_case("/s")) {
+                    return Some("recursive directory delete");
+                }
+            }
+            "del" | "erase" => {
+                let forced = args.iter().any(|a| a.eq_ignore_ascii_case("/f"));
+                let recursive = args.iter().any(|a| a.eq_ignore_ascii_case("/s"));
+                if forced && recursive {
+                    return Some("forced recursive delete");
+                }
+            }
+            _ => {}
+        }
+    }
+    None
 }
 
 /// Whether one shell segment is a `git push` whose only force option is `--force-with-lease[...]`.
@@ -275,7 +548,14 @@ fn display_safe(command: &str) -> String {
     for ch in command.chars() {
         match ch {
             '\n' | '\t' => out.push(ch),
-            ch if ch.is_control() => {
+            // Unicode format/control characters that can reorder or hide the displayed command (bidi overrides,
+            // isolates, marks, line/paragraph separators, zero-width characters) are shown escaped too (F54).
+            ch if ch.is_control()
+                || matches!(
+                    ch as u32,
+                    0x061C | 0x200B..=0x200F | 0x2028..=0x202E | 0x2060..=0x2069 | 0xFEFF
+                ) =>
+            {
                 if (ch as u32) <= 0xff {
                     out.push_str(&format!("\\x{:02x}", ch as u32));
                 } else {

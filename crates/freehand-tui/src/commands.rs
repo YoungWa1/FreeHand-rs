@@ -540,6 +540,20 @@ pub enum LoginResult {
     /// The sign-in needs another question (a secret for the key, a second service list): the interface asks it and
     /// re-runs the command, exactly as [`Session::ask`] does for a picker (`ui.Interactive.command`).
     Asked,
+    /// The sign-in is running in the background (F32): the interface keeps drawing and polls [`Session::poll_login`]
+    /// for streamed lines and the final result.
+    Pending {
+        lines: Vec<String>,
+    },
+}
+
+/// One update from a background sign-in (F32).
+#[derive(Debug)]
+pub enum LoginUpdate {
+    /// Lines to print as they arrive (the browser URL, the Copilot device code, progress).
+    Lines(Vec<String>),
+    /// The sign-in finished; the result is rendered exactly like a synchronous one and credentials are adopted.
+    Done(LoginResult),
 }
 
 /// One message a rewind can go back before (`ui.Interactive.command`): its first line, when it was sent, how many files the
@@ -806,6 +820,25 @@ pub trait Session {
         Vec::new()
     }
 
+    /// The `/` menu's message commands — the person's own, the project's (trusted), the skills by name, `/init`
+    /// and `/review` — as `("/name", description)` (`ui.Interactive.menu_commands`). The skill entries also appear in
+    /// [`Session::skills`], which drives inline completion.
+    fn message_commands(&self) -> Vec<(String, String)> {
+        Vec::new()
+    }
+
+    /// The user's status-line command output, shown on one row above the footer (`hooks.StatusLineCommand.line`).
+    fn status_line_text(&self) -> Option<String> {
+        None
+    }
+
+    /// Expand a submitted message before the model sees it (`usercommands.expand`/`expand_inline`): a leading
+    /// `/skill` (or personal command) becomes its text, and `/skill` mentions inside a message gain their notes.
+    /// `None` when the message is not expanded (an unknown command keeps its near-miss message).
+    fn expand_message(&mut self, _text: &str) -> Option<String> {
+        None
+    }
+
     fn mcp_servers(&self) -> Vec<McpServer> {
         Vec::new()
     }
@@ -840,6 +873,16 @@ pub trait Session {
     /// Sign in; the result decides what is printed (`ui.Renderer.result`).
     fn login(&mut self, _pick: usize) -> LoginResult {
         LoginResult::Cancelled
+    }
+
+    /// A background sign-in's next update, or `None` when nothing is pending or nothing new arrived (F32).
+    fn poll_login(&mut self) -> Option<LoginUpdate> {
+        None
+    }
+
+    /// Whether a background sign-in is still running; the driver ticks and redraws while it is (F32).
+    fn login_pending(&self) -> bool {
+        false
     }
 }
 
@@ -1701,7 +1744,19 @@ fn login(session: &mut dyn Session) -> Outcome {
         }
         Err(out) => return out,
     };
-    let outcome = match session.login(pick) {
+    let result = session.login(pick);
+    if let LoginResult::Pending { lines } = result {
+        // Started in the background (F32): the UI keeps running; `App::pump` polls for lines and the result.
+        return Outcome::say(lines);
+    }
+    login_finished(session, result)
+}
+
+/// Render a finished sign-in exactly as [`login`] does and adopt the new credential (F32: shared by the
+/// synchronous path and the background result delivered through [`Session::poll_login`]).
+pub fn login_finished(session: &mut dyn Session, result: LoginResult) -> Outcome {
+    let missing = session.credentials_problem();
+    let outcome = match result {
         LoginResult::ChatGpt { email, first, lines: sign_in } => {
             let mut lines = sign_in;
             lines.push(format!("Signed in with ChatGPT as {email}."));
@@ -1731,6 +1786,7 @@ fn login(session: &mut dyn Session) -> Outcome {
         LoginResult::Failed(reason) => Outcome::one(format!("Sign-in failed: {reason}")),
         LoginResult::Lines { lines, failed: _ } => Outcome::say(lines),
         LoginResult::Asked => Outcome::waiting(),
+        LoginResult::Pending { lines } => Outcome::say(lines),
         LoginResult::Cancelled => {
             if missing {
                 Outcome::one(

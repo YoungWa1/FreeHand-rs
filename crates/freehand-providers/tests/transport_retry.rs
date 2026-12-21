@@ -24,7 +24,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 ///
 /// This is the A-M2-11 reconciliation item: the header the Rust transport sends must be the upstream string
 /// character for character. Writing it twice (here and in the module) means a drift on either side fails.
-const UPSTREAM_USER_AGENT: &str = "freehand/0.1.5";
+const UPSTREAM_USER_AGENT: &str = "freehand/0.1.6";
 
 /// A policy that retries promptly and without jitter, so the recorded waits are exact numbers.
 fn tight(max_retries: u32) -> RetryPolicy {

@@ -40,11 +40,17 @@ pub fn decode_hex(text: &str) -> Option<Vec<u8>> {
 /// The public key to verify with: `FREEHAND_UPDATE_PUBKEY` (hex) when it names a 32-byte key, else the embedded
 /// [`UPDATE_PUBKEY_HEX`].
 pub fn update_public_key() -> Vec<u8> {
-    std::env::var("FREEHAND_UPDATE_PUBKEY")
+    // An override key is a development aid only (F73): a release build always verifies with the embedded key, so
+    // inheriting FREEHAND_UPDATE_PUBKEY from the environment cannot swap it.
+    #[cfg(debug_assertions)]
+    if let Some(key) = std::env::var("FREEHAND_UPDATE_PUBKEY")
         .ok()
         .and_then(|value| decode_hex(&value))
         .filter(|key| key.len() == 32)
-        .unwrap_or_else(|| decode_hex(UPDATE_PUBKEY_HEX).unwrap_or_default())
+    {
+        return key;
+    }
+    decode_hex(UPDATE_PUBKEY_HEX).unwrap_or_default()
 }
 
 /// Verify `manifest` bytes against a detached hex ed25519 signature; on success return the parsed JSON manifest.

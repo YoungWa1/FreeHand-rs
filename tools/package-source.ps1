@@ -13,10 +13,14 @@ $ErrorActionPreference = 'Stop'
 
 $repo = Split-Path $PSScriptRoot -Parent
 $directories = @(
-    'target', 'target-build', '.git', '.cargo-home', 'node_modules', '__pycache__', 'freehand-rs',
-    '.freehand-home', '.webview-data', '.tmp-test', 'build', 'dist'
+    'target', 'target-build', '.git', '.cargo-home', 'node_modules', 'freehand-rs',
+    '.freehand-home', '.webview-data', '.tmp-test', 'build', 'dist',
+    # Work-tree and tool caches that are git-ignored but were still copied (F109/C6).
+    '.scratch', '.agents', '.tmp-build', '__pycache__',
+    (Join-Path $repo 'tools\desktop\out')
 )
-$files = @('*.pyc')
+# Ignored build by-products copied by robocopy in the past (F109/C6).
+$files = @('*.pyc', 'drag-report.json')
 
 $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-src-" + [guid]::NewGuid().ToString('N'))
 $tree = Join-Path $staging 'freehand-rs'

@@ -5,10 +5,12 @@
 //! two runtimes cannot drift apart silently.
 
 pub mod activity;
+pub mod attachments;
 pub mod config;
 pub mod copilot;
 pub mod fsutil;
 pub mod hash;
+pub mod imagefiles;
 pub mod jsonnum;
 pub mod jsonpy;
 pub mod lock;
@@ -17,6 +19,7 @@ pub mod paths;
 pub mod pricing;
 pub mod prompt;
 pub mod py;
+pub mod safepath;
 pub mod secrets;
 pub mod text;
 pub mod tokens;
@@ -32,14 +35,14 @@ pub use pricing::{
 pub use tools::{invalid_arguments, tool_specs};
 
 /// The runtime version, mirrored by the Python reader and by `Cargo.toml`.
-pub const VERSION: &str = "0.1.5";
+pub const VERSION: &str = "0.1.6";
 /// The upstream release this port is equivalent to: the version the wire protocol, on-disk formats and parity
-/// fixtures speak (User-Agent `freehand/0.1.5`, exported documents, `result.md`, …).
-pub const PRODUCT_VERSION: &str = "0.1.5";
+/// fixtures speak (User-Agent `freehand/0.1.6`, exported documents, `result.md`, …).
+pub const PRODUCT_VERSION: &str = "0.1.6";
 /// The release version of this build: `PRODUCT_VERSION` plus the port's own build number. It is what the About panel
 /// shows and what "Check for Updates" compares against, so an installed 0.1.5.23 is not mistaken for older than the
 /// 0.1.5.23 release. `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this line for every package.
-pub const APP_VERSION: &str = "0.1.5.46";
+pub const APP_VERSION: &str = "0.1.6.0";
 
 #[cfg(test)]
 mod tests {
