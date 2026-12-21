@@ -272,6 +272,8 @@
   const translate = (source) => {
     const key = source.trim();
     if (zh[key]) return zh[key];
+    const lower = zhLower.get(key.toLowerCase());
+    if (lower) return lower;
     for (const [re, to] of patterns) if (re.test(key)) return key.replace(re, to);
     return null;
   };
@@ -544,6 +546,65 @@
     [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
       "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
   );
+  // Prompts and dialogs that were still English in Chinese mode.
+  Object.assign(zh, {
+    "The request failed.": "请求失败。",
+    "Start without a project": "不选项目直接开始",
+    "The model is done.": "模型已完成。",
+    "Open one, then Unarchive it from its menu to list it again.": "打开会话后，可从菜单中取消归档，让它重新显示。",
+    "FreeHand-rs's home, not erased. The files it changed stay as they are.": "FreeHand-rs 的主目录，并未删除；它改动的文件保持原样。",
+    "Reading contents…": "正在读取内容…",
+    "Could not read this image": "无法读取此图片",
+    "Too many pixels · limit 40 MP": "像素过多 · 上限 40 MP",
+    "Could not resize this image": "无法调整此图片大小",
+    "Too large after resizing": "缩放后仍然太大",
+    "This image could not be read back": "无法回读此图片",
+    "Back into the input, before the model reads it": "放回输入框，在模型读取之前",
+    "No file has changed": "没有文件改动",
+    "What that turn changed": "该轮改动",
+    "The model is told with your next message.": "模型会在你的下一条消息中得知。",
+    "Undo these changes?": "撤销这些改动？",
+    "Yes, restore these files": "是的，还原这些文件",
+    "This waits until the model is done.": "需要等模型完成当前任务。",
+    "There is no such message to go back to.": "没有可回退到的消息。",
+    "Put them back": "放回原处",
+    "The model": "模型",
+    "The model's context": "模型上下文",
+    "A folder on this machine to work in, as a path.": "本机上的工作文件夹路径。",
+    "Skill files are limited to 1 MB.": "技能文件上限 1 MB。",
+    "Replace skill?": "替换技能？",
+    "Remove skill?": "移除技能？",
+    "Restart local service?": "重启本地服务？",
+    "Reset invalid configuration?": "重置无效配置？",
+    "The original file is backed up, never discarded.": "原文件会被备份，不会丢弃。",
+    "Back up & reset": "备份并重置",
+    "Merge into the main folder…": "合并到主文件夹…",
+    "Attached image": "附加的图片",
+    "Wrap lines": "自动换行",
+    "Copy code": "复制代码",
+    "Binary file": "二进制文件",
+    "Revert": "还原",
+    "Restart": "重启",
+    "New conversations can discover these instructions.": "新会话可以发现这些指令。",
+    "Running agent tasks block restart. Local terminals will be closed. Conversations and saved drafts are kept.": "运行中的任务会阻止重启。本地终端将关闭，会话与已保存的草稿会保留。",
+    "No file has changed in that turn.": "那一轮没有文件改动。",
+    "Write a command after ! to run it in your shell (!! keeps its output from the model).": "在 ! 后输入命令即可在你的 shell 中运行（!! 不把输出交给模型）。",
+    "That session is not here: deleted, or from another machine.": "该会话不在这里：可能已删除，或来自另一台机器。",
+    "Project ready. Start a new conversation there; the original conversation history is preserved.": "项目已就绪。可在其中新建会话；原会话历史会保留。",
+    "Resolve conflicting files in your editor, then stage.": "请在编辑器中解决冲突文件，然后暂存。",
+    "Git uses its own credentials. Do not put passwords in remote URLs.": "Git 使用它自己的凭据。不要在远程 URL 中写入密码。",
+    "Thinking": "思考", "You": "你",
+  });
+  patterns.push(
+    [new RegExp("^The files go back to how they were before “(.+)”\\. The model is told with your next message\\.$"),
+      "文件将还原到“$1”之前的状态。模型会在你的下一条消息中得知。"],
+    [new RegExp("^No file has changed (.+)\\. What the model edits shows up here, to review before you keep it\\.$"),
+      "自 $1 以来没有文件改动。模型编辑的内容会显示在这里，供你在保留前审阅。"],
+    [new RegExp("^Merge (.+) into (.+)\\?$"), "把 $1 合并到 $2？"],
+    [new RegExp("^Push goes to (.+)\\.$"), "推送到 $1。"],
+    [new RegExp("^Backup: (.+)$"), "备份：$1"],
+  );
+  const zhLower = new Map(Object.keys(zh).map((k) => [k.toLowerCase(), zh[k]]));
   const originals = new WeakMap();
   let language = "en", scheduled = false;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's

@@ -40,8 +40,8 @@
     },
     {
       "path": "i18n.js",
-      "sha256": "8bfe95b936b2ca93fbbc852e7cb87058888b2a6a82a634f2df48cee8747a997c",
-      "bytes": 51637,
+      "sha256": "e93ce2283dd6886183f955a6d0fb2db71069039475cde7e961ad7291c997b5f0",
+      "bytes": 56015,
       "local_patch": "patches/web-ui.patch"
     },
     {

@@ -105,3 +105,20 @@ test("text without a translation stays as it is", () => {
   window.freehandLanguage("zh");
   assert.equal(textNode.nodeValue, "a model written sentence");
 });
+
+test("lowercase toast text and the newly added prompts translate in Chinese", () => {
+  for (const [english, chinese] of [
+    ["moved to the trash", "已移到废纸篓"],
+    ["Moved to the trash", "已移到废纸篓"],
+    ["Undo these changes?", "撤销这些改动？"],
+    ["Merge feature into main?", "把 feature 合并到 main？"],
+    ["The files go back to how they were before “x”. The model is told with your next message.",
+      "文件将还原到“x”之前的状态。模型会在你的下一条消息中得知。"],
+    ["No file has changed 3m ago. What the model edits shows up here, to review before you keep it.",
+      "自 3m ago 以来没有文件改动。模型编辑的内容会显示在这里，供你在保留前审阅。"],
+  ]) {
+    const { window, textNode } = harness({ text: english });
+    window.freehandLanguage("zh");
+    assert.equal(textNode.nodeValue, chinese, english);
+  }
+});
