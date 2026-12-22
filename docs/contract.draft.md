@@ -1,6 +1,8 @@
 # 行为契约（草案）
 
-> 由 `tools/contract_extract.py` 从现有测试自动归纳，**未经人工确认**。每行指向一条已有断言；
+> **历史草稿（2026-12-04 前后）**：`tools/contract_extract.py` 已随去 Python 化归档（`docs/18` L-87）；现行行为契约以 `docs/18`、`docs/23`、`docs/11` 为准。
+>
+> 由 `tools/contract_extract.py`（已归档）从现有测试自动归纳，**未经人工确认**。每行指向一条已有断言；
 > 确认后应搬到 `docs/contract.md` 并在 CI 里跑语义比较。L4 = 字节级，可按 B 方案放开。
 
 ## 分层统计

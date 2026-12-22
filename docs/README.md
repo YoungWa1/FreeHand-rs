@@ -2,21 +2,33 @@
 
 面向：负责把 `microsoft/FreeHand`（Python）重写为 Rust 的实现者。目标读者应当能只读本套文档就写出等价实现，不需要反复翻 Python 源码；需要精确到某一行时，文档给出文件名与行号。
 
+## 当前状态（2026-12-22）
+
+- 版本：`v0.1.6.3`（`HEAD 8725650`；`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.3`），工作树干净。
+- 上游基准：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（`vendor/freehand-0.1.6`）。
+- 门禁（2026-12-22 实跑）：`fmt`、`clippy -D warnings`、`cargo xtask check`、`cargo xtask guard --strict`、`cargo xtask acceptance --strict`（**76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**）、`node --test tools/web-tests/*.test.mjs` 13/13；全量 `cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 passed / 0 failed / 0 ignored**；`freehand-desktop --bins` 17 passed。
+- 差分证据：`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（0 fail / 0 drift），`A-M9-06` auto-pass。
+- 现行命令入口见 `docs/25` §5；原 Python 工具（`tools/*.py`）已于 2026-12-18 归档（`docs/18` L-87）。本套文档中的历史章节保留当时口径，**以本块与各文档顶部/末尾的“当前”说明为准**。
+
+
 ## 文档地图
 
 | 文档 | 内容 | 何时读 |
 |---|---|---|
 | [25-build-test-release.md](25-build-test-release.md) | **环境、构建、测试、打包、依赖手册**：本机工具链与 Low IL、`env.ps1`/`build.ps1` 用法、测试环境与排障、NSIS 打包与版本号、依赖约束、CI 对照 | 要编译/测试/出安装包时 |
 | [26-security.md](26-security.md) | **用户向安全模型**：能力边界（无沙箱）、信任文件夹、凭据与权限、web 鉴权/预览源、桌面导航守卫、更新与外部请求清单 | 部署/使用/评审安全时 |
-| [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.5 的 `file.py:行号`；由 `cargo xtask check` 的 `upstream-line-refs` 检查防止注释退回漂移行号（旧 Python 工具已归档） | 追上游升级、定位移植落点时 |
+| [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.6（2026-12-22 重生成） 的 `file.py:行号`；由 `cargo xtask check` 的 `upstream-line-refs` 检查防止注释退回漂移行号（旧 Python 工具已归档） | 追上游升级、定位移植落点时 |
 | [28-optimization-opportunities.md](28-optimization-opportunities.md) | **脱离上游约束后的优化机会清单（建议稿）**：性能热点、parity 包袱清理、产品缺口、工程/CI、安全加固、落地迭代顺序与风险 | 规划下一步优化时 |
 | [audit/Z-review-and-next-iteration-2026-12-18.md](audit/Z-review-and-next-iteration-2026-12-18.md) | **审查测评与下一轮迭代需求（0.1.5.43 之后，2026-12-18）**：实测基线、上轮清单闭合核对、本轮发现 Z1–Z9（含 3 例偶发测试的根因）、R1–R7 迭代需求与执行顺序 | **下一轮开工前 / 接手第一周** |
+| [audit/upstream-update-0.1.6.md](audit/upstream-update-0.1.6.md) | **0.1.6 升级差异总览（2026-12-21）**：新增/变更模块、常量与模块落点 | 看 0.1.6 迁移时 |
+| [audit/0.1.6-file-by-file-refactor.md](audit/0.1.6-file-by-file-refactor.md) | 0.1.6 逐文件账本（51 文件） | 升级复核时 |
+| [audit/README.md](audit/README.md) | 全部审计报告索引（含 `P`–`Z` 独立审查与 0.1.6 文档） | 找某次审计时 |
 | [benchmarks.md](benchmarks.md) | **性能/内存基准**：`tools/bench.py` 方法、2026-12-15 结果表与局限 | 判断性能回归时 |
 | [00-overview.md](00-overview.md) | 原项目架构解剖、crate 划分、文件映射、技术选型、不变量 | 开工前必读 |
 | [01-alignment.md](01-alignment.md) | 对齐与验收：差分测试体系、四级对齐、fixture 机制、验收命令 | 写第一行代码前 |
-| [02-runtime-providers.md](02-runtime-providers.md) | SSE 解析、四类 provider、格式转换、重试、calltrace | 写 providers 时 |
+| [02-runtime-providers.md](archive/02-runtime-providers.md)（已归档，原位存根） | SSE 解析、四类 provider、格式转换、重试、calltrace | 历史参考（现行门禁见 `docs/25` §5） |
 | [02-runtime-agent-loop.md](02-runtime-agent-loop.md) | Agent 状态机、transcript 生命周期、bash 执行、状态行、重试与取消 | 写 runtime 时 |
-| [02-runtime-session-auth.md](02-runtime-session-auth.md) | 会话磁盘布局、设置优先级、context 块、登录与压缩 | 写 session/auth 时 |
+| [02-runtime-session-auth.md](archive/02-runtime-session-auth.md)（已归档，原位存根） | 会话磁盘布局、设置优先级、context 块、登录与压缩 | 历史参考（现行门禁见 `docs/25` §5） |
 | [03-interfaces-cli.md](archive/03-interfaces-cli.md)（已归档） | 15 顶层命令 + mcp 6 二级动作、headless、退出码、环境变量 | 写 CLI 时 |
 | [03-interfaces-tui.md](archive/03-interfaces-tui.md)（已归档） | ratatui 界面：键位、斜杠命令、流式渲染、降级 | 写 TUI 时 |
 | [03-interfaces-server.md](archive/03-interfaces-server.md)（已归档） | 57 条路由、SSE、静态快照、Bearer/ticket 鉴权 | 写 Web 后端时 |
@@ -33,9 +45,9 @@
 | [16-upstream-tracking.md](16-upstream-tracking.md) | 上游跟踪：基准锁、升级流程、未闭合项 | 升级上游时 |
 | [17-parity-strategy.md](17-parity-strategy.md) | parity 台架策略与"全绿"的限度 | 判断等价性时 |
 | [18-implementation-differences.md](18-implementation-differences.md) | **Rust ↔ Python 方法差异登记表（语言约束，不是缺陷）** | **写"看起来怪"的代码、或追上游升级前** |
-| [19-vs-upstream-0.1.1.md](19-vs-upstream-0.1.1.md) | 与 0.1.1 快照的逐域还原度对照、未还原点清单（2026-12-10 复核） | 判断"到底还原了多少"时 |
+| [19-vs-upstream-0.1.1.md](19-vs-upstream-0.1.1.md) | **历史（2026-12-10）**：与 0.1.1 快照的逐域还原度对照、未还原点清单（2026-12-10 复核） | 判断"到底还原了多少"时 |
 | [20-full-equivalence-implementation.md](20-full-equivalence-implementation.md) | 全量等价实现程序与关闭记录 | 判断“还差什么”时 |
-| [21-self-iteration-plan.md](21-self-iteration-plan.md) | **0.1.5 对齐后的自我迭代计划（只写文档，未开工）** | **下一轮开工前** |
+| [21-self-iteration-plan.md](21-self-iteration-plan.md) | 0.1.5 时期的历史迭代计划（已被 audit/Z 取代） | 历史参考 |
 | [22-rust-idiom-equivalence.md](22-rust-idiom-equivalence.md) | **Rust 无法照搬时怎么等价实现**：判定四步、16 个案例、反模式、验证配方 | **动手前 / 判断"是否等价"时** |
 | [audit/P-independent-review-2026-12-13.md](audit/P-independent-review-2026-12-13.md) | 独立源码审查：实证缺陷、门禁现状、评分、修复记录 | 接手第一周 |
 | [audit/Q-upstream-equivalence-2026-12-13.md](audit/Q-upstream-equivalence-2026-12-13.md) | **对照上游 0.1.5 的等价性审查**：46 文件矩阵、已验证点、差异分类、parity 复跑路径 | **判断"是否完全等价"时** |
@@ -48,6 +60,8 @@
 | [24-refactoring-rationale.md](24-refactoring-rationale.md) | **两天重构思路总整理（2026-12-14 ~ 12-15）**：批次轨迹、按主题的纵向线索、协作方式、经验教训、复现配方、未决项 | **接手/复盘/追上游升级前** |
 
 ## 当前执行路线
+
+**2026-12-21 / 2026-12-22 0.1.6 升级与收尾（台账 `docs/07` 269–272，`docs/18` L-93～L-97）**：0.1.6.0 上游升级（vendor 0.1.6 / 51 文件 / 23,718 行）；R4 复评收尾（OAuth 回调、`upstream_root`、foldRun、`TrustedOrigin`、acceptance unknown 清零）；0.1.6.1 修复桌面检查更新 TypeError，并让 Tauri IPC 携带可信 Origin（仅 `/?desktop=1` 的 CSP 放行 Tauri IPC，普通页面与上游逐字节一致）；0.1.6.2 补齐 48 条中文提示；0.1.6.3 重录 0.1.6 parity（124/124，0 fail / 0 drift，A-M9-06 → auto-pass）、内嵌 model-icons、依赖安全修复（serde_json 1.0.157 / serde 1.0.230）；R5 复评收尾（`--doctor` 版本口径、README 测试数、parity 报告状态、历史标签）。
 
 **2026-12-17 0.1.5.38–0.1.5.43 批次摘要**（台账 `docs/07` 249–256）：0.1.5.38–40 思考语言设置（0.1.5.41 撤回）；0.1.5.39–40 Web UI 思考/正文原生插入 live 回合原位、只读选中复制、每次模型调用前关闭动作组（思考→动作组交替）；0.1.5.41–42 上下文提示词 `context_prompt`（设置→上下文选项卡，≤8192 B，每回合注入、不写 transcript）；0.1.5.42/43 12-17 复评全量修复（`values` 断言、clippy `single_element_loop`、`cargo fmt`、`apply_live_context_prompt` 清空移除 + 3 单测、`package-exe.ps1` 硬前置门禁、bash 提权诊断、B7 prompt-cache 接线 + 端到端测试）；0.1.5.43 去掉每回合体高度上限（整页单一滚动）。验证：fmt / clippy / `xtask check` / `acceptance --strict`（69/0/47/3）通过，全量 124 目标 1,880 通过。
 
@@ -100,6 +114,8 @@
 
 这套文档仍然是 Phase 1 的完整输入，只是不再是当前执行路径。
 
+**0.1.6.3 安装包（当前，2026-12-22）**：`dist/installer/FreeHand_0.1.6.3_x64-setup.exe`，13,732,619 B，SHA256 `b19bb2db74f02ba6034ec65f5c859e0d4904dccb59345c5e92b1a1c3cb32c011`；包内 `freehand-rs 0.1.6.3 (embedded freehand core 0.1.6)`；标签 `v0.1.6.3 → 8725650`。
+**0.1.6.2 安装包（保留）**：`dist/installer/FreeHand_0.1.6.2_x64-setup.exe`，13,600,096 B，SHA256 `845e1174ff47baea42d3eaa024a8a5109d77cd39cae3880a4dedc4613338a8ce`；标签 `v0.1.6.2 → 98e5359`。更早的安装包已不随仓库保留，见 `docs/25` §10。
 **0.1.5.17 安装包（2026-12-15，管理员运行/全机器安装 + `web.log` 容错 + WebView2 数据目录 ACL 修复）**：`dist/installer/FreeHand_0.1.5.17_x64-setup.exe`，12,071,949 B，SHA256 `e9c2be8bd537ce4362cfbf36c3d60d94a4c7d74501b927e41ea615fde4e8fd57`。需求方要求安装包必须管理员运行：manifest 为 `requireAdministrator`，安装到 `%ProgramFiles%\FreeHand`，卸载信息写 HKLM（64 位视图），快捷方式写所有用户（`SetShellVarContext all`）；静默升级先卸掉旧的每用户安装并补清残留。本版修复：① `web.log` 打不开时回退 `web-fallback.log`（`docs/18` L-64）；② `auth::restrict` 对 home 目录授予 `用户/SYSTEM/Administrators:(OI)(CI)F`，子项自动继承用户完全控制，修复提权启动时 WebView2 “无法创建数据目录”（`docs/18` L-65）；③ 安装器完成页不再自动以管理员身份拉起 FreeHand。详见台账 235/236/237。
 
 **0.1.5.10 安装包（2026-12-13，桌面端页面缺失修复）**：`dist/installer/FreeHand_0.1.5.10_x64-setup.exe`，12,604,420 B，SHA256 `6155c94a0f0aeff26c89b0b6a5194c27476aa4c5e83e94e3c3214e2644f399c6`。此前的安装包**不带 `web/`**，装完窗口里只有一行 ``Open Freehand with the address `freehand web` printed; this one carries no sign-in.``（`freehand.exe` 找不到 `<exe 同级>\web` → `static_files` 为空 → `/` 落到鉴权分支返回 403 纯文本）。现由 `package-exe.ps1` 暂存页面、`installer.nsi` 安装/卸载 `$INSTDIR\web`、两个 `tauri.*.conf.json` 补 `bundle.resources`；漏页面会直接让打包失败。详见台账 217 与 `docs/16` §7.21。
@@ -113,14 +129,14 @@
 
 **基准变更（2026-12-09）**：`UPSTREAM.lock` 已从 0.1.3 升到 **0.1.4**（47 文件 / 21,888 行，新增 ACP 与 `web/auth.js`）。0.1.3 的 parity/夹具/行号引用全部需要重跑；差异与端口清单见 `docs/audit/G-upstream-0.1.4.md`，参考项目审查见 `docs/audit/F-reference.md`。
 
-**基准版本（2026-12-07 起，历史；当前 0.1.4 见上）**：`UPSTREAM.lock` 已从 0.1.1 升到 **0.1.3**（45 文件 / 20,558 行 / tree `2bb5b71bdec8dec6`）。下游文档中的 `file.py:line` 引用大多仍指向旧基准，2026-12-08 实跑 `selfcheck --strict` 报 1,644 处中 **229 处**符号漂移（仅为 note，不使脚本失败；该数字随文档编辑变动，以最近一次实跑为准）；本次升级的差异清单与补丁重应用见 [13-upstream-patches.md](13-upstream-patches.md) §5，当前状态与未完成项见 [16-upstream-tracking.md](16-upstream-tracking.md) §7 和 [10-master-plan.md](10-master-plan.md) §14。
+**基准版本（2026-12-07 起，历史）**：`UPSTREAM.lock` 已从 0.1.1 升到 **0.1.3**（45 文件 / 20,558 行 / tree `2bb5b71bdec8dec6`）。下游文档中的 `file.py:line` 引用大多仍指向旧基准，2026-12-08 实跑 `selfcheck --strict` 报 1,644 处中 **229 处**符号漂移（仅为 note，不使脚本失败；该数字随文档编辑变动，以最近一次实跑为准）；本次升级的差异清单与补丁重应用见 [13-upstream-patches.md](13-upstream-patches.md) §5，当前状态与未完成项见 [16-upstream-tracking.md](16-upstream-tracking.md) §7 和 [10-master-plan.md](10-master-plan.md) §14。
 
 **2026-12-09 逐文件逐行审查**：五域报告见 `docs/audit/`，去重 **1 P0 / 5 P1 / 10 P2**（台账 193）。首要 P0 是网页/桌面新建会话漏写 `prompt.md`（system prompt 退化为一句兜底）；P1 是 worktree 新建 501、hooks 未实现、steer/WebSocket 未接线、TUI `@file` 补全缺失、`/theme` 空转。审查同时确认 compaction/progress/OAuth/fork 已接线、`FREEHAND_LOCK` 属已裁决不实现。**同日修复**：P0 网页会话漏写 `prompt.md`、worktree 新建 501、hooks 未实现、`!command` 共享失效；随后又补了 TUI `@file` 补全与消息内图片路径附件（上游 `inputs.py`），并把 `style.py` 的调色板/背景判定移植为 `freehand-tui/src/theme.rs`。~~仍剩：WebSocket/steer 生产接线、TUI 颜色层~~（均已关闭：见台账 201/204 与 `docs/20`）。
 
 **Rust 侧同步进度（2026-12-09）**：已按 0.1.3 对齐并提交的模块：core 的 `modelmetadata` 与 Copilot 传输层、providers P0 与 `Provider::Copilot`、agent P0 与 Copilot 发送/取消/凭据、session 存储/派生层、workbench 的 `limits`/`model-metadata`（action 表 19 GET / 18 POST）、server 路由/state/settings/HTML 预览、TUI effort、当时的 14 命令参数与语义、Copilot 的 CLI/Server 用户面；**2026-12-09 又收口了 Vertex/Bedrock/Azure/Foundry 的登录与 provider/auth 逻辑、页面连接面板的 0.1.3 结构（`places`/`address`/`deployment`/`signin`、`copilot` 预设、`models` 操作与保存校验），并修复了“运行命令弹命令框”缺陷（`creation_flags` 覆盖 `CREATE_NO_WINDOW`，见 [18-implementation-differences.md](18-implementation-differences.md) L-1）**。release 可构建（`freehand.exe --version = freehand 0.1.3`），0.1.3 安装包已产出（`dist/installer/FreeHand_0.1.3_x64-setup.exe`，per-user 免 UAC；静默卸载残留 `uninstall.exe` 属沙箱限制，待完全权限复测）；parity 台架 124/124 全绿（2026-12-08，0 fail / 0 drift）。**尚未完成**：安装/卸载与桌面窗口/指针类手工验收（`docs/11` 的 46 条 manual + 3 条 unknown；需在安装版上执行）、代码签名（需私钥）。**2026-12-09 实跑（Windows 完全权限）**：全量 `cargo test --workspace --exclude freehand-desktop` = **104 target / 1567 passed / 0 failed / 5 ignored**；**parity 124/124（0 fail / 0 drift）**，报告 `parity/reports/parity-0.1.3-2026-12-09.json`；`acceptance.py --strict` = **70 auto-pass / 0 auto-fail / 46 manual / 3 unknown（strict PASS）**；**0.1.3 安装包已用当前代码重出**（`dist/installer/FreeHand_0.1.3_x64-setup.exe`，10.69 MB，SHA256 `6d11ea0a82844cb67cc57cefd5fcfeb7da6baf8698c25689c3cf910e4c6002d5`）。**验收口径变更（2026-12-09，需求方决定）**：`A-M9-06` 从「WSL2 上零差异」改为「**Windows 上** L1–L4 零差异」，证据是 Windows 上跑出的 parity 全量报告，由 `tools/acceptance/m9.py` 机械读取；WSL2/Linux 不再出现在任何验收判据里（只用于理解上游原始行为与生成夹具）。**`auto-pass` 不等于手工项通过；parity 全绿只覆盖登记输入，不等于 0.1.3 全量等价。** 语言实现差异见 [18-implementation-differences.md](18-implementation-differences.md)。
 
 
-**当前基准（2026-12-11 收尾）**：`UPSTREAM.lock` 指向 **0.1.5 / 46 文件 / 22,141 行 / tree `cee8090e57fdf417`**。本轮补齐 compaction 关闭时的 window-edge fallback、422 的 `input[0]` 识别、SSE keep-alive 停滞检测、跨进程会话锁、TUI 控制序列清洗和快照临时失败重试；Windows 原生与 OpenCode 仍作为 Rust 侧扩展保留。定向测试通过，详细状态与仍属平台/架构差异的项见 [13-upstream-patches.md](13-upstream-patches.md) §7、[16-upstream-tracking.md](16-upstream-tracking.md) §7.14。
+**历史基准（2026-12-11 收尾，已被 0.1.6 取代）**：`UPSTREAM.lock` 指向 **0.1.5 / 46 文件 / 22,141 行 / tree `cee8090e57fdf417`**。本轮补齐 compaction 关闭时的 window-edge fallback、422 的 `input[0]` 识别、SSE keep-alive 停滞检测、跨进程会话锁、TUI 控制序列清洗和快照临时失败重试；Windows 原生与 OpenCode 仍作为 Rust 侧扩展保留。定向测试通过，详细状态与仍属平台/架构差异的项见 [13-upstream-patches.md](13-upstream-patches.md) §7、[16-upstream-tracking.md](16-upstream-tracking.md) §7.14。
 
 **0.1.5 安装包（2026-12-11，已被 0.1.5.2 取代；含安装慢的旧扫描，勿用）**：`dist/installer/FreeHand_0.1.5_x64-setup.exe`，12,051,117 B，SHA256 `91ba9cf639201d04f6ff7c6d64bf0e23d701365711046ae4abfd1400df9964a4`；包内后端 `freehand 0.1.5`。当时记录的 workspace 测试为 1626 passed / 0 failed，parity 124/124、0 drift（`parity/reports/parity-0.1.5-2026-12-11.json`）。该安装包由当前工作树重出，包内后端 `freehand 0.1.5`。
 
@@ -217,6 +233,8 @@ Rust 侧预计 2.0–2.6 万行（不含测试），其中 runtime 约 8–9k �
 | `00`–`06`（架构/规格/实现手册） | 2026-12-15 | 人工；03/06 的逐行转录件已归档到 `docs/archive/`（原位存根，索引 `archive/README.md`）；行号漂移由 `selfcheck` 提示 |
 | `07`（台账）、`10`（总纲）、`16`（上游跟踪） | 2026-12-18 | `selfcheck --strict`（测试数/基线）；`reanchor.py --check` 锚点体检；台账 267、`docs/16` §7.36 |
 | `11`（验收） | 2026-12-18 | `cargo xtask acceptance --strict`（原 Python 版已归档，docs/18 L-87） |
+| `27`（上游符号映射） | 2026-12-22 | 按 0.1.6 重生成（`tools/upstream_symbols.py --write-map` 从 git 历史恢复运行；53 模块，行数全部匹配） |
+| `13`（上游补丁）、`25`（构建测试发布）、`26`（安全） | 2026-12-22 | 人工：基准 / 门禁 / parity / 发布标签 / 安全模型与 0.1.6 对齐 |
 | `17`（parity 策略）、`19`–`21`（对照/计划） | 2026-12-22 | 历史报告 + 人工；`parity-0.1.6-2026-12-21.json` 124/124（0 fail/0 drift），`parity/reports/README.md` 记录重录环境与归一化 |
 | `18`（实现差异） | 2026-12-22 | 人工；L-86..L-97（统一运行时、去 Python 化、R4/R5 修复、0.1.6 升级/parity 重录/依赖安全，含上游升级复核点） |
 | `22`（Rust 等价方法论） | 2026-12-13 | 人工（案例来自本仓库实测） |

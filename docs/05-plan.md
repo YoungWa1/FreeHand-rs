@@ -2,6 +2,8 @@
 
 四个界面（CLI / TUI / Web / Desktop）全部要实现，各自独立成阶段、独立验收。下面是顺序与门槛。
 
+> **注（2026-12-22）**：文中 `tools/gen_fixtures.py` 等 Python 工具已于 2026-12-18 归档（`docs/18` L-87）；现行夹具/基线检查见 `docs/25` §5 与 `cargo xtask acceptance`。
+
 依赖关系决定顺序，不能随意并行的地方已标出原因：
 
 ```

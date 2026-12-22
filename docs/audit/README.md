@@ -119,3 +119,10 @@ TUI rewind/`!`、模型发现、主题/设置键）**、**P2 3 组（退出清�
 - [0.1.5-file-by-file-refactor.md](0.1.5-file-by-file-refactor.md)：上游 0.1.5 逐文件测试先行重构账本（46 模块/22,187 行/1,267 函数）。
 
 - [upstream-update-playbook.md](upstream-update-playbook.md)：上游升级时如何用 `tools/upstream_update_audit.py` 定位文件/函数变化，并按测试先行账本迁移。
+
+
+## 后续审计与升级报告（2026-12-13 起）
+
+- 独立审查与等价性：`P`–`Z`（如 `P-independent-review-2026-12-13.md`、`Q-upstream-equivalence-2026-12-13.md`、`Z-review-and-next-iteration-2026-12-18.md` 等）。
+- 0.1.6 升级：`upstream-update-0.1.6.md`（差异总览与模块落点）、`0.1.6-file-by-file-refactor.md`（51 文件账本）。
+- 上游升级后的台账、差异登记与 parity 证据：`docs/07`（第 272 条）、`docs/18` L-93/L-97、`parity/reports/README.md`。

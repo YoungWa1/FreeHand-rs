@@ -1,5 +1,7 @@
-# 19. FreeHand（Python 0.1.1 快照） vs freehand-rs（对齐上游 0.1.4）
+# 19. FreeHand（Python 0.1.1 快照） vs freehand-rs（对齐上游 0.1.4；历史文档，2026-12-10）
 
+> **历史文档**：基准为 2026-12-10 时的 0.1.4；当前基准 0.1.6 见 `docs/16` §7.38 与 `docs/18` L-93/L-97；文中 `tools/acceptance.py` 已归档（`docs/18` L-87）。
+>
 > 本文是 2026-12-10 的一次静态对照结论。复核方式：`cargo test --workspace` + `python tools/acceptance.py` + 读 `parity/reports/parity-0.1.4-2026-12-09.json`。行号锚点会漂移，改代码后按“文件 + 函数名”复核。
 
 ## 0\. 先给结论

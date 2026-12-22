@@ -1,6 +1,6 @@
-# 上游更新时如何调研（已实施：基准 0.1.3）
+# 上游更新时如何调研（已实施：当前基准 0.1.6）
 
-> 状态：`UPSTREAM.lock` / `tools/upstream_diff.py` / `selfcheck --strict` 已落地；2026-12-07 已按本文纪律把基准从 0.1.1 升到 0.1.3，2026-12-11 当前基准为 **0.1.5（46 文件 / 22,141 行 / tree `cee8090e…`）**。本文保留早期"做不到"的记录作为历史，**以 §7 的当前结论为准**。
+> 状态：`UPSTREAM.lock` 已落地；现行门禁为 `cargo xtask check` / `cargo xtask acceptance` / `cargo xtask guard`（原 Python 工具 2026-12-18 归档，`docs/18` L-87）。2026-12-07 按本文纪律把基准从 0.1.1 升到 0.1.3，2026-12-11 升到 0.1.5，**2026-12-21 当前基准为 0.1.6（51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d…`）**；升级记录见 §7.38。本文保留早期“做不到”的记录作为历史，**以 §7 的当前结论为准**。
 
 ## 0. 现状（不好听但真实；0.1.1 时代的历史记录，见 §6/§7 的当前状态）
 
@@ -373,7 +373,7 @@ Every fixture, doc line reference and acceptance result assumed the locked state
 
 ### 7.14 2026-12-11：基准切到 0.1.5 并收口行为差异
 
-- 当前基准为 `E:\Agent\FreeHand\FreeHand-0.1.5\src\freehand`；`UPSTREAM.lock` 已重钉为
+- 当时基准为 `FreeHand-0.1.5` 快照（2026-12-21 已由 `vendor/freehand-0.1.6` 取代，见 §7.38）；`UPSTREAM.lock` 当时重钉为
   **0.1.5 / 46 文件 / 22,141 行 / tree `cee8090e57fdf417`**。`tools/upstream_lock.py` 与
   `tools/selfcheck.py` 的默认路径也指向该目录。
 - 已补：关闭 compaction 时的窗口边缘 `fallback`、允许 `input[0]` 等无 `.content` 的 422 transcript-edit、
@@ -559,7 +559,7 @@ L-46..L-52 逐条记了差异与"为什么等价"。唯一新增的是 release �
 | `control.py` 的 `get_session` 惰性/缓存语义、Flask 视图的同步假设 | `hub.rs::controller_async`；`docs/18` L-49 |
 | 上游新增锁层或调整获取顺序 | `core/lock.rs` 的 `LockKind`/`order`；`docs/23` §9；`docs/18` L-46 |
 | 上游新增/改名流式事件 | `tui/src/event_kind.rs` 的变体与 `as_str()`；`docs/18` L-50 |
-| 上游改 `docs/02-*` 对应源码（`session.py`/`providers.py`） | 归档件在 `docs/archive/`，以 `vendor/freehand-0.1.5` 原件为准；契约以 `docs/03-interfaces-*.md` 为准 |
+| 上游改 `docs/02-*` 对应源码（`session.py`/`providers.py`） | 归档件在 `docs/archive/`，以 `vendor/freehand-<UPSTREAM.lock.version>` 原件为准；契约以 `docs/03-interfaces-*.md` 为准 |
 | 上游改默认 message mode 或 busy 判定 | `control/turn.rs::send`；`docs/18` L-52 |
 
 **验证**：`cargo fmt --check`、`clippy -D warnings -D clippy::undocumented_unsafe_blocks` 绿；

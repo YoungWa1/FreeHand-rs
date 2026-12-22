@@ -2,6 +2,12 @@
 
 > 回答一个问题：全部里程碑做完之后，凭什么说这是**忠实重构**，而不是"看起来像"。
 
+## 当前状态（2026-12-22）
+
+- 最新差分报告：`parity/reports/parity-0.1.6-2026-12-21.json`（上游 0.1.6；cli 39 / http 40 / session 5 / fuzz 40 = **124/124 pass，0 fail / 0 drift**；含 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest`，与 `UPSTREAM.lock` 一致）。
+- `parity/baselines` 124 条均已按 0.1.6 重录；重录环境（从 git 历史临时恢复台架 + 临时上游副本应用 `docs/13` 补丁）与归一化（下游构建号折叠为占位 `0.1.4`、`index.html` 产品名还原、忽略 `context_prompt`）见 `parity/reports/README.md`。
+- `A-M9-06` 据此转为 auto-pass（acceptance **76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**）。仓库内仍无 `.py`；下次重录按 `parity/reports/README.md` 的步骤临时恢复台架。
+
 ## 0. 先划清限度
 
 **无法证明"完全相同"，只能证明"在所有测过的输入上相同"。** 任何声称"完全等价"的说法都是超出证据的。能做的是把"测过的输入"扩到足够宽，并且让每条证据都能复跑。
@@ -139,19 +145,17 @@ WebSocket 那一路是**真实帧**：Rust 侧在回环上起一个 tokio-tungst
 > **在 `UPSTREAM.lock` 锁定的那份上游之上，所有登记在 `parity/cases` 的输入，产出的可观测结果（字节、退出码、响应、落盘文件）与上游相同；每条用例都有可复跑的黄金产物。**
 
 这**不是**"实现相同"，也**不是**"永远相同" —— 上游一升级，结论就要重算（见 `docs/16-upstream-tracking.md`）。这是诚实的上限。
-### 5.6 门禁分级：conformance 不再是每次 push 的门（2026-12-14）
-
-按实现评审 §10.5(e)，`parity` 从「每次 push/PR 必跑」降为**发布或手动**：
+### 5.6 门禁分级（2026-12-14 起；2026-12-18 去 Python 化后为现状）
 
 | 何时跑 | 跑什么 |
 |---|---|
-| 每次 push / PR | `check`（fmt、clippy、全量测试） + `gates`（`selfcheck --strict`、`acceptance --strict`） |
-| tag / `workflow_dispatch` | 上面 + `parity`（124 条录制用例 + 模型调用 44/45 差分） |
+| 每次 push / PR | `check`（fmt、clippy、`cargo xtask check`、全量测试） + `gates`（`cargo xtask check`、构建 CLI、`cargo xtask acceptance --strict`、`cargo xtask guard --strict`） + `js`（`node --test tools/web-tests/*.test.mjs`） + `windows` + `deny` + `desktop` |
+| 发布前 / 手动 | 上游差分（`parity` 台架，124 条）与模型调用差分（`parity_modelcalls.py`，44/45）——台架已归档（`docs/18` L-87），复跑方式见 `parity/reports/README.md`；原 CI `parity` job 已随 Python 工具归档移除 |
 
 理由：等价期把 conformance 放在每次 push 上是对的——那时每次改动都可能改变字节。B 方案下日常门禁是
-**行为契约**（语义比较），字节对照退为发布前的 conformance。持续在每次 push 上跑真实上游还有两个副作用：
-上游一发版就让所有 PR 变红，而红的原因与本仓改动无关；且该 job 需要 POSIX host 与上游的纯 Python 依赖，
-在本机（Windows、`cli.py` 拒绝 win32）根本跑不起来，等于一个永远不会在本地产出结论的门。
+**行为契约**（语义比较），字节对照退为发布前的 conformance。原 `parity` job 需要 POSIX host 与上游的纯 Python 依赖，在本机（Windows、`cli.py` 拒绝 win32）跑不起来，等于一个永远不会在本地产出结论的门；2026-12-18 去 Python 化（`docs/18` L-87）后台架归档、该 job 移除。
+
+**0.1.6 现状（2026-12-22）**：0.1.6 parity 已重录并通过（`parity/reports/parity-0.1.6-2026-12-21.json`，124/124，0 fail / 0 drift），`A-M9-06` auto-pass；重录环境与归一化见 `parity/reports/README.md`。
 
 **仍未做**：把 124 条基线逐条改成语义比较（§10.5 第 3 步的 codemod）；在此之前 `parity` 仍是字节相等。
 

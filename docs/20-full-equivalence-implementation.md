@@ -4,8 +4,8 @@
 > 里登记的所有**行为差异**逐项消除，直到“全量等价”。每一项都是独立的 PR 级改动，必须带测试并复跑 parity。
 > 结论先写：**共 8 项差距 + 3 项平台 N/A + 1 项外部阻塞（签名私钥）**。下面按“影响 × 风险”给出执行顺序。
 
-当前基线（2026-12-11，0.1.5 重构后）：`cargo test --workspace` 1626 passed / 0 failed / 5 ignored；parity 124/124；acceptance 119 条
-70 auto / 46 manual / 3 unknown。任何一项改完都要保持这组数字不退化。
+当前基线（2026-12-22，0.1.6.3）：`cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 passed / 0 failed / 0 ignored**（`freehand-desktop --bins` 另 17 passed；`desktop-core --lib` 15 已含在 130 个目标内）；parity 0.1.6 **124/124（0 fail / 0 drift）**；acceptance 119 条 **76 auto / 0 auto-fail / 43 manual / 0 unknown**。任何一项改完都要保持这组数字不退化。
+（历史基线（2026-12-11，0.1.5 重构后）：1626 passed / 5 ignored；parity 124/124；70 auto / 46 manual / 3 unknown。本文其余内容记录 0.1.4→0.1.5 等价期程序；0.1.6 状态见 `docs/16` §7.38、`docs/18` L-93/L-97。）
 
 ---
 

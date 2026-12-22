@@ -1,6 +1,6 @@
-# 上游 Python 侧改动清单（对齐基准 0.1.5）
+# 上游 Python 侧改动清单（对齐基准 0.1.6）
 
-我们的仓库 `freehand-rs` 主体是 Rust 代码与文档；对齐基准是 `E:\Agent\FreeHand\FreeHand-0.1.5\src\freehand` 中的原始 **v0.1.5** 快照。Windows 原生与 OpenCode 行为作为本项目保留的扩展落在 Rust 侧，不回写上游基准。指纹见 `UPSTREAM.lock`（0.1.5 / 46 文件 / 22,141 行 / tree `cee8090e57fdf417`，captured 2026-12-11）。
+我们的仓库 `freehand-rs` 主体是 Rust 代码与文档；对齐基准是仓库内 `vendor/freehand-0.1.6` 的原始 **v0.1.6** 快照（旧 0.1.5 快照的补丁见 §7，0.1.6 见 §8）。Windows 原生与 OpenCode 行为作为本项目保留的扩展落在 Rust 侧，不回写上游基准。指纹见 `UPSTREAM.lock`（0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`，captured 2026-12-21）。
 
 > 这些改动都是有意的扩展，不是移植本身。Rust 版（Phase 1）要么复刻同样的行为，要么在规格里显式标注"不再需要"。
 > 状态列中的"保留"指本项目仍按需求维持的 Rust 侧扩展；"上游已修"指原补丁项已被上游自身实现，不再由我们维护。0.1.4 及更早的章节保留为历史记录。
@@ -56,7 +56,7 @@
 **为什么**：OpenCode 网关按会话路由，缺该头返回 HTTP 400「Request is missing x-opencode-session and cannot be routed efficiently」。
 **验证**：桩掉 `Chat.body` 并拦截 `_post`，三种 base 的头分别符合预期（原记录见台账第 64 条）；0.1.3 重录后 parity 的 HTTP 用例仍在收敛中（见 `docs/16` §7）。
 
-## 5. 0.1.3 重应用（2026-12-07，历史；当前为 §7 的 0.1.5）
+## 5. 0.1.3 重应用（2026-12-07，历史；后续见 §7 的 0.1.5 与 §8 的 0.1.6）
 
 按 `docs/16-upstream-tracking.md` §6.3 的纪律执行，不是覆盖文件了事：
 
@@ -114,3 +114,11 @@
 | `VERSION = 0.1.5` | **采纳** | `freehand_core::{VERSION, PRODUCT_VERSION}`、workspace/desktop semver |
 
 **本轮验证（2026-12-11 收尾）**：`freehand-session` 锁与存储测试通过；`freehand-agent` lib 44 条与 `agent_session` 16 条通过；providers 的 keep-alive 停顿与请求头用例、TUI 控制序列清洗、workbench 快照恢复用例通过；CLI/server 的生产持锁入口 `cargo check` 通过。更早的 workspace **1626 passed / 0 failed / 5 ignored**（parity 124/124，`parity/reports/parity-0.1.5-2026-12-11.json`）是在本轮上述补丁前运行的，不能作为当前树的最终全量证据。安装包 `dist/installer/FreeHand_0.1.5_x64-setup.exe`（12,051,117 B，SHA256 `a17592be…`）已由当前工作树重出，包内后端 `freehand 0.1.5`。
+
+
+## 8. 0.1.6（2026-12-21）—— 基准升级；Windows 兼容层与 OpenCode 补丁继续保留
+
+- 0.1.6 上游新增 `attachments.py`、`safepath.py`、`runtime/imagefiles.py`、`runtime/pylaunch.py`、`runtime/tcp.py`；变更总览见 `docs/audit/upstream-update-0.1.6.md`，逐文件账本见 `docs/audit/0.1.6-file-by-file-refactor.md`。
+- 第 1/2/4 节的补丁（Windows 兼容层、`opencode-go` 预设、OpenCode 会话路由头）在 0.1.6 上**继续保留**（Rust 侧对应实现见 `docs/18` L-93/L-97）。
+- 上游 0.1.6 在原生 Windows 拒绝启动；2026-12-22 重录 parity 时，在**临时上游副本**中重新应用第 1/2/4 节的补丁（未修改 `vendor/freehand-0.1.6` 与 `UPSTREAM.lock`），重录 124 条基线并生成 `parity/reports/parity-0.1.6-2026-12-21.json`（124/124，0 fail / 0 drift）。重录环境与归一化见 `parity/reports/README.md`。
+- 基准指纹：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（captured 2026-12-21）。
