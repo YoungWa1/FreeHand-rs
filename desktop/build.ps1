@@ -19,7 +19,13 @@ param(
 $ErrorActionPreference = 'Stop'
 $here = Split-Path -Parent $PSCommandPath
 $vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
-$env:CARGO_HOME = 'E:\Agent\.cargo-home'
+if (-not $env:CARGO_HOME -or -not (Test-Path -LiteralPath (Join-Path $env:CARGO_HOME 'registry'))) {
+    # Prefer the Medium-integrity toolchain copy env.ps1 uses; the Low tree's cache is not writable for downloads.
+    $mediumCargo = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
+    $env:CARGO_HOME = if (Test-Path -LiteralPath (Join-Path $mediumCargo 'bin\cargo.exe')) { $mediumCargo } else { 'E:\Agent\.cargo-home' }
+}
+$cargoBin = Join-Path $env:CARGO_HOME 'bin'
+if (Test-Path -LiteralPath $cargoBin) { $env:PATH = "$cargoBin;$env:PATH" }
 $env:TEMP = 'E:\Agent\.tmp-build'
 $env:TMP = 'E:\Agent\.tmp-build'
 New-Item -ItemType Directory -Force $env:TEMP | Out-Null

@@ -71,7 +71,7 @@
 - `attachments.prepare` 终端缩放：上游依赖 Pillow 13（Python≥3.11）；Rust 用 `image` 0.25 对 PNG/JPEG 本地缩放，GIF/WebP 超 4MB 返回与 Python<3.11 同类错误（`use a smaller image or attach it in the browser`）。
 - `status_line` TUI 渲染、`/skill` 补全等在 Rust 自绘 TUI 中按可见行为复刻，具体差异登记 docs/18 L-9x。
 
-## 5. 等价性证据状态（2026-12-21）
+## 5. 等价性证据状态（2026-12-22 更新）
 
-- `parity/baselines` 的历史记录仍是 0.1.4（128 条）+ 0.1.5（3 条），最新报告是 `parity/reports/parity-0.1.5-2026-12-11.json`；**0.1.6 没有 parity 差分报告**。原因：上游 0.1.6 在 Windows 原生直接拒绝运行（`cli.py` win32 守卫），历史上的 parity 依赖带 wincompat 补丁的上游；台架按 `docs/18` L-87 归档在仓库外。
-- 因此 0.1.6 等价性当前的证据 = 源码对照（本文 §2/§3）+ 夹具 + 全量测试 + `xtask acceptance`（A-M9-06 保持 manual）。要关闭该项，需要在带 wincompat 的上游 0.1.6 上重录 124 条 baseline 并生成带 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest` 的报告。
+- **已补齐（2026-12-22）**：`parity/reports/parity-0.1.6-2026-12-21.json` 已在 Windows 上重录并全量通过（124/124，0 fail / 0 drift）；124 条 `parity/baselines` 已重录为 `source.lock.version=0.1.6`，`A-M9-06` 转 auto-pass。重录使用临时重建的归档台架、临时上游副本（`docs/13` wincompat + opencode-go 补丁；vendor/UPSTREAM.lock 未改）与登记归一化（下游构建号 0.1.6.x、`index.html` 产品名、`context_prompt`），详见 `parity/reports/README.md` 与 `docs/18` L-97。
+- 此前（2026-12-21）缺口记录：`parity/baselines` 为 0.1.4×128 + 0.1.5×3、无 0.1.6 报告；原因：上游 0.1.6 原生 Windows 拒绝启动、台架归档在仓库外。

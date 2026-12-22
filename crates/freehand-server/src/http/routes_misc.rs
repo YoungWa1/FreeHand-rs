@@ -663,6 +663,11 @@ pub fn icons_index() -> &'static ModelIcons {
                 }
             }
         }
+        // The bundled index is always present in the binary: an installed service has no source checkout beside it.
+        let bundled = ModelIcons::from_json(include_str!("../../data/model-icons.json"));
+        if !bundled.is_empty() {
+            return bundled;
+        }
         eprintln!("freehand-server: no model-icons.json found; model icons will be empty (set FREEHAND_MODEL_ICONS).");
         ModelIcons::default()
     })
@@ -681,7 +686,7 @@ fn candidate_paths() -> Vec<PathBuf> {
         }
     }
     let manifest = Path::new(env!("CARGO_MANIFEST_DIR"));
-    paths.push(manifest.join("../data/model-icons.json"));
+    paths.push(manifest.join("data/model-icons.json"));
     paths.push(manifest.join("../../build/sidecar/dist/freehand/_internal/freehand/model-icons.json"));
     paths.push(manifest.join("../../../FreeHand/src/freehand/model-icons.json"));
     paths

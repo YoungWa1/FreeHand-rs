@@ -272,7 +272,7 @@
 | `A-M9-03` | 进程树终止 | 超时后无残留（`tasklist` 比对前后） |
 | `A-M9-04` | 会话锁 | **终态**：Windows 上无条件 `LockFileEx`（显式标注为**新增语义**，上游 Windows 不加锁）；Unix 用 `flock` 与上游一致；不提供 `FREEHAND_LOCK` 运行期开关（见台账 41/182） |
 | `A-M9-05` | 剪贴板/取图 | 文本与图片各一条链路 |
-| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本（报告缺少 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest` 时保持 manual）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
+| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（0.1.6 报告已满足：124/124，A-M9-06 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
 
 **门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `tools/acceptance/m9.py` 机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
 
@@ -334,7 +334,7 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-21 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **75 auto-pass / 0 auto-fail / 44 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）自 2026-12-21 起降级为带明确原因的 manual（不再单列 unknown）；其余自动项覆盖 `web_boot`/`bash_boot`（P0-BE-01..07）、`upstream_baseline`（只认 `vendor/freehand-<UPSTREAM.lock.version>`）、`doc_test_counts`、夹具契约与 M3/M4/M9 运行时检查。`DEFAULT_CONFIG` 的 `_doc` 判据是 32/34（见 A-M1-04）；旧记录“121 条”“68/1/47”“69/0/47”“76/0/40/3”均只适用于旧口径，不再引用。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；只有 `runtime` 档对应真实进程/端口检查，全量测试结果另见 README 与 `docs/10`。
+**自动化进展（2026-12-22 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。与 75 条口径相比，`A-M9-06` 因 `parity/reports/parity-0.1.6-2026-12-21.json`（上游 0.1.6、124/124、0 fail / 0 drift、来源字段匹配 `UPSTREAM.lock`）转 **auto-pass**；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）为带理由的 manual。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；manual 项全部是"需要真实窗口、指针或本机不存在的运行时"，逐条给了理由。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`xtask/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 

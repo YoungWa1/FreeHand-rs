@@ -403,6 +403,26 @@ async fn the_desktop_marker_relaxes_only_the_main_page_csp_for_tauri_ipc() {
     );
 }
 
+#[tokio::test]
+async fn the_bundled_model_icon_index_serves_known_icons_without_an_env_override() {
+    let hub = test_hub();
+    let app = router_shared(hub.clone());
+    let response = send(&app, signed(Method::GET, "/api/model-icons/openai.svg", &hub)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.headers()[header::CONTENT_TYPE], "image/svg+xml");
+    assert_eq!(
+        response.headers()[header::CONTENT_SECURITY_POLICY],
+        "sandbox; default-src 'none'; style-src 'unsafe-inline'"
+    );
+    let body = String::from_utf8_lossy(&bytes_of(response).await).into_owned();
+    assert!(
+        body.contains("<svg"),
+        "the bundled index must carry the OpenAI icon: {body:.80}"
+    );
+    let missing = send(&app, signed(Method::GET, "/api/model-icons/no-such-icon.svg", &hub)).await;
+    assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+}
+
 // ---- SSE: first frame, heartbeat, replay ----------------------------------------------------------------------
 
 struct Frame {
