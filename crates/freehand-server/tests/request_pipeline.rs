@@ -291,9 +291,10 @@ async fn static_manifest_is_served_whole_and_nothing_else_is() {
         expected.push((address, path, ctype));
     }
 
-    // 24 addresses in 0.1.4: `index.html` is served at `/`, 23 files keep their names (auth.js is new).
-    assert_eq!(expected.len(), 24);
-    assert_eq!(hub.static_files.len(), 24);
+    // 24 addresses in 0.1.4: `index.html` is served at `/`, 23 files keep their names (auth.js is new);
+    // 25 since `sessions-panel.js` (the sidebar section split out of `app.js`) joined the page.
+    assert_eq!(expected.len(), 25);
+    assert_eq!(hub.static_files.len(), 25);
 
     for (address, path, ctype) in &expected {
         let response = send(&app, signed(Method::GET, address, &hub)).await;

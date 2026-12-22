@@ -315,7 +315,7 @@ fn check_state_paths(root: &Path, problems: &mut Vec<String>) {
     for path in crate_src_files(root) {
         // lib.rs and paths.rs are where the helpers define these names; that is the one allowed place.
         let fname = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
-        if fname == "lib.rs" || fname == "paths.rs" {
+        if fname == "lib.rs" || fname == "paths.rs" || fname == "tests.rs" {
             continue;
         }
         let text = read_text(&path);
@@ -682,4 +682,65 @@ pub fn run(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
     check_upstream_lock(root, notes, problems);
     check_reference_copy(root, notes, problems);
     check_no_upstream_line_refs(root, notes, problems);
+    check_unused_deps(root, problems);
+}
+
+/// Dependencies declared in a crate's manifest that its source and tests never mention. A stale dependency slows
+/// every build and widens the supply chain silently; the function names are few enough that a word-boundary search
+/// for the crate identifier (`-` -> `_`) is exact for this tree (a dependency reached through a macro path or a
+/// Cargo feature still has to be named somewhere in the source).
+fn check_unused_deps(root: &Path, problems: &mut Vec<String>) {
+    let manifest_re = Regex::new(r"^\s*([A-Za-z0-9_\-]+)\s*=").unwrap();
+    let Ok(entries) = std::fs::read_dir(root.join("crates")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let crate_dir = entry.path();
+        let Ok(manifest) = std::fs::read_to_string(crate_dir.join("Cargo.toml")) else {
+            continue;
+        };
+        let crate_name = manifest
+            .lines()
+            .find_map(|line| {
+                line.trim()
+                    .strip_prefix("name = \"")
+                    .and_then(|rest| rest.split('"').next())
+            })
+            .map(str::to_string)
+            .unwrap_or_else(|| entry.file_name().to_string_lossy().into_owned());
+        let mut in_deps = false;
+        let mut deps: Vec<String> = Vec::new();
+        for line in manifest.lines() {
+            let trimmed = line.trim();
+            if trimmed.starts_with('[') {
+                in_deps = trimmed.ends_with("dependencies]");
+                continue;
+            }
+            if !in_deps {
+                continue;
+            }
+            if let Some(cap) = manifest_re.captures(trimmed) {
+                let dep = cap[1].to_string();
+                if !deps.contains(&dep) {
+                    deps.push(dep);
+                }
+            }
+        }
+        if deps.is_empty() {
+            continue;
+        }
+        let mut files = Vec::new();
+        walk(&crate_dir.join("src"), "rs", &mut files);
+        walk(&crate_dir.join("tests"), "rs", &mut files);
+        let text: String = files.iter().map(|path| read_text(path)).collect::<Vec<_>>().join("\n");
+        for dep in deps {
+            let ident = dep.replace('-', "_");
+            let needle = Regex::new(&format!(r"\b{}\b", regex::escape(&ident))).unwrap();
+            if !needle.is_match(&text) {
+                problems.push(format!(
+                    "[unused-dep] {crate_name}: `{dep}` is declared in Cargo.toml but never referenced in src/ or tests/"
+                ));
+            }
+        }
+    }
 }

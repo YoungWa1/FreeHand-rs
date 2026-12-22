@@ -101,17 +101,17 @@ pub fn load(home: &Path) -> Result<Extras, String> {
     })
 }
 
-/// Write `extras.json` atomically (temp + rename), creating `$FREEHAND_HOME` if needed.
+/// Write `extras.json` atomically (unique temp + fsync + rename), creating `$FREEHAND_HOME` if needed.
+///
+/// Uses the workspace-wide atomic writer (Y-F2): the previous hand-rolled `extras.json.tmp-<pid>` had no fsync and
+/// one temporary name per process, so two threads saving at once (or a crash mid-write) could leave or rename a
+/// half-written plan.
 pub fn save(home: &Path, extras: &Extras) -> Result<(), String> {
     std::fs::create_dir_all(home).map_err(|error| format!("cannot create {}: {error}", home.display()))?;
     let text = serde_json::to_string_pretty(extras).map_err(|error| error.to_string())? + "\n";
     let path = config_path(home);
-    let tmp = path.with_extension(format!("json.tmp-{}", std::process::id()));
-    std::fs::write(&tmp, text).map_err(|error| format!("cannot write {}: {error}", tmp.display()))?;
-    std::fs::rename(&tmp, &path).map_err(|error| {
-        let _ = std::fs::remove_file(&tmp);
-        format!("cannot replace {}: {error}", path.display())
-    })
+    freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
+        .map_err(|error| format!("cannot write {}: {error}", path.display()))
 }
 
 /// Per-route counters persisted across runs.
@@ -338,6 +338,57 @@ mod tests {
         assert_eq!(state.routes["a"].cooldown_until, 2_000 + 1800);
         assert_eq!(state.routes["a"].fail, 3);
         assert_eq!(state.routes["a"].last_error, "HTTP 401 invalid_api_key");
+    }
+
+    #[test]
+    fn save_is_atomic_leaves_no_temporary_files_and_survives_concurrent_writers() {
+        let dir = std::env::temp_dir().join(format!("fh-routing-save-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let extras = Extras {
+            setup_version: 1,
+            default_route: Some("a".into()),
+            routes: vec![route("a")],
+            approval: Approval::default(),
+        };
+        save(&dir, &extras).unwrap();
+        let names: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(
+            names,
+            vec!["extras.json".to_string()],
+            "no temporary left behind: {names:?}"
+        );
+        assert_eq!(load(&dir).unwrap(), extras);
+        let threads: Vec<_> = (0..8)
+            .map(|_| {
+                let dir = dir.clone();
+                let extras = extras.clone();
+                std::thread::spawn(move || {
+                    for _ in 0..20 {
+                        save(&dir, &extras).unwrap();
+                    }
+                })
+            })
+            .collect();
+        for thread in threads {
+            thread.join().unwrap();
+        }
+        assert_eq!(
+            load(&dir).unwrap(),
+            extras,
+            "concurrent writers never leave half-written JSON"
+        );
+        let leftovers: Vec<String> = std::fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name != "extras.json")
+            .collect();
+        assert!(leftovers.is_empty(), "temporary files cleaned up: {leftovers:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

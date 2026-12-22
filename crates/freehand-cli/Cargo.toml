@@ -15,7 +15,6 @@ serde_json.workspace = true
 clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 base64.workspace = true
-futures-util = "0.3"
 freehand-core = { path = "../freehand-core" }
 freehand-providers = { path = "../freehand-providers" }
 freehand-agent = { path = "../freehand-agent" }

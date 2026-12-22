@@ -14,10 +14,19 @@ pub const MANIFEST_ASSET: &str = "update-manifest.json";
 /// The detached ed25519 signature of [`MANIFEST_ASSET`] (hex, 128 characters).
 pub const MANIFEST_SIG_ASSET: &str = "update-manifest.json.sig";
 
-/// The development public key (ed25519, 32 bytes hex). Replace it with the release key for a real release; the
-/// matching private key never lives in the repository (`tools/release.ps1` reads it from the PEM file named by
-/// `FREEHAND_UPDATE_SIGN_KEY`), and `FREEHAND_UPDATE_PUBKEY` overrides this key for tests and local feeds.
-pub const UPDATE_PUBKEY_HEX: &str = "f1c47e5cdca70f1a4e4caa6b36ff53b8ca9b1576e991d9c6e1e04e0b0c6cb06a";
+/// The development public key (ed25519, 32 bytes hex). The matching private key never lives in the repository
+/// (`tools/release.ps1` reads it from the PEM file named by `FREEHAND_UPDATE_SIGN_KEY`), and
+/// `FREEHAND_UPDATE_PUBKEY` overrides this key for tests and local feeds (debug builds only).
+pub const DEVELOPMENT_PUBKEY_HEX: &str = "f1c47e5cdca70f1a4e4caa6b36ff53b8ca9b1576e991d9c6e1e04e0b0c6cb06a";
+
+/// The key this build verifies update manifests with. It is the development key until a release replaces it; the
+/// package build's `build.rs` warns when a release is built with the placeholder still in place.
+pub const UPDATE_PUBKEY_HEX: &str = DEVELOPMENT_PUBKEY_HEX;
+
+/// Whether this build still verifies updates with the development key (the release checklist reads this).
+pub fn update_public_key_is_development() -> bool {
+    UPDATE_PUBKEY_HEX.eq_ignore_ascii_case(DEVELOPMENT_PUBKEY_HEX)
+}
 
 /// Decode hex text (surrounding whitespace allowed) into bytes.
 pub fn decode_hex(text: &str) -> Option<Vec<u8>> {
@@ -125,6 +134,12 @@ mod tests {
 
     #[test]
     fn the_embedded_public_key_is_a_32_byte_key() {
+        // The placeholder is a valid 32-byte key, so a release built without replacing it would verify manifests
+        // signed by the holder of the development seed; the build script warns about exactly that state.
+        assert_eq!(
+            update_public_key_is_development(),
+            UPDATE_PUBKEY_HEX == DEVELOPMENT_PUBKEY_HEX
+        );
         let key = decode_hex(UPDATE_PUBKEY_HEX).expect("hex");
         assert_eq!(key.len(), 32);
         let public = update_public_key();

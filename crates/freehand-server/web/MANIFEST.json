@@ -1,5 +1,5 @@
 {
-  "note": "上游 web/ 原样拷贝（0.1.6）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js 外，其余文件与上游 SHA256 全等。这些文件是本地补丁 patches/web-ui.patch（已登记 docs/18 L-68/L-69/L-78，A-M6-09 已扩展为“上游原文 + 补丁 == 本目录”）；改动后须重算本表。",
+  "note": "上游 web/ 原样拷贝（0.1.6）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js 外，其余文件与上游 SHA256 全等。本地新增会话侧栏脚本 sessions-panel.js（从 app.js 拆出的侧栏/会话列表整段，index.html 在 app.js 之前加载它；不来自上游，故不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes）。",
   "files": [
     {
       "path": "app.css",
@@ -9,8 +9,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "33f48a4671f8dabc888f69e04eb831fe34ca144d46a4e86c62713839f9e5bb3d",
-      "bytes": 327388,
+      "sha256": "269a6239e8cb5624e177487f3a69ad10daa706259b4247cf348a2771702d1dec",
+      "bytes": 295760,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -46,8 +46,8 @@
     },
     {
       "path": "index.html",
-      "sha256": "965e09c2cd39d87a78be0e399fe6beca9a7127ff5c6f0569a78b4aaa38812b67",
-      "bytes": 6764,
+      "sha256": "738aac13c2aa03c91b3c5ec8239fe17cda4cab2f76adb5bb4f8a0dc0cfe085ed",
+      "bytes": 6807,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -131,6 +131,11 @@
       "sha256": "a3826f2ded47da56d06c680aece792e414850f1fb0882b4da7eb9944a30e839d",
       "bytes": 172941,
       "local_patch": "patches/web-ui.patch"
+    },
+    {
+      "path": "sessions-panel.js",
+      "sha256": "e4b4404759a842e3930265527eb8844993b26c8eeb08aa97cf07fbff929c3047",
+      "bytes": 32023
     }
   ]
 }

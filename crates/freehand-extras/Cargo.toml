@@ -17,7 +17,6 @@ freehand-session = { path = "../freehand-session" }
 freehand-routing = { path = "../freehand-routing" }
 # The unified runtime links the core CLI in-process: there is no separate `freehand.exe` in the installer.
 freehand-cli = { path = "../freehand-cli" }
-tokio = { version = "1", features = ["rt-multi-thread", "time", "net"] }
 
 [[bin]]
 name = "freehand-copilot-bridge"

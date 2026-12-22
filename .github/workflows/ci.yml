@@ -17,6 +17,7 @@ jobs:
           # Pinned to the channel in rust-toolchain.toml, so CI sees the same lint verdicts as contributors.
           toolchain: "1.100.1"
           components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@v2
       - name: format
         run: cargo fmt --all --check
       - name: clippy
@@ -61,6 +62,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: "24"
+      - name: front-end test dependencies
+        # jsdom for the DOM-level tests (Markdown escaping, i18n exclusions, sidebar rows).
+        run: npm ci --prefix tools/web-tests
       - name: front-end logic tests
         # Every front-end test file (F67), not only i18n.
         run: node --test tools/web-tests/*.test.mjs
@@ -74,8 +78,47 @@ jobs:
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
       - name: workspace tests
         run: cargo test --workspace --exclude freehand-desktop --no-fail-fast
+
+  coverage:
+    # Coverage ratchet: the pure logic crates carry the port's contract, so a line-coverage floor keeps new branches
+    # from landing untested. 55% is the low first step on a code base with many platform-gated and fixture-replay
+    # arms; raise it as the floor is measured on green runs.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+          components: llvm-tools-preview
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - name: line coverage floor
+        run: cargo llvm-cov --workspace --exclude freehand-desktop --summary-only --fail-under-lines 55
+
+  flaky:
+    # Timing-sensitive suites (real subprocess trees, hooks with deadlines) are repeated: a single green run on a
+    # loaded runner is weak evidence, and gate_hook has flaked before.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: repeat subprocess and hook suites
+        shell: bash
+        run: |
+          for i in 1 2 3; do
+            echo "::group::pass $i"
+            cargo test -p freehand-extras --test gate_hook -- --test-threads=1
+            cargo test -p freehand-agent --test windows_process_tree
+            echo "::endgroup::"
+          done
   deny:
     # `deny.toml` is the dependency policy (advisories, licences, duplicate crates); this job is what enforces it.
     runs-on: ubuntu-latest

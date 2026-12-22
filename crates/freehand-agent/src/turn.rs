@@ -42,6 +42,9 @@ use crate::transcript::{self, Edited, TranscriptStore};
 use crate::{bash, compaction, journal, meta, progress, statusline};
 use freehand_core::py::truthy as py_truthy;
 
+mod recovery;
+use recovery::*;
+
 /// The interval `tool_bash` polls an unopened snapshot gate at (`gate.wait(0.2)`, `agent.Agent.tool_bash`).
 pub const TOOLS_GATE_POLL: Duration = Duration::from_millis(200);
 
@@ -285,70 +288,6 @@ impl ModelFailure {
             .contains("no tool call found for function call output")
             || freehand_core::tools::unpaired_regex().is_match(&message)
     }
-}
-
-/// `re.search(r"\b(?:messages|input)(?:\[\d+\]|\.\d+)(?:\.content)?(?=\s|:|$)", message, re.I)`
-/// (`agent.ModelError.rejects_transcript_edit`, 0.1.5). The `.content` suffix is optional because gateways also name the message directly.
-/// Rust's regex engine has no look-around, so the same trailing boundary is consumed rather than asserted.
-fn content_path_regex() -> &'static regex::Regex {
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)\b(?:messages|input)(?:\[\d+\]|\.\d+)(?:\.content)?(?:\s|:|$)")
-            .expect("the content-path regex is valid")
-    })
-}
-
-/// `re.search(r"\b(?:missing field|invalid type|unknown variant|unknown field)\b", message, re.I)`
-/// (`agent.ModelError.rejects_transcript_edit`).
-fn schema_error_regex() -> &'static regex::Regex {
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)\b(?:missing field|invalid type|unknown variant|unknown field)\b")
-            .expect("the schema-error regex is valid")
-    })
-}
-
-/// `image_input_error(body)` (`agent.image_input_error`): some gateways report image validation as an HTTP 200 stream with
-/// an unknown error code, so the text is the only signal. Verbatim regex, `re.I`.
-fn image_input_error(body: &str) -> bool {
-    // 0.1.6: a generic processing failure can be transient; only an explicit input rejection is permanent.
-    let code = freehand_providers::error::error_code(body);
-    if code.as_deref() == Some("invalid_request_error") {
-        static DETAIL: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-        let detail_re = DETAIL.get_or_init(|| {
-            regex::Regex::new(r"(?i)^could not process (?:the )?image[.!]?$").expect("image detail regex")
-        });
-        let detail = freehand_core::text::error_detail(body);
-        if detail_re.is_match(detail.trim()) {
-            return true;
-        }
-    }
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let regex = RE.get_or_init(|| {
-        regex::Regex::new(
-            r"(?i)input_image image_url normalization error|\binvalid_image(?:_[a-z]+)?\b|\binvalid image\b|\bimage data\b.*\b(?:invalid|valid image|decode)\b",
-        )
-        .expect("the image-input regex is valid")
-    });
-    regex.is_match(body)
-}
-
-/// The first part of an image-rejection note (`agent.Agent.run_turn`): a 400/422 whose body mentions an image.
-fn body_mentions_image(body: &str) -> bool {
-    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
-    let regex = RE.get_or_init(|| {
-        regex::Regex::new(r"(?i)\b(?:image|vision|multimodal)\b").expect("the image-mention regex is valid")
-    });
-    regex.is_match(body)
-}
-
-/// The whole condition of `agent.image_input_error`: this failure is about an attached image. The 400/422 branch reads
-/// the body's words; the 200 branch reads [`image_input_error`].
-fn image_rejected(failure: &ModelFailure) -> bool {
-    // Upstream includes `image_input_error` in the 400/422 branch too (F17): gateways report `invalid_image`
-    // on a 400 without the word "image" on a word boundary, and the strip-images recovery must still run.
-    (matches!(failure.status, 400 | 422) && (body_mentions_image(&failure.body) || image_input_error(&failure.body)))
-        || (failure.status == 200 && image_input_error(&failure.body))
 }
 
 /// What a digest splits one wire reply into: the items that enter the transcript, the tool calls to run, and the

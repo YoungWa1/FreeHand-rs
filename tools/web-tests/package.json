@@ -1,0 +1,8 @@
+{
+  "name": "freehand-web-tests",
+  "private": true,
+  "description": "Front-end tests for crates/freehand-server/web (node --test). jsdom supplies the DOM for the logic tests.",
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

@@ -15,7 +15,8 @@ mod report;
 mod serve;
 mod setup;
 
-use freehand_routing::{config, router};
+use freehand_routing::config::{self, Extras, Route, RouterState};
+use freehand_routing::router;
 
 use std::io::Write;
 use std::path::{Path, PathBuf};
@@ -145,15 +146,65 @@ pub const SUBTASK_CHILD_ENV: &str = "FREEHAND_SUBTASK_CHILD";
 /// A core subcommand (`web`, `sessions`, `login`, `models`, ...) is passed through untouched — also when a global
 /// option comes before it (`freehand-rs --json sessions`): a cooling-down pool must not stop the web server or a
 /// credential command, and `web` does not accept `--provider` flags. A subtask child is never routed again.
-fn runs_task(passthrough: &[String]) -> bool {
-    let subtask_child = std::env::var(SUBTASK_CHILD_ENV)
-        .map(|value| value == "1")
-        .unwrap_or(false);
-    runs_task_with(passthrough, subtask_child)
-}
-
 fn runs_task_with(passthrough: &[String], subtask_child: bool) -> bool {
     !subtask_child && freehand_cli::is_task_invocation(passthrough)
+}
+
+/// Core options (other than the endpoint flags themselves) whose next word is a value, never another option.
+const CORE_VALUE_OPTIONS: &[&str] = &["-p", "--print", "--effort", "--harbor-root"];
+
+/// The four flags that already choose an endpoint on the command line ("explicit --provider/--api-base/
+/// --api-key-env/--model flags do not use the pool", docs/26 section 10). When any of them is present the routing
+/// pool must not be consulted at all: no pick, no route flags merged in, no failover env, and no outcome recorded
+/// against a route that was not used. Values of other value-taking options (`-p "--provider"`) are skipped so a
+/// task text that looks like a flag does not count.
+fn explicit_route_flags(passthrough: &[String]) -> bool {
+    const ROUTE_FLAGS: &[&str] = &["--provider", "--api-base", "--api-key-env", "--model"];
+    let mut index = 0;
+    while index < passthrough.len() {
+        let arg = passthrough[index].as_str();
+        if arg == "--" {
+            return false;
+        }
+        if ROUTE_FLAGS
+            .iter()
+            .any(|flag| arg == *flag || arg.starts_with(&format!("{flag}=")))
+        {
+            return true;
+        }
+        index += if CORE_VALUE_OPTIONS.contains(&arg) { 2 } else { 1 };
+    }
+    false
+}
+
+/// What the routing pool contributes to one invocation.
+#[derive(Debug, Clone, PartialEq)]
+enum PoolRoute {
+    /// The pool is not consulted at all: a core subcommand, a subtask child, or explicit endpoint flags.
+    NotUsed,
+    /// The pool is consulted and this route was selected.
+    Route(Route),
+    /// A run task needed the pool, routes exist, and none is available right now (cooling or out of budget).
+    Exhausted,
+}
+
+/// Decide which routing-pool route (if any) this invocation uses. Pure, so the explicit-flag and subcommand
+/// bypasses can be tested without spawning the embedded CLI.
+fn pool_route_for(
+    extras: &Extras,
+    state: &RouterState,
+    inv: &Invocation,
+    subtask_child: bool,
+    now: u64,
+) -> Result<PoolRoute, String> {
+    if !runs_task_with(&inv.passthrough, subtask_child) || explicit_route_flags(&inv.passthrough) {
+        return Ok(PoolRoute::NotUsed);
+    }
+    match router::pick(extras, state, inv.route.as_deref(), now)? {
+        Some(route) => Ok(PoolRoute::Route(route)),
+        None if extras.routes.is_empty() => Ok(PoolRoute::NotUsed),
+        None => Ok(PoolRoute::Exhausted),
+    }
 }
 fn now_secs() -> u64 {
     std::time::SystemTime::now()
@@ -377,40 +428,37 @@ fn main() -> std::process::ExitCode {
     }
     let now = now_secs();
     let state = config::load_state(&home);
-    // Only a run task (interactive, `-p`, or a bare opener) goes through the routing pool. Core subcommands
-    // (`web`, `sessions`, `login`, `models`, ...) pass through untouched: a cooling-down pool must not stop the web
-    // server or a credential command, and `web` does not accept `--provider` flags.
-    let route = if runs_task(&inv.passthrough) {
-        let route = match router::pick(&extras, &state, inv.route.as_deref(), now) {
-            Ok(route) => route,
-            Err(error) => {
-                eprintln!("freehand-rs: {error}");
-                return std::process::ExitCode::from(2);
-            }
-        };
-        if !extras.routes.is_empty() && route.is_none() {
+    // Only a run task (interactive, `-p`, or a bare opener) without explicit endpoint flags goes through the
+    // routing pool. Core subcommands (`web`, `sessions`, `login`, `models`, ...) pass through untouched: a
+    // cooling-down pool must not stop the web server or a credential command, and `web` does not accept
+    // `--provider` flags. Explicit `--provider/--api-base/--api-key-env/--model` flags also bypass the pool
+    // completely (Y-F1): the caller chose the endpoint, so a cooling or exhausted pool must neither refuse the run
+    // nor contribute the remaining route flags, nor count the outcome against a route that was not used.
+    let subtask_child = std::env::var(SUBTASK_CHILD_ENV)
+        .map(|value| value == "1")
+        .unwrap_or(false);
+    let route = match pool_route_for(&extras, &state, &inv, subtask_child, now) {
+        Ok(PoolRoute::Route(route)) => Some(route),
+        Ok(PoolRoute::NotUsed) => None,
+        Ok(PoolRoute::Exhausted) => {
             eprintln!(
                 "freehand-rs: all routing-pool routes are cooling down or out of daily budget; run `freehand-rs --routes`"
             );
             return std::process::ExitCode::from(1);
         }
-        route
-    } else {
-        None
+        Err(error) => {
+            eprintln!("freehand-rs: {error}");
+            return std::process::ExitCode::from(2);
+        }
     };
-    // Request-level failover lives in the core (freehand-agent::failover): when the pool has routes, no explicit
-    // --provider/--model override was given, and the provider is an HTTP API (not Copilot), let the core re-read the
-    // plan per request so it can classify failures, switch routes mid-task, cool them and count every attempt
-    // against the daily budget. The wrapper still passes the primary route's flags so the session config (and its
-    // transcript API) is written from that route.
-    let has_explicit_route = inv.passthrough.iter().any(|arg| {
-        ["--provider", "--api-base", "--api-key-env", "--model"]
-            .iter()
-            .any(|flag| arg == flag || arg.starts_with(&format!("{flag}=")))
-    });
+    // Request-level failover lives in the core (freehand-agent::failover): when the pool selected a route, the
+    // provider is an HTTP API (not Copilot) and the caller did not pin the endpoint (pool_route_for already
+    // returned NotUsed for explicit flags), let the core re-read the plan per request so it can classify failures,
+    // switch routes mid-task, cool them and count every attempt against the daily budget. The wrapper still passes
+    // the primary route's flags so the session config (and its transcript API) is written from that route.
     let failover = route
         .as_ref()
-        .filter(|route| !extras.routes.is_empty() && !has_explicit_route && route.provider != "copilot");
+        .filter(|route| !extras.routes.is_empty() && route.provider != "copilot");
     let mut forwarded: Vec<String> = Vec::new();
     if let Some(route) = &route {
         forwarded.extend(router::route_flags(route, &inv.passthrough));
@@ -488,139 +536,11 @@ fn main() -> std::process::ExitCode {
     std::process::ExitCode::from(exit_status_u8(code))
 }
 
-/// Map a 32-bit child status onto an 8-bit process exit without turning a failure into 0 (X F7): 256 used to
-/// truncate to 0 and look like success.
 fn exit_status_u8(code: Option<i32>) -> u8 {
-    match code {
-        Some(0) => 0,
-        Some(code) if (1..=255).contains(&code) => code as u8,
-        _ => 1,
-    }
+    // A relayed child status uses the core's mapping (`-1` -> 255, out of range -> 1); no code at all (a signal
+    // ended the child) is a failure.
+    code.map(freehand_core::exit_status_u8).unwrap_or(1)
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn args(list: &[&str]) -> Vec<String> {
-        list.iter().map(|s| s.to_string()).collect()
-    }
-
-    #[test]
-    fn freehand_arguments_pass_through_untouched_and_in_order() {
-        let inv = parse_args(&args(&["-p", "fix it", "--json", "--provider", "openai-chat"])).unwrap();
-        assert_eq!(inv.mode, None);
-        assert_eq!(
-            inv.passthrough,
-            args(&["-p", "fix it", "--json", "--provider", "openai-chat"])
-        );
-        assert!(!inv.yolo);
-        assert_eq!(inv.route, None);
-    }
-
-    #[test]
-    fn wrapper_flags_are_stripped_and_route_name_is_read_in_both_spellings() {
-        let inv = parse_args(&args(&["--yolo", "--route", "gw", "-p", "x"])).unwrap();
-        assert!(inv.yolo);
-        assert_eq!(inv.route.as_deref(), Some("gw"));
-        assert_eq!(inv.passthrough, args(&["-p", "x"]));
-        let inv = parse_args(&args(&["--route=backup", "--report"])).unwrap();
-        assert_eq!(inv.route.as_deref(), Some("backup"));
-        assert_eq!(inv.mode, Some(Mode::Report));
-        assert!(parse_args(&args(&["--route"])).is_err(), "--route needs a value");
-    }
-
-    #[test]
-    fn serve_takes_an_optional_port_and_leaves_other_arguments_alone() {
-        let inv = parse_args(&args(&["--serve"])).unwrap();
-        assert_eq!(inv.mode, Some(Mode::Serve));
-        assert_eq!(inv.serve_port, None);
-        assert!(inv.passthrough.is_empty());
-        let inv = parse_args(&args(&["--serve=9000"])).unwrap();
-        assert_eq!(inv.serve_port, Some(9000));
-        let inv = parse_args(&args(&["--serve", "9001", "-p", "hi"])).unwrap();
-        assert_eq!(inv.serve_port, Some(9001));
-        assert_eq!(inv.passthrough, args(&["-p", "hi"]));
-        let inv = parse_args(&args(&["--serve", "-p", "hi"])).unwrap();
-        assert_eq!(inv.serve_port, None, "-p is not a port");
-        assert_eq!(inv.passthrough, args(&["-p", "hi"]));
-        assert!(parse_args(&args(&["--serve=abc"])).is_err());
-        assert!(parse_args(&args(&["--serve", "--report"])).is_err());
-    }
-
-    #[test]
-    fn conflicting_modes_and_double_dash_are_handled() {
-        assert!(parse_args(&args(&["--setup", "--doctor"])).is_err());
-        let inv = parse_args(&args(&["-p", "--", "--yolo", "--route", "x"])).unwrap();
-        assert!(!inv.yolo);
-        assert_eq!(inv.passthrough, args(&["-p", "--yolo", "--route", "x"]));
-    }
-
-    #[test]
-    fn the_help_lists_every_optional_switch_and_says_core_is_untouched() {
-        let mut out = Vec::new();
-        help(&mut out);
-        let text = String::from_utf8(out).unwrap();
-        for needle in [
-            "--setup",
-            "--doctor",
-            "--routes",
-            "--report",
-            "--serve [PORT]",
-            "--route NAME",
-            "--yolo",
-            "保持不变",
-        ] {
-            assert!(text.contains(needle), "help misses {needle}: {text}");
-        }
-    }
-
-    #[test]
-    fn clear_trace_is_a_mode_of_its_own() {
-        let inv = parse_args(&args(&["--clear-trace"])).unwrap();
-        assert_eq!(inv.mode, Some(Mode::ClearTrace));
-        assert!(inv.passthrough.is_empty());
-        assert!(
-            parse_args(&args(&["--clear-trace", "--doctor"])).is_err(),
-            "two modes at once are refused"
-        );
-    }
-
-    #[test]
-    fn core_subcommand_flags_are_passed_through_instead_of_being_claimed_by_the_wrapper() {
-        // `web --serve` is the core's hidden daemon mode and `web --help` belongs to the core CLI: after the first
-        // pass-through argument a mode-like flag must no longer switch the wrapper into its own mode.
-        let inv = parse_args(&args(&["web", "--serve"])).unwrap();
-        assert_eq!(inv.mode, None);
-        assert_eq!(inv.passthrough, args(&["web", "--serve"]));
-        let inv = parse_args(&args(&["web", "--help"])).unwrap();
-        assert_eq!(inv.mode, None);
-        assert_eq!(inv.passthrough, args(&["web", "--help"]));
-        let inv = parse_args(&args(&["sessions", "--version"])).unwrap();
-        assert_eq!(inv.mode, None);
-        assert_eq!(inv.passthrough, args(&["sessions", "--version"]));
-        // Wrapper-only switches still work after the pass-through arguments.
-        let inv = parse_args(&args(&["-p", "x", "--yolo"])).unwrap();
-        assert!(inv.yolo);
-        assert_eq!(inv.passthrough, args(&["-p", "x"]));
-    }
-
-    #[test]
-    fn only_run_tasks_go_through_the_routing_pool() {
-        let task = |words: &[&str]| runs_task_with(&args(words), false);
-        assert!(task(&[]), "interactive run");
-        assert!(task(&["-p", "fix it"]));
-        assert!(task(&["fix it"]), "bare opener");
-        assert!(task(&["--json", "-p", "x"]));
-        assert!(!task(&["web", "--serve"]));
-        assert!(!task(&["sessions"]));
-        assert!(!task(&["login", "openai"]));
-        // A global option before the subcommand still describes a subcommand, not a task.
-        assert!(!task(&["--json", "sessions"]));
-        assert!(!task(&["--json", "web", "--help"]));
-        assert!(!task(&["--model", "m", "sessions"]));
-        // A subtask child inherits its parent's routing; picking the pool again could refuse to start it.
-        assert!(!runs_task_with(&args(&["-p", "work"]), true));
-        assert!(!runs_task_with(&args(&[]), true));
-    }
-}
+mod tests;

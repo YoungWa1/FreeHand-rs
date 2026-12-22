@@ -39,6 +39,96 @@ use crate::http::body::JsonBody;
 use crate::http::reply;
 use crate::hub::Hub;
 use crate::pty;
+use freehand_routing::config::Approval;
+
+/// `$FREEHAND_HOME/extras.json`'s approval policy. A missing file is the disabled default; a broken file is a
+/// refusal (fail closed, like the gate itself), and an unknown mode is refused rather than silently ignored.
+fn approval_policy() -> Result<Approval, String> {
+    let home = freehand_session::paths::home();
+    let extras = freehand_routing::config::load(&home)?;
+    let approval = extras.approval;
+    if approval.enabled && !freehand_core::gate::mode_is_known(&approval.mode) {
+        return Err(format!(
+            "extras.json has an unknown approval.mode `{}`; refusing to run commands without a known gate mode",
+            approval.mode
+        ));
+    }
+    Ok(approval)
+}
+
+/// The gate decision for a command the page asks to run (`!command` and terminal lines): the same danger rules
+/// the model's bash tool gets, with no interactive terminal to ask on (`ask` therefore refuses, as in a headless
+/// run). `--yolo` (`FREEHAND_EXTRAS_YOLO=1`) is the same per-run override the wrapper sets.
+fn gate_refusal(approval: &Approval, command: &str, yolo: bool) -> Option<String> {
+    freehand_core::gate::refusal_without_confirm(
+        approval.enabled,
+        &approval.mode,
+        &approval.extra_patterns,
+        command,
+        yolo,
+    )
+}
+
+fn page_yolo() -> bool {
+    std::env::var("FREEHAND_EXTRAS_YOLO")
+        .map(|value| value == "1")
+        .unwrap_or(false)
+}
+
+/// Fold one terminal input chunk into the not-yet-submitted line: returns the new pending text and every line
+/// the chunk completed. Backspace edits the pending line, Ctrl-C / Ctrl-U cancel it, and any other control
+/// character (arrow keys, escape sequences, tab completion) makes the tracked line unreliable and clears it —
+/// the person is typing interactively, not the model.
+fn fold_input(pending: &str, text: &str) -> (String, Vec<String>) {
+    let mut current: Vec<char> = pending.chars().collect();
+    let mut done = Vec::new();
+    for ch in text.chars() {
+        match ch {
+            '\r' | '\n' => {
+                done.push(current.iter().collect::<String>());
+                current.clear();
+            }
+            '\u{7f}' | '\u{8}' => {
+                current.pop();
+            }
+            '\u{3}' | '\u{15}' => current.clear(),
+            ch if ch.is_control() => current.clear(),
+            ch => current.push(ch),
+        }
+    }
+    (current.into_iter().collect(), done)
+}
+
+/// Pending input per terminal id, so a command split over several `input` requests (`rm -rf ` then `/\n`) is
+/// checked as the whole line rather than two harmless halves.
+fn pending_input() -> &'static Mutex<HashMap<String, String>> {
+    static PENDING: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+    PENDING.get_or_init(|| Mutex::new(HashMap::new()))
+}
+
+/// Check every line this input chunk submits through the gate. Returns the refusal reason and leaves the pending
+/// buffer empty (the caller cancels the shell line with Ctrl-C).
+fn check_terminal_input(approval: &Approval, yolo: bool, id: &str, text: &str) -> Option<String> {
+    let mut pending = pending_input().lock().unwrap_or_else(PoisonError::into_inner);
+    let previous = pending.remove(id).unwrap_or_default();
+    let (rest, lines) = fold_input(&previous, text);
+    let mut refusal = None;
+    for line in lines {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(reason) = gate_refusal(approval, line, yolo) {
+            refusal = Some(reason);
+            break;
+        }
+    }
+    if refusal.is_none() && !rest.is_empty() {
+        pending.insert(id.to_string(), rest);
+    }
+    refusal
+}
+
 use freehand_core::py::py_str;
 
 /// The two routes, plus the poll. The caller owns the rest of the table (`server.rs`).
@@ -97,6 +187,27 @@ pub(crate) async fn p_terminal(
                     }),
                 });
             }
+            // The approval gate covers what the page types into the terminal too: lines are folded until Enter
+            // and checked as whole lines with the same rules as the model's bash tool. A refused line is never
+            // forwarded; Ctrl-C cancels what the shell already had on its prompt so a second Enter cannot run it.
+            if let Some(text) = data.get("text").and_then(Value::as_str) {
+                let approval = approval_policy().map_err(|error| RouteError::Api {
+                    status: StatusCode::CONFLICT,
+                    payload: json!({ "error": error, "code": "workbench" }),
+                })?;
+                if let Some(reason) = check_terminal_input(&approval, page_yolo(), terminal, text) {
+                    let _ = pty::input(terminal, "\u{3}");
+                    return Err(RouteError::Api {
+                        status: StatusCode::FORBIDDEN,
+                        payload: json!({
+                            "error": format!(
+                                "The approval gate refused this command ({reason}); it was not sent to the terminal."
+                            ),
+                            "code": "workbench",
+                        }),
+                    });
+                }
+            }
         }
     }
     let body = Value::Object(data);
@@ -146,6 +257,17 @@ pub(crate) async fn p_shell(
     let command = raw.trim().to_string();
     if command.is_empty() {
         return Err(RouteError::api(StatusCode::BAD_REQUEST, "There is no command."));
+    }
+    // The approval gate covers the page's own `!command`, not only the model's bash tool. There is no interactive
+    // terminal here, so `ask` refuses like a headless gate run; `--yolo` is the same per-run override.
+    let approval = approval_policy().map_err(|error| RouteError::api(StatusCode::CONFLICT, error))?;
+    if let Some(reason) = gate_refusal(&approval, &command, page_yolo()) {
+        return Err(RouteError::api(
+            StatusCode::FORBIDDEN,
+            format!(
+                "The approval gate refused this command ({reason}); rerun with `freehand-rs --yolo ...` if it is intended."
+            ),
+        ));
     }
     // `share=data.get("share") is not False` (`server.Handler.events`): only a literal `false` turns it off.
     let share = data.get("share") != Some(&Value::Bool(false));
@@ -529,5 +651,82 @@ mod tests {
     #[test]
     fn a_short_text_is_not_touched() {
         assert_eq!(clip("hello\n"), "hello\n");
+    }
+}
+
+#[cfg(test)]
+mod gate_tests {
+    use super::*;
+
+    fn deny(extra: Vec<String>) -> Approval {
+        Approval {
+            enabled: true,
+            mode: "deny".into(),
+            extra_patterns: extra,
+        }
+    }
+
+    #[test]
+    fn the_page_command_gate_refuses_dangerous_commands_and_honours_yolo() {
+        let policy = deny(vec!["--production".into()]);
+        assert_eq!(
+            gate_refusal(&policy, "rm -rf /tmp/x", false).as_deref(),
+            Some("recursive forced delete")
+        );
+        assert_eq!(
+            gate_refusal(&policy, "deploy --production now", false).as_deref(),
+            Some("custom rule `--production`")
+        );
+        assert!(gate_refusal(&policy, "cargo test", false).is_none());
+        assert!(gate_refusal(&policy, "rm -rf /tmp/x", true).is_none(), "--yolo allows");
+        let ask = Approval {
+            enabled: true,
+            mode: "ask".into(),
+            extra_patterns: Vec::new(),
+        };
+        assert!(
+            gate_refusal(&ask, "rm -rf /tmp/x", false).is_some(),
+            "no terminal: ask refuses"
+        );
+        assert!(gate_refusal(&Approval::default(), "rm -rf /tmp/x", false).is_none());
+    }
+
+    #[test]
+    fn terminal_input_is_folded_into_lines_before_the_gate_sees_it() {
+        assert_eq!(
+            fold_input("", "echo hi\n"),
+            (String::new(), vec!["echo hi".to_string()])
+        );
+        assert_eq!(
+            fold_input("rm -rf /tm", "p\r\nnext"),
+            ("next".to_string(), vec!["rm -rf /tmp".to_string(), String::new()])
+        );
+        assert_eq!(
+            fold_input("rm -rf XXX", "\u{7f}\u{7f}\u{7f}/"),
+            ("rm -rf /".to_string(), vec![])
+        );
+        assert_eq!(fold_input("rm -rf ", "\u{3}"), (String::new(), vec![]));
+    }
+
+    #[test]
+    fn a_command_split_over_chunks_is_still_refused_when_enter_arrives() {
+        let policy = deny(Vec::new());
+        // First chunk types the command without Enter: nothing is refused yet.
+        assert!(check_terminal_input(&policy, false, "gate-t-split", "rm -rf /tm").is_none());
+        // The Enter arrives in a later chunk: the folded whole line is checked and refused.
+        assert!(check_terminal_input(&policy, false, "gate-t-split", "p\n").is_some());
+        // The refused line was dropped: a second bare Enter is harmless.
+        assert!(check_terminal_input(&policy, false, "gate-t-split", "\n").is_none());
+        // Backspace edits the pending line before submission.
+        assert!(check_terminal_input(&policy, false, "gate-t-edit", "rm -rf XXX\u{7f}\u{7f}\u{7f}/\n").is_some());
+        // Ctrl-C clears the pending line, so the next harmless command is allowed.
+        assert!(check_terminal_input(&policy, false, "gate-t-cancel", "rm -rf \u{3}").is_none());
+        assert!(check_terminal_input(&policy, false, "gate-t-cancel", "echo ok\n").is_none());
+        // A harmless line passes and is not refused.
+        assert!(check_terminal_input(&policy, false, "gate-t-ok", "cargo test\n").is_none());
+        // --yolo allows the same dangerous line.
+        assert!(check_terminal_input(&policy, true, "gate-t-yolo", "rm -rf /tmp/x\n").is_none());
+        // Disabled gate allows it.
+        assert!(check_terminal_input(&Approval::default(), false, "gate-t-off", "rm -rf /tmp/x\n").is_none());
     }
 }

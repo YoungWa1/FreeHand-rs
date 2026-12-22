@@ -9,7 +9,6 @@ description = "Snapshots, export, MCP and the workbench actions"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
-sha2 = "0.10"
 # The MCP client is synchronous on purpose (`docs/06-impl-extras.md` §1.10): the CLI and
 # `session.context_block` both call it from blocking code. `blocking` + rustls keeps the same TLS
 # stack `freehand-providers` already uses, so no OpenSSL is pulled in.

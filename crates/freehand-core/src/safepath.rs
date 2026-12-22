@@ -182,6 +182,14 @@ pub fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
         use std::os::unix::fs::OpenOptionsExt as _;
         options.custom_flags(libc_o_nofollow());
     }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt as _;
+        // Do not follow a link/reparse point swapped in between the `symlink_metadata` check above and this open:
+        // opening the reparse point itself makes the write fail (or replace the link) instead of writing through it.
+        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
+        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
     use std::io::Write as _;
     let mut file = options.open(&checked)?;
     file.write_all(data)?;

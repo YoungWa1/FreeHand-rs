@@ -344,13 +344,17 @@ pub fn read_session(dir: &Path) -> Option<Value> {
     let asked = if asked == 0.0 { updated } else { asked };
     info.insert("asked".into(), json!(asked));
     if !truthy(info.get("title")) {
-        // `session.info`: a session without a chosen title is named by the first words of its
-        // first user message. `messages.json` is written only when the snapshot finishes, so this fallback is what
-        // keeps a new session visible under its first line while the first turn is still running.
-        info.insert(
-            "title".into(),
-            Value::String(freehand_session::store::transcript_preview(dir)),
-        );
+        // `session.info`: a session without a chosen title is named by the first words of its first user message.
+        // The agent stores that line in `preview` when the first message is sent (`session.set_preview`), so the
+        // fallback reads it first — no transcript parse on every sidebar poll — and only sessions written before
+        // that field existed (or with an empty preview) fall back to reading the transcript.
+        let preview = info
+            .get("preview")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .map(str::to_string);
+        let title = preview.unwrap_or_else(|| freehand_session::store::transcript_preview(dir));
+        info.insert("title".into(), Value::String(title));
     }
     Some(Value::Object(info))
 }
@@ -1771,6 +1775,36 @@ mod history_cache_tests {
         let grown = history(&dir);
         assert_eq!(grown.as_array().unwrap().len(), 2, "{grown}");
         assert_eq!(grown, build_history(&dir), "cached path equals a fresh rebuild");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_session_without_a_title_prefers_the_stored_preview_over_parsing_the_transcript() {
+        let dir = std::env::temp_dir().join(format!("fh-title-preview-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(
+            dir.join("session.json"),
+            r#"{"id":"s","cwd":"/w","project":"/w","created":"2026-01-01T00:00:00+0000","interactive":true,"preview":"first line preview"}"#,
+        )
+        .unwrap();
+        // A transcript whose first user text differs: the stored preview wins.
+        std::fs::write(
+            dir.join("transcript.json"),
+            r#"{"items":[{"role":"user","content":"<context>x</context>\n\ntranscript text"}]}"#,
+        )
+        .unwrap();
+        let info = read_session(&dir).expect("session");
+        assert_eq!(info["title"], "first line preview");
+
+        // Without a preview the transcript is still the fallback (sessions written before the field existed).
+        std::fs::write(
+            dir.join("session.json"),
+            r#"{"id":"s","cwd":"/w","project":"/w","created":"2026-01-01T00:00:00+0000","interactive":true}"#,
+        )
+        .unwrap();
+        let info = read_session(&dir).expect("session");
+        assert_eq!(info["title"], "transcript text");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

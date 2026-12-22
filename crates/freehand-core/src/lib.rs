@@ -9,6 +9,7 @@ pub mod attachments;
 pub mod config;
 pub mod copilot;
 pub mod fsutil;
+pub mod gate;
 pub mod hash;
 pub mod imagefiles;
 pub mod jsonnum;
@@ -44,6 +45,20 @@ pub const PRODUCT_VERSION: &str = "0.1.6";
 /// 0.1.5.23 release. `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this line for every package.
 pub const APP_VERSION: &str = "0.1.6.3";
 
+/// Map a 32-bit status (an internal code or a relayed child-process code such as `freehand update`'s installer)
+/// onto the 8-bit process exit code without letting an out-of-range value truncate to zero and look like success:
+/// 256 used to become 0, and a Windows NTSTATUS like 0xC0000135 lost its high bits. Negative codes keep their
+/// low byte (`-1` -> 255), matching what Python's `sys.exit(-1)` does; anything else outside 0..=255 is 1.
+pub fn exit_status_u8(code: i32) -> u8 {
+    if (0..=255).contains(&code) {
+        code as u8
+    } else if (-255..0).contains(&code) {
+        (code & 0xff) as u8
+    } else {
+        1
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -52,5 +67,15 @@ mod tests {
     fn the_app_version_extends_the_upstream_version() {
         assert!(APP_VERSION == PRODUCT_VERSION || APP_VERSION.starts_with(&format!("{PRODUCT_VERSION}.")));
         assert_eq!(PRODUCT_VERSION, VERSION);
+    }
+
+    #[test]
+    fn out_of_range_exit_codes_never_truncate_to_zero() {
+        assert_eq!(exit_status_u8(0), 0);
+        assert_eq!(exit_status_u8(255), 255);
+        assert_eq!(exit_status_u8(256), 1, "256 must not truncate to 0");
+        assert_eq!(exit_status_u8(0xC000_0135u32 as i32), 1, "an NTSTATUS keeps failing");
+        assert_eq!(exit_status_u8(-1), 255, "Python's sys.exit(-1)");
+        assert_eq!(exit_status_u8(-256), 1);
     }
 }

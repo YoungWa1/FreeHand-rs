@@ -856,20 +856,9 @@ fn first_user_text(dir: &Path) -> String {
     String::new()
 }
 
-/// `session.clip_title`.
 fn clip_title(line: &str) -> String {
-    let chars: Vec<char> = line.chars().collect();
-    if chars.len() <= 80 {
-        return line.to_string();
-    }
-    let mut cut: String = chars[..79].iter().collect();
-    let last_space = cut.rfind(' ');
-    if let Some(space) = last_space {
-        if space > 40 {
-            cut.truncate(space);
-        }
-    }
-    format!("{}…", cut.trim_end_matches([' ', ',', ';', ':', '-']))
+    // `session.clip_title`: the one implementation lives in `freehand_session::store`.
+    freehand_session::store::clip_title(line)
 }
 
 /// `workbench.all_records`.
@@ -999,17 +988,22 @@ pub fn run(cwd: &Path, argv: &[String], timeout: Duration) -> Result<String, Act
     let stdout_thread = std::thread::spawn(move || read_bounded(stdout_pipe, 8 * 1024 * 1024));
     let stderr_thread = std::thread::spawn(move || read_bounded(stderr_pipe, 8 * 1024 * 1024));
     let start = Instant::now();
+    // A timeout kills the whole tree: a Windows Child::kill is TerminateProcess on the direct child only, and git or
+    // an editor helper may have spawned grandchildren (ssh, git-lfs) that would keep running and hold files.
+    let pid = child.id();
     let status = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status,
             Ok(None) => {}
             Err(_) => {
+                freehand_agent::bash::kill_tree(pid);
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(timeout_error());
             }
         }
         if start.elapsed() >= timeout {
+            freehand_agent::bash::kill_tree(pid);
             let _ = child.kill();
             let _ = child.wait();
             return Err(timeout_error());

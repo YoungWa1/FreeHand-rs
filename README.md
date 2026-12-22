@@ -47,7 +47,7 @@ never exposes key values, prompts or transcripts (`docs/18` L-73, `docs/26` §10
 
 Optional parallel subtasks: set `FREEHAND_SUBTASKS=1` to add a `subtask` tool to the model (the default tool list
 is still only `bash`). Several `subtask` calls in one turn start together in fresh `freehand-rs -p <task> --json`
-children (same workdir/home, inherited approval gate and failover settings; `FREEHAND_SUBTASK_CHILD=1` keeps
+children (same workdir/home, inherited approval gate and connection settings as CLI flags; `FREEHAND_SUBTASK_CHILD=1` keeps
 them out of a second routing-pool pick), bounded by
 `FREEHAND_SUBTASK_CONCURRENCY` (default 4), `FREEHAND_SUBTASK_MAX_DEPTH` (default 2) and
 `FREEHAND_SUBTASK_TIMEOUT_S` (default 600, per-call `timeout_s` 1–3600); timeouts and cancellation kill the child
@@ -95,8 +95,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1956 个（`cargo xtask check` 校验）；2026-12-21 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4`：**1,963 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `xtask check` / `acceptance --strict` 通过。
-  （静态 `#[test]` 属性计数为 1956，实跑 1,963：差额来自被多个集成测试 crate 共享的 `tests/common` 模块与参数化测试属性的展开；桌面 `--bins` 17 单独计，不含在上面的 1,963 内；`desktop-core --lib` 15 已含在 130 个目标里。）
+- Tests: 树内 `#[test]` 函数 1969 个（`cargo xtask check` 校验）；2026-12-22 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast`：**1,976 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `xtask check` / `acceptance --strict` 通过。
+  （静态 `#[test]` 属性计数为 1969，实跑 1,963：差额来自被多个集成测试 crate 共享的 `tests/common` 模块与参数化测试属性的展开；桌面 `--bins` 17 单独计，不含在上面的 1,963 内；`desktop-core --lib` 15 已含在 130 个目标里。）
 - Equivalence evidence status (2026-12-22): `parity/reports/parity-0.1.6-2026-12-21.json` records the re-recorded **0.1.6** differential run on Windows: **124/124 pass, 0 fail, 0 baseline drift** (cli 39 / http 40 / session 5 / fuzz 40), with provenance fields matching `UPSTREAM.lock` (`upstream.version=0.1.6`, `tree_sha256`, `generated_at`, `source_digest`); all 124 `parity/baselines` records are `source.lock.version=0.1.6`. `A-M9-06` is therefore `auto-pass`. The re-record used a temporary reconstruction of the archived parity harness from git history, a temporary copy of upstream 0.1.6 carrying the documented `docs/13` Windows/opencode-go patches, and the registered comparison normalisations (downstream build label 0.1.6.x, product-name rename in `index.html`, local `context_prompt` extension) — see `parity/reports/README.md`. Limits: parity covers the registered inputs, not every upstream behaviour.
 - Upstream 0.1.6 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in

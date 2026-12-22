@@ -11,6 +11,7 @@ __pycache__/
 # Scratch tree the journal-parity tests write under TMP; not a source artifact.
 .tmp-test/
 tools/web/.scratch/
+tools/web-tests/node_modules/
 tools/desktop/out/
 
 

@@ -32,6 +32,12 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Map, Value};
 
+/// The bridge is a helper process for one transport: a panic in a worker thread must not poison every later
+/// lock and take the whole bridge down with it. Every other crate recovers the guard the same way.
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 const PROTOCOL_VERSION: u64 = 4;
 const ERROR_NOT_SIGNED_IN: &str = "Not signed in with GitHub Copilot. Run `freehand login copilot`.";
 const ERROR_UNKNOWN_OPERATION: &str = "Unknown Copilot adapter operation.";
@@ -197,17 +203,17 @@ impl Cli {
     fn request(&self, method: &str, params: Value, timeout: Duration) -> Result<Value, String> {
         let id = self.next_id.fetch_add(1, Ordering::SeqCst);
         let (sender, receiver) = mpsc::channel();
-        self.pending.lock().unwrap().insert(id, sender);
+        lock(&self.pending).insert(id, sender);
         let payload = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        let write = write_frame(&mut *self.stdin.lock().unwrap(), &payload);
+        let write = write_frame(&mut *lock(&self.stdin), &payload);
         if let Err(error) = write {
-            self.pending.lock().unwrap().remove(&id);
+            lock(&self.pending).remove(&id);
             return Err(format!("could not write to the Copilot CLI runtime: {error}"));
         }
         match receiver.recv_timeout(timeout) {
             Ok(result) => result,
             Err(_) => {
-                self.pending.lock().unwrap().remove(&id);
+                lock(&self.pending).remove(&id);
                 Err(format!("the Copilot CLI runtime did not answer `{method}` in time"))
             }
         }
@@ -298,14 +304,14 @@ fn reader_loop(
                     "id": id,
                     "error": {"code": -32601, "message": format!("the FreeHand bridge does not implement {method}")}
                 });
-                let _ = write_frame(&mut *stdin.lock().unwrap(), &reply);
+                let _ = write_frame(&mut *lock(&stdin), &reply);
             }
             (Some(_), None) => {
                 let _ = events.send(message);
             }
             (None, Some(id)) => {
                 let key = id.as_u64().unwrap_or(0);
-                if let Some(sender) = pending.lock().unwrap().remove(&key) {
+                if let Some(sender) = lock(&pending).remove(&key) {
                     let result = match message.get("error") {
                         Some(error) => Err(error
                             .get("message")
@@ -320,7 +326,7 @@ fn reader_loop(
             _ => {}
         }
     }
-    for (_, sender) in pending.lock().unwrap().drain() {
+    for (_, sender) in lock(&pending).drain() {
         let _ = sender.send(Err("the Copilot CLI runtime stopped".to_string()));
     }
 }
@@ -403,7 +409,7 @@ fn run_turn(
     let mut refusal = false;
     let mut reasoning = false;
     let deadline = Instant::now() + Duration::from_secs(300);
-    let events = cli.events.lock().unwrap();
+    let events = lock(&cli.events);
     loop {
         if Instant::now() >= deadline {
             return Err((

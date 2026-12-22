@@ -158,6 +158,63 @@ pub fn py_int(value: &Value) -> Option<i64> {
     }
 }
 
+/// Python `str.strip()` with no argument: every Unicode White_Space character at either end.
+pub fn py_strip(text: &str) -> String {
+    text.trim_matches(is_py_space).to_string()
+}
+
+pub fn is_py_space(ch: char) -> bool {
+    matches!(
+        ch,
+        '\u{0009}'
+            | '\u{000a}'
+            | '\u{000b}'
+            | '\u{000c}'
+            | '\u{000d}'
+            | '\u{001c}'
+            | '\u{001d}'
+            | '\u{001e}'
+            | '\u{001f}'
+            | '\u{0020}'
+            | '\u{0085}'
+            | '\u{00a0}'
+            | '\u{1680}'
+            | '\u{2000}'..='\u{200a}' | '\u{2028}' | '\u{2029}' | '\u{202f}' | '\u{205f}' | '\u{3000}'
+    )
+}
+
+/// Python `str.splitlines()` (every separator that ends a line, without the terminator).
+pub fn py_splitlines(text: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut current = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' {
+            if chars.peek() == Some(&'\n') {
+                chars.next();
+            }
+            out.push(std::mem::take(&mut current));
+        } else if matches!(
+            ch,
+            '\n' | '\u{000b}'
+                | '\u{000c}'
+                | '\u{001c}'
+                | '\u{001d}'
+                | '\u{001e}'
+                | '\u{0085}'
+                | '\u{2028}'
+                | '\u{2029}'
+        ) {
+            out.push(std::mem::take(&mut current));
+        } else {
+            current.push(ch);
+        }
+    }
+    if !current.is_empty() {
+        out.push(current);
+    }
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;

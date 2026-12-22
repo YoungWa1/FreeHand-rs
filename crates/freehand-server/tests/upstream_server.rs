@@ -1854,6 +1854,27 @@ async fn test_a_session_is_named_after_its_first_exchange_unless_the_person_name
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
 
+    // `control.Controller.name`: the auto title is also pushed to the pages already open on the session.
+    // The write and the push are two steps, so poll the stream rather than racing the persistence.
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let pushed: Vec<Value> = {
+            let controller = fixture.hub.controller(&sid).expect("controller");
+            controller.subscribe(Some(0)).take_missed()
+        };
+        if pushed
+            .iter()
+            .any(|event| event["type"] == "title" && event["title"] == "Finding a slow commit")
+        {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the auto title is emitted as a title event: {pushed:?}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+
     send(
         &app,
         signed_post(&fixture, &format!("{at}/message"), &json!({ "text": "and then?" })),

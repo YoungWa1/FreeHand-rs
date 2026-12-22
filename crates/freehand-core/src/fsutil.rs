@@ -57,7 +57,17 @@ pub fn write_atomic_unique(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// Write `bytes` to `tmp`, flush it to the device, and rename it over `path`; clean `tmp` up on failure.
 fn write_through(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
     {
-        let mut file = std::fs::File::create(tmp)?;
+        // The temporary file holds the same bytes as the destination (credentials, tokens, transcripts), so on
+        // Unix it is created with mode 0600 from the start: a default-mode umask would leave a short window
+        // where it is world-readable before any later `chmod` (and a crash would leave it that way).
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt as _;
+            options.mode(0o600);
+        }
+        let mut file = options.open(tmp)?;
         use std::io::Write as _;
         if let Err(error) = file.write_all(bytes).and_then(|()| file.sync_all()) {
             drop(file);

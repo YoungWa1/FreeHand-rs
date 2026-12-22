@@ -255,6 +255,8 @@ fn run_npm_install(npm: &Path, arguments: &[&str]) -> Result<InstallOutcome, Str
             Ok(Some(status)) => break Some(status),
             Ok(None) => {
                 if start.elapsed() >= Duration::from_secs(INSTALL_TIMEOUT_S) {
+                    // npm install can leave child processes (node scripts, postinstall shells): kill the tree.
+                    freehand_agent::bash::kill_tree(child.id());
                     let _ = child.kill();
                     let _ = child.wait();
                     break None;
@@ -262,6 +264,7 @@ fn run_npm_install(npm: &Path, arguments: &[&str]) -> Result<InstallOutcome, Str
                 std::thread::sleep(Duration::from_millis(50));
             }
             Err(error) => {
+                freehand_agent::bash::kill_tree(child.id());
                 let _ = child.kill();
                 let _ = child.wait();
                 return Err(error.to_string());

@@ -2099,7 +2099,7 @@ fn close_match(cmd: &str) -> Option<&'static str> {
         .into_iter()
         .map(|name| (similarity(cmd, name), name))
         .filter(|(score, _)| *score > 0.6)
-        .max_by(|a, b| a.0.partial_cmp(&b.0).unwrap())
+        .max_by(|a, b| a.0.total_cmp(&b.0))
         .map(|(_, name)| name)
 }
 
@@ -2111,7 +2111,7 @@ fn close_matches<'a>(word: &str, candidates: &'a [String], n: usize, cutoff: f64
         .map(|(i, candidate)| (similarity(word, candidate), i, candidate.as_str()))
         .filter(|(score, _, _)| *score >= cutoff)
         .collect();
-    scored.sort_by(|a, b| b.0.partial_cmp(&a.0).unwrap().then(a.1.cmp(&b.1)));
+    scored.sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
     scored.into_iter().take(n).map(|(_, _, name)| name).collect()
 }
 
