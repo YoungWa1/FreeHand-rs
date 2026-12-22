@@ -70,8 +70,8 @@ cargo xtask guard --strict        # corpus guard: recorded hashes, held-out isol
 The desktop shell and installer:
 
 ```powershell
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.2
-# -> dist\installer\FreeHand_0.1.6.2_x64-setup.exe + version.json
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.3
+# -> dist\installer\FreeHand_0.1.6.3_x64-setup.exe + version.json
 ```
 
 ## Where things are
