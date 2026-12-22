@@ -1,5 +1,5 @@
 diff --git a/app.js b/app.js
-index b60436f..5248255 100644
+index b60436f..08f293b 100644
 --- a/app.js
 +++ b/app.js
 @@ -91,7 +91,7 @@ const view = {
@@ -1207,35 +1207,31 @@ index b60436f..5248255 100644
                       el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
          hero.append(mark, words);
          pane.append(hero, el("h3", "", "Where things are"));
-@@ -6249,7 +5712,16 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
+@@ -6249,7 +5712,12 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
  // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
  const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
  
 -$("composer").addEventListener("submit", (event) => { event.preventDefault(); send(); });
-+function busySendChoice() {
-+  const zh = document.documentElement.lang === "zh-CN";
-+  return window.confirm(zh
-+    ? "运行中发消息：确定 = 立即插入当前回复（steer）；取消 = 等当前回合结束再发（queue）"
-+    : "Insert into the running reply now? OK = insert now (steer); Cancel = wait for this turn to finish (queue)") ? "steer" : "queue";
-+}
++// A message sent while the model is working goes straight in as steer (Enter; Ctrl/Cmd+Enter queues for the
++// next turn), with no confirmation dialog.
 +$("composer").addEventListener("submit", (event) => {
 +  event.preventDefault();
-+  send(view.state && view.state.busy ? busySendChoice() : "steer");
++  send("steer");
 +});
  input.addEventListener("input", (event) => {
    if (view.settingInput) return;
    window.freehandSuggestions?.editing();
-@@ -6285,7 +5757,8 @@ input.addEventListener("keydown", (event) => {
+@@ -6285,7 +5753,8 @@ input.addEventListener("keydown", (event) => {
      event.preventDefault();
    } else if (event.key === "Enter" && !event.shiftKey) {
      event.preventDefault();
 -    send(event.metaKey || event.ctrlKey ? "queue" : "steer");
 +    const mod = event.metaKey || event.ctrlKey;
-+    send(mod ? "queue" : view.state && view.state.busy ? busySendChoice() : "steer");
++    send(mod ? "queue" : "steer");
    } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
      const next = continueList(input.value, input.selectionStart);
      if (!next) return;
-@@ -6408,6 +5881,13 @@ $("latest").addEventListener("click", () => {
+@@ -6408,6 +5877,13 @@ $("latest").addEventListener("click", () => {
    view.unseenContent = false;
    lastScrollTop = log.scrollTop;
    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
@@ -1249,7 +1245,7 @@ index b60436f..5248255 100644
  });
  const find = $("find");
  function search(on) {
-@@ -6551,7 +6031,7 @@ const removeProject = guard(async (p) => {
+@@ -6551,7 +6027,7 @@ const removeProject = guard(async (p) => {
    const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
    if (p.path !== view.cwd) await loadOverview();
    else if (next) await openFolder(next.path);

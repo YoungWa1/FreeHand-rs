@@ -34,7 +34,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.
 ```
 
 2026-12-22 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；全量测试 **1,963 通过 / 0 失败 / 0 ignored（130 个测试目标；桌面 `--bins` 另 17 通过）**；
-`cargo xtask check`、`cargo xtask acceptance --strict`（76/0/43/0）、`cargo xtask guard --strict` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
+`cargo xtask check`、`cargo xtask acceptance --strict`（119/0/0/0）、`cargo xtask guard --strict` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
 
 ---
 
@@ -211,7 +211,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 > 判定、汇总与退出码一致；`A-M0-02` 在 xtask 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
 > 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo xtask check` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
-119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-22 实跑：**76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**（`A-M9-06` 因 0.1.6 parity 报告转 auto-pass），其中 existence 档只核对测试/夹具
+119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-22 实跑：**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（`A-M9-06` 因 0.1.6 parity 报告转 auto-pass），其中 existence 档只核对测试/夹具
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 
 ### 5.3 上游基线（只认仓库内 vendor）

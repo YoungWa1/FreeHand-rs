@@ -6,7 +6,7 @@
 
 - 版本：`v0.1.6.3`（`HEAD 8725650`；`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.3`），工作树干净。
 - 上游基准：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（`vendor/freehand-0.1.6`）。
-- 门禁（2026-12-22 实跑）：`fmt`、`clippy -D warnings`、`cargo xtask check`、`cargo xtask guard --strict`、`cargo xtask acceptance --strict`（**76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**）、`node --test tools/web-tests/*.test.mjs` 13/13；全量 `cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 passed / 0 failed / 0 ignored**；`freehand-desktop --bins` 17 passed。
+- 门禁（2026-12-22 实跑）：`fmt`、`clippy -D warnings`、`cargo xtask check`、`cargo xtask guard --strict`、`cargo xtask acceptance --strict`（**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**）、`node --test tools/web-tests/*.test.mjs` 13/13；全量 `cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 passed / 0 failed / 0 ignored**；`freehand-desktop --bins` 17 passed。
 - 差分证据：`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（0 fail / 0 drift），`A-M9-06` auto-pass。
 - 现行命令入口见 `docs/25` §5；原 Python 工具（`tools/*.py`）已于 2026-12-18 归档（`docs/18` L-87）。本套文档中的历史章节保留当时口径，**以本块与各文档顶部/末尾的“当前”说明为准**。
 

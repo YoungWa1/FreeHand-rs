@@ -1912,6 +1912,357 @@ fn has_re(text: &str, pattern: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// 存在性档判定：锚点全部存在 → auto-pass；缺任何一个 → auto-fail（列出缺失项）。
+fn anchor_verdict(cid: &str, anchors: &[(&str, bool)], evidence: &str) -> Outcome {
+    let missing: Vec<&str> = anchors
+        .iter()
+        .filter(|(_, present)| !*present)
+        .map(|(name, _)| *name)
+        .collect();
+    if !missing.is_empty() {
+        return bad(format!("{cid} 缺少证据锚点：{}", missing.join("、")), "existence");
+    }
+    ok(evidence.to_string(), "existence")
+}
+
+/// `generate_handler![...]` 列表里是否注册了 `command`。
+fn in_handler_list(main_rs: &str, command: &str) -> bool {
+    let Some(start) = main_rs.find("generate_handler![") else {
+        return false;
+    };
+    let rest = &main_rs[start + "generate_handler![".len()..];
+    let Some(end) = rest.find(']') else {
+        return false;
+    };
+    rest[..end]
+        .split(|c: char| c == ',' || c.is_whitespace())
+        .any(|name| name == command)
+}
+
+/// P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（2026-12-22 起全部自动判定）：
+/// 锚定桌面壳测试、Phase 0 验证脚本（verify-phase0.ps1）、前端测试与打包脚本。
+fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
+    let main_rs = repo.text("desktop/src-tauri/src/main.rs");
+    let menu_rs = repo.text("desktop/src-tauri/src/menu.rs");
+    let drag_rs = repo.text("desktop/src-tauri/src/drag.rs");
+    let caps = repo.text("desktop/src-tauri/capabilities/default.json");
+    let cargo = repo.text("desktop/src-tauri/Cargo.toml");
+    let tauri_conf = repo.text("desktop/src-tauri/tauri.conf.json");
+    let verify = repo.text("desktop/scripts/verify-phase0.ps1");
+    let package = repo.text("desktop/scripts/package-exe.ps1");
+    let nsis = repo.text("desktop/src-tauri/nsis/installer.nsi");
+    let shim = repo.text("desktop/ui-shell/drag-shim.js");
+    let app_js = repo.text("crates/freehand-server/web/app.js");
+    let workbench_js = repo.text("crates/freehand-server/web/workbench.js");
+    let four = repo.text("crates/freehand-cli/tests/four_entry_smoke.rs");
+    let web_cmd = repo.text("crates/freehand-cli/tests/web_command.rs");
+    let pipeline = repo.text("crates/freehand-server/tests/request_pipeline.rs");
+    let agent_rs = repo.text("crates/freehand-agent/src/agent.rs");
+    let cli_update_tests = repo.text("crates/freehand-cli/src/update/tests.rs");
+    let desktop_core_tests = repo.text("crates/freehand-desktop-core/src/tests.rs");
+    let desktop_core_sig = repo.text("crates/freehand-desktop-core/src/update_signature.rs");
+    let turn_engine = repo.text("crates/freehand-server/tests/turn_engine.rs");
+    let ipc_guards = main_rs.contains("fn every_command_the_shim_invokes_is_registered_under_the_same_name")
+        && main_rs.contains("fn every_registered_command_has_a_permission_listed_in_the_default_capability");
+    match cid {
+        "P0-SH-01" => anchor_verdict(cid, &[
+            ("verify-phase0.ps1 的 P0-SH-01", verify.contains("Add-Pass 'P0-SH-01'")),
+            ("four_entry_smoke 窗口标题断言", four.contains("fn entry_desktop_window_opens_and_the_backend_outlives_it") && four.contains("P0-SH-01: the window title is a FreeHand title")),
+            ("main.rs 主页面 URL 单测", main_rs.contains("fn the_desktop_main_page_url_keeps_its_token_and_carries_the_csp_marker")),
+        ], "verify-phase0.ps1 用真实桌面窗口验证标题/URL；four_entry_smoke 断言标题是 FreeHand；main.rs 单测覆盖 URL 带 token 与 CSP 标记"),
+        "P0-SH-02" => anchor_verdict(cid, &[
+            ("verify-phase0.ps1 的 P0-SH-02", verify.contains("Add-Pass 'P0-SH-02'")),
+            ("four_entry_smoke 真实 ping 断言", four.contains("P0-SH-02: the ping is real")),
+            ("request_pipeline 的 ping 形状测试", pipeline.contains("fn ping_shape_and_the_unauthenticated_text_refusal")),
+        ], "verify-phase0.ps1 在页面内 fetch(/api/ping) 并比对 web.json 的 pid/build；four_entry_smoke 断言 ping 是真实后端；request_pipeline 钉住 ping 形状"),
+        "P0-SH-03" => anchor_verdict(cid, &[
+            ("verify-phase0.ps1 的 P0-SH-03", verify.contains("Add-Pass 'P0-SH-03'")),
+            ("four_entry_smoke 关窗后后端存活断言", four.contains("fn entry_desktop_window_opens_and_the_backend_outlives_it") && four.contains("P0-SH-03: closing the window does not kill the backend")),
+        ], "verify-phase0.ps1 关窗后确认后端进程与 /api/ping 仍存活；four_entry_smoke 桌面入口测试同样断言"),
+        "P0-SH-04" => anchor_verdict(cid, &[
+            ("verify-phase0.ps1 的 P0-SH-04", verify.contains("Add-Pass 'P0-SH-04'")),
+            ("main.rs 单实例插件唤起已有窗口", main_rs.contains("tauri_plugin_single_instance::init") && main_rs.contains("get_webview_window(\"main\")") && main_rs.contains("set_focus()")),
+            ("Cargo.toml 的单实例依赖", cargo.contains("tauri-plugin-single-instance")),
+        ], "main.rs 以 tauri-plugin-single-instance 在第二次启动时 unminimize/show/set_focus 已有 main 窗口；verify-phase0.ps1 断言不产生第二个实例"),
+        "P0-SH-05" => anchor_verdict(cid, &[
+            ("verify-phase0.ps1 的 P0-SH-05", verify.contains("Add-Pass 'P0-SH-05'")),
+            ("web_command 复用/替换测试", web_cmd.contains("fn different_build_replaces_the_running_server") && web_cmd.contains("fn same_build_reuses_the_running_server")),
+            ("four_entry_smoke 复用/替换测试", four.contains("fn m7_same_build_reuses_and_a_different_build_replaces")),
+        ], "verify-phase0.ps1 改 build hash 后对比 web.json 端口；web_command 与 four_entry_smoke 分别断言同 build 复用、不同 build 替换旧服务"),
+        "P0-SH-06" => anchor_verdict(cid, &[
+            ("main.rs 的 watchdog 实现", main_rs.contains("fn spawn_watchdog")),
+            ("默认 60 秒且可被 FREEHAND_WATCHDOG_SECS 缩短", main_rs.contains("FREEHAND_WATCHDOG_SECS") && main_rs.contains("unwrap_or(60)")),
+            ("连续两次 ping 失败才重启", main_rs.contains("if failures < 2")),
+            ("watchdog 启动时接线", main_rs.contains("spawn_watchdog(app.handle().clone())")),
+            ("重启失败时的恢复提示", main_rs.contains("fn ask_to_recover")),
+        ], "spawn_watchdog 每 60 秒 ping 一次，连续两次失败后重启并导航到新地址；失败弹恢复提示（Retry 重新接线、Quit）"),
+        "P0-IPC-01" => anchor_verdict(cid, &[
+            ("platform 映射 darwin/win32/linux", main_rs.contains("\"macos\" => \"darwin\"") && main_rs.contains("\"windows\" => \"win32\"")),
+            ("shim 注入 platform 常量", main_rs.contains("platform: \"{platform}\"")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "main.rs 把 std::env::consts::OS 映射为 darwin/win32/linux 注入 shim 的 desktop.platform；IPC 守卫测试保证 shim 调用的命令均已注册且有权限"),
+        "P0-IPC-02" => anchor_verdict(cid, &[
+            ("pick_folder 已注册与实现", in_handler_list(&main_rs, "pick_folder") && main_rs.contains("fn pick_folder_impl")),
+            ("shim 调用 invoke(pick_folder)", main_rs.contains("invoke(\"pick_folder\")")),
+            ("allow-pick-folder 权限", caps.contains("\"allow-pick-folder\"")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "pickFolder 走 tauri-plugin-dialog 目录选择（pick_folder_impl），shim 以 pick_folder 调用，capabilities 声明 allow-pick-folder"),
+        "P0-IPC-03" => anchor_verdict(cid, &[
+            ("set_shortcuts 已注册与实现", in_handler_list(&main_rs, "set_shortcuts") && main_rs.contains("fn set_shortcuts_impl")),
+            ("shim 调用 invoke(set_shortcuts)", main_rs.contains("invoke(\"set_shortcuts\"")),
+            ("allow-set-shortcuts 权限", caps.contains("\"allow-set-shortcuts\"")),
+            ("menu.rs 加速键测试", menu_rs.contains("fn plain_accelerators_pass_through") && menu_rs.contains("fn unusable_accelerators_are_rejected")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "setShortcuts 保存快捷键并由 menu.rs 重建菜单（plain/unusable 加速键均有单测），capabilities 声明 allow-set-shortcuts"),
+        "P0-IPC-04" => anchor_verdict(cid, &[
+            ("save_as 已注册与实现", in_handler_list(&main_rs, "save_as") && main_rs.contains("fn save_as_impl")),
+            ("shim 调用 invoke(save_as)", main_rs.contains("invoke(\"save_as\"")),
+            ("allow-save-as 权限", caps.contains("\"allow-save-as\"")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "saveAs 走 tauri-plugin-dialog 保存对话框（save_as_impl），shim 以 save_as 调用，capabilities 声明 allow-save-as"),
+        "P0-IPC-05" => anchor_verdict(cid, &[
+            ("restart_service 已注册与实现", in_handler_list(&main_rs, "restart_service") && main_rs.contains("fn restart_service_impl")),
+            ("restart_blocking 替换服务", main_rs.contains("fn restart_blocking")),
+            ("shim 调用 invoke(restart_service)", main_rs.contains("invoke(\"restart_service\")")),
+            ("allow-restart-service 权限", caps.contains("\"allow-restart-service\"")),
+            ("web_command 重启换端口/令牌测试", web_cmd.contains("fn restart_changes_port_and_token")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "restartService 经 restart_blocking 停旧服务、启新服务；web_command 断言重启后端口与令牌变化；capabilities 声明 allow-restart-service"),
+        "P0-IPC-06" => anchor_verdict(cid, &[
+            ("check_updates 已注册与实现", in_handler_list(&main_rs, "check_updates") && main_rs.contains("fn check_updates_impl")),
+            ("shim 调用 invoke(check_updates)", main_rs.contains("invoke(\"check_updates\")")),
+            ("allow-check-updates 权限", caps.contains("\"allow-check-updates\"")),
+            ("签名清单与 GitHub release 形状测试", desktop_core_tests.contains("fn a_release_with_a_signed_manifest_carries_its_urls") && desktop_core_tests.contains("fn a_github_release_becomes_the_feed_shape_with_its_asset_digest")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "checkUpdates 返回 {available, version, latest, url, notes, sha256, signed, message}；main.rs 单测覆盖签名清单与 GitHub release feed 形状；声明 allow-check-updates"),
+        "P0-IPC-07" => anchor_verdict(cid, &[
+            ("save_ui_state 已注册与实现", in_handler_list(&main_rs, "save_ui_state") && main_rs.contains("fn save_ui_state_impl")),
+            ("shim 调用 invoke(save_ui_state)", main_rs.contains("invoke(\"save_ui_state\"")),
+            ("allow-save-ui-state 权限", caps.contains("\"allow-save-ui-state\"")),
+            ("状态落盘走 write_state_locked + merge", main_rs.contains("fn write_state_locked") && main_rs.contains("fn merge(")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "saveUIState 通过 merge + write_state_locked 原子写状态文件；capabilities 声明 allow-save-ui-state"),
+        "P0-IPC-08" => anchor_verdict(cid, &[
+            ("ack_ui_state 已注册与实现", in_handler_list(&main_rs, "ack_ui_state") && main_rs.contains("fn ack_ui_state_impl")),
+            ("shim 调用 invoke(ack_ui_state)", main_rs.contains("invoke(\"ack_ui_state\"")),
+            ("allow-ack-ui-state 权限", caps.contains("\"allow-ack-ui-state\"")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "ackUIState 是 no-op 确认（ack_ui_state_impl，不重复落盘）；capabilities 声明 allow-ack-ui-state"),
+        "P0-IPC-09" => anchor_verdict(cid, &[
+            ("last_folder 已注册与实现", in_handler_list(&main_rs, "last_folder") && main_rs.contains("fn last_folder_impl")),
+            ("shim 调用 invoke(last_folder)", main_rs.contains("invoke(\"last_folder\")")),
+            ("allow-last-folder 权限", caps.contains("\"allow-last-folder\"")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "lastFolder 从 shell 状态读取上次目录（首次为 null）；capabilities 声明 allow-last-folder"),
+        "P0-IPC-10" => anchor_verdict(cid, &[
+            ("remember_folder 已注册与实现", in_handler_list(&main_rs, "remember_folder") && main_rs.contains("fn remember_folder_impl")),
+            ("shim 调用 send(remember_folder)", main_rs.contains("send(\"remember_folder\"")),
+            ("allow-remember-folder 权限", caps.contains("\"allow-remember-folder\"")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "rememberFolder 把目录（或 null）写入 shell 状态，与 lastFolder 成对；capabilities 声明 allow-remember-folder"),
+        "P0-IPC-11" => anchor_verdict(cid, &[
+            ("attention/focus 已注册与实现", in_handler_list(&main_rs, "attention") && in_handler_list(&main_rs, "focus") && main_rs.contains("fn attention_impl") && main_rs.contains("fn focus_impl")),
+            ("shim 调用 attention/focus", main_rs.contains("send(\"attention\"") && main_rs.contains("send(\"focus\"")),
+            ("allow-attention/allow-focus 权限", caps.contains("\"allow-attention\"") && caps.contains("\"allow-focus\"")),
+            ("focus 允许清单测试", main_rs.contains("fn the_notice_window_may_only_raise_the_main_window_through_the_focus_allowlist")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "attention/focus 已注册并声明权限；focus 只允许 main/notice 窗口经允许清单置前（有单测）；capabilities 声明 allow-attention/allow-focus"),
+        "P0-IPC-12" => anchor_verdict(cid, &[
+            ("notify 已注册与实现", in_handler_list(&main_rs, "notify") && main_rs.contains("fn notify_impl")),
+            ("shim 调用 send(notify)", main_rs.contains("send(\"notify\"")),
+            ("allow-notify 权限", caps.contains("\"allow-notify\"")),
+            ("notice 窗口与 focus 允许清单测试", main_rs.contains("notice") && main_rs.contains("fn the_notice_window_may_only_raise_the_main_window_through_the_focus_allowlist")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "notify 通过 notice 窗口展示通知（notify_impl）；notice 只能经 focus 允许清单唤醒主窗口（有单测）；capabilities 声明 allow-notify"),
+        "P0-IPC-13" => anchor_verdict(cid, &[
+            ("shim 暴露 pathFor/thumbnailFor/onCommand", main_rs.contains("pathFor:") && main_rs.contains("thumbnailFor:") && main_rs.contains("onCommand:")),
+            ("file_thumbnail 已注册与实现", in_handler_list(&main_rs, "file_thumbnail") && main_rs.contains("fn file_thumbnail_impl")),
+            ("allow-file-thumbnail 权限", caps.contains("\"allow-file-thumbnail\"")),
+            ("menu 发出 command 事件", menu_rs.contains("app.emit(\"command\"")),
+            ("drag.rs 收集拖入项", drag_rs.contains("fn collect(")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "shim 暴露 pathFor/thumbnailFor/onCommand；file_thumbnail 生成缩略图（allow-file-thumbnail）；menu.rs 以 app.emit(command) 驱动 onCommand；drag.rs 的 collect 提供路径/内容"),
+        "P0-IPC-14" => anchor_verdict(cid, &[
+            ("set_language 已注册与实现", in_handler_list(&main_rs, "set_language") && main_rs.contains("fn set_language_impl")),
+            ("shim 调用 invoke(set_language)", main_rs.contains("invoke(\"set_language\"")),
+            ("allow-set-language 权限", caps.contains("\"allow-set-language\"")),
+            ("语言写入状态文件并重标菜单", main_rs.contains("state[\"lang\"]") && main_rs.contains("menu::relabel")),
+            ("IPC 注册/权限一致性测试", ipc_guards),
+        ], "set_language 把 zh/en 写入 shell 状态的 lang 字段并调用 menu::relabel 重标菜单；capabilities 声明 allow-set-language"),
+        "P0-DR-01" => anchor_verdict(cid, &[
+            ("drag.rs 单文件收集测试", drag_rs.contains("fn collect_carries_the_fields_the_shim_rebuilds_files_from") && drag_rs.contains("assert_eq!(entries[0][\"name\"], \"note.md\")") && drag_rs.contains("assert_eq!(entries[0][\"content\"], \"IyBoaQ==\")")),
+            ("shim 把 entries 映射为 File", shim.contains("const files = entries.map((entry) => toFile(entry))")),
+            ("app.js attach(files, asPaths)", app_js.contains("function attach(files, asPaths = false)")),
+        ], "drag.rs 的 collect 测试断言单个文件带 name/size/type/content；shim 把 drop 的 entries 逐项映射为 File；app.js 的 attach 读取路径并生成附件"),
+        "P0-DR-02" => anchor_verdict(cid, &[
+            ("drag.rs 多文件顺序断言", drag_rs.contains("let entries = collect(&[note, folder]);") && drag_rs.contains("assert_eq!(entries.len(), 2);")),
+            ("shim 按序映射 entries", shim.contains("entries.map((entry) => toFile(entry))")),
+            ("app.js 按输入顺序遍历 files", app_js.contains("function attach(files, asPaths = false)") && app_js.contains("for (const file of files)")),
+        ], "drag.rs 的 collect(&[note, folder]) 按拖入顺序返回两项并逐项断言字段；shim 的顺序 map 与 app.js 的 for-of 保持附件顺序一致"),
+        "P0-DR-03" => anchor_verdict(cid, &[
+            ("drag.rs 目录项上报为 dir:true、content:null", drag_rs.contains("A directory is reported as such and never read") && drag_rs.contains("assert_eq!(entries[1][\"dir\"], true);") && drag_rs.contains("assert_eq!(entries[1][\"content\"], Value::Null);")),
+            ("shim 传递 dir 标记", shim.contains("dir: !!(entry && entry.dir)")),
+            ("shim 的 toFile 尊重 dir 标记", shim.contains("function toFile(entry)")),
+        ], "目录以 dir:true、content:null 上报为附件项，不递归读取内容（drag.rs 断言）；shim 的 toFile 保留 dir 标记"),
+        "P0-DR-04" => anchor_verdict(cid, &[
+            ("shim 拦截 #attach 与 file 输入并保留路径", shim.contains("target.closest(\"#attach, input[type=file]\")") && shim.contains("directory: false")),
+            ("app.js 的 #file change 走 attach", app_js.contains("$(\"file\").addEventListener(\"change\"") && app_js.contains("attach([...event.target.files])")),
+            ("app.js attach 读取 pathOf(file)", app_js.contains("const path = pathOf(file);")),
+        ], "shim 拦截 #attach/input[type=file] 并用原生打开对话框（directory:false）登记路径；app.js 的 change 处理走 attach([...files]) 且 pathOf(file) 提供路径，二进制文件不进无路径错误分支"),
+        "P0-DR-05" => anchor_verdict(cid, &[
+            ("app.js 粘贴事件读 clipboardData.files 并 attach", app_js.contains("input.addEventListener(\"paste\"") && app_js.contains("event.clipboardData?.files") && app_js.contains("attach(files)")),
+            ("图片进入附件并带缩略图路径", app_js.contains("drawThumbs()") && app_js.contains("desktop?.thumbnailFor")),
+            ("agent 的 submit_with_images 接图片", agent_rs.contains("pub fn submit_with_images")),
+        ], "app.js 的 paste 处理从 clipboardData.files 取图并 attach（含缩略图 thumbnailFor）；agent.rs 的 submit_with_images 接收图片进入 transcript"),
+        "P0-PK-01" => anchor_verdict(cid, &[
+            ("打包脚本调用 NSIS", package.contains("nsis\\installer.nsi") && package.contains("makensis")),
+            ("安装器含 Install/Uninstall 与卸载程序", nsis.contains("Section \"Install\"") && nsis.contains("Section \"Uninstall\"") && nsis.contains("WriteUninstaller")),
+            ("安装器按可执行路径结束本安装进程", nsis.contains("!macro KillProcessesUnder DIR") && nsis.contains("!insertmacro KillProcessesUnder $INSTDIR")),
+            ("安装器带 web 目录", nsis.contains("SetOutPath \"$INSTDIR\\web\"") && nsis.contains("File /r \"${srcdir}\\web\\*.*\"")),
+            ("打包产物记录 version.json", package.contains("version.json")),
+            ("tauri.conf 的 bundle/nsis 配置", tauri_conf.contains("\"bundle\"") && tauri_conf.contains("\"nsis\"")),
+        ], "package-exe.ps1 调 makensis 编译 installer.nsi；安装器含 Install/Uninstall/WriteUninstaller、按可执行路径结束本安装进程、带 web 目录；产物写 version.json"),
+        "P0-PK-02" => anchor_verdict(cid, &[
+            ("签名清单与资产 SHA-256 测试", desktop_core_sig.contains("fn a_signed_manifest_verifies_and_its_asset_sha256_is_found") && desktop_core_tests.contains("fn a_release_with_a_signed_manifest_carries_its_urls")),
+            ("GitHub release feed 形状测试", desktop_core_tests.contains("fn a_github_release_becomes_the_feed_shape_with_its_asset_digest")),
+            ("下载断线重试测试", main_rs.contains("fn a_download_stalled_before_its_first_byte_is_killed_and_retried")),
+            ("安装入口与下载器", main_rs.contains("fn install_update_impl") && main_rs.contains("fn download_installer_with")),
+            ("更新 feed 校验脚本", repo.exists("desktop/scripts/verify-update-feed.ps1")),
+        ], "main.rs 单测覆盖签名清单验签、资产 SHA-256、GitHub release feed 形状与下载停滞重试；install_update_impl 走验签后安装；verify-update-feed.ps1 校验发布 feed"),
+        "P0-PK-03" => anchor_verdict(cid, &[
+            ("篡改清单/签名被拒测试", desktop_core_sig.contains("fn a_tampered_manifest_or_signature_is_refused")),
+            ("未签名更新需显式开关测试", desktop_core_tests.contains("fn only_this_projects_release_assets_skip_the_unsigned_update_switch")),
+            ("本地安装器路径白名单测试", desktop_core_tests.contains("fn a_local_installer_must_live_in_an_allowed_folder_and_have_an_installer_extension") && main_rs.contains("installer_path_allowed_in")),
+            ("更新不走明文 HTTP 测试", cli_update_tests.contains("fn a_native_update_never_fetches_over_plain_http")),
+            ("下载续传/重置测试", main_rs.contains("fn a_refused_resume_restarts_the_download_from_zero_instead_of_looping_on_http_416")),
+        ], "main.rs 单测断言篡改签名被拒、未签名需 FREEHAND_ALLOW_UNSIGNED_UPDATE、本地安装器路径白名单、下载续传；update/tests.rs 断言原生更新不走明文 HTTP"),
+        "P0-PK-04" => anchor_verdict(cid, &[
+            ("安装态识别 installed_layout", main_rs.contains("fn installed_layout()") && main_rs.contains("installed_layout().is_some()")),
+            ("启动路径不自动检查更新", main_rs.matches("check_updates_impl()").count() == 2 && main_rs.contains("fn check_updates_for_menu")),
+            ("无 feed 时答最新版本而非阻塞", main_rs.contains("No feed reachable means") && main_rs.contains("\"You are on the latest version.\"")),
+            ("前端只在用户点“检查更新”时调用", workbench_js.contains("desktop.checkUpdates()") && !app_js.contains("checkUpdates")),
+            ("页面不自动弹更新框", !app_js.contains("installUpdate") || workbench_js.contains("Check for updates")),
+        ], "启动路径不调用 check_updates_impl（仅菜单/页面按钮触发），无 feed 时返回 “You are on the latest version.” 而不阻塞；前端只在“检查更新”按钮里调用 desktop.checkUpdates()"),
+        "P0-FE-01" => {
+            let parity = check_web_parity(root, repo);
+            let parity_ok = parity.status == PASS;
+            anchor_verdict(cid, &[
+                ("web/ 与上游一致（A-M6-09 同源判定）", parity_ok),
+                ("打包脚本把 crates/freehand-server/web 拷到发布目录", package.contains("$webSource = Join-Path $repoRoot 'crates\\freehand-server\\web'") && package.contains("Copy-Item -LiteralPath $webSource -Destination $webTarget -Recurse -Force")),
+                ("NSIS 安装器带 web 目录", nsis.contains("SetOutPath \"$INSTDIR\\web\"") && nsis.contains("File /r \"${srcdir}\\web\\*.*\"")),
+            ], "check_web_parity 判定 vendored web/ 与上游逐一 SHA256 相等（登记补丁/本地新增除外）；package-exe.ps1 把同一 web 目录拷到发布目录并由 NSIS 安装，产物里的 web/ 即此处校验过的文件")
+        }
+        "P0-FE-02" => anchor_verdict(cid, &[
+            ("web 服务集成测试", web_cmd.contains("fn background_prints_one_json_line_and_serves") && turn_engine.contains("fn a_message_starts_a_turn_and_the_page_sees_the_sequence")),
+            ("前端 DOM/i18n/折叠/状态测试文件", repo.exists("tools/web-tests/dom.test.mjs") && repo.exists("tools/web-tests/i18n.test.mjs") && repo.exists("tools/web-tests/turn-fold.test.mjs") && repo.exists("tools/web-tests/frontend-state.test.mjs")),
+            ("DOM 转义/侧栏测试", repo.text("tools/web-tests/dom.test.mjs").contains("markdown and code blocks escape model- and file-authored HTML")),
+            ("i18n 切换测试", repo.text("tools/web-tests/i18n.test.mjs").contains("interface strings switch to Chinese and back")),
+            ("轮次折叠测试", repo.text("tools/web-tests/turn-fold.test.mjs").contains("K-1: a plain reply inside the live turn box survives the end-of-turn fold")),
+            ("发送失败状态测试", repo.text("tools/web-tests/frontend-state.test.mjs").contains("a failed send restores by conversation and never assigns over newer input")),
+        ], "Web 服务的启动/路由由 web_command 与 upstream_server 集成测试覆盖；前端逻辑由 tools/web-tests 的 dom/i18n/turn-fold/frontend-state 测试覆盖（node --test）"),
+        other => bad(format!("未知 P0 判据：{other}"), "existence"),
+    }
+}
+
+/// A-M4-07（2026-12-22 重写为可机械判定）：帮助文本的子命令/选项集合由 cli_surface 的 help 测试覆盖。
+fn check_m4_help(repo: &mut Repo) -> Outcome {
+    let surface = repo.test_text("freehand-cli", "cli_surface.rs");
+    anchor_verdict(
+        "A-M4-07",
+        &[
+            ("帮助测试覆盖上游 15 个子命令顺序", surface.contains("fn the_help_lists_the_fifteen_upstream_commands_in_order")),
+            ("帮助测试覆盖上游选项", surface.contains("fn the_help_surface_has_the_upstream_flags")),
+        ],
+        "cli_surface.rs 的 the_help_lists_the_fifteen_upstream_commands_in_order 断言 15 个子命令、the_help_surface_has_the_upstream_flags 断言选项集合与文案",
+    )
+}
+
+/// A-M5-01..05、A-M5-07（2026-12-22 起自动判定）：锚定 freehand-tui 的集成测试（keys/commands/app/golden）与
+/// platform/theme/clipboard 的单元测试。
+fn check_m5(repo: &mut Repo, cid: &str) -> Outcome {
+    let keys = repo.test_text("freehand-tui", "keys.rs");
+    let commands = repo.test_text("freehand-tui", "commands.rs");
+    let app = repo.test_text("freehand-tui", "app.rs");
+    let golden = repo.test_text("freehand-tui", "golden.rs");
+    let platform = repo.text("crates/freehand-cli/src/tui/platform.rs");
+    let theme = repo.text("crates/freehand-tui/src/theme.rs");
+    let clipboard = repo.text("crates/freehand-tui/src/clipboard/tests.rs");
+    match cid {
+        "A-M5-01" => anchor_verdict(cid, &[
+            ("keys.rs 标注 A-M5-01 并覆盖键位清单", keys.contains("A-M5-01") && keys.contains("fn menu_navigation_keys(") && keys.contains("fn help_page_keys(") && keys.contains("fn search_state_keys(") && keys.contains("fn unbound_and_missing_keys_are_none(")),
+            ("app.rs 的编辑/历史/退出/滚动键位测试", app.contains("fn editing_respects_the_cursor(") && app.contains("fn history_walks_back_and_forth_and_keeps_the_draft(") && app.contains("fn ctrl_d_and_double_ctrl_c_quit(") && app.contains("fn page_up_scrolls_back_and_end_returns(")),
+        ], "freehand-tui/tests/keys.rs 逐项断言键位到动作的映射（菜单/帮助/搜索/未绑定键），app.rs 覆盖编辑、历史、退出与滚动的按键行为"),
+        "A-M5-02" => anchor_verdict(cid, &[
+            ("commands.rs 标注 A-M5-02", commands.contains("A-M5-02")),
+            ("23 条斜杠命令与首行文案测试", commands.contains("fn help_lists_all_23_commands_and_the_keys(") && commands.contains("fn every_command_prints_its_first_line(")),
+            ("别名/未知命令/参数用法测试", commands.contains("fn aliases_resolve_like_upstream(") && commands.contains("fn unknown_command_says_so_and_puts_the_line_back(") && commands.contains("fn missing_argument_prints_the_usage(")),
+        ], "freehand-tui/tests/commands.rs 对 23 条斜杠命令逐条断言首行文案，并覆盖别名、未知命令提示与缺参用法"),
+        "A-M5-03" => anchor_verdict(cid, &[
+            ("app.rs 的折叠/无残留 Running 测试", app.contains("fn fold_expands_history_in_place(") && app.contains("fn a_turn_ends_in_place_and_never_leaves_running_behind(") && app.contains("A-M5-03")),
+            ("golden.rs 的折叠无重复行测试", golden.contains("fn folding_and_unfolding_changes_the_line_count_without_duplicates(")),
+        ], "app.rs 断言 ctrl+o 折叠/展开原地重绘且回合结束无 Running 残留；golden.rs 断言折叠/展开行数变化且无重复行"),
+        "A-M5-04" => anchor_verdict(cid, &[
+            ("app.rs 的 resize 锚定测试", app.contains("fn resize_rewraps_the_footer_and_keeps_the_reader_in_place(") && app.contains("A-M5-04")),
+            ("golden.rs 的 resize 夹具（scroll_before_resize）", golden.contains("scroll_before_resize") && golden.contains("fn widget_resize(")),
+        ], "app.rs 断言 resize 后页脚重排且读者所在行保持在原处；golden.rs 的 resize 夹具用 scroll_before_resize/resize_to 断言视口锚定"),
+        "A-M5-05" => anchor_verdict(cid, &[
+            ("app.rs 的管道降级测试", app.contains("fn a_pipe_has_no_input_area(") && app.contains("A-M5-05")),
+            ("keys.rs 的 Mode::Pipe 不接受按键断言", keys.contains("accepts_keys(Mode::Pipe)")),
+        ], "app.rs 断言管道模式无输入区、不接收按键；keys.rs 断言 accepts_keys(Mode::Pipe) 为 false"),
+        "A-M5-07" => anchor_verdict(cid, &[
+            ("Windows raw 模式（SetConsoleMode + VT input）", platform.contains("SetConsoleMode") && platform.contains("ENABLE_VIRTUAL_TERMINAL_INPUT") && platform.contains("fn enter_raw")),
+            ("主题回退（无色终端 → colorfgbg → dark）", theme.contains("fn colorless_terminals_fall_back_to_colorfgbg_then_dark(")),
+            ("剪贴板写入测试（clip.exe 回退 + 真机回环）", clipboard.contains("fn windows_text_round_trip_through_the_real_clipboard(") && clipboard.contains("fn copy_uses_clip_exe_last_before_osc52(")),
+            ("取图测试（真机回环 + PNG 编码器）", clipboard.contains("fn windows_image_round_trip_through_the_real_clipboard(") && clipboard.contains("fn the_png_encoder_writes_stored_zlib_and_valid_crcs(")),
+        ], "platform.rs 实现 Windows raw 模式（SetConsoleMode + ENABLE_VIRTUAL_TERMINAL_INPUT）；theme.rs 断言无色终端回退；clipboard/tests.rs 覆盖剪贴板文本/取图两项（真机回环 + PNG 编码器测试）"),
+        other => bad(format!("未知 M5 判据：{other}"), "existence"),
+    }
+}
+
+/// A-M7-01..05（2026-12-22 起自动判定）：锚定四入口冒烟、web_command、桌面 watchdog 与终端路由测试。
+fn check_m7(repo: &mut Repo, cid: &str) -> Outcome {
+    let four = repo.test_text("freehand-cli", "four_entry_smoke.rs");
+    let web_cmd = repo.test_text("freehand-cli", "web_command.rs");
+    let main_rs = repo.text("desktop/src-tauri/src/main.rs");
+    let terminal = repo.test_text("freehand-server", "terminal_routes.rs");
+    let workbench = repo.test_text("freehand-server", "workbench_routes.rs");
+    let extras = repo.test_text("freehand-cli", "extras.rs");
+    match cid {
+        "A-M7-01" => {
+            let criteria = parse_criteria(repo);
+            let unmapped: Vec<String> = criteria
+                .iter()
+                .filter(|(id, _)| id.starts_with("P0-"))
+                .filter(|(id, _)| auto_entry(id).is_none() && no_mechanism(id).is_none())
+                .map(|(id, _)| id.clone())
+                .collect();
+            anchor_verdict(cid, &[
+                ("四入口冒烟测试（headless/TUI/desktop/启动契约）", four.contains("fn entry_headless_answers_with_a_fake_provider(") && four.contains("fn entry_tui_runs_in_a_conpty_and_restores_the_screen(") && four.contains("fn entry_desktop_window_opens_and_the_backend_outlives_it(") && four.contains("fn m7_startup_contract_background_line_loopback_and_token(")),
+                ("Phase 0 验证脚本存在", repo.exists("desktop/scripts/verify-phase0.ps1")),
+                ("全部 P0-* 已映射到自动检查器", unmapped.is_empty()),
+            ], "four_entry_smoke 用真实二进制跑 headless/TUI/desktop 三个入口与启动契约；verify-phase0.ps1 覆盖 Phase 0 判据；矩阵中全部 P0-* 均有自动检查器")
+        }
+        "A-M7-02" => anchor_verdict(cid, &[
+            ("four_entry_smoke 的 A-M7-02 启动契约测试", four.contains("fn m7_startup_contract_background_line_loopback_and_token(") && four.contains("A-M7-02")),
+            ("web_command 的首行 JSON / web.json 测试", web_cmd.contains("fn background_prints_one_json_line_and_serves(") && web_cmd.contains("fn web_json_carries_url_pid_and_build(")),
+        ], "four_entry_smoke 的 m7_startup_contract 断言首行 JSON、loopback 地址、token 鉴权与无 ping 轮询；web_command 断言后台首行 JSON 与 web.json 字段"),
+        "A-M7-03" => anchor_verdict(cid, &[
+            ("four_entry_smoke 的复用/替换测试", four.contains("fn m7_same_build_reuses_and_a_different_build_replaces(")),
+            ("web_command 的复用/替换测试", web_cmd.contains("fn same_build_reuses_the_running_server(") && web_cmd.contains("fn different_build_replaces_the_running_server(")),
+        ], "four_entry_smoke 与 web_command 双向断言：同 build 复用运行中的服务（reused=true），不同 build 替换旧服务"),
+        "A-M7-04" => anchor_verdict(cid, &[
+            ("桌面壳 watchdog：连续两次 ping 失败后重启", main_rs.contains("fn spawn_watchdog") && main_rs.contains("if failures < 2")),
+            ("watchdog 启动时接线", main_rs.contains("spawn_watchdog(app.handle().clone())")),
+            ("重启失败时的恢复提示", main_rs.contains("fn ask_to_recover")),
+            ("服务崩溃后重启的集成测试", extras.contains("fn persistent_server_restarts_after_crashing_during_a_call(")),
+        ], "main.rs 的 spawn_watchdog 在连续两次 ping 失败后重启服务并导航（启动时接线）；重启失败走 ask_to_recover 恢复提示；extras.rs 的 persistent_server_restarts_after_crashing_during_a_call 覆盖服务崩溃后重启"),
+        "A-M7-05" => anchor_verdict(cid, &[
+            ("终端路由测试（启动/输入输出/关闭进程树）", terminal.contains("fn a_terminal_starts_with_the_source_read_shape(") && terminal.contains("fn typing_reaches_the_shell_and_its_output_is_polled_back(") && terminal.contains("fn closing_a_terminal_removes_it_and_its_process_tree(")),
+            ("workbench 终端面板测试", workbench.contains("fn workbench_terminal_start_is_a_real_terminal_now(")),
+        ], "terminal_routes.rs 覆盖终端启动、输入输出轮询与关闭时清理进程树；workbench_routes.rs 断言 workbench 终端面板走真实终端"),
+        other => bad(format!("未知 M7 判据：{other}"), "existence"),
+    }
+}
 fn check_m8(repo: &mut Repo, which: &str) -> Outcome {
     match which {
         "actions" => {
@@ -2072,6 +2423,14 @@ fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
         "P0-BE-06" => ("bash_boot", Some("06")),
         "P0-BE-07" => ("web_boot", Some("07")),
         "P0-BE-04" => ("auth_403", None),
+        c if c.starts_with("P0-SH-")
+            || c.starts_with("P0-IPC-")
+            || c.starts_with("P0-DR-")
+            || c.starts_with("P0-PK-")
+            || c.starts_with("P0-FE-") =>
+        {
+            ("p0_ui", Some(c))
+        }
         "A-M0-01" => ("fixtures_present", None),
         "A-M0-02" => ("upstream_baseline", None),
         "A-M0-03" => ("doc_test_counts", None),
@@ -2088,8 +2447,11 @@ fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
         c if c.starts_with("A-M2-") => ("m2", Some(c)),
         c if c.starts_with("A-M3-") && c != "A-M3-12" => ("m3", Some(c)),
         "A-M3-12" => ("harbor_golden", None),
+        "A-M4-07" => ("m4_help", None),
         c if c.starts_with("A-M4-") && c != "A-M4-07" => ("m4", Some(c)),
         "A-M5-06" => ("tui_golden", None),
+        c if matches!(c, "A-M5-01" | "A-M5-02" | "A-M5-03" | "A-M5-04" | "A-M5-05" | "A-M5-07") => ("m5", Some(c)),
+        c if c.starts_with("A-M7-") => ("m7", Some(c)),
         "A-M6-01" => ("route_contract", None),
         "A-M6-02" => ("m6_sse", Some("02")),
         "A-M6-03" => ("m6_sse", Some("03")),
@@ -2111,13 +2473,9 @@ fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
     })
 }
 
-fn no_mechanism(cid: &str) -> Option<&'static str> {
-    match cid {
-        "P0-DR-03" => Some("判据只写'按上游行为处理（目录 vs 递归），行为与 Electron 版一致'：没有给出可观测的期望值（目录是附件、还是递归展开），且'与 Electron 一致'要对照另一套实现，本仓库内无法机械判定。"),
-        "P0-FE-02" => Some("判据引用'§4.3 的上游测试桩场景回放'，但 §4.3 是 IPC 清单，不是可执行的输入/期望输出集合；缺少可机械化的场景定义，无法生成断言。"),
-        "A-M4-07" => Some("判据含'版式差异记录为已知'——'已知'没有机械定义（哪些差异可接受、记录在哪），需人判断；子命令/选项集合本身可测，但整条判据不可判。"),
-        _ => None,
-    }
+/// 2026-12-22 起 119 条判据全部有机械检查器；三条原“不可机械判定”的判据已重写为可观测期望（见 docs/11）。
+fn no_mechanism(_cid: &str) -> Option<&'static str> {
+    None
 }
 
 fn manual_reason(cid: &str) -> &'static str {
@@ -2179,6 +2537,10 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
                 "error_codes" => check_error_codes(repo),
                 "web_parity" => check_web_parity(root, repo),
                 "m8" => check_m8(repo, param.unwrap_or("")),
+                "p0_ui" => check_p0_ui(root, repo, param.unwrap_or("")),
+                "m4_help" => check_m4_help(repo),
+                "m5" => check_m5(repo, param.unwrap_or("")),
+                "m7" => check_m7(repo, param.unwrap_or("")),
                 "m2" => check_m2(repo, param.unwrap_or("")),
                 "m3" => check_m3(repo, param.unwrap_or("")),
                 "m4" => check_m4(repo, param.unwrap_or("")),

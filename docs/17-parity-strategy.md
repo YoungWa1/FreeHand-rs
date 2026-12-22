@@ -6,7 +6,7 @@
 
 - 最新差分报告：`parity/reports/parity-0.1.6-2026-12-21.json`（上游 0.1.6；cli 39 / http 40 / session 5 / fuzz 40 = **124/124 pass，0 fail / 0 drift**；含 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest`，与 `UPSTREAM.lock` 一致）。
 - `parity/baselines` 124 条均已按 0.1.6 重录；重录环境（从 git 历史临时恢复台架 + 临时上游副本应用 `docs/13` 补丁）与归一化（下游构建号折叠为占位 `0.1.4`、`index.html` 产品名还原、忽略 `context_prompt`）见 `parity/reports/README.md`。
-- `A-M9-06` 据此转为 auto-pass（acceptance **76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**）。仓库内仍无 `.py`；下次重录按 `parity/reports/README.md` 的步骤临时恢复台架。
+- `A-M9-06` 据此转为 auto-pass（acceptance **119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**）。仓库内仍无 `.py`；下次重录按 `parity/reports/README.md` 的步骤临时恢复台架。
 
 ## 0. 先划清限度
 

@@ -695,7 +695,7 @@ reehand.exe`）→ `/api/ping` 200；`A-M7-04` 崩溃恢复：默认 60s 间隔 
 3. **Google gcloud 登录（Vertex）** 仍只有预设表；`auth.rs` 对 Vertex 登录降级为提示安装 `google-auth`。Bedrock/Azure 同属只有预设、无 provider/auth 逻辑。
 4. **parity 台架已全绿**：124 条（cli 39 / http 40 / session 5 / fuzz 40），2026-12-08 20:00 实跑 **124/124 pass，0 fail / 0 drift**；`cli-check`（真实联网）与 `cli-headless-bash`（沙箱阻断 Git Bash）已退役并记录理由。
 5. **0.1.3 安装包已产出**：`dist/installer/FreeHand_0.1.3_x64-setup.exe`（10,514,873 B，SHA256 `e930485d…f7071d`，zlib、per-user 免 UAC）；静默安装后 `freehand.exe --version = freehand 0.1.3`；静默卸载仅残留 `uninstall.exe`（沙箱删除限制，需完全权限复测）。版本号全链路同步 0.1.3。
-6. **共有语义零回归（`A-M9-06`）已改 Windows 原生口径**（2026-12-09）：证据是 Windows 上跑出的 parity 全量报告，不再需要 WSL2 发行版；其余手工验收项（窗口/指针/真实终端）仍是 `docs/11` 的 47 条 manual + 3 条 unknown。**2026-12-22 更新**：0.1.6 parity 报告 124/124（0 fail / 0 drift），`A-M9-06` 已 auto-pass（acceptance 76/0/43/0）。
+6. **共有语义零回归（`A-M9-06`）已改 Windows 原生口径**（2026-12-09）：证据是 Windows 上跑出的 parity 全量报告，不再需要 WSL2 发行版；其余手工验收项（窗口/指针/真实终端）仍是 `docs/11` 的 47 条 manual + 3 条 unknown。**2026-12-22 更新**：0.1.6 parity 报告 124/124（0 fail / 0 drift），`A-M9-06` 已 auto-pass（acceptance 119/0/0/0）。
 7. **文档行号锚点**：1,641 处 `source-ref` 中 223 处漂移，自动重锚定未实现（本次任务只改口径段落，不改行号）。
 
 ### 14.3 验证纪律与当前实跑（2026-12-09）

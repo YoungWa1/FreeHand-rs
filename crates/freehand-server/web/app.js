@@ -5712,15 +5712,11 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
 
-function busySendChoice() {
-  const zh = document.documentElement.lang === "zh-CN";
-  return window.confirm(zh
-    ? "运行中发消息：确定 = 立即插入当前回复（steer）；取消 = 等当前回合结束再发（queue）"
-    : "Insert into the running reply now? OK = insert now (steer); Cancel = wait for this turn to finish (queue)") ? "steer" : "queue";
-}
+// A message sent while the model is working goes straight in as steer (Enter; Ctrl/Cmd+Enter queues for the
+// next turn), with no confirmation dialog.
 $("composer").addEventListener("submit", (event) => {
   event.preventDefault();
-  send(view.state && view.state.busy ? busySendChoice() : "steer");
+  send("steer");
 });
 input.addEventListener("input", (event) => {
   if (view.settingInput) return;
@@ -5758,7 +5754,7 @@ input.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     const mod = event.metaKey || event.ctrlKey;
-    send(mod ? "queue" : view.state && view.state.busy ? busySendChoice() : "steer");
+    send(mod ? "queue" : "steer");
   } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
     const next = continueList(input.value, input.selectionStart);
     if (!next) return;

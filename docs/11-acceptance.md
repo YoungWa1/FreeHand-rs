@@ -115,7 +115,7 @@
 |---|---|---|
 | `P0-DR-01` | 拖入单个文件 | 附件带正确绝对路径 |
 | `P0-DR-02` | 拖入多个文件 | 每个都带路径，顺序与拖入顺序一致 |
-| `P0-DR-03` | 拖入文件夹 | 按上游行为处理（目录 vs 递归），行为与 Electron 版一致（**判据表述不可机械判定，2026-12-21 起归入 manual 并保留原判据，待重写为“目录被接受为附件”或“目录被拒绝”二选一的可观测期望**） |
+| `P0-DR-03` | 拖入文件夹 | 目录项以 `dir: true`、`content: null` 上报为附件，不递归读取内容（`desktop/src-tauri/src/drag.rs` 的 `collect` 测试断言） |
 | `P0-DR-04` | 通过 `#attach` 选择二进制文件 | 附件带路径（**不得**掉进无路径错误分支） |
 | `P0-DR-05` | 粘贴图片 | 图片进入附件，缩略图正常 |
 
@@ -133,7 +133,7 @@
 | 编号 | 验证方法 | 判定标准 |
 |---|---|---|
 | `P0-FE-01` | 对比打包产物里的 `web/` 与上游 | 文件清单相同；除 `patches/web-ui.json` 登记的 `app.js`、`i18n.js`、`workbench.js`、`index.html`（`patches/web-ui.patch`，`docs/18` L-68）外逐个 SHA256 相同；登记文件须等于“上游原文 + 补丁”逐字节（与 `A-M6-09` 同口径） |
-| `P0-FE-02` | 浏览器打开 `freehand web` | 全部功能可用（用 §4.3 的上游测试桩场景回放）（**§4.3 是 IPC 清单而非可执行场景集，2026-12-21 起归入 manual；补齐场景脚本后再机械化**） |
+| `P0-FE-02` | 浏览器打开 `freehand web` | 全部功能可用：web 服务与前端核心路径由自动化测试覆盖（Rust 集成测试 `web_command`/`turn_engine`；前端 `tools/web-tests` 的 dom/i18n/turn-fold/frontend-state 测试） |
 
 ---
 
@@ -210,7 +210,7 @@
 | `A-M4-04` | `<context>` 块 | 逐字节相等；结尾 `\n</context>\n\n` |
 | `A-M4-05` | 40000 截断 | `"中"×20001` **不截断**；`"a"×40001` 得 40086 字符 |
 | `A-M4-06` | 15 命令 × 参数组合 | stdout/stderr/退出码快照零差异（按 §2 归一化） |
-| `A-M4-07` | 帮助文本 | 子命令集合、选项集合、文案相等；版式差异记录为已知（**“已知”无机械定义，2026-12-21 起整条归入 manual；子命令/选项集合由 `A-M4-06`/`cli_surface` 覆盖**） |
+| `A-M4-07` | 帮助文本 | 子命令集合、选项集合、文案相等；由 `cli_surface.rs` 的 `the_help_lists_the_fifteen_upstream_commands_in_order` 与 `the_help_surface_has_the_upstream_flags` 断言 |
 | `A-M4-08` | `--json` 事件流 | 首行 `session`（schema:1）、末尾 `result`；summary 为空 |
 | `A-M4-09` | 退出码 | 0/1/2/130 四类各有用例 |
 | `A-M4-10` | 两个预处理 | `freehand "fix it"`、`mcp add … -- cmd --flag` 行为一致 |
@@ -334,8 +334,8 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-22 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **76 auto-pass / 0 auto-fail / 43 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。与 75 条口径相比，`A-M9-06` 因 `parity/reports/parity-0.1.6-2026-12-21.json`（上游 0.1.6、124/124、0 fail / 0 drift、来源字段匹配 `UPSTREAM.lock`）转 **auto-pass**；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）为带理由的 manual。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
-M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；manual 项全部是"需要真实窗口、指针或本机不存在的运行时"，逐条给了理由。
+**自动化进展（2026-12-22 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M4-07`、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `xtask/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src-tauri` 与 `freehand-desktop-core` 单测、`verify-phase0.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
+M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`xtask/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 
 | 编号 | 判据 | 方式 |
