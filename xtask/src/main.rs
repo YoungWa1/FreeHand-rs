@@ -185,6 +185,34 @@ fn check_web(root: &Path) -> Vec<String> {
         .and_then(|v| v.as_array())
         .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
+    let local_additions: Vec<String> = registry
+        .get("local_additions")
+        .and_then(|v| v.as_array())
+        .map(|rows| rows.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default();
+    let manifest_rows = manifest
+        .get("files")
+        .and_then(|v| v.as_array())
+        .cloned()
+        .unwrap_or_default();
+    for name in &local_additions {
+        if !web.join(name).is_file() {
+            problems.push(format!(
+                "{name} is registered in patches/web-ui.json local_additions but missing from web/"
+            ));
+        }
+        if vendor.join(name).exists() {
+            problems.push(format!(
+                "{name} is registered as a local addition but exists in the vendor upstream web/"
+            ));
+        }
+        if !manifest_rows
+            .iter()
+            .any(|row| row.get("path").and_then(|v| v.as_str()) == Some(name.as_str()))
+        {
+            problems.push(format!("{name} is a local addition but is not pinned in MANIFEST.json"));
+        }
+    }
     for name in &patched {
         let (a, b) = (web.join(name), vendor.join(name));
         match (std::fs::read(&a), std::fs::read(&b)) {

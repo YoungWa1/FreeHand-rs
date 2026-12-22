@@ -438,8 +438,10 @@ async fn no_gate_means_no_wait() {
         vec!["command"],
         "the command ran with no snapshot at all"
     );
+    // 墙钟上限只是兜底（防轮询/挂起）；并行全量跑时机器负载会把一次真实 bash 调用推到 2 秒以上
+    // （2026-12-22 观测到 2.74 秒），所以放宽到 10 秒，不把负载抖动当成产品回归。
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(10),
         "with no gate there is nothing to wait for: {elapsed:?}"
     );
 }
@@ -577,8 +579,10 @@ async fn an_already_open_gate_costs_no_wait() {
 
     assert_eq!(end, TurnEnd::Replied);
     assert_eq!(lines(&events), vec!["command"]);
+    // 真正的判据是下面的 `waits() == 0`（不 park、不轮询）；墙钟上限只防挂起。并行全量跑时一次真实
+    // bash 调用可能超过 2 秒（2026-12-22 观测到 2.74 秒，单跑 0.32 秒），故放宽到 10 秒。
     assert!(
-        elapsed < Duration::from_secs(2),
+        elapsed < Duration::from_secs(10),
         "an open gate is a no-op, not a 200 ms poll: {elapsed:?}"
     );
     assert_eq!(

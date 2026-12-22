@@ -1543,6 +1543,23 @@ fn check_route_contract(repo: &mut Repo) -> Outcome {
     )
 }
 
+/// 本地新增（非上游）web 文件，登记在 `patches/web-ui.json` 的 `local_additions`。
+/// 它们不经过 `patches/web-ui.patch` 重放，改由 `MANIFEST.json` 钉住 sha256/bytes。
+fn web_local_additions(root: &Path) -> Vec<String> {
+    let path = root.join("patches/web-ui.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return Vec::new();
+    };
+    let Ok(registry) = serde_json::from_str::<Value>(&text) else {
+        return Vec::new();
+    };
+    registry
+        .get("local_additions")
+        .and_then(|v| v.as_array())
+        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .unwrap_or_default()
+}
+
 fn check_static_assets(root: &Path, repo: &mut Repo) -> Outcome {
     let web = repo.root.join("crates/freehand-server/web");
     let manifest_path = web.join("MANIFEST.json");
@@ -1617,13 +1634,22 @@ fn check_static_assets(root: &Path, repo: &mut Repo) -> Outcome {
                 p.is_file() && [".html", ".js", ".css", ".svg"].contains(&format!(".{ext}").as_str())
             })
             .count();
-        if upstream_count != whitelist {
+        let local_additions = web_local_additions(root);
+        let local_whitelist = local_additions
+            .iter()
+            .filter(|name| {
+                rows.iter()
+                    .any(|row| row.get("path").and_then(|v| v.as_str()) == Some(name.as_str()))
+            })
+            .count();
+        if upstream_count + local_whitelist != whitelist {
             return bad(
-                format!("vendored 白名单 {whitelist} 个，上游 {upstream_count} 个"),
+                format!("vendored 白名单 {whitelist} 个，上游 {upstream_count} 个 + 本地新增 {local_whitelist} 个（local_additions）"),
                 "static",
             );
         }
-        upstream_note = format!("，与上游 web/ 白名单 {upstream_count} 个一致");
+        upstream_note =
+            format!("，与上游 web/ {upstream_count} 个 + 本地新增 {local_whitelist} 个（local_additions）一致");
     }
     ok(
         format!(
@@ -1717,33 +1743,9 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
     if !upstream_web.is_dir() {
         return bad(format!("上游 web/ 不存在：{}", upstream_web.display()), "static");
     }
-    let list = |dir: &Path, skip_manifest: bool| -> BTreeMap<String, PathBuf> {
-        std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| {
-                p.is_file() && !(skip_manifest && p.file_name().and_then(|n| n.to_str()) == Some("MANIFEST.json"))
-            })
-            .filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), p)))
-            .collect()
-    };
-    let ours = list(&web, true);
-    let theirs = list(&upstream_web, false);
-    let missing: Vec<&String> = theirs.keys().filter(|k| !ours.contains_key(*k)).collect();
-    let extra: Vec<&String> = ours.keys().filter(|k| !theirs.contains_key(*k)).collect();
-    let differing: Vec<String> = ours
-        .keys()
-        .filter(|k| theirs.contains_key(*k))
-        .filter(|k| {
-            sha256_hex(&std::fs::read(&ours[*k]).unwrap_or_default())
-                != sha256_hex(&std::fs::read(&theirs[*k]).unwrap_or_default())
-        })
-        .cloned()
-        .collect();
     let registry_path = repo.root.join("patches/web-ui.json");
     let mut patched: Vec<String> = Vec::new();
+    let mut local_additions: Vec<String> = Vec::new();
     let mut patch_file: Option<PathBuf> = None;
     if registry_path.is_file() {
         let Ok(registry) = serde_json::from_str::<Value>(&read_text(&registry_path)) else {
@@ -1751,6 +1753,11 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
         };
         patched = registry
             .get("files")
+            .and_then(|v| v.as_array())
+            .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+            .unwrap_or_default();
+        local_additions = registry
+            .get("local_additions")
             .and_then(|v| v.as_array())
             .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
             .unwrap_or_default();
@@ -1768,10 +1775,48 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
             );
         }
     }
+    let list = |dir: &Path, skip_manifest: bool| -> BTreeMap<String, PathBuf> {
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .map(|e| e.path())
+            .filter(|p| {
+                p.is_file() && !(skip_manifest && p.file_name().and_then(|n| n.to_str()) == Some("MANIFEST.json"))
+            })
+            .filter_map(|p| Some((p.file_name()?.to_string_lossy().into_owned(), p)))
+            .collect()
+    };
+    let ours = list(&web, true);
+    let theirs = list(&upstream_web, false);
+    let missing: Vec<&String> = theirs.keys().filter(|k| !ours.contains_key(*k)).collect();
+    let extra: Vec<&String> = ours
+        .keys()
+        .filter(|k| !theirs.contains_key(*k) && !local_additions.contains(*k))
+        .collect();
+    let present_additions: Vec<&String> = local_additions.iter().filter(|k| ours.contains_key(*k)).collect();
+    let missing_additions: Vec<&String> = local_additions.iter().filter(|k| !ours.contains_key(*k)).collect();
+    let upstream_additions: Vec<&String> = local_additions.iter().filter(|k| theirs.contains_key(*k)).collect();
+    let differing: Vec<String> = ours
+        .keys()
+        .filter(|k| theirs.contains_key(*k))
+        .filter(|k| {
+            sha256_hex(&std::fs::read(&ours[*k]).unwrap_or_default())
+                != sha256_hex(&std::fs::read(&theirs[*k]).unwrap_or_default())
+        })
+        .cloned()
+        .collect();
     let plain_differing: Vec<&String> = differing.iter().filter(|n| !patched.contains(*n)).collect();
-    if !missing.is_empty() || !extra.is_empty() || !plain_differing.is_empty() {
+    if !missing.is_empty()
+        || !extra.is_empty()
+        || !plain_differing.is_empty()
+        || !missing_additions.is_empty()
+        || !upstream_additions.is_empty()
+    {
         return bad(
-            format!("与上游 web/ 不相等（且未登记在 patches/web-ui.json）：缺 {missing:?} 多 {extra:?} 不同 {plain_differing:?}"),
+            format!(
+                "与上游 web/ 不相等（且未登记在 patches/web-ui.json）：缺 {missing:?} 多 {extra:?} 不同 {plain_differing:?}；local_additions 缺失 {missing_additions:?} / 与上游同名 {upstream_additions:?}"
+            ),
             "static",
         );
     }
@@ -1837,7 +1882,7 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
         }
         let _ = std::fs::remove_dir_all(&tmp);
     }
-    if patched.is_empty() {
+    if patched.is_empty() && present_additions.is_empty() {
         ok(
             format!(
                 "vendored web/ 的 {} 个文件与上游 web/ 逐一 SHA256 相等（不含 MANIFEST.json）",
@@ -1848,11 +1893,13 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
     } else {
         ok(
             format!(
-                "vendored web/ 的 {} 个文件：{} 个与上游逐一 SHA256 相等；{} 个为登记本地补丁 {}（上游原文 + patches/web-ui.patch == 本目录，登记 docs/18 L-68；不含 MANIFEST.json）",
+                "vendored web/ 的 {} 个文件：{} 个与上游逐一 SHA256 相等；{} 个为登记本地补丁 {}（上游原文 + patches/web-ui.patch == 本目录，登记 docs/18 L-68）；{} 个为登记本地新增 {}（local_additions，只由 MANIFEST.json 校验哈希）；不含 MANIFEST.json",
                 ours.len(),
-                ours.len() - patched.len(),
+                ours.len() - patched.len() - present_additions.len(),
                 patched.len(),
-                patched.join(", ")
+                patched.join(", "),
+                present_additions.len(),
+                present_additions.iter().map(|s| s.as_str()).collect::<Vec<_>>().join(", ")
             ),
             "static",
         )
@@ -3034,7 +3081,13 @@ fn check_m9_rest(repo: &mut Repo, cid: &str) -> Outcome {
             if !repo.exists(file) {
                 return bad(format!("{file} 不存在"), "existence");
             }
-            let source = repo.text(file);
+            // 2026-12-22 文件拆分：真机回环用例在 `clipboard/tests.rs`（`mod tests;`），两处一起读。
+            let tests_file = "crates/freehand-tui/src/clipboard/tests.rs";
+            let mut source = repo.text(file);
+            if repo.exists(tests_file) {
+                source.push('\n');
+                source.push_str(&repo.text(tests_file));
+            }
             let anchors: [(&str, bool); 7] = [
                 (
                     "文本写入：Win32 CF_UNICODETEXT",
