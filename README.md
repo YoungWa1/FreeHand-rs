@@ -115,8 +115,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
   [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md)。
 - 桌面发布/更新说明（2026-12-23）：桌面壳已为 **Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`，由
   electron-builder 产出解包应用，再由 `desktop/installer.nsi` 打进 NSIS 安装包，与 Rust `freehand-rs` 运行时同装；
-  Tauri 壳与 `freehand-desktop-core` crate 已删除）。`v0.1.6.12` 按用户要求**无签名清单**发布（不提供
-  `update-manifest.json`/`.sig`）；`v0.1.6.13` 修复 Electron 更新器：有签名清单时优先验签并用清单 SHA-256，否则回退
+  Tauri 壳与 `freehand-desktop-core` crate 已删除）。`v0.1.6.12` 与 `v0.1.6.13` 按用户要求**无签名清单**发布（不提供 `update-manifest.json`/`.sig`）；`v0.1.6.13`（2026-12-23 已发布：`https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.1.6.13`，安装包 168,780,338 B，SHA256 `04a176a7f0b7fd03112b2fd3f6c010758e7d71270320e7cfb2df665d8f67d47e`）修复 Electron 更新器：有签名清单时优先验签并用清单 SHA-256，否则回退
   GitHub Release 资产 `sha256`（两者皆无时拒绝自动下载/安装；本地安装器与非本项目 Release URL 仍需
   `FREEHAND_ALLOW_UNSIGNED_UPDATE=1`；签名清单版本旧于当前版本会被拒绝）。Web ChatGPT 登录与 ACP 私有 MCP 使用跨平台
   Rust 实现（Web 与 CLI 共用 OAuth 流程；会话 MCP 服务器持久化到 `.state/acp-mcp.json`，常驻 MCP 代理走回环守护进程），
