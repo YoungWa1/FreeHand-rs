@@ -26,7 +26,7 @@ export const DEVELOPMENT_PUBKEY_HEX = "f1c47e5cdca70f1a4e4caa6b36ff53b8ca9b1576e
 /// manifests. Set it at release time with `package-exe.ps1 -UpdatePubkey <hex>` (or edit this constant); an empty
 /// value means packaged builds refuse every manifest rather than falling back to `DEVELOPMENT_PUBKEY_HEX`.
 /// `npm test` and `package-exe.ps1` both refuse a release key equal to the development placeholder.
-export const RELEASE_UPDATE_PUBKEY_HEX = "";
+export const RELEASE_UPDATE_PUBKEY_HEX = "1f0c72e4eef3043f3f5e06ad983ab0fcdd25c7149ecb0d28a6e4e4ffac11b160";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const INSTALLER_EXTENSIONS = new Set(["exe", "msi", "dmg", "pkg", "deb", "appimage"]);
 
