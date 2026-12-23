@@ -463,14 +463,14 @@ fn install_menu_events(app: &AppHandle) {
                 let url = result.get("url").and_then(Value::as_str).unwrap_or_default().to_string();
                 let latest = result.get("latest").and_then(Value::as_str).unwrap_or_default().to_string();
                 if available && !url.is_empty() {
-                    // The update is a release asset: `install_update_impl` verifies its SHA-256 against the release
-                    // feed before running it (docs/26 §5).
+                    // The update is a release asset: `install_update_impl` verifies its SHA-256 (the signed manifest
+                    // when present, else the release feed's digest) before running it (docs/26 §5).
                     let handle = app.clone();
                     app.dialog()
                         .message(if zh {
-                            format!("{message}\n\n现在安装 {latest} 吗？下载后会先按发布清单的 SHA-256 校验，再运行安装器。")
+                            format!("{message}\n\n现在安装 {latest} 吗？下载后会先按发布页的 SHA-256 校验，再运行安装器。")
                         } else {
-                            format!("{message}\n\nInstall {latest} now? The download is checked against the signed manifest's SHA-256 before it runs.")
+                            format!("{message}\n\nInstall {latest} now? The download is verified against the release's SHA-256 before it runs.")
                         })
                         .title(title)
                         .kind(MessageDialogKind::Info)

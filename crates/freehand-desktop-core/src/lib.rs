@@ -150,9 +150,9 @@ pub fn feed_from_github_release(release: &Value) -> Option<Value> {
         return None;
     }
     let notes = release.get("body").and_then(Value::as_str).unwrap_or_default();
-    // R2 (2026-12-18): the signed update manifest published beside the installer — `update-manifest.json` and its
-    // detached ed25519 signature `update-manifest.json.sig` (hex). The shell verifies the signature before it
-    // installs anything; a release without these assets stays an unsigned feed.
+    // Optional signed update manifest published beside the installer — `update-manifest.json` and its detached
+    // ed25519 signature `update-manifest.json.sig` (hex). When present the shell verifies it; a release without
+    // these assets still updates (verified by the installer asset's `sha256` above).
     let asset_url = |wanted: &str| {
         assets.iter().find_map(|asset| {
             (name(&asset) == wanted)

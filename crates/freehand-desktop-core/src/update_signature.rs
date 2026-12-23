@@ -1,10 +1,11 @@
 //! Update-manifest signatures (R2 / `docs/audit/Z` 2026-12-18).
 //!
 //! A release publishes `update-manifest.json` (the version and each installer asset's SHA-256) beside a detached
-//! ed25519 signature `update-manifest.json.sig` (hex, 128 characters). The shell carries the public key and only
-//! installs a remote update automatically when the manifest verifies and the installer matches the manifest's
-//! SHA-256. Without a valid signature the update is offered but not installed unless
-//! `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` is set explicitly.
+//! ed25519 signature `update-manifest.json.sig` (hex, 128 characters). The shell carries the public key and, when
+//! a release publishes the manifest, verifies it and checks the installer against the manifest's SHA-256.
+//! Since 2026-12-23 the manifest is optional for automatic installs: a release without one is checked against its
+//! asset digest (`sha256` in the feed), and an update with neither is installed without a digest check.
+//! `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` remains the explicit switch for local installers and non-release URLs.
 
 use ring::signature::{UnparsedPublicKey, ED25519};
 use serde_json::Value;

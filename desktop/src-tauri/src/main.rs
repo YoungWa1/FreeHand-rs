@@ -672,8 +672,8 @@ fn check_updates_impl() -> Value {
         .and_then(|feed| feed.get("sha256").and_then(Value::as_str))
         .unwrap_or_default()
         .to_string();
-    // R2 (2026-12-18): whether the feed carries a signed update manifest. The shell verifies it before an automatic
-    // install; `signed: false` means the update can be offered but not installed without an explicit override.
+    // Whether the feed also carries a signed update manifest (optional since 2026-12-23: automatic installs use it
+    // when present and fall back to the release feed's own SHA-256 otherwise).
     let signed = feed.as_ref().is_some_and(|feed| {
         ["manifest_url", "manifest_sig_url"].iter().all(|key| {
             feed.get(*key)
@@ -897,6 +897,17 @@ fn verified_update_digest(feed: &Value, asset_name: &str) -> Result<Option<Strin
         .ok_or_else(|| format!("the signed update manifest has no SHA-256 for {asset_name}"))
 }
 
+/// The SHA-256 the downloaded installer must match: the verified signed manifest's digest when the release has one,
+/// otherwise the release feed's own `sha256` (GitHub's asset digest). A signed manifest is optional since
+/// 2026-12-23: an automatic update installs without one.
+fn expected_update_digest(feed: Option<&Value>, signed: Option<String>) -> Option<String> {
+    signed.or_else(|| {
+        feed.and_then(|feed| feed.get("sha256").and_then(Value::as_str))
+            .filter(|digest| !digest.is_empty())
+            .map(str::to_string)
+    })
+}
+
 pub(crate) fn install_update_impl(url: String) -> Value {
     shell_log(&format!("update: install requested for {url}"));
     // Only the exact value "1" turns the signature requirement off (F73); any other value keeps it on.
@@ -907,7 +918,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
     if !explicit && remote && !is_release_asset_url(&url) {
         return json!({
             "ok": false,
-            "error": "Automatic installation is disabled: this build has no update signature. Download the installer from the release page and run it yourself."
+            "error": "Automatic installation is only allowed for this project's GitHub release assets. Download the installer from the release page and run it yourself."
         });
     }
     // Resolve the feed (remembered by the preceding "Check for updates") before downloading so the downloader knows
@@ -968,10 +979,10 @@ pub(crate) fn install_update_impl(url: String) -> Value {
         path
     };
     if remote {
-        // R2 (2026-12-18): a release publishes a signed update manifest (`update-manifest.json` + `.sig`, ed25519).
-        // Verify the manifest with the embedded key first and check the downloaded installer against the manifest's
-        // SHA-256. A feed without a valid signature is offered but never installed automatically unless
-        // FREEHAND_ALLOW_UNSIGNED_UPDATE=1 is set explicitly (then the release API digest, when present, is used).
+        // A signed update manifest (`update-manifest.json` + `.sig`, ed25519) is optional: when the release has one
+        // it is verified with the embedded key and its SHA-256 is used; otherwise the release feed's own `sha256`
+        // (GitHub's asset digest) checks the installer. An update with neither is still installed — automatic
+        // installation no longer requires a signed manifest.
         let asset_name = url
             .split('?')
             .next()
@@ -989,15 +1000,7 @@ pub(crate) fn install_update_impl(url: String) -> Value {
             }
             None => None,
         };
-        let expected = signed.or_else(|| {
-            if explicit {
-                feed.as_ref()
-                    .and_then(|feed| feed.get("sha256").and_then(Value::as_str).map(str::to_string))
-                    .filter(|digest| !digest.is_empty())
-            } else {
-                None
-            }
-        });
+        let expected = expected_update_digest(feed.as_ref(), signed);
         match expected {
             Some(digest) => match freehand_core::hash::sha256_file_hex(&installer) {
                 Ok(actual) if actual.eq_ignore_ascii_case(&digest) => {}
@@ -1006,16 +1009,11 @@ pub(crate) fn install_update_impl(url: String) -> Value {
                     shell_log("update: downloaded installer failed the SHA-256 check; discarded");
                     return json!({
                         "ok": false,
-                        "error": "The downloaded installer does not match the signed manifest's SHA-256; it was discarded and not run."
+                        "error": "The downloaded installer does not match the expected SHA-256; it was discarded and not run."
                     });
                 }
             },
-            None if !explicit => {
-                let _ = std::fs::remove_file(&installer);
-                shell_log("update: no verified update signature; refusing to run the installer");
-                return json!({"ok": false, "error": "This update is not signed by the release key; set FREEHAND_ALLOW_UNSIGNED_UPDATE=1 to install it anyway."});
-            }
-            None => {}
+            None => shell_log("update: the feed carries no SHA-256; installing without a digest check"),
         }
     }
     match quiet_command(&installer).spawn() {
@@ -1527,6 +1525,19 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_unsigned_feed_uses_its_sha256_and_needs_no_signature_manifest() {
+        let digest = json!({"sha256": "abc123"});
+        assert_eq!(expected_update_digest(Some(&digest), None).as_deref(), Some("abc123"));
+        let empty = json!({"sha256": ""});
+        assert_eq!(expected_update_digest(Some(&empty), None), None);
+        assert_eq!(
+            expected_update_digest(Some(&digest), Some("signed".to_string())).as_deref(),
+            Some("signed")
+        );
+        assert_eq!(expected_update_digest(None, None), None);
+    }
 
     #[test]
     fn a_download_stalled_before_its_first_byte_is_killed_and_retried() {

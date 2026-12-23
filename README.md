@@ -95,8 +95,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1969 个（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-22 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast`：**1,976 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁与验收门禁通过。
-  （静态 `#[test]` 属性计数为 1969，实跑 1,963：差额来自被多个集成测试 crate 共享的 `tests/common` 模块与参数化测试属性的展开；桌面 `--bins` 17 单独计，不含在上面的 1,963 内；`desktop-core --lib` 15 已含在 130 个目标里。）
+- Tests: 树内 `#[test]` 函数 1970 个（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-22 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast`：**1,976 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁与验收门禁通过。
+  （静态 `#[test]` 属性计数为 1970，实跑 1,963：差额来自被多个集成测试 crate 共享的 `tests/common` 模块与参数化测试属性的展开；桌面 `--bins` 17 单独计，不含在上面的 1,963 内；`desktop-core --lib` 15 已含在 130 个目标里。）
 - Equivalence evidence status (2026-12-22): `parity/reports/parity-0.1.6-2026-12-21.json` records the re-recorded **0.1.6** differential run on Windows: **124/124 pass, 0 fail, 0 baseline drift** (cli 39 / http 40 / session 5 / fuzz 40), with provenance fields matching `UPSTREAM.lock` (`upstream.version=0.1.6`, `tree_sha256`, `generated_at`, `source_digest`); all 124 `parity/baselines` records are `source.lock.version=0.1.6`. `A-M9-06` is therefore `auto-pass`. The re-record used a temporary reconstruction of the archived parity harness from git history, a temporary copy of upstream 0.1.6 carrying the documented `docs/13` Windows/opencode-go patches, and the registered comparison normalisations (downstream build label 0.1.6.x, product-name rename in `index.html`, local `context_prompt` extension) — see `parity/reports/README.md`. Limits: parity covers the registered inputs, not every upstream behaviour.
 - Upstream 0.1.6 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in
@@ -105,10 +105,11 @@ equivalent where Rust cannot copy Python literally).
   ([`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)) and the known gaps are in
   [`docs/audit/Q-upstream-equivalence-2026-12-13.md`](docs/audit/Q-upstream-equivalence-2026-12-13.md) and the
   independent review in [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md).
-- Known gaps / release notes: automatic desktop updates require an ed25519-signed `update-manifest.json` verified with
-  the embedded public key (a release build ignores `FREEHAND_UPDATE_PUBKEY`; the override is debug-only). Unsigned
-  remote installs and any local installer are refused unless `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` is set exactly; a
-  signed manifest older than the running version is refused. Web ChatGPT sign-in and ACP private MCP use
+- Known gaps / release notes: automatic desktop updates no longer require a signed `update-manifest.json` (since
+  2026-12-23): when a release carries one it is verified with the embedded public key (`FREEHAND_UPDATE_PUBKEY` is
+  debug-only) and its SHA-256 is used, otherwise the installer is checked against the release API asset's `sha256`
+  (and an update with neither is still installed). Local installers and non-release remote URLs are refused unless
+  `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` is set exactly; a signed manifest older than the running version is refused. Web ChatGPT sign-in and ACP private MCP use
   cross-platform Rust implementations (shared OAuth flow for web + CLI; session MCP servers persisted in
   `.state/acp-mcp.json` and the persistent MCP proxy over a loopback daemon), so neither depends on POSIX. The TUI
   colours its blocks from the upstream palettes (`docs/18` L-23); the security model for users is in

@@ -107,8 +107,9 @@
   检查更新”与菜单“检查更新…”默认走这里）。GitHub 路径只取 Windows 的 `*setup.exe`（其它平台取 `.dmg/.pkg/.deb/.AppImage`）
   资产，并携带该资产的 `digest`（`sha256:…`）作为校验值。
 - **未签名安装的边界**：远程 URL 只有在设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE` 时才会下载；例外是本项目自己的
-  Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，且路径不含 `..`/空段），但下载后必须与
-  Release API 给出的 `sha256` 摘要一致才会执行，不一致立即删除并报错；没有摘要时仍需显式开关。下载文件名限制为安全字符集。
+  Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，且路径不含 `..`/空段）。Release 资产下载后
+  若 feed 给出 `sha256`（Release API 的资产 digest）则必须一致，不一致立即删除并报错；feed 没有摘要时仍会安装（记录日志）。
+  下载文件名限制为安全字符集。
   本地路径分支也不接受任意可执行文件——必须是位于临时目录或 FreeHand-rs home 内、扩展名为
   `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的现有文件（`installer_path_allowed`），否则拒绝。
 - **`report` 命令**（冒烟测试钩子）只能写 FreeHand-rs home 下的固定文件名 `shell-report.txt`；release 构建还要求
@@ -129,11 +130,13 @@
      改回去。旧镜像在进程退出后 best-effort 删除（Windows 运行中的旧镜像删不掉，留给下次清理）。
 - **信任边界**：清单与资产本身的真实性取决于你从哪里拿到这个清单（HTTPS 或受控的本地文件）。这条
   `FREEHAND_UPDATE_MANIFEST` 原生路径**没有内建的签名验证**。
-- **桌面壳更新链的 ed25519 签名（2026-12-18，R2）**：发布物在安装器旁附 `update-manifest.json`（版本 + 资产
-  SHA-256）与分离式签名 `update-manifest.json.sig`（hex）；桌面壳用内嵌公钥（`update_pubkey`，`FREEHAND_UPDATE_PUBKEY`
-  可覆盖，仅测试/本地 feed）验签清单，并用清单里的 SHA-256 校验下载的安装器。没有有效签名的更新**只提示、不自动安装**；
-  显式设 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 才放开（并用 Release API 的 digest，若有）。`tools/release.ps1` 在设置了
-  `FREEHAND_UPDATE_SIGN_KEY`（ed25519 私钥 PKCS#8 PEM）时签名并上传清单，私钥不入库。
+- **桌面壳更新链的 ed25519 签名（2026-12-18，R2；2026-12-23 起签名清单为可选）**：发布物在安装器旁附
+  `update-manifest.json`（版本 + 资产 SHA-256）与分离式签名 `update-manifest.json.sig`（hex）时，桌面壳用内嵌公钥
+  （`update_pubkey`，`FREEHAND_UPDATE_PUBKEY` 可覆盖，仅测试/本地 feed）验签清单，并用清单里的 SHA-256 校验下载的安装器；
+  没有签名清单时回退到 Release feed 的 `sha256`（Release API 的资产 digest），**不再要求签名清单才自动安装**；两者都
+  没有也允许安装。清单/签名存在但验证失败仍拒绝安装；`FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 仍用于本地安装器与非 Release URL。
+  `tools/release.ps1` 在设置了 `FREEHAND_UPDATE_SIGN_KEY`（ed25519 私钥 PKCS#8 PEM）时签名并上传清单，私钥不入库；
+  未设置时用 `-AllowUnsigned` 发布不带清单的版本。
 - 该原生路径不新增 CLI 选项（避免改变与上游 `--help` 对照的选项集），只由环境变量启用。
 
 ## 7. 网络与外部请求（无遥测）
@@ -151,7 +154,7 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
 ## 8. 已知边界与未实现项
 
 - **没有沙箱**：处理不可信代码请使用容器/虚拟机（例如 `docs/` 中记录的容器用法）；提示注入是本类工具的固有限制。
-- **不走签名的自动安装**：桌面端默认拒绝（需通过 `update-manifest.json` 的 ed25519 签名，R2）；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
+- **自动安装与签名清单**：签名清单自 2026-12-23 起为可选——桌面端自动安装默认用 Release 资产 `sha256` 校验，无签名清单也可安装；本地安装器与非 Release URL 仍需显式 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1`；`FREEHAND_UPDATE_MANIFEST` 路径无内建签名（见 §6）。
 - TUI 的语法高亮是近似分词器（见 `docs/18` L-23）；Web 端 ChatGPT 浏览器登录与 CLI 共用同一 OAuth 流程（`crates/freehand-server/src/http/routes_settings.rs`，2026-12-18 已实现）。
   - **持久认证 MCP / ACP 私有 MCP** 上游仅 POSIX；本移植已提供跨平台 Rust 实现（见 README 已知边界）。
 - Windows 的 bash 工具依赖 Git Bash；选择 shell 的顺序为 `FREEHAND_BASH` → Git for Windows 安装目录 → `PATH`
