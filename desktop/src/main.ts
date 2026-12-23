@@ -181,8 +181,10 @@ function isExecutableFile(file: string): boolean {
   }
 }
 
-/// Find the Rust runtime: `FREEHAND_BIN`, then beside the shell/resources in a package, then this checkout's cargo
-/// target directories (release before debug).
+/// Find the Rust runtime: `FREEHAND_BIN`, a remembered choice, then beside the shell/resources in a package, then
+/// this checkout's cargo target directories (release before debug). The fallbacks also make an unpacked Electron
+/// build (`desktop/dist-app/win-unpacked`, or its Medium copy) runnable from source without copying the runtime
+/// beside the shell first — `build-desktop.ps1`/`package-exe.ps1` also copy it beside the shell now.
 function findFreehand(): string | null {
   if (process.env.FREEHAND_BIN) return process.env.FREEHAND_BIN;
   // A runtime the user picked in the recovery dialog and we remembered.
@@ -194,22 +196,42 @@ function findFreehand(): string | null {
   const names = executableNames();
   const candidates: string[] = [];
   const exeDir = path.dirname(process.execPath);
+  const beside = (dir: string): void => {
+    for (const name of names) candidates.push(path.join(dir, name));
+  };
+  beside(exeDir);
   if (app.isPackaged) {
     const resources = process.resourcesPath || path.join(__dirname, "..");
+    beside(resources);
+    beside(path.join(resources, "freehand-rs"));
+  }
+  // Walk up from the executable: an unpacked build lives under desktop/dist-app/win-unpacked, the Medium copy
+  // under fh-target/electron-app/win-unpacked, and the runtime under target/{release,debug} or the package stage.
+  let ancestor = exeDir;
+  for (let depth = 0; depth < 6; depth++) {
     for (const name of names) {
-      candidates.push(path.join(exeDir, name), path.join(resources, name), path.join(resources, "freehand-rs", name));
+      candidates.push(
+        path.join(ancestor, "release", name),
+        path.join(ancestor, "debug", name),
+        path.join(ancestor, "target", "release", name),
+        path.join(ancestor, "target", "debug", name),
+        path.join(ancestor, "desktop", "dist-app", "stage", "electron", name),
+        path.join(ancestor, "dist-app", "stage", "electron", name),
+        path.join(ancestor, "stage", "electron", name),
+      );
     }
-  } else {
-    const roots = [
-      process.env.CARGO_TARGET_DIR,
-      path.join(__dirname, "..", "..", "target"),
-      process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "fh-target") : undefined,
-      process.platform === "win32" ? "E:\\fh-target" : undefined,
-    ].filter((root): root is string => Boolean(root));
-    for (const root of roots) {
-      for (const profile of ["release", "debug"]) {
-        for (const name of names) candidates.push(path.join(root, profile, name));
-      }
+    const parent = path.dirname(ancestor);
+    if (parent === ancestor) break;
+    ancestor = parent;
+  }
+  const roots = [
+    process.env.CARGO_TARGET_DIR,
+    process.env.LOCALAPPDATA ? path.join(process.env.LOCALAPPDATA, "fh-target") : undefined,
+    process.platform === "win32" ? "E:\\fh-target" : undefined,
+  ].filter((root): root is string => Boolean(root));
+  for (const root of roots) {
+    for (const profile of ["release", "debug"]) {
+      for (const name of names) candidates.push(path.join(root, profile, name));
     }
   }
   for (const candidate of candidates) if (isExecutableFile(candidate)) return candidate;

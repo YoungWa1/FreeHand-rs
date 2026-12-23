@@ -202,7 +202,15 @@ if (-not $SkipBuild) {
 }
 $mediumApp = Join-Path $targetRoot 'electron-app\win-unpacked'
 $distApp = Join-Path $Desktop 'dist-app\win-unpacked'
+$webSource = Join-Path $Root 'crates\freehand-server\web'
 if (Test-Path -LiteralPath (Join-Path $distApp 'freehand-desktop.exe')) {
+    # Keep the unpacked app runnable on its own too (runtime + page beside the shell), matching the installer layout.
+    foreach ($name in @('freehand-rs.exe', 'freehand-copilot-bridge.exe')) {
+        Copy-Item -LiteralPath (Join-Path $releaseDir $name) -Destination (Join-Path $distApp $name) -Force
+    }
+    $distWeb = Join-Path $distApp 'web'
+    if (Test-Path -LiteralPath $distWeb) { Remove-Item -LiteralPath $distWeb -Recurse -Force }
+    Copy-Item -LiteralPath $webSource -Destination $distWeb -Recurse -Force
     if (Test-Path -LiteralPath $mediumApp) { Remove-Item -LiteralPath $mediumApp -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mediumApp) | Out-Null
     Copy-Item -Path $distApp -Destination $mediumApp -Recurse -Force
@@ -221,7 +229,6 @@ if (-not (Test-Path -LiteralPath (Join-Path $unpacked 'freehand-desktop.exe'))) 
 Copy-Item -Path (Join-Path $unpacked '*') -Destination $electronStage -Recurse -Force
 Copy-Item -LiteralPath (Join-Path $releaseDir 'freehand-rs.exe') -Destination (Join-Path $electronStage 'freehand-rs.exe') -Force
 Copy-Item -LiteralPath (Join-Path $releaseDir 'freehand-copilot-bridge.exe') -Destination (Join-Path $electronStage 'freehand-copilot-bridge.exe') -Force
-$webSource = Join-Path $Root 'crates\freehand-server\web'
 $webTarget = Join-Path $electronStage 'web'
 if (-not (Test-Path -LiteralPath (Join-Path $webSource 'index.html'))) { Stop-Package "缺少页面目录：$webSource" 6 }
 Copy-Item -LiteralPath $webSource -Destination $webTarget -Recurse -Force

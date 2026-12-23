@@ -74,9 +74,28 @@ try {
 # The workspace on this machine is a Low-integrity tree: an Electron binary launched from it dies with 0x80000003.
 # Keep a Medium copy beside the Rust target for the four-entry smoke test and local runs.
 $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-Path $Root 'target' }
-$mediumApp = Join-Path $targetRoot 'electron-app\win-unpacked'
+$releaseDir = Join-Path $targetRoot 'release'
 $sourceApp = Join-Path $Desktop 'dist-app\win-unpacked'
+$mediumApp = Join-Path $targetRoot 'electron-app\win-unpacked'
 if (Test-Path -LiteralPath $sourceApp) {
+    # Copy the runtime + page beside the unpacked Electron shell so `win-unpacked\freehand-desktop.exe` can start
+    # on its own (the same layout the installer produces in Program Files).
+    foreach ($name in @('freehand-rs.exe', 'freehand-copilot-bridge.exe')) {
+        $src = Join-Path $releaseDir $name
+        if (Test-Path -LiteralPath $src) {
+            Copy-Item -LiteralPath $src -Destination (Join-Path $sourceApp $name) -Force
+            Write-Host "  运行时 -> win-unpacked\\$name" -ForegroundColor DarkGray
+        } elseif ($name -eq 'freehand-rs.exe' -and -not $SkipBackendBuild) {
+            Stop-Build "缺少统一运行时：$src（cargo build --release -p freehand-extras 失败？）" 6
+        }
+    }
+    $webSource = Join-Path $Root 'crates\freehand-server\web'
+    $webTarget = Join-Path $sourceApp 'web'
+    if (Test-Path -LiteralPath (Join-Path $webSource 'index.html')) {
+        if (Test-Path -LiteralPath $webTarget) { Remove-Item -LiteralPath $webTarget -Recurse -Force }
+        Copy-Item -LiteralPath $webSource -Destination $webTarget -Recurse -Force
+        Write-Host '  页面 -> win-unpacked\web' -ForegroundColor DarkGray
+    }
     if (Test-Path -LiteralPath $mediumApp) { Remove-Item -LiteralPath $mediumApp -Recurse -Force }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $mediumApp) | Out-Null
     Copy-Item -Path $sourceApp -Destination $mediumApp -Recurse -Force
