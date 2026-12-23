@@ -5,7 +5,7 @@
 (() => {
   const BASE16 = ["#1e1e1e", "#cd3131", "#0dbc79", "#e5e510", "#2472c8", "#bc3fbc", "#11a8cd", "#e5e5e5",
     "#666666", "#f14c4c", "#23d18b", "#f5f543", "#3b8eea", "#d670d6", "#29b8db", "#ffffff"];
-  const palette = (n) => {
+  const palette = (n: any) => {
     if (n < 16) return BASE16[n];
     if (n < 232) {
       const v = [0, 95, 135, 175, 215, 255], i = n - 16;
@@ -15,13 +15,13 @@
     return `rgb(${g},${g},${g})`;
   };
   // the characters that take two columns: CJK, Hangul, fullwidth forms and most emoji
-  const wide = (code) => code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a
+  const wide = (code: any) => code >= 0x1100 && (code <= 0x115f || code === 0x2329 || code === 0x232a
     || (code >= 0x2e80 && code <= 0xa4cf && code !== 0x303f) || (code >= 0xac00 && code <= 0xd7a3)
     || (code >= 0xf900 && code <= 0xfaff) || (code >= 0xfe30 && code <= 0xfe4f) || (code >= 0xff00 && code <= 0xff60)
     || (code >= 0xffe0 && code <= 0xffe6) || (code >= 0x1f300 && code <= 0x1f64f) || (code >= 0x1f900 &&
       code <= 0x1f9ff)
     || (code >= 0x20000 && code <= 0x3fffd));
-  const blank = (attr) => ({ ch: " ", attr });
+  const blank = (attr: any) => ({ ch: " ", attr });
   const PLAIN = Object.freeze({ fg: null, bg: null, bold: false, dim: false, italic: false, underline: false,
     inverse: false });
 
@@ -47,12 +47,12 @@
       this.title = "";
       this.version = (this.version || 0) + 1;
     }
-    grid(n) { return Array.from({ length: n }, () => this.row()); }
+    grid(n: any) { return Array.from({ length: n }, () => this.row()); }
     row() { return Array.from({ length: this.cols }, () => blank(PLAIN)); }
-    resize(rows, cols) {
+    resize(rows: any, cols: any) {
       rows = Math.max(2, rows | 0); cols = Math.max(10, cols | 0);
       if (rows === this.rows && cols === this.cols) return;
-      const fit = (lines) => {
+      const fit = (lines: any) => {
         for (const line of lines) {
           if (line.length > cols) line.length = cols;
           while (line.length < cols) line.push(blank(PLAIN));
@@ -60,7 +60,7 @@
       };
       this.cols = cols;
       fit(this.main); fit(this.scrollback); if (this.alt) fit(this.alt);
-      const adjust = (lines, isMain) => {
+      const adjust = (lines: any, isMain: any) => {
         while (lines.length > rows) {
           // keep the cursor's line in sight: the lines above it go to the scrollback first
           if (this.lines === lines && this.y > 0) {
@@ -101,7 +101,7 @@
       if (this.y === this.bottom) this.scrollUp();
       else if (this.y < this.rows - 1) this.y++;
     }
-    put(ch) {
+    put(ch: any) {
       const code = ch.codePointAt(0), width = wide(code) ? 2 : 1;
       if (this.pendingWrap || this.x + width > this.cols) {
         if (this.pendingWrap || this.x + width > this.cols) { this.x = 0; this.newline(); }
@@ -113,11 +113,11 @@
       this.x += width;
       if (this.x >= this.cols) { this.x = this.cols - 1; this.pendingWrap = true; }
     }
-    write(data) {
+    write(data: any) {
       for (const ch of String(data)) this.step(ch);
       this.version++;
     }
-    step(ch) {
+    step(ch: any) {
       const state = this.state;
       if (state === "esc") return this.escape(ch);
       if (state === "csi") {
@@ -151,7 +151,7 @@
       if (code === "0" || code === "2") this.title = rest.join(";");
       this.osc = ""; this.state = "text";
     }
-    escape(ch) {
+    escape(ch: any) {
       this.state = "text";
       switch (ch) {
         case "[": this.state = "csi"; this.params = ""; return;
@@ -166,12 +166,12 @@
         default:
       }
     }
-    clear(line, from, to) {
+    clear(line: any, from: any, to: any) {
       for (let i = from; i < to; i++) line[i] = blank(this.bgOnly());
     }
-    csi(final, raw) {
+    csi(final: any, raw: any) {
       const priv = raw.startsWith("?");
-      const args = raw.replace(/^[?>=!]/, "").split(";").map((v) => parseInt(v, 10));
+      const args = raw.replace(/^[?>=!]/, "").split(";").map((v: any) => parseInt(v, 10));
       const n = (i = 0, d = 1) => (Number.isFinite(args[i]) && args[i] > 0 ? args[i] : d);
       const line = this.lines[this.y];
       this.pendingWrap = false;
@@ -229,7 +229,7 @@
         default:
       }
     }
-    mode(args, on) {
+    mode(args: any, on: any) {
       for (const m of args) {
         if (m === 25) this.cursorVisible = on;
         else if (m === 1) this.appCursor = on;
@@ -247,7 +247,7 @@
         }
       }
     }
-    sgr(args) {
+    sgr(args: any) {
       const a = { ...this.attr };
       for (let i = 0; i < args.length; i++) {
         const v = Number.isFinite(args[i]) ? args[i] : 0;
@@ -281,19 +281,19 @@
     // the visible text, for tests and for copying the screen
     text(withScrollback = false) {
       const rows = withScrollback && this.lines === this.main ? [...this.scrollback, ...this.lines] : this.lines;
-      return rows.map((l) => l.map((c) => c.ch).join("").replace(/\s+$/, "")).join("\n").replace(/\n+$/, "");
+      return rows.map((l: any) => l.map((c: any) => c.ch).join("").replace(/\s+$/, "")).join("\n").replace(/\n+$/, "");
     }
     // the screen as HTML-free rows of runs: [{text, style}] per line, the cursor marked
     runs(withScrollback = true) {
       const lines = withScrollback && this.lines === this.main ? [...this.scrollback, ...this.lines] : this.lines;
       const offset = lines.length - this.rows;
-      return lines.map((line, r) => {
-        const out = [];
-        line.forEach((cell, c) => {
+      return lines.map((line: any, r: any) => {
+        const out: any = [];
+        line.forEach((cell: any, c: any) => {
           if (cell.ch === "") return;
           const cursor = this.cursorVisible && r - offset === this.y && c === this.x;
           const style = styleOf(cell.attr, cursor);
-          const last = out[out.length - 1];
+          const last: any = out[out.length - 1];
           if (last && last.style === style && !cursor && !last.cursor) last.text += cell.ch;
           else out.push({ text: cell.ch, style, cursor });
         });
@@ -302,7 +302,7 @@
     }
   }
 
-  function styleOf(a, cursor) {
+  function styleOf(a: any, cursor: any) {
     let fg = a.fg, bg = a.bg;
     if (a.inverse !== cursor) { const f = fg; fg = bg || "var(--term-bg)"; bg = f || "var(--term-fg)"; }
     const parts = [];
@@ -316,7 +316,7 @@
   }
 
   // Keys as a terminal sends them.
-  function keyInput(event, screen) {
+  function keyInput(event: any, screen: any) {
     if (event.metaKey || event.isComposing) return "";
     const app = screen && screen.appCursor;
     const arrows = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
@@ -324,8 +324,8 @@
       Delete: "\x1b[3~", PageUp: "\x1b[5~", PageDown: "\x1b[6~", Insert: "\x1b[2~",
       F1: "\x1bOP", F2: "\x1bOQ", F3: "\x1bOR", F4: "\x1bOS", F5: "\x1b[15~", F6: "\x1b[17~", F7: "\x1b[18~",
       F8: "\x1b[19~", F9: "\x1b[20~", F10: "\x1b[21~", F11: "\x1b[23~", F12: "\x1b[24~" };
-    let value = arrows[event.key] ? (app ? "\x1bO" : "\x1b[") + arrows[event.key]
-      : keys[event.key] || (event.key.length === 1 || /^\p{L}$/u.test(event.key) ? event.key : "");
+    let value = (arrows as any)[event.key] ? (app ? "\x1bO" : "\x1b[") + (arrows as any)[event.key]
+      : (keys as any)[event.key] || (event.key.length === 1 || /^\p{L}$/u.test(event.key) ? event.key : "");
     if (event.ctrlKey && !event.altKey) {
       const k = event.key;
       if (/^[a-z]$/i.test(k)) value = String.fromCharCode(k.toUpperCase().charCodeAt(0) - 64);
@@ -341,17 +341,17 @@
 
   // Draws a Screen into an element: one div per line, spans per run of the same look. Only lines that changed are
   // written again.
-  function render(screen, node) {
+  function render(screen: any, node: any) {
     const atEnd = node.scrollHeight - node.scrollTop - node.clientHeight < 30;
     const lines = screen.runs(true);
     while (node.childElementCount > lines.length) node.lastElementChild.remove();
     while (node.childElementCount < lines.length) node.append(document.createElement("div"));
-    lines.forEach((runs, i) => {
+    lines.forEach((runs: any, i: any) => {
       const key = JSON.stringify(runs);
       const div = node.children[i];
       if (div._key === key) return;
       div._key = key;
-      div.replaceChildren(...runs.map((run) => {
+      div.replaceChildren(...runs.map((run: any) => {
         if (!run.style && !run.cursor) return document.createTextNode(run.text);
         const span = document.createElement("span");
         span.textContent = run.text;
@@ -366,5 +366,5 @@
 
   const api = { Screen, keyInput, render, wide };
   if (typeof module !== "undefined") module.exports = api;
-  else globalThis.FreehandTerminal = api;
+  else (globalThis as any).FreehandTerminal = api;
 })();

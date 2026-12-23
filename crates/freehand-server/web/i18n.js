@@ -53,7 +53,7 @@
     "Show in Finder": "在 Finder 中显示", "Show in folder": "显示所在文件夹",
     "Show rendered HTML": "显示 HTML 渲染结果", "Show HTML source": "显示 HTML 源码",
     "Show rendered Markdown": "显示 Markdown 渲染结果", "Show Markdown source": "显示 Markdown 源码",
-    "No project": "无项目", "New session": "新建会话", "New conversation": "新建会话", "Projects": "项目",
+    "No project": "无项目", "New conversation": "新建会话", "Projects": "项目",
     "Load earlier messages": "加载更早的消息",
     "Conversations": "会话", "Go anywhere": "快速跳转", "Search sessions": "搜索会话", "Quick switcher": "快速切换",
     "Files": "文件", "Git": "Git", "Terminal": "终端", "Activity": "活动", "More…": "更多…",
@@ -65,7 +65,7 @@
     "Stage selected": "暂存所选文件", "Unstage": "取消暂存", "Discard unstaged…": "丢弃未暂存改动…",
     "Commit message": "提交说明", "Commit staged": "提交暂存改动", "Staged": "已暂存", "Stashes": "贮藏",
     "Working tree clean": "工作目录干净", "No commits yet.": "还没有提交。", "No stashes": "没有贮藏",
-    "Fetch": "获取", "Pull": "拉取", "Push": "推送", "Switch": "切换", "Delete…": "删除…", "Merge…": "合并…",
+    "Fetch": "获取", "Pull": "拉取", "Push": "推送", "Switch": "切换", "Merge…": "合并…",
     "Remove…": "移除…", "Create & switch branch…": "新建并切换分支…", "Add remote…": "添加远程仓库…",
     "Open project": "打开项目", "New isolated worktree…": "新建隔离工作树…",
     "Stash (including untracked)": "贮藏（含未跟踪文件）", "Pop stash": "恢复最近的贮藏",
@@ -89,7 +89,7 @@
     "Extra request parameters (JSON)": "额外请求参数（JSON）", "Shell environment policy (JSON)": "Shell 环境策略（JSON）",
     "Custom endpoint API key (optional; kept in credential storage)": "自定义服务 API 密钥（可选，保存到凭据库）",
     "Skill name": "技能名称", "New skill": "新建技能", "Save skill": "保存技能", "Edit": "编辑",
-    "Import SKILL.md": "导入 SKILL.md", "Install & edit skills": "安装与编辑技能", "Your instructions": "你的指令",
+    "Import SKILL.md": "导入 SKILL.md", "Your instructions": "你的指令",
     "Endpoint & gateway": "服务地址与网关", "Language & shortcuts": "语言与快捷键",
     "Service health & recovery": "服务健康与恢复", "System": "跟随系统", "Monospace": "等宽字体", "Serif": "衬线字体",
     "Comfortable": "舒适", "Compact": "紧凑", "Font size": "字号", "Default editor": "默认编辑器",
@@ -101,8 +101,8 @@
     "Notifications": "通知", "Off": "关闭", "Full": "完整", "Titles": "仅标题", "Model": "模型",
     "Connect": "连接", "Sign out": "退出登录", "Sign in": "登录", "Add a server": "添加服务",
     "Environment (or headers, for an address): NAME=VALUE, separated by spaces": "环境变量（或 HTTP 请求头）：NAME=VALUE，空格分隔",
-    "The command that starts it, or its address": "启动命令或服务地址", "Add": "添加", "Pin": "置顶",
-    "Unpin": "取消置顶", "Archive": "归档", "Rename": "重命名", "Export": "导出", "Split": "分栏", "Wrap": "折行",
+    "The command that starts it, or its address": "启动命令或服务地址", "Add": "添加",
+    "Export": "导出",
     "Undo these": "撤销这些改动", "Nothing here. Running, failed and unread conversations appear automatically.":
       "暂无任务。运行中、失败和未读会话会自动显示在这里。",
     "Choose New terminal to start a shell in this conversation's folder.": "点击“新建终端”，在当前会话的工作文件夹启动 Shell。",
@@ -123,7 +123,6 @@
     "Connect a model": "连接模型",
     "One loop, one bash tool, and a transcript the model edits itself.": "一个循环，一个 bash 工具，一份模型自己编辑的记录。",
     "Work in": "工作于",
-    "Keys and commands": "快捷键与命令",
     "Revert this file…": "还原此文件…",
     "The diff is long; only its beginning is shown.": "差异较长，仅显示开头部分。",
     "Copy the file's path": "复制文件路径",
@@ -197,7 +196,6 @@
     "Queued messages were not sent; they are back in the input.": "排队消息未发送，已放回输入框。",
     "Steer (Enter)": "引导（Enter）",
     "send; while working, steer": "发送；工作时引导",
-    "queue until the current turn finishes": "排队，当前任务完成后发送",
     "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作时引导它",
     "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 为下一步排队一条消息",
     "Working in another FreeHand-rs window or terminal: followed here as it goes": "正在另一个 FreeHand-rs 窗口或终端中工作：这里同步显示",
@@ -279,12 +277,12 @@
     [/^exit (-?\d+) · ([\d.]+)s$/, "退出码 $1 · $2 秒"],
     [/^you ran this$/, "你运行的"], [/^you ran this · exit (-?\d+)$/, "你运行的 · 退出码 $1"],
   ];
-  const translate = (source) => {
+  const translate = (source     ) => {
     const key = source.trim();
     if (zh[key]) return zh[key];
     const lower = zhLower.get(key.toLowerCase());
     if (lower) return lower;
-    for (const [re, to] of patterns) if (re.test(key)) return key.replace(re, to);
+    for (const [re, to] of patterns) if ((re       ).test(key)) return key.replace(re, to);
     return null;
   };
   Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
@@ -828,7 +826,7 @@
           // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
           const to = original === null ? null : translate(original);
           if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
-          if (node.getAttribute(originalKey) !== original) node.setAttribute(originalKey, original);
+          if (node.getAttribute(originalKey) !== original) node.setAttribute(originalKey, original       );
           const next = language === "zh" ? to : original;
           if (node.getAttribute(key) !== next) node.setAttribute(key, next);
         }
@@ -847,7 +845,7 @@
     attributes: true,
     attributeFilter: ["placeholder", "title", "aria-label"],
   });
-  window.freehandLanguage = (value) => {
+  window.freehandLanguage = (value     ) => {
     language = value;
     document.documentElement.lang = value === "zh" ? "zh-CN" : "en";
     update();

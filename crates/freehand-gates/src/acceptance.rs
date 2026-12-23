@@ -2090,16 +2090,24 @@ fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
             ("语言写入状态文件并重标菜单", main_rs.contains("state[\"lang\"]") && main_rs.contains("menu::relabel")),
             ("IPC 注册/权限一致性测试", ipc_guards),
         ], "set_language 把 zh/en 写入 shell 状态的 lang 字段并调用 menu::relabel 重标菜单；capabilities 声明 allow-set-language"),
-        "P0-DR-01" => anchor_verdict(cid, &[
-            ("drag.rs 单文件收集测试", drag_rs.contains("fn collect_carries_the_fields_the_shim_rebuilds_files_from") && drag_rs.contains("assert_eq!(entries[0][\"name\"], \"note.md\")") && drag_rs.contains("assert_eq!(entries[0][\"content\"], \"IyBoaQ==\")")),
-            ("shim 把 entries 映射为 File", shim.contains("const files = entries.map((entry) => toFile(entry))")),
-            ("app.js attach(files, asPaths)", app_js.contains("function attach(files, asPaths = false)")),
-        ], "drag.rs 的 collect 测试断言单个文件带 name/size/type/content；shim 把 drop 的 entries 逐项映射为 File；app.js 的 attach 读取路径并生成附件"),
-        "P0-DR-02" => anchor_verdict(cid, &[
-            ("drag.rs 多文件顺序断言", drag_rs.contains("let entries = collect(&[note, folder]);") && drag_rs.contains("assert_eq!(entries.len(), 2);")),
-            ("shim 按序映射 entries", shim.contains("entries.map((entry) => toFile(entry))")),
-            ("app.js 按输入顺序遍历 files", app_js.contains("function attach(files, asPaths = false)") && app_js.contains("for (const file of files)")),
-        ], "drag.rs 的 collect(&[note, folder]) 按拖入顺序返回两项并逐项断言字段；shim 的顺序 map 与 app.js 的 for-of 保持附件顺序一致"),
+        "P0-DR-01" => {
+            // TypeScript 类型擦除会在类型标注处留下空格（`function attach(files     , asPaths = false)`），
+            // 因此签名按“名称 + 默认值”两段匹配，不再要求源码中的紧邻空格。
+            let attach = app_js.contains("function attach(files") && app_js.contains("asPaths = false)");
+            anchor_verdict(cid, &[
+                ("drag.rs 单文件收集测试", drag_rs.contains("fn collect_carries_the_fields_the_shim_rebuilds_files_from") && drag_rs.contains("assert_eq!(entries[0][\"name\"], \"note.md\")") && drag_rs.contains("assert_eq!(entries[0][\"content\"], \"IyBoaQ==\")")),
+                ("shim 把 entries 映射为 File", shim.contains("const files = entries.map((entry) => toFile(entry))")),
+                ("app.js attach(files, asPaths)", attach),
+            ], "drag.rs 的 collect 测试断言单个文件带 name/size/type/content；shim 把 drop 的 entries 逐项映射为 File；app.js 的 attach 读取路径并生成附件")
+        }
+        "P0-DR-02" => {
+            let attach = app_js.contains("function attach(files") && app_js.contains("asPaths = false)");
+            anchor_verdict(cid, &[
+                ("drag.rs 多文件顺序断言", drag_rs.contains("let entries = collect(&[note, folder]);") && drag_rs.contains("assert_eq!(entries.len(), 2);")),
+                ("shim 按序映射 entries", shim.contains("entries.map((entry) => toFile(entry))")),
+                ("app.js 按输入顺序遍历 files", attach && app_js.contains("for (const file of files)")),
+            ], "drag.rs 的 collect(&[note, folder]) 按拖入顺序返回两项并逐项断言字段；shim 的顺序 map 与 app.js 的 for-of 保持附件顺序一致")
+        }
         "P0-DR-03" => anchor_verdict(cid, &[
             ("drag.rs 目录项上报为 dir:true、content:null", drag_rs.contains("A directory is reported as such and never read") && drag_rs.contains("assert_eq!(entries[1][\"dir\"], true);") && drag_rs.contains("assert_eq!(entries[1][\"content\"], Value::Null);")),
             ("shim 传递 dir 标记", shim.contains("dir: !!(entry && entry.dir)")),

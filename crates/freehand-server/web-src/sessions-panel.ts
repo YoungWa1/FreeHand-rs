@@ -1,17 +1,16 @@
-// @ts-nocheck — migrated from plain JS; types are added incrementally (tracked in docs/18).
 // The sidebar: the session list, its ordering, menus and naming actions, loaded before app.js so the page's
 // startup can draw it. Split out of app.js (which had grown past 6,900 lines); classic scripts share one global
 // scope, so load order is all that matters: this file only declares things (no DOM work at load), and the few
 // top-level wrappers below (guard, seen) are self-contained.
 
-const guard = (fn, scoped = false) => async (...args) => {
+const guard = (fn: any, scoped = false) => async (...args: any[]) => {
   const load = sessionLoad;
   try {
     return await fn(...args);
   } catch (err) {
-    recordDiag("ui", err?.stack || err?.message || err);
+    recordDiag("ui", (err as any)?.stack || (err as any)?.message || err);
     if (!scoped || load === sessionLoad) {
-      notice(err?.message || "Something went wrong.", { copyDiag: !(err && err.code) });
+      notice((err as any)?.message || "Something went wrong.", { copyDiag: !(err && (err as any).code) });
     }
     return undefined;
   }
@@ -20,8 +19,8 @@ const guard = (fn, scoped = false) => async (...args) => {
 // ---- the sidebar --------------------------------------------------------------------------------------------------
 // Projects past the first few dozen, and the sessions of a project past its first few dozen, are asked for when the
 // person asks to see them ("Show more"): the list is complete, and what is polled stays small.
-async function loadOverview(cwd, current = () => true) {
-  const req = (loadOverview.req = (loadOverview.req || 0) + 1);
+async function loadOverview(cwd: any, current = () => true) {
+  const req = ((loadOverview as any).req = ((loadOverview as any).req || 0) + 1);
   const where = cwd === undefined ? view.cwd : cwd;
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
@@ -30,7 +29,7 @@ async function loadOverview(cwd, current = () => true) {
   if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
   if (view.unfolded.has(null)) query.set("all_no_project", "1");
   const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
-  if (req !== loadOverview.req || !current()) return data;
+  if (req !== (loadOverview as any).req || !current()) return data;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
@@ -53,13 +52,13 @@ async function loadOverview(cwd, current = () => true) {
   return data;
 }
 
-function sessionGroups(data) {
+function sessionGroups(data: any) {
   return [...(data?.no_project ? [data.no_project] : []), ...(data?.projects || [])];
 }
 
 // Sessions that worked when the sidebar was last drawn and do not now: finished, here or elsewhere. The open one
 // says so itself (its turn_end); the others, with notifications on, through the system.
-function noticeFinished(data) {
+function noticeFinished(data: any) {
   const rows = sessionGroups(data).flatMap((p) => p.sessions);
   const busy = new Set(rows.filter((r) => r.busy).map((r) => r.id));
   const before = view.busyIds;
@@ -87,13 +86,13 @@ const SHOWN = 6;                                      // leave room for both con
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
 const seen = (() => { try { return JSON.parse(localStorage.getItem("freehand.seen") || "{}"); } catch { return {}; } })();
-function markSeen(id, at) {
+function markSeen(id: any, at: any) {
   seen[id] = Math.max(seen[id] || 0, at || Date.now() / 1000);
   try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
 }
 
 // Undoing "Mark reviewed" in Activity: the time it was seen goes back to what it was (0, never, makes it unread).
-function unmarkSeen(id, at) {
+function unmarkSeen(id: any, at: any) {
   seen[id] = at || 0;
   try { localStorage.setItem("freehand.seen", JSON.stringify(seen)); } catch { /* private mode: in memory only */ }
 }
@@ -101,23 +100,23 @@ function unmarkSeen(id, at) {
 // A manual reminder, unlike a completion in the background, survives redraws of the open session.
 // Opening it again or marking it reviewed replaces this sentinel with a timestamp via markSeen.
 const MANUAL_UNREAD = -1;
-const readingSession = (id) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
-const unreadRow = (s) => !s.busy && s.id in seen && !readingSession(s.id)
+const readingSession = (id: any) => id === view.session && !document.hidden && seen[id] !== MANUAL_UNREAD;
+const unreadRow = (s: any) => !s.busy && s.id in seen && !readingSession(s.id)
   && (seen[s.id] === MANUAL_UNREAD || s.updated > seen[s.id] + 1);
 
 // Something left in a session's input, kept in this browser (the server does not know of it)
-function hasDraft(id) {
+function hasDraft(id: any) {
   return Boolean((drafts[id] || "").trim() || draftImages[id]?.length || draftFiles[id]?.length);
 }
 
 // Status takes precedence over recency, so a finished or reviewed session cannot split the working ones.
 // Within each status, keep pinned sessions first and otherwise retain the server's order.
-function orderSessions(sessions) {
-  const rank = (s) => s.busy ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
+function orderSessions(sessions: any) {
+  const rank = (s: any) => s.busy ? 0 : unreadRow(s) ? 1 : hasDraft(s.id) ? 2 : 3;
   return [...sessions].sort((a, b) => rank(a) - rank(b) || Number(Boolean(b.pinned)) - Number(Boolean(a.pinned)));
 }
 
-function sessionRow(s, meta) {
+function sessionRow(s: any, meta: any) {
   if (!(s.id in seen) || readingSession(s.id)) markSeen(s.id, s.updated);
   const unread = unreadRow(s);
   const drafted = !s.busy && !unread && hasDraft(s.id);
@@ -150,7 +149,7 @@ function sessionRow(s, meta) {
   more.dataset.menu = `session:${s.id}`;
   if (document.querySelector(".pop") && view.menuFrom?.dataset.menu === more.dataset.menu) more.classList.add("open");
   more.append(icon("more"));
-  more.addEventListener("click", (event) => {
+  more.addEventListener("click", (event: any) => {
     event.stopPropagation();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
@@ -172,13 +171,13 @@ function sessionRow(s, meta) {
   };
   row.addEventListener("click", open);
   // a right-click (or the keyboard's menu key) opens the row's own menu, where a desktop app has it
-  row.addEventListener("contextmenu", (event) => {
+  row.addEventListener("contextmenu", (event: any) => {
     event.preventDefault();
     closeMenus();
     popMenu(more, sessionMenu(s.id, s.title, s, more));
   });
   row.title = s.title || "";                          // the whole name, where the row cuts it
-  row.addEventListener("keydown", (event) => {
+  row.addEventListener("keydown", (event: any) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {    // through the list, as in a menu
@@ -192,8 +191,8 @@ function sessionRow(s, meta) {
 }
 
 // When the rows are out of sight, working takes priority over finished but unread.
-function addFoldedDot(label, sessions) {
-  const working = sessions.filter((s) => s.busy).length;
+function addFoldedDot(label: any, sessions: any) {
+  const working = sessions.filter((s: any) => s.busy).length;
   const fresh = sessions.filter(unreadRow).length;
   if (!working && !fresh) return;
   const dot = el("span", "dot " + (working ? "working" : "unread"));
@@ -211,22 +210,22 @@ function drawConversationDot() {
   if (view.sectionsFolded.has("conversations")) addFoldedDot(label, view.overview?.no_project?.sessions || []);
 }
 
-function projectHead(p, open) {
+function projectHead(p: any, open: any) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
   head.tabIndex = 0;
   head.title = short(p.path) + (p.missing ? " (this folder is gone)" : "");
   const tools = el("span", "tools");
-  const tool = (name, label, action) => {
+  const tool = (name: any, label: any, action: any) => {
     const button = el("button", "icon");
     button.type = "button";
     button.title = label;
     button.setAttribute("aria-label", label);
     button.append(icon(name));
-    button.addEventListener("click", (event) => { event.stopPropagation(); action(button); });
+    button.addEventListener("click", (event: any) => { event.stopPropagation(); action(button); });
     tools.append(button);
   };
-  tool("more", "Project menu", (button) => popMenu(button, [
+  tool("more", "Project menu", (button: any) => popMenu(button, [
     ...(p.missing ? [] : [["New conversation here", () => openFolder(p.path)]]),
     ["Copy its path", () => copy(p.path, "path copied")],
     ...(p.archived ? [[`Archived sessions (${p.archived})…`, () => showArchived(p)]] : []),
@@ -245,18 +244,18 @@ function projectHead(p, open) {
     drawSessions();
   };
   head.addEventListener("click", fold);
-  head.addEventListener("contextmenu", (event) => {
+  head.addEventListener("contextmenu", (event: any) => {
     event.preventDefault();
     closeMenus();
     tools.querySelector("button").click();
   });
-  head.addEventListener("keydown", (event) => {
+  head.addEventListener("keydown", (event: any) => {
     if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); fold(); }
   });
   return head;
 }
 
-function appendSessions(box, group) {
+function appendSessions(box: any, group: any) {
   const sessions = orderSessions(group.sessions);
   const at = sessions.findIndex((s) => s.id === view.session);
   const count = view.unfolded.has(group.path) ? sessions.length : Math.max(SHOWN, at + 1);
@@ -272,7 +271,7 @@ function appendSessions(box, group) {
       const had = view.unfolded.has(group.path);
       view.unfolded.add(group.path);
       if (had || group.sessions.length >= group.count) drawSessions();
-      else { all.disabled = true; await loadOverview(); }      // the rest of them, from the server
+      else { all.disabled = true; await (loadOverview as any)(); }      // the rest of them, from the server
     }));
     box.append(all);
   } else if (view.unfolded.has(group.path) && group.count > SHOWN) {
@@ -285,12 +284,12 @@ function appendSessions(box, group) {
 
 function drawSessions() {
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
-  const focused = root.contains(active) ? active.closest?.(".row") : null;
-  const menu = focused?.querySelector("[data-menu]")?.dataset.menu;
+  const focused = root.contains(active) ? active!.closest?.(".row") : null;
+  const menu = (focused?.querySelector("[data-menu]") as any)?.dataset.menu;
   drawSessionLists();
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
-    const target = active.tagName === "BUTTON" ? button : button?.closest(".row");
+    const target = active!.tagName === "BUTTON" ? button : button?.closest(".row");
     target?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   }
@@ -316,7 +315,7 @@ function drawSessionLists() {
   const projects = view.overview?.projects || [];
   if (q) {                                            // search spans both lists, including their archived sessions
     const found = view.found && view.found.q === q ? view.found : null;
-    const named = found ? found.projects : projects.filter((p) => p.name.toLowerCase().includes(q) && !p.missing);
+    const named = found ? found.projects : projects.filter((p: any) => p.name.toLowerCase().includes(q) && !p.missing);
     for (const p of named) {
       const row = el("div", "row project");
       row.setAttribute("role", "button");
@@ -325,12 +324,12 @@ function drawSessionLists() {
       row.append(icon("chev"), el("span", "name", p.name), el("span", "meta", plural(p.count || 0, "session")));
       const go = () => { search(false); openFolder(p.path); };
       row.addEventListener("click", go);
-      row.addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); go(); } });
+      row.addEventListener("keydown", (event: any) => { if (event.key === "Enter") { event.preventDefault(); go(); } });
       results.append(row);
     }
-    const hits = found ? found.hits.map((s) => [s, s.project])
-      : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s) => (s.title || "").toLowerCase().includes(q)
-        || p.name.toLowerCase().includes(q)).map((s) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
+    const hits = found ? found.hits.map((s: any) => [s, s.project])
+      : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s: any) => (s.title || "").toLowerCase().includes(q)
+        || p.name.toLowerCase().includes(q)).map((s: any) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
       const row = results.appendChild(sessionRow(s, name));
       if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
@@ -357,7 +356,7 @@ function drawSessionLists() {
     all.addEventListener("click", guard(async () => {
       all.disabled = true;
       view.projectsShown = projects.length + 60;
-      await loadOverview();
+      await (loadOverview as any)();
     }));
     list.append(all);
   }
@@ -379,7 +378,7 @@ function stackHeads() {
 }
 
 // where a heading is now against where it would be without sticking: "top", "bottom" or ""
-function stuck(id) {
+function stuck(id: any) {
   const head = $(id).querySelector(".side-head"), mark = $(id).querySelector(".side-mark");
   if (!mark || $(id).hidden) return "";
   const at = head.getBoundingClientRect().top, natural = mark.getBoundingClientRect().bottom;
@@ -395,13 +394,13 @@ function markStuck() {
   }
 }
 
-function setupSection(id) {
+function setupSection(id: any) {
   const box = $(id), head = box.querySelector(".side-head"), root = $("sessions");
   head.before(el("div", "side-mark"));
   head.querySelector("h2").after(icon("chev"));    // after the name, as a hint: the name keeps its place
   head.setAttribute("role", "button");
   head.tabIndex = 0;
-  const fold = (on) => {
+  const fold = (on: any) => {
     box.classList.toggle("folded", on);
     head.setAttribute("aria-expanded", String(!on));
     if (on) view.sectionsFolded.add(id); else view.sectionsFolded.delete(id);
@@ -418,8 +417,8 @@ function setupSection(id) {
     } else fold(!box.classList.contains("folded"));
     markStuck();
   };
-  head.addEventListener("click", (event) => { if (!event.target.closest(".side-tools")) act(); });
-  head.addEventListener("keydown", (event) => {
+  head.addEventListener("click", (event: any) => { if (!event.target.closest(".side-tools")) act(); });
+  head.addEventListener("keydown", (event: any) => {
     if ((event.key === "Enter" || event.key === " ") && event.target === head) { event.preventDefault(); act(); }
   });
   box.classList.toggle("folded", view.sectionsFolded.has(id));
@@ -439,7 +438,7 @@ function drawActivity() {
   const link = $("inbox");
   link.classList.toggle("quiet-nav", !running && !unread);
   link.classList.toggle("live", running > 0);
-  const badge = (kind, label, count) => {
+  const badge = (kind: any, label: any, count: any) => {
     const node = link.querySelector(`.badge.${kind}`);
     node.hidden = !count;
     node.textContent = count > 99 ? "99+" : String(count || "");
@@ -451,16 +450,16 @@ function drawActivity() {
 }
 
 // Archived sessions stay out of both lists until restored from their menu.
-const showArchived = guard(async (p) => {
+const showArchived = guard(async (p: any) => {
   const { hits } = await api(p.path === null ? "/api/archived?no_project=1"
     : `/api/archived?path=${encodeURIComponent(p.path)}`);
   const title = p.path === null ? "Archived conversations" : `Archived in ${p.name}`;
   const id = await choose(title, "Open one, then Unarchive it from its menu to list it again.",
-    hits.map((s) => ({ value: s.id, label: s.title || "(no title)", detail: when(s.updated) })));
-  if (id) await openSession(id);
+    hits.map((s: any) => ({ value: s.id, label: s.title || "(no title)", detail: when(s.updated) })));
+  if (id) await (openSession as any)(id);
 });
 
-function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
+function sessionMenu(id: any, title: any, flags = {}, anchor = $("more"), extra: any[] = []) {
   const markUnread = () => {
     unmarkSeen(id, MANUAL_UNREAD);
     drawSessions();
@@ -468,10 +467,10 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   };
   return [
     ["Rename", () => renameSession(id, title)],
-    ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
-                                                                                         !flags.pinned)]]),
-    ...(flags.archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
-    [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
+    ...((flags as any).archived ? [] : [[(flags as any).pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
+                                                                                         !(flags as any).pinned)]]),
+    ...((flags as any).archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
+    [(flags as any).archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !(flags as any).archived)],
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
@@ -482,10 +481,10 @@ function sessionMenu(id, title, flags = {}, anchor = $("more"), extra = []) {
   ];
 }
 
-const flagSession = guard(async (id, name, on, undone = false) => {
+const flagSession = guard(async (id: any, name: any, on: any, undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
   if (id === view.session) setState(data.state);
-  await loadOverview();
+  await (loadOverview as any)();
   if (view.found) find.dispatchEvent(new Event("input"));     // a search showing it: found again, as it now is
   // archiving takes the session out of sight: one click brings it back, without a search for it
   toast(name === "pinned" ? (on ? "pinned to the top of the list" : "unpinned")
@@ -493,15 +492,15 @@ const flagSession = guard(async (id, name, on, undone = false) => {
   name === "archived" && on && !undone ? ["Undo", () => flagSession(id, name, false, true)] : null);
 });
 
-const renameSession = guard(async (id, title) => {
+const renameSession = guard(async (id: any, title: any) => {
   const name = await askText("Rename", "A title for this session.", title || "", { action: "Rename" });
   if (!name) return;
   const data = await api(`/api/sessions/${id}/title`, { title: name });
   if (id === view.session) setState(data.state);
-  await loadOverview();
+  await (loadOverview as any)();
 });
 
-const deleteSession = guard(async (id, title) => {
+const deleteSession = guard(async (id: any, title: any) => {
   const sure = await confirmDialog("Delete this session?", `“${title || id}”\nIt is moved to the trash folder in `
     + "FreeHand-rs's home, not erased. The files it changed stay as they are.", "Delete", { danger: true });
   if (!sure) return;
@@ -509,11 +508,11 @@ const deleteSession = guard(async (id, title) => {
   await api(`/api/sessions/${id}/delete`, {});
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
-  await loadOverview();
+  await (loadOverview as any)();
   toast("moved to the trash", ["Undo", guard(async () => {
     const back = await api("/api/workbench/restore", { session: null, id });
-    await loadOverview();
-    if (wasOpen && !view.session) await openSession(back.id);
+    await (loadOverview as any)();
+    if (wasOpen && !view.session) await (openSession as any)(back.id);
     toast("restored");
   })]);
 });
@@ -585,7 +584,7 @@ function welcome(still = false) {
 
 // The welcome page's project picker: a panel of its own, as the model picker is, so that a long list scrolls under
 // a search while "Add a project…" stays in reach, and it opens on whichever side of the chip has room.
-function pickProject(anchor) {
+function pickProject(anchor: any) {
   if (toggleMenuClosed(anchor)) return;
   closeMenus();
   view.menuFrom = anchor;
@@ -607,9 +606,9 @@ function pickProject(anchor) {
   add.type = "button";
   add.append(icon("plus"), el("span", "menu-label", "Add a project…"));
   add.addEventListener("click", () => { closeMenus(); addProject(); });
-  let shown = [], at = -1;
-  const pick = (p) => { closeMenus(); openFolder(p.path); };
-  const mark = () => list.querySelectorAll("button").forEach((b, i) => {
+  let shown: any = [], at = -1;
+  const pick = (p: any) => { closeMenus(); openFolder(p.path); };
+  const mark = () => list.querySelectorAll("button").forEach((b: any, i: any) => {
     b.classList.toggle("on", i === at);
     if (i === at) b.scrollIntoView({ block: "nearest" });
   });
@@ -617,7 +616,7 @@ function pickProject(anchor) {
     const q = search.value.trim().toLowerCase();
     shown = projects.filter((p) => !q || `${p.name} ${p.path || ""}`.toLowerCase().includes(q));
     list.replaceChildren();
-    shown.forEach((p, i) => {
+    shown.forEach((p: any, i: any) => {
       const current = p.path === view.cwd;
       const row = el("button", (current ? "current" : "") + (p.path === null ? " loose" : ""));
       row.type = "button";
@@ -635,10 +634,10 @@ function pickProject(anchor) {
       list.append(row);
     });
     if (!shown.length) list.append(el("p", "empty", "No project matches"));
-    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === view.cwd);
+    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p: any) => p.path === view.cwd);
     mark();
   };
-  const keys = (event) => {
+  const keys: any = (event: any) => {
     if (event.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();

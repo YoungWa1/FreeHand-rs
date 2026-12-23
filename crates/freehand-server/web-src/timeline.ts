@@ -1,6 +1,6 @@
 /* The rail is outside the transcript: folding work and streaming output must not move its hit targets. */
-function conversationTimeline(log, beforeJump, loadThrough) {
-  const make = (tag, cls, text = "") => {
+function conversationTimeline(log: any, beforeJump: any, loadThrough: any) {
+  const make = (tag: any, cls: any, text = "") => {
     const node = document.createElement(tag);
     node.className = cls;
     node.textContent = text;
@@ -15,12 +15,12 @@ function conversationTimeline(log, beforeJump, loadThrough) {
   preview.setAttribute("aria-label", "Conversation preview");
   rail.hidden = preview.hidden = true;
   log.after(rail, preview);
-  let firstLoaded = 0, turns = [], active = -1, shape = "", anchor = null, frame = 0, closeTimer = 0, dirty = true;
+  let firstLoaded = 0, turns: any = [], active = -1, shape = "", anchor: any = null, frame = 0, closeTimer = 0, dirty = true;
   // Pixel pitch of a dot and of a bar (kept in step with app.css), and the most height the rail may take: a short
   // column reads as one control, where marks spread over the whole window read as scattered noise.
   const DOT = 10, BAR = 16, REACH = 168;
   const date = (turn: any, options?: any) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
-  const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
+  const time = (turn: any) => date(turn, { hour: "numeric", minute: "2-digit" });
   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
     || rail.contains(document.activeElement) || preview.contains(document.activeElement);
 
@@ -50,8 +50,8 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     jumpFrame = 0;
   }
   log.addEventListener("wheel", cancelJump, { passive: true });
-  async function jump(index) {
-    const turn = turns[index];
+  async function jump(index: any) {
+    const turn: any = turns[index];
     if (!turn) return;
     hide();
     if (!turn.node && !await loadThrough(index)) return;
@@ -70,7 +70,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     // Lazy images can move the destination, and restoring the reading position cancels native smooth scroll.
     // Ease the remaining distance to the message itself, not to a fixed scrollTop.
     const start = performance.now();
-    function step(now) {
+    function step(now: any) {
       jumpFrame = 0;
       if (!node.isConnected || document.activeElement !== node) return;
       const progress = Math.min(1, Math.max(0, now - start) / 350);
@@ -79,12 +79,12 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     }
     jumpFrame = requestAnimationFrame(step);
   }
-  function show(button, start, end) {
+  function show(button: any, start: any, end: any) {
     clearTimeout(closeTimer);
     hide();
     anchor = button;
     button.setAttribute("aria-expanded", "true");
-    const first = turns[start], last = turns[end];
+    const first: any = turns[start], last: any = turns[end];
     preview.replaceChildren(make("div", "timeline-title", first.text));
     const meta = make("div", "timeline-meta");
     if (start === end) {
@@ -113,7 +113,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     preview.hidden = false;
     placePreview();
   }
-  function marker(start, end) {
+  function marker(start: any, end: any) {
     const button = make("button", "timeline-mark" + (start !== end ? " group" : ""));
     button.type = "button";
     button.dataset.start = start;
@@ -129,7 +129,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
   }
   // When every turn cannot have a dot, the earliest fold into bars of equal size, counted from the first turn so
   // that a new turn rarely moves them. The latest turns keep their own dots: they are where a reader goes most.
-  function layout(count, room) {
+  function layout(count: any, room: any) {
     if (count * DOT <= room) return { size: 1, bars: 0 };
     for (let size = 2; size < count; size++) {
       for (let bars = 1; bars * size <= count - 2; bars++) {
@@ -138,7 +138,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     }
     return { size: 1, bars: 0 };
   }
-  function draw(plan) {
+  function draw(plan: any) {
     hide();
     marks.replaceChildren();
     // There are no model-generated topics in Freehand. Consecutive runs of turns keep long chats navigable instead.
@@ -156,7 +156,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
       changed = earlier.length + nodes.length !== turns.length
         || nodes.some((node, i) => node !== turns[i + earlier.length]?.node);
       if (changed) {
-        turns = earlier.map((t) => ({ text: t.text || "Attached image", at: t.at * 1000 }));
+        turns = earlier.map((t: any) => ({ text: t.text || "Attached image", at: t.at * 1000 }));
         turns.push(...nodes.map((node) => ({ node,
           text: node.querySelector(".text")?.textContent.trim().replace(/\s+/g, " ").slice(0, 240) || "Attached image",
           at: Number(node.dataset.at) || 0 })));
@@ -198,7 +198,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
     placePreview();
   }
   function schedule() { if (!frame) frame = requestAnimationFrame(update); }
-  rail.addEventListener("keydown", (event) => {
+  rail.addEventListener("keydown", (event: any) => {
     const buttons = [...marks.children], index = buttons.indexOf(document.activeElement);
     let next;
     if (event.key === "ArrowDown") next = Math.min(buttons.length - 1, index + 1);

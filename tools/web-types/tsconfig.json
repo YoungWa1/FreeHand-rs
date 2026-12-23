@@ -6,13 +6,14 @@
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "rootDir": "../../crates/freehand-server/web-src",
     "outDir": "../../crates/freehand-server/web",
-    "strict": false,
-    "noImplicitAny": false,
+    "strict": true,
+    "noImplicitAny": true,
     "removeComments": false,
     "sourceMap": false,
     "newLine": "lf",
     "skipLibCheck": true,
-    "forceConsistentCasingInFileNames": true
+    "forceConsistentCasingInFileNames": true,
+    "noEmit": true
   },
   "include": ["../../crates/freehand-server/web-src/**/*.ts"]
 }

@@ -4,7 +4,7 @@
 "use strict";
 
 const ENTITIES = { "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" };
-const esc = (s) => String(s).replace(/[&<>"']/g, (c) => ENTITIES[c]);
+const esc = (s     ) => String(s).replace(/[&<>"']/g, (c) => (ENTITIES       )[c]);
 
 // Local, original line icons. A web link's site icon is the one remote image (see `webIcon`).
 const GLYPHS = {
@@ -21,10 +21,10 @@ const GLYPHS = {
   globe: "M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18zM3 12h18M12 3c2.5 2.6 3.5 5.6 3.5 9s-1 6.4-3.5 9c-2.5-2.6-3.5-5.6-3.5-9"
     + "s1-6.4 3.5-9",
 };
-function glyph(name, cls = "i") {
-  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${GLYPHS[name]}"></path></svg>`;
+function glyph(name     , cls = "i") {
+  return `<svg class="${cls}" viewBox="0 0 24 24" aria-hidden="true"><path d="${(GLYPHS       )[name]}"></path></svg>`;
 }
-function legacyKind(ext) {
+function legacyKind(ext     ) {
   return /^(md|markdown)$/.test(ext) ? "markdown" : /^(txt|log|csv|tsv|rst)$/.test(ext) ? "text"
     : /^(json|jsonl)$/.test(ext) ? "json" : /^(png|jpg|jpeg|gif|webp|svg|bmp|heic)$/.test(ext) ? "image"
       : /^(xls|xlsx|xlsb|ods|numbers)$/.test(ext) ? "spreadsheet"
@@ -35,20 +35,20 @@ function legacyKind(ext) {
 }
 // The coloured icon of file-icons.js when the page has it, chosen as Pierre's file tree chooses: the whole name, then
 // the longest extension ("test.ts" before "ts"). `type-<kind>` stays for the places styled by the broad kind.
-function fileIcon(path) {
+function fileIcon(path     ) {
   const name = String(path).split(/[?#]/)[0].replace(/[\\/]+$/, "").split(/[\\/]/).pop();
-  const ext = name.split(".").pop().toLowerCase();
+  const ext = name .split(".").pop() .toLowerCase();
   const kind = legacyKind(ext);
   if (typeof FILE_ICONS === "undefined") return glyph(kind, `i file-type type-${kind}`);
-  const parts = name.split(".");
-  let token = FILE_ICONS.names[name.toLowerCase()] || FILE_ICONS.exts[name];          // "Dockerfile", "AUTHORS"
+  const parts = name .split(".");
+  let token = (FILE_ICONS.names       )[name .toLowerCase()] || (FILE_ICONS.exts       )[name       ];          // "Dockerfile", "AUTHORS"
   for (let i = 1; !token && i < parts.length; i++) {
     const tail = parts.slice(i).join(".");
-    token = FILE_ICONS.exts[tail] || FILE_ICONS.exts[tail.toLowerCase()];
+    token = (FILE_ICONS.exts       )[tail] || (FILE_ICONS.exts       )[tail.toLowerCase()];
   }
-  token = token && FILE_ICONS.symbols[token] ? token : "default";
+  token = token && (FILE_ICONS.symbols       )[token] ? token : "default";
   return `<svg class="i file-type type-${kind} fi-${token}" viewBox="0 0 16 16" aria-hidden="true">`
-    + `${FILE_ICONS.symbols[token]}</svg>`;
+    + `${(FILE_ICONS.symbols       )[token]}</svg>`;
 }
 
 // ---- web links ------------------------------------------------------------------------------------------------------
@@ -60,7 +60,7 @@ const PRIVATE_SUFFIXES = ("localhost local localdomain home.arpa arpa ts.net alt
   + "invalid lan onion private test").split(" ");
 const INTERNAL_LABELS = new Set(["corp", "internal", "intranet"]);
 
-function publicHost(href) {
+function publicHost(href     ) {
   const m = /^https?:\/\/(?:[^/?#@]*@)?(\[[^\]]*\]|[^/?#:]*)/i.exec(href);
   const host = m ? m[1].toLowerCase().replace(/\.$/, "") : "";
   // an address by number (IPv4, IPv6) is local or private far more often than not; it is never sent
@@ -127,16 +127,16 @@ const BRAND_PATHS = {
 const BRAND_HOSTS = [["github.com", "github"], ["githubusercontent.com", "github"], ["ghe.com", "github"],
   ["gitlab.com", "gitlab"], ["bitbucket.org", "bitbucket"], ["codeberg.org", "codeberg"], ["gitea.com", "gitea"],
   ["gitee.com", "gitee"], ["sr.ht", "sourcehut"]];
-function brandOf(host) {
+function brandOf(host     ) {
   return BRAND_HOSTS.find(([h]) => host === h || host.endsWith("." + h))?.[1] ?? null;
 }
 
-function webIcon(href) {
+function webIcon(href     ) {
   const host = publicHost(href);
   const brand = host && brandOf(host);
   if (brand) {
     return `<svg class="web-icon brand-${brand}" viewBox="0 0 24 24" aria-hidden="true">`
-      + `<path fill="currentColor" d="${BRAND_PATHS[brand]}"></path></svg>`;
+      + `<path fill="currentColor" d="${(BRAND_PATHS       )[brand]}"></path></svg>`;
   }
   if (!host || faviconFailed.has(host)) return glyph("globe", "i web-icon");
   const src = `https://www.google.com/s2/favicons?domain=${encodeURIComponent(host)}&amp;sz=32`;
@@ -145,7 +145,7 @@ function webIcon(href) {
 }
 
 // The icon and the first character (a bare address's scheme) share a line: an icon alone at a line's end is no link.
-function webLink(href, text) {
+function webLink(href     , text     ) {
   const first = /^(?:https?:\/\/|&[#\w]+;|[\uD800-\uDBFF][\uDC00-\uDFFF]|[^<&\u0000-\u0003\s])/.exec(text)?.[0] ?? "";
   return `<a class="web-link" href="${href}" target="_blank" rel="noopener noreferrer" title="${href}">`
     + `<span class="web-lead">${webIcon(href)}${first}</span>${text.slice(first.length)}</a>`;
@@ -224,18 +224,18 @@ CODE_WORDS.cpp += " " + CODE_WORDS.c;
 CODE_WORDS.jsonc = CODE_WORDS.json;
 const CODE_SETS = Object.fromEntries(Object.entries(CODE_WORDS).map(([k, v]) => [k, new Set(v.split(" "))]));
 const CODE_RULES = new Map();
-const tint = (kind, text) => kind ? `<span class="t-${kind}">${esc(text)}</span>` : esc(text);
+const tint = (kind     , text     ) => kind ? `<span class="t-${kind}">${esc(text)}</span>` : esc(text);
 
-function codeRules(lang) {
+function codeRules(lang     ) {
   if (CODE_RULES.has(lang)) return CODE_RULES.get(lang);
-  const rules = [];
-  const add = (kind, re) => rules.push([kind, new RegExp(re.source, re.flags + "y")]);
+  const rules      = [];
+  const add = (kind     , re     ) => rules.push([kind, new RegExp(re.source, re.flags + "y")]);
   const string = /"(?:\\[\s\S]|[^"\\\n])*(?:"|$)|'(?:\\[\s\S]|[^'\\\n])*(?:'|$)/;
   const blockComment = /\/\*[\s\S]*?(?:\*\/|$)/;
   const commentHash = new Set(["python", "bash", "ruby", "r", "yaml", "toml", "ini", "make", "dockerfile"]);
   if (lang === "latex") {
     add("c", /%[^\n]*/);
-    add((m) => tint("k", m[1]) + tint("p", "{") + tint("a", m[2]) + tint("p", "}"),
+    add((m     ) => tint("k", m[1]) + tint("p", "{") + tint("a", m[2]) + tint("p", "}"),
       /(\\(?:label|ref|eqref|pageref|autoref|cite[a-zA-Z]*|begin|end))\{([^{}\n]*)\}/);
     add("k", /\\(?:[A-Za-z@]+\*?|[^\n])/);
     add("p", /\$\$?|[{}\[\]_^&~]/);
@@ -287,7 +287,7 @@ function codeRules(lang) {
   }
   if (lang !== "latex" && lang !== "markup") {
     add("n", /\b(?:0[xX][\da-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][+-]?\d+)?)\b/);
-    add((m, at, code) => {
+    add((m     , at     , code     ) => {
       const word = m[0], key = ["sql", "yaml"].includes(lang) ? word.toLowerCase() : word;
       if (CODE_SETS[lang]?.has(key)) return tint("k", word);
       if (["json", "jsonc", "yaml", "toml", "ini", "bibtex"].includes(lang)) return esc(word);
@@ -300,13 +300,13 @@ function codeRules(lang) {
   return rules;
 }
 
-function highlight(code, lang) {
+function highlight(code     , lang     ) {
   lang = String(lang || "").toLowerCase();
-  lang = Object.hasOwn(CODE_ALIASES, lang) ? CODE_ALIASES[lang] : lang;
+  lang = Object.hasOwn(CODE_ALIASES, lang) ? (CODE_ALIASES       )[lang] : lang;
   if (code.length > 60000 || !(Object.hasOwn(CODE_WORDS, lang) || ["latex", "bibtex", "markup"].includes(lang))) {
     return esc(code);
   }
-  const rules = codeRules(lang), out = [];
+  const rules        = codeRules(lang), out = [];
   for (let at = 0; at < code.length;) {
     let found = false;
     for (const [kind, re] of rules) {
@@ -323,7 +323,7 @@ function highlight(code, lang) {
   return out.join("");
 }
 
-function codeBlock(code, lang) {
+function codeBlock(code     , lang     ) {
   return `<div class="code"><div class="code-bar"><span>${esc(lang || "")}</span>`
     + `<span class="code-tools"><button type="button" data-wrap title="Wrap lines" aria-label="Wrap lines"`
     + ` aria-pressed="false">${glyph("wrap")}</button><button type="button" data-copy title="Copy code"`
@@ -399,14 +399,14 @@ const MATH_STYLES = { mathrm: "normal", mathit: "italic", mathbf: "bold", boldsy
 
 // Native MathML supplies layout, stretchy fences and accessibility without a font download or a TeX runtime.
 // This is a bounded, deliberately non-executable TeX subset. Unknown or unfinished input stays visible as source.
-function tex(source, display = false, nested = 0) {
+function tex(source     , display = false, nested = 0)      {
   const src = String(source);
   if (src.length > 12000 || nested > 4) return null;
   let at = 0, depth = 0, steps = 0;
   const fail = () => { throw new Error("unsupported math"); };
-  const tag = (name, body, attrs = "") => `<${name}${attrs}>${body}</${name}>`;
-  const row = (body) => tag("mrow", body);
-  const op = (text, attrs = "") => tag("mo", esc(text), attrs);
+  const tag = (name     , body     , attrs = "") => `<${name}${attrs}>${body}</${name}>`;
+  const row = (body     ) => tag("mrow", body);
+  const op = (text     , attrs = "") => tag("mo", esc(text), attrs);
   const skip = () => {
     while (at < src.length) {
       if (/\s/.test(src[at])) at++;
@@ -417,8 +417,8 @@ function tex(source, display = false, nested = 0) {
   const readCommand = () => {
     const m = /^\\([a-zA-Z]+|[^\n])/.exec(src.slice(at));
     if (!m) fail();
-    at += m[0].length;
-    return m[1];
+    at += m [0].length;
+    return m [1];
   };
   const raw = () => {
     skip();
@@ -433,7 +433,7 @@ function tex(source, display = false, nested = 0) {
     }
     return fail();
   };
-  const group = () => {
+  const group = ()      => {
     skip();
     if (src[at] !== "{") return atom(true).html;
     at++;
@@ -444,16 +444,16 @@ function tex(source, display = false, nested = 0) {
   const delimiter = () => {
     skip();
     const escaped = src[at] === "\\", value = escaped ? readCommand() : src[at++];
-    const text = escaped ? Object.hasOwn(SYMBOLS, value) ? SYMBOLS[value] : value
+    const text = escaped ? Object.hasOwn(SYMBOLS, value) ? (SYMBOLS       )[value] : value
       : ({ "<": "⟨", ">": "⟩" })[value] || value;
     if (text === ".") return "";
     if (!text || !"()[]{}|‖⟨⟩⌊⌋⌈⌉/\\↑↓↕⇑⇓⇕".includes(text)) fail();
     return op(text, ' stretchy="true" fence="true"');
   };
-  const table = (env = "") => {
+  const table      = (env = "") => {
     const rows = [];
     let alignment = "", cells = [], bars = [], ruled = false;
-    const rules = [];                                 // rows with an \hline above them
+    const rules        = [];                                 // rows with an \hline above them
     if (env === "array") {
       skip();
       if (/^\[[tbc]\]/.test(src.slice(at))) at += 3;
@@ -524,11 +524,11 @@ function tex(source, display = false, nested = 0) {
     const fences = { pmatrix: ["(", ")"], bmatrix: ["[", "]"], Bmatrix: ["{", "}"],
       vmatrix: ["|", "|"], Vmatrix: ["‖", "‖"], cases: ["{", ""], dcases: ["{", ""] };
     if (!Object.hasOwn(fences, env)) return html;
-    const [left, right] = fences[env];
+    const [left, right] = (fences       )[env];
     return row(op(left, ' stretchy="true" fence="true"') + html
       + (right ? op(right, ' stretchy="true" fence="true"') : ""));
   };
-  const command = () => {
+  const command = ()      => {
     const name = readCommand();
     if (["frac", "dfrac", "tfrac", "cfrac", "binom", "dbinom", "tbinom"].includes(name)) {
       const binom = name.endsWith("binom");
@@ -555,7 +555,7 @@ function tex(source, display = false, nested = 0) {
       return { html: index ? tag("mroot", group() + index) : tag("msqrt", group()) };
     }
     if (name === "left") {
-      const left = delimiter(), body = seq(() => /^\\right\b/.test(src.slice(at)));
+      const left = delimiter(), body      = seq(() => /^\\right\b/.test(src.slice(at)));
       if (readCommand() !== "right") fail();
       return { html: row(left + body + delimiter()) };
     }
@@ -579,7 +579,7 @@ function tex(source, display = false, nested = 0) {
       if (limits) at++;
       const text = raw();
       if (/\\(?![{}%$&#_\\ ,:;!]|q?quad(?![A-Za-z]))/.test(text)) fail();
-      const plain = (part) => part.replace(/\\(q?quad|[,:;!])\s*/g, (_, space) => TEXT_SPACES[space])
+      const plain = (part     ) => part.replace(/\\(q?quad|[,:;!])\s*/g, (_     , space     ) => (TEXT_SPACES       )[space])
         .replace(/\\([{}%$&#_\\ ])/g, "$1");
       const attrs = name === "textbf" ? ' class="m-textbf"'
         : name === "textit" ? ' class="m-textit"' : "";
@@ -594,24 +594,24 @@ function tex(source, display = false, nested = 0) {
     }
     if (Object.hasOwn(MATH_ALPHABETS, name)) {
       const alphabet = MATH_ALPHABETS[name];
-      const body = group().replace(/<mi>([A-Za-z])<\/mi>/g, (_, c) => {
+      const body      = group().replace(/<mi>([A-Za-z])<\/mi>/g, (_     , c     ) => {
         const letter = alphabet.exceptions[c] || String.fromCodePoint(c.charCodeAt(0)
           + (/[A-Z]/.test(c) ? alphabet.upper - 65 : alphabet.lower - 97));
         return tag("mi", letter, ' mathvariant="normal"');
-      }).replace(/<mn>(\d+)<\/mn>/g, (whole, digits) => !alphabet.digit ? whole    // the indicator 𝟙
+      }).replace(/<mn>(\d+)<\/mn>/g, (whole     , digits     ) => !alphabet.digit ? whole    // the indicator 𝟙
         : tag("mn", [...digits].map((d) => String.fromCodePoint(alphabet.digit + Number(d))).join("")));
       return { html: body };
     }
     if (Object.hasOwn(MATH_STYLES, name)) {
-      return { html: tag("mstyle", group(), ` mathvariant="${MATH_STYLES[name]}" class="m-${name}"`) };
+      return { html: tag("mstyle", group(), ` mathvariant="${(MATH_STYLES       )[name]}" class="m-${name}"`) };
     }
     if (Object.hasOwn(ACCENTS, name)) {
       const below = name === "underline" || name === "underbrace";
-      return { html: tag(below ? "munder" : "mover", group() + op(ACCENTS[name], ' stretchy="true"'),
+      return { html: tag(below ? "munder" : "mover", group() + op((ACCENTS       )[name], ' stretchy="true"'),
         below ? ' accentunder="true"' : ' accent="true"'), forceLimits: name.endsWith("brace") };
     }
     if (["overset", "underset", "stackrel"].includes(name)) {
-      const over = group(), base = group();
+      const over      = group(), base      = group();
       return { html: tag(name === "underset" ? "munder" : "mover", base + over) };
     }
     if (["displaystyle", "textstyle", "scriptstyle", "scriptscriptstyle"].includes(name)) {
@@ -623,18 +623,18 @@ function tex(source, display = false, nested = 0) {
       const size = name === "scriptstyle" ? "1" : name === "scriptscriptstyle" ? "2" : "0";
       return { html: tag("mstyle", body, ` displaystyle="${name === "displaystyle"}" scriptlevel="${size}"`) };
     }
-    if (Object.hasOwn(MATH_SPACES, name)) return { html: `<mspace width="${MATH_SPACES[name]}"></mspace>` };
+    if (Object.hasOwn(MATH_SPACES, name)) return { html: `<mspace width="${(MATH_SPACES       )[name]}"></mspace>` };
     if (name === "pmod") {
       return { html: row(`<mspace width="${display ? "1em" : ".444em"}"></mspace>` + op("(") + tag("mi", "mod")
         + '<mspace width=".333em"></mspace>' + group() + op(")")) };
     }
     if (/^[lr][vV]ert$/.test(name)) {                 // said to open or close, so both bars are set alike
-      return { html: op(SYMBOLS[name], ` form="${name[0] === "l" ? "prefix" : "postfix"}" stretchy="false"`) };
+      return { html: op((SYMBOLS       )[name], ` form="${name[0] === "l" ? "prefix" : "postfix"}" stretchy="false"`) };
     }
     if (name === "not") {
       const struck = /^<(mo|mi)[^>]*>([^<]+)<\/\1>$/.exec(atom(true).html);
       if (!struck) fail();
-      return { html: tag("mo", NEGATED[struck[2]] || struck[2] + "\u0338") };
+      return { html: tag("mo", (NEGATED       )[struck [2]] || struck [2] + "\u0338") };
     }
     if (name === "nonumber" || name === "notag") return { html: "" };
     if (name === "label") { raw(); return { html: "" }; }
@@ -659,7 +659,7 @@ function tex(source, display = false, nested = 0) {
       }
       // The long arrow as an identifier: Chromium sets a label far above an operator and does not stretch it anyway.
       const kind = name.slice(1), long = (/^[A-Z]/.test(kind) ? "Long" : "long") + kind.toLowerCase();
-      const over = group(), arrow = tag("mi", SYMBOLS[long], ' mathvariant="normal"');
+      const over      = group(), arrow = tag("mi", (SYMBOLS       )[long], ' mathvariant="normal"');
       const gap = '<mspace width=".278em"></mspace>';
       return { html: gap + (under ? tag("munderover", arrow + under + over) : tag("mover", arrow + over)) + gap };
     }
@@ -668,7 +668,7 @@ function tex(source, display = false, nested = 0) {
         limits: /^(lim|limsup|liminf|max|min|sup|inf)$/.test(name) };
     }
     if (Object.hasOwn(SYMBOLS, name)) {
-      const symbol = SYMBOLS[name];
+      const symbol = (SYMBOLS       )[name];
       const large = /^(sum|prod|coprod|int|iint|iiint|oint|bigcup|bigcap|bigvee|bigwedge|bigoplus|bigotimes)$/
         .test(name);
       const identifier = /^[\p{L}]$/u.test(symbol);
@@ -677,7 +677,7 @@ function tex(source, display = false, nested = 0) {
     }
     return fail();
   };
-  const atom = (single = false) => {
+  const atom = (single = false)      => {
     if (++depth > 64 || ++steps > 6000) fail();
     try {
       skip();
@@ -687,7 +687,7 @@ function tex(source, display = false, nested = 0) {
       if (c === "{") return { html: group() };
       const number = (single ? /^\d/ : /^(?:\d+(?:\.\d+)?|\.\d+)/).exec(src.slice(at));
       if (number) { at += number[0].length; return { html: tag("mn", number[0]) }; }
-      const ch = String.fromCodePoint(src.codePointAt(at));
+      const ch = String.fromCodePoint((src       ).codePointAt(at));
       at += ch.length;
       if (/[\p{L}\p{N}]/u.test(ch)) return { html: tag("mi", esc(ch)) };
       if (c === "~") return { html: '<mspace width=".333em"></mspace>' };
@@ -695,8 +695,8 @@ function tex(source, display = false, nested = 0) {
         /[()[\]]/.test(c) ? ' stretchy="false"' : "") };
     } finally { depth--; }
   };
-  const scripted = () => {
-    const base = atom();
+  const scripted = ()      => {
+    const base      = atom();
     let sub = "", sup = "", primes = "";
     let limits = base.forceLimits || (base.limits && display);
     while (true) {
@@ -726,7 +726,7 @@ function tex(source, display = false, nested = 0) {
       : sub && sup ? "msubsup" : sub ? "msub" : "msup";
     return tag(name, base.html + sub + sup);
   };
-  const seq = (stop) => {
+  const seq = (stop     )      => {
     if (++depth > 64) fail();
     try {
       const out = [];
@@ -742,7 +742,7 @@ function tex(source, display = false, nested = 0) {
 }
 
 // Keep the original TeX in semantics for assistive tools; unsupported input is escaped, never silently dropped.
-function mathHtml(source, display, block = false) {
+function mathHtml(source     , display     , block = false) {
   source = source.trim();
   const drawn = tex(source, display), cls = display ? "math display" : "math";
   if (drawn === null) return `<code class="${cls} m-src">${esc(source)}</code>`;
@@ -761,13 +761,13 @@ const INLINE_MATH = new RegExp([
 ].join("|"), "g");
 // Short names, numbers and punctuation with no word among them are a formula too: f(x), O(n), (a, b), -x, n!.
 const PLAIN_MATH = /^(?=.*[A-Za-z\d])(?!.*[A-Za-z]{3})[A-Za-z\d'()[\],.!:;*/\s-]+$/;
-const looksLikeMath = (s) => /^\d+$/.test(s) || /^[A-Za-z]$/.test(s)
+const looksLikeMath = (s     ) => /^\d+$/.test(s) || /^[A-Za-z]$/.test(s)
   || (/[\\^_=+<>{}|]|^[A-Za-z]{1,2}('*)$|^[A-Za-z]\w?\s*[-*/]\s*\w|\d/.test(s) || PLAIN_MATH.test(s))
   && !/^\d+([.,]\d+)?$/.test(s.trim());
 // Where a line holds math, so that a | or a \| in a formula is left to the formula.
-function mathSpans(line) {
+function mathSpans(line     ) {
   const spans = [];
-  for (const m of line.replace(/`[^`\n]+`/g, (code) => " ".repeat(code.length)).matchAll(INLINE_MATH)) {
+  for (const m of line.replace(/`[^`\n]+`/g, (code     ) => " ".repeat(code.length)).matchAll(INLINE_MATH)) {
     if (m[4] === undefined || looksLikeMath(m[4])) spans.push([m.index, m.index + m[0].length]);
   }
   return spans;
@@ -775,14 +775,14 @@ function mathSpans(line) {
 
 // ---- Markdown -------------------------------------------------------------------------------------------------------
 // Match escaped text without swallowing HTML entities used as quotes or angle brackets, or held inline markup.
-function bareWebLinks(source, link) {
+function bareWebLinks(source     , link     ) {
   const address = new RegExp(/(?<![\w/@.+-])https?:\/\//.source
     + /(?:(?!&(?:lt|gt|quot|#39);)[^\s<>\u0000-\u0003，。！？；：、“”‘’（）【】《》])+/.source, "gi");
-  return source.replace(address, (whole) => {
+  return source.replace(address, (whole     ) => {
     let href = whole;
     // Sentence punctuation and unmatched wrappers belong to the prose, not to the destination.
     while (href) {
-      const last = href.slice(-1), open = { ")": "(", "]": "[", "}": "{" }[last];
+      const last = href.slice(-1), open = ({ ")": "(", "]": "[", "}": "{" }       )[last];
       if (open) {
         if (href.split(last).length <= href.split(open).length) break;
       } else if (!/[.,;:!?*~]/.test(last) || /&(?:amp|lt|gt|quot|#39);$/.test(href)) break;
@@ -793,9 +793,9 @@ function bareWebLinks(source, link) {
   });
 }
 
-function inline(source) {
+function inline(source     ) {
   // code first, then math: a $ in `code` is code; both are put back once the rest is marked up
-  const codes = [], maths = [];
+  const codes      = [], maths      = [];
   let s = String(source).replace(/[\u0000-\u0003]/g, "").replace(/`([^`\n]+)`/g, (_, code) => {
     codes.push(esc(code));
     return `\u0000${codes.length - 1}\u0000`;
@@ -806,14 +806,14 @@ function inline(source) {
     return `\u0002${maths.length - 1}\u0002`;
   });
   s = esc(s);
-  const links = [];
-  const hold = (html) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
+  const links      = [];
+  const hold = (html     ) => { links.push(html); return `\u0001${links.length - 1}\u0001`; };
   // an image of the machine's own (a path) is shown, fetched through the session; one on the web stays a link
   s = s.replace(/!\[([^\]\n]*)\]\(([^\s)]+)\)/g, (_, alt, src) => hold(/^https?:\/\//.test(src)
     ? webLink(src, alt || src)
     : `<img class="md-img" alt="${alt}" data-path="${src}">`));
   // an address may hold parentheses of its own (Wikipedia's do): a pair inside it is part of it
-  const link = (href, text) => hold(webLink(href, text));
+  const link = (href     , text     ) => hold(webLink(href, text));
   const destination = new RegExp(/\[([^\]\n]+)\]\([ \t]*/.source
     + /(&lt;[^\n]*?&gt;|(?:[^\s()\u0000-\u0003]|\([^\s()\u0000-\u0003]*\))+)/.source
     + /(?:\s+&quot;[^\n]*?&quot;)?[ \t]*\)/.source, "g");
@@ -835,18 +835,18 @@ function inline(source) {
        .replace(/(^|[^_\w])_([^_\s][^_\n]*)_(?![_\w])/g, "$1<em>$2</em>")
        .replace(/~~([^~\n]+)~~/g, "<del>$1</del>")
        .replace(/\n/g, "<br>")
-       .replace(/\u0001(\d+)\u0001/g, (_, i) => links[i])
-       .replace(/\u0002(\d+)\u0002/g, (_, i) => maths[i]);
+       .replace(/\u0001(\d+)\u0001/g, (_     , i     ) => links[i])
+       .replace(/\u0002(\d+)\u0002/g, (_     , i     ) => maths[i]);
   return s.replace(/\u0000(\d+)\u0000/g, (_, i) => `<code>${codes[i]}</code>`);
 }
 
-function markdown(source) {
+function markdown(source     )      {
   const lines = String(source).replace(/\r\n?/g, "\n").split("\n");
   const out = [];
-  let para = [];
+  let para      = [];
   // a line break the model wrote stays one, as in the terminal and in other chat interfaces
-  const flush = () => { if (para.length) { out.push(`<p>${inline(para.join("\n"))}</p>`); para = []; } };
-  const cells = (row) => {                            // a | inside `code` or $math$ is not a column's edge
+  const flush      = () => { if (para.length) { out.push(`<p>${inline(para.join("\n"))}</p>`); para = []; } };
+  const cells = (row     ) => {                            // a | inside `code` or $math$ is not a column's edge
     const out = [], text = row.trim().replace(/^\|/, "").replace(/(?<!\\)\|$/, ""), spans = mathSpans(text);
     let cell = "", code = false;
     for (let at = 0; at < text.length; at++) {
@@ -861,11 +861,11 @@ function markdown(source) {
     return out;
   };
   // Display math from line i, on one line or several: where it ends, and its html when nothing follows the close.
-  const displayMath = (i) => {
+  const displayMath = (i     ) => {
     const open = /^\s*(\$\$|\\\[)/.exec(lines[i]), bare = !open && BARE_ENVS.exec(lines[i]);
     if (!open && !bare) return null;
-    const close = bare ? `\\end{${bare[1]}}` : open[1] === "$$" ? "$$" : "\\]";
-    const rest = bare ? lines[i] : lines[i].slice(open.index + open[0].length);
+    const close = bare ? `\\end{${bare[1]}}` : open [1] === "$$" ? "$$" : "\\]";
+    const rest = bare ? lines[i] : lines[i].slice(open .index + open [0].length);
     const body = [];
     let end = rest.indexOf(close), j = i;
     if (end >= 0) body.push(rest.slice(0, end));
@@ -896,7 +896,7 @@ function markdown(source) {
       i = display.end;
     } else if (/^#{1,6}\s/.test(line)) {
       flush();
-      const tag = `h${line.match(/^#+/)[0].length}`;
+      const tag = `h${line .match(/^#+/) [0].length}`;
       out.push(`<${tag}>${inline(line.replace(/^#+\s+/, "").replace(/\s+#+$/, ""))}</${tag}>`);
     } else if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(line)) {
       flush();
@@ -939,7 +939,7 @@ function markdown(source) {
           continue;
         }
         const indent = item[1].length, tag = /\d/.test(item[2]) ? "ol" : "ul";
-        while (stack.length && indent < stack[stack.length - 1].indent) html += `</li></${stack.pop().tag}>`;
+        while (stack.length && indent < stack[stack.length - 1].indent) html += `</li></${stack .pop() .tag}>`;
         if (!stack.length || indent > stack[stack.length - 1].indent) {
           stack.push({ indent, tag });
           const start = tag === "ol" ? parseInt(item[2], 10) : 1;
@@ -952,7 +952,7 @@ function markdown(source) {
           : `<li>${inline(item[3])}`;
       }
       i--;
-      while (stack.length) html += `</li></${stack.pop().tag}>`;
+      while (stack.length) html += `</li></${stack .pop() .tag}>`;
       out.push(html);
     } else if (/^\s*>/.test(line)) {
       flush();
@@ -981,26 +981,26 @@ const EXT_LANG = {
   makefile: "make", tex: "latex", latex: "latex", sty: "latex", cls: "latex", bib: "bibtex",
   html: "html", htm: "html", xml: "xml", svg: "xml",
 };
-const langOf = (path) => {
+const langOf = (path     ) => {
   const name = path.split("/").pop().toLowerCase();
-  return EXT_LANG[name] || EXT_LANG[name.split(".").pop()] || "";
+  return (EXT_LANG       )[name] || (EXT_LANG       )[name.split(".").pop()] || "";
 };
 
-function diffHtml(patch, split = false) {
-  const files = [];
-  let current = null;
+function diffHtml(patch     , split = false) {
+  const files        = [];
+  let current      = null;
   for (const line of String(patch).split("\n")) {
     if (line.startsWith("diff --git ")) {
       const name = line.match(/ b\/(.*)$/);
       current = { path: name ? name[1] : line.slice(11), rows: [] };
       files.push(current);
     } else if (current && !/^(index |--- |\+\+\+ |new file|deleted file|old mode|new mode|similarity)/.test(line)) {
-      current.rows.push(line);
+      current.rows.push((line));
     }
   }
   // each line with its number (the new file's, or the old one's for a removed line): a click on the number
   // comments on that line
-  const cell = (row, lang) => {
+  const cell = (row     , lang     ) => {
     if (row === undefined) return '<div class="d-empty"></div>';
     const { line, num } = row;
     const cls = line.startsWith("@@") ? "d-hunk" : line.startsWith("+") ? "d-add"
@@ -1017,12 +1017,12 @@ function diffHtml(patch, split = false) {
     const lang = langOf(f.path);
     while (f.rows.length && f.rows[f.rows.length - 1] === "") f.rows.pop();      // the patch's last newline
     let oldNo = 0, newNo = 0;
-    const numbered = f.rows.map((line) => {
-      const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
+    const numbered = f.rows.map((line     ) => {
+      const hunk = (line).match(/^@@ -(\d+)(?:,\d+)? \+(\d+)/);
       if (hunk) { oldNo = +hunk[1]; newNo = +hunk[2]; return { line, num: 0 }; }
-      if (line.startsWith("+")) return { line, num: newNo++ };
-      if (line.startsWith("-")) return { line, num: oldNo++ };
-      if (line.startsWith(" ")) { oldNo++; return { line, num: newNo++ }; }
+      if ((line).startsWith("+")) return { line, num: newNo++ };
+      if ((line).startsWith("-")) return { line, num: oldNo++ };
+      if ((line).startsWith(" ")) { oldNo++; return { line, num: newNo++ }; }
       return { line, num: 0 };
     });
     const rows = [];
@@ -1031,16 +1031,16 @@ function diffHtml(patch, split = false) {
       if (!split) { rows.push(cell(row, lang)); continue; }
       if (/^[+-]/.test(line)) {
         const removed = [], added = [];
-        while (i < numbered.length && numbered[i].line.startsWith("-")) removed.push(numbered[i++]);
-        while (i < numbered.length && numbered[i].line.startsWith("+")) added.push(numbered[i++]);
+        while (i < numbered.length && (numbered[i].line).startsWith("-")) removed.push(numbered[i++]);
+        while (i < numbered.length && (numbered[i].line).startsWith("+")) added.push(numbered[i++]);
         i--;
         for (let n = 0; n < Math.max(removed.length, added.length); n++) {
           rows.push(`<div class="d-pair">${cell(removed[n], lang)}${cell(added[n], lang)}</div>`);
         }
-      } else if (line.startsWith(" ")) rows.push(`<div class="d-pair">${cell(row, lang)}${cell(row, lang)}</div>`);
+      } else if ((line).startsWith(" ")) rows.push(`<div class="d-pair">${cell(row, lang)}${cell(row, lang)}</div>`);
       else rows.push(cell(row, lang));
     }
-    const width = f.rows.reduce((longest, line) => Math.max(longest, [...line.slice(1)]
+    const width = f.rows.reduce((longest     , line     ) => Math.max(longest, [...(line).slice(1)]
       .reduce((n, ch) => n + (ch.charCodeAt(0) > 255 ? 2 : 1), 0)), 12) + 10;
     return `<details class="d-file" data-path="${esc(f.path)}" open><summary>${fileIcon(f.path)}${esc(f.path)}`
       + `</summary><div class="d-body${split ? " split" : ""}" style="--split-width:${width}ch">`

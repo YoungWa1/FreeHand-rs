@@ -1,4 +1,3 @@
-// @ts-nocheck — migrated from plain JS; types are added incrementally (tracked in docs/18).
 // The page of `freehand web` and of the desktop app. No dependencies: it talks to server.py with fetch and one
 // EventSource per open session, and draws what control.py reports. md.js turns text into markup.
 "use strict";
@@ -56,7 +55,7 @@ const icon: any = (name: string) => {
   svg.setAttribute("class", "i");
   svg.setAttribute("aria-hidden", "true");
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
-  path.setAttribute("d", ICONS[name]);
+  path.setAttribute("d", (ICONS as any)[name]);
   if (name === "more" || name === "moreVertical") path.setAttribute("stroke-width", "2.6");
   svg.append(path);
   return svg;
@@ -65,7 +64,7 @@ const icon: any = (name: string) => {
 // and slid along by that much so the loop has no seam
 const activityGlyph = () => {
   const ns = "http://www.w3.org/2000/svg", svg = icon("activity");
-  const node = (name, attrs) => {
+  const node = (name: any, attrs: any) => {
     const n = document.createElementNS(ns, name);
     for (const [k, v] of Object.entries(attrs)) n.setAttribute(k, v);
     return n;
@@ -95,10 +94,10 @@ const view: any = {
   assetTimer: null, latestSettle: 0, sendMode: "steer",
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
-const recall = (key, fallback) => {
-  try { return JSON.parse(localStorage.getItem(key)) ?? fallback; } catch { return fallback; }
+const recall = (key: any, fallback: any) => {
+  try { return JSON.parse((localStorage as any).getItem(key)) ?? fallback; } catch { return fallback; }
 };
-const keep = (key, value) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
+const keep = (key: any, value: any) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
 view.folded = new Set(recall("folded", []));
 view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
 view.unfolded = new Set();                            // projects showing every session, not only the latest few
@@ -107,7 +106,7 @@ view.next = recall("next", null);                     // the model and effort pi
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
 // (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
 // "The request failed." where api() would say the page is stale. Not named "answer": tests assign that global.
-const readResponse = async (response) => {
+const readResponse = async (response: any) => {
   const data = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
   if (response.status === 401 || response.status === 403) throw Object.assign(new Error(STALE), { code: "stale" });
   if (!response.ok) {
@@ -131,14 +130,14 @@ async function api(path: string, body?: any): Promise<any> {
 const GONE = "FreeHand-rs's server cannot be reached. Is `freehand web` still running? What you typed is kept.";
 const STALE = "This page is from a server that has since restarted. Open the address `freehand web` printed "
   + "(running it again prints it); what you typed is kept.";
-const at = (path) => `/api/sessions/${view.session}/${path}`;
-const withTicket = (path, ticket) => `${path}${path.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticket)}`;
-const eventsPath = (id, seq, ticket) => { const after = seq != null && Number.isFinite(Number(seq)) ? `after=${encodeURIComponent(Number(seq))}` : ""; return withTicket(`/api/sessions/${id}/events${after ? `?${after}` : ""}`, ticket); };
-const authURL = (path) => {
+const at = (path: any) => `/api/sessions/${view.session}/${path}`;
+const withTicket = (path: any, ticket: any) => `${path}${path.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticket)}`;
+const eventsPath = (id: any, seq: any, ticket: any) => { const after = seq != null && Number.isFinite(Number(seq)) ? `after=${encodeURIComponent(Number(seq))}` : ""; return withTicket(`/api/sessions/${id}/events${after ? `?${after}` : ""}`, ticket); };
+const authURL = (path: any) => {
   if (!view.assetTicket) throw new Error("This conversation has no asset ticket; reopen it.");
   return withTicket(path, view.assetTicket);
 };
-const scheduleAssetTicket = (id, expiresIn) => {
+const scheduleAssetTicket = (id: any, expiresIn: any) => {
   clearTimeout(view.assetTimer);
   view.assetTimer = null;
   if (!(Number(expiresIn) > 0)) return;
@@ -147,7 +146,7 @@ const scheduleAssetTicket = (id, expiresIn) => {
 };
 // The ticket the page holds is given more time, not replaced: the URLs already built with it (an image not loaded
 // yet, the event stream when it reconnects) carry it, and a new one would leave them refused once the old ran out.
-const refreshAssetTicket = async (id) => {
+const refreshAssetTicket = async (id: any) => {
   const held = view.assetTicket, load = sessionLoad;
   const current = () => view.session === id && load === sessionLoad;
   try {
@@ -163,22 +162,22 @@ const refreshAssetTicket = async (id) => {
     if (current()) view.assetTimer = setTimeout(() => { void refreshAssetTicket(id); }, 30000);
   }
 };
-const exportSession = async (id, format = "") => {
+const exportSession = async (id: any, format = "") => {
   try {
     const blob = await fetchBlob(`/api/sessions/${id}/export${format ? `?format=${format}` : ""}`);
     saveBlob(blob, `freehand-${id}.${format || "html"}`);
   } catch (err) {
-    notice(err.message);
+    notice((err as any).message);
   }
 };
-const downloadFile = async (sid, path, name) => {
+const downloadFile = async (sid: any, path: any, name: any) => {
   try {
     saveBlob(await fetchBlob(`/api/sessions/${sid}/download?path=${encodeURIComponent(path)}`), name);
   } catch (err) {
-    notice(err.message);
+    notice((err as any).message);
   }
 };
-const fetchBlob = async (path) => {
+const fetchBlob = async (path: any) => {
   let response;
   try {
     response = await fetch(path, { headers: window.freehandAuthHeaders() });
@@ -192,7 +191,7 @@ const fetchBlob = async (path) => {
   }
   return response.blob();
 };
-const saveURL = (url, name) => {
+const saveURL = (url: any, name: any) => {
   const a = el("a");
   a.href = url;
   a.download = name;
@@ -200,16 +199,16 @@ const saveURL = (url, name) => {
   a.click();
   a.remove();
 };
-const saveBlob = (blob, name) => {
+const saveBlob = (blob: any, name: any) => {
   const url = URL.createObjectURL(blob);
   saveURL(url, name);
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 };
 const locationBody = () => view.cwd === null ? { project: null } : { cwd: view.cwd };
-const withCwd = (path) => view.cwd === undefined ? path
+const withCwd = (path: any) => view.cwd === undefined ? path
   : `${path}${path.includes("?") ? "&" : "?"}${view.cwd === null ? "no_project=1"
     : `cwd=${encodeURIComponent(view.cwd)}`}`;
-const fetchConnectionModels = async (id) => {
+const fetchConnectionModels = async (id: any) => {
   let response;
   try {
     response = await fetch(withCwd(`/api/models?connection=${encodeURIComponent(id)}`),
@@ -221,14 +220,14 @@ const fetchConnectionModels = async (id) => {
 };
 
 // ---- small things -------------------------------------------------------------------------------------------------
-const cap = (text) => {
+const cap = (text: any) => {
   const value = String(text ?? "");
   return value.charAt(0).toUpperCase() + value.slice(1);
 };
 
 // A popover shares the browser's top layer with modal dialogs; z-index alone cannot put a notice above them.
 const toastHost = $("toasts");
-let toastObserver = null;
+let toastObserver: any = null;
 function placeToasts() {
   const host = toastHost;
   const parent = host.childElementCount
@@ -253,8 +252,8 @@ function toast(text: any, action: any = null, mark: any = null) {
     node.append(badge);
   }
   node.append(el("span", "toast-message", cap(text)));
-  let timer;
-  const pause = () => clearTimeout(timer);
+  let timer: any;
+  const pause: any = () => clearTimeout(timer);
   const leave = () => {
     if (!node.isConnected) return;
     node.classList.add("out");
@@ -264,7 +263,7 @@ function toast(text: any, action: any = null, mark: any = null) {
   node.addEventListener("pointerenter", pause);
   node.addEventListener("pointerleave", arm);
   node.addEventListener("focusin", pause);
-  node.addEventListener("focusout", (event) => { if (!node.contains(event.relatedTarget)) arm(); });
+  node.addEventListener("focusout", (event: any) => { if (!node.contains(event.relatedTarget)) arm(); });
   if (action) {
     const button = el("button", "", action[0]);
     button.type = "button";
@@ -287,13 +286,13 @@ function toast(text: any, action: any = null, mark: any = null) {
 
 // For a screen reader: said once, politely (the conversation itself is not a live region, or every word of a
 // streaming reply would be read out as it comes).
-function announce(text) {
+function announce(text: any) {
   const box = $("announce");
   box.textContent = "";
   setTimeout(() => { box.textContent = text; }, 50);
 }
 
-function recordDiag(where, detail) {
+function recordDiag(where: any, detail: any) {
   view.diag.push({ at: new Date().toISOString(), where, detail: String(detail || "").slice(0, 500) });
   if (view.diag.length > 30) view.diag.shift();
 }
@@ -340,24 +339,24 @@ window.addEventListener("unhandledrejection", (event) => {
   notice(`Unexpected error: ${msg}`, { copyDiag: true });
 });
 
-async function copy(text, said = "copied", button = null) {
+async function copy(text: any, said = "copied", button = null) {
   try {
     await navigator.clipboard.writeText(text);
     if (button) {
-      if (!button._copyOriginal) button._copyOriginal = [button.innerHTML, button.title,
-                                                        button.getAttribute("aria-label")];
-      clearTimeout(button._copyTimer);
-      button.replaceChildren(icon("check"));
-      button.classList.add("copied");
-      button.title = "Copied";
-      button.setAttribute("aria-label", "Copied");
-      button._copyTimer = setTimeout(() => {
-        const [html, title, label] = button._copyOriginal;
-        button.innerHTML = html;
-        button.title = title;
-        if (label === null) button.removeAttribute("aria-label"); else button.setAttribute("aria-label", label);
-        button.classList.remove("copied");
-        button._copyOriginal = null;
+      if (!(button as any)._copyOriginal) (button as any)._copyOriginal = [(button as any).innerHTML, (button as any).title,
+                                                        (button as any).getAttribute("aria-label")];
+      clearTimeout((button as any)._copyTimer);
+      (button as any).replaceChildren(icon("check"));
+      (button as any).classList.add("copied");
+      (button as any).title = "Copied";
+      (button as any).setAttribute("aria-label", "Copied");
+      (button as any)._copyTimer = setTimeout(() => {
+        const [html, title, label] = (button as any)._copyOriginal;
+        (button as any).innerHTML = html;
+        (button as any).title = title;
+        if (label === null) (button as any).removeAttribute("aria-label"); else (button as any).setAttribute("aria-label", label);
+        (button as any).classList.remove("copied");
+        (button as any)._copyOriginal = null;
       }, 1600);
       announce(said);
     } else toast(said);
@@ -366,38 +365,38 @@ async function copy(text, said = "copied", button = null) {
   }
 }
 
-const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`
+const tokens = (n: any) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n / 1000).toFixed(n >= 1e5 ? 0 : 1)}K`
   : String(n || 0);
-const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
+const short = (path: any) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
   ? "~" + path.slice(view.overview.home.length) : path;
 const plural = (n: any, word: any): string => `${n} ${word}${n === 1 ? "" : "s"}`;
 
-function duration(s) {
+function duration(s: any) {
   s = Math.round(s);
   return s >= 3600 ? `${Math.floor(s / 3600)}h ${Math.floor((s % 3600) / 60)}m`
     : s >= 60 ? `${Math.floor(s / 60)}m ${s % 60}s` : `${s}s`;
 }
 
-const when = (ts) => {
+const when = (ts: any) => {
   const s = Math.max(Date.now() / 1000 - ts, 0);
   return s < 90 ? "now" : s < 3600 ? `${Math.round(s / 60)}m` : s < 86400 ? `${Math.round(s / 3600)}h`
     : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
       : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
 };
-const baseName = (path) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || "/";
+const baseName = (path: any) => String(path || "").split(/[\\/]/).filter(Boolean).pop() || "/";
 // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
-const effortName = (effort, offered) => (effort === "none" ? "Off"
+const effortName = (effort: any, offered: any) => (effort === "none" ? "Off"
   : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
-  : ({ xhigh: "Extra high" })[effort] || cap(effort));
+  : (({ xhigh: "Extra high" }) as any)[effort] || cap(effort));
 // The levels in order, as the server has them (session.fit_effort): the nearest offered one, a higher one on a tie,
 // and thinking is never turned off in place of a level.
 const LEVELS = ["none", "low", "medium", "high", "xhigh", "max"];
-function fitEffort(effort, offered) {
+function fitEffort(effort: any, offered: any) {
   if (!offered?.length || offered.includes(effort)) return effort;
   const at = LEVELS.includes(effort) ? LEVELS.indexOf(effort) : LEVELS.indexOf("high");
-  const on = offered.filter((e) => e !== "none"), choices = on.length ? on : offered;
-  const far = (e) => Math.abs(LEVELS.indexOf(e) - at);
-  return choices.reduce((best, e) => (far(e) < far(best) || (far(e) === far(best)
+  const on = offered.filter((e: any) => e !== "none"), choices = on.length ? on : offered;
+  const far = (e: any) => Math.abs(LEVELS.indexOf(e) - at);
+  return choices.reduce((best: any, e: any) => (far(e) < far(best) || (far(e) === far(best)
     && LEVELS.indexOf(e) > LEVELS.indexOf(best)) ? e : best));
 }
 
@@ -408,18 +407,18 @@ function applyTheme(theme = "dark") {
 
 // Menu rows: [label, action, cls, shortcut], "-" for a rule, a bare string for a heading.
 function closeMenus() {
-  document.querySelectorAll(".pop").forEach((p) => { if (p._cleanup) p._cleanup(); p.remove(); });
+  document.querySelectorAll(".pop").forEach((p) => { if ((p as any)._cleanup) (p as any)._cleanup(); p.remove(); });
   document.querySelectorAll("[data-menu].open").forEach((b) => b.classList.remove("open"));
   view.menuFrom?.setAttribute("aria-expanded", "false");
   view.menuFrom = null;
 }
 
-function sameMenu(anchor) {
+function sameMenu(anchor: any) {
   return view.menuFrom === anchor
     || Boolean(anchor.dataset.menu && anchor.dataset.menu === view.menuFrom?.dataset.menu);
 }
 
-function toggleMenuClosed(anchor) {
+function toggleMenuClosed(anchor: any) {
   if (!document.querySelector(".pop") || !sameMenu(anchor)) return false;
   leaveMenu();
   return true;
@@ -437,8 +436,8 @@ function leaveMenu() {
   if (again) again.classList.remove("open");
 }
 
-function watchMenu(pop, anchor) {
-  const away = (event) => {
+function watchMenu(pop: any, anchor: any) {
+  const away = (event: any) => {
     const trigger = event.target.closest?.("[data-menu]");
     if (pop.contains(event.target) || anchor?.contains(event.target) || (trigger && sameMenu(trigger))) return;
     closeMenus();
@@ -457,12 +456,12 @@ function watchMenu(pop, anchor) {
 }
 
 // A menu grows out of its control: from the side it opened on, at the control's middle.
-function growFrom(pop, box, left, below) {
+function growFrom(pop: any, box: any, left: any, below: any) {
   const x = Math.min(Math.max(box.left + box.width / 2 - left, 0), pop.offsetWidth);
   pop.style.transformOrigin = `${Math.round(x)}px ${below ? "top" : "bottom"}`;
 }
 
-function popMenu(anchor, rows, cls = "", point = null) {
+function popMenu(anchor: any, rows: any, cls = "", point = null) {
   if (!point && toggleMenuClosed(anchor)) return;
   closeMenus();
   view.menuFrom = anchor;
@@ -485,9 +484,9 @@ function popMenu(anchor, rows, cls = "", point = null) {
   }
   pop.tabIndex = -1;
   pop.setAttribute("role", "menu");
-  pop.querySelectorAll("button").forEach((b) => b.setAttribute("role", "menuitem"));
+  pop.querySelectorAll("button").forEach((b: any) => b.setAttribute("role", "menuitem"));
   let prefix = "", typedAt = 0;
-  pop.addEventListener("keydown", (event) => {
+  pop.addEventListener("keydown", (event: any) => {
     if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
     // Let the browser move from the trigger to its next/previous control after dismissing the menu.
     if (event.key === "Tab") { leaveMenu(); return; }
@@ -515,8 +514,8 @@ function popMenu(anchor, rows, cls = "", point = null) {
   setTimeout(() => { if (pop.isConnected) pop.focus({ preventScroll: true }); });
   watchMenu(pop, point ? null : anchor);
   if (point) {
-    pop.style.left = `${Math.max(8, Math.min(point.clientX, innerWidth - pop.offsetWidth - 8))}px`;
-    pop.style.top = `${Math.max(8, Math.min(point.clientY, innerHeight - pop.offsetHeight - 8))}px`;
+    pop.style.left = `${Math.max(8, Math.min((point as any).clientX, innerWidth - pop.offsetWidth - 8))}px`;
+    pop.style.top = `${Math.max(8, Math.min((point as any).clientY, innerHeight - pop.offsetHeight - 8))}px`;
     pop.style.transformOrigin = "top left";
     return pop;
   }
@@ -531,11 +530,11 @@ function popMenu(anchor, rows, cls = "", point = null) {
 
 // ---- dialogs ------------------------------------------------------------------------------------------------------
 const dialog = $("dialog");
-let dialogResolve = null;
+let dialogResolve: any = null;
 // A dismissal is a click on the backdrop, not a drag that happens to end there.
-function dismissOnOutside(box, done) {
-  let down = null;
-  const outside = (event) => {
+function dismissOnOutside(box: any, done: any) {
+  let down: any = null;
+  const outside = (event: any) => {
     if (!box.open || [...document.querySelectorAll("dialog[open]")].at(-1) !== box) return false;
     if (box.classList.contains("picture")) {
       return !event.target.closest("img,button,a,input,select,textarea,.picture-controls,.pop");
@@ -544,10 +543,10 @@ function dismissOnOutside(box, done) {
     const r = box.getBoundingClientRect();
     return event.clientX < r.left || event.clientX > r.right || event.clientY < r.top || event.clientY > r.bottom;
   };
-  const start = (event) => {
+  const start = (event: any) => {
     down = event.button === 0 && outside(event) ? { id: event.pointerId, x: event.clientX, y: event.clientY } : null;
   };
-  const finish = (event) => {
+  const finish: any = (event: any) => {
     const dismiss = down && down.id === event.pointerId && outside(event)
       && Math.hypot(event.clientX - down.x, event.clientY - down.y) < 6;
     down = null;
@@ -572,7 +571,7 @@ function openDialog(build: any, cls = ""): any {
     return stackedDialog(build, cls);
   }
   if (dialog.open) {                                  // never throw InvalidStateError on nested/repeated open
-    const prev = dialogResolve;
+    const prev: any = dialogResolve;
     dialogResolve = null;
     dialog.close();
     if (prev) prev(null);
@@ -584,13 +583,13 @@ function openDialog(build: any, cls = ""): any {
     dialog.removeAttribute("aria-labelledby");
     dialog.replaceChildren();
     let settled = false, cleanOutside = () => {};
-    const done = (value) => {
+    const done: any = (value: any) => {
       if (settled) return;
       settled = true;
       cleanOutside();
       dialog.removeEventListener("close", closed);
       if (dialogResolve === done) dialogResolve = null;
-      document.querySelectorAll("dialog.stacked[open]").forEach(box => box.close());
+      document.querySelectorAll("dialog.stacked[open]").forEach(box => (box as any).close());
       if (dialog.open) dialog.close();
       resolve(value);
       setTimeout(() => {                              // back to the message, unless what was chosen moved it
@@ -609,27 +608,27 @@ function openDialog(build: any, cls = ""): any {
   });
 }
 
-function cancelling(box, done) {
-  return (event) => {
+function cancelling(box: any, done: any) {
+  return (event: any) => {
     event.preventDefault();
     const field = document.activeElement;
     // a key half pasted into a field: Esc leaves the field, a second Esc the dialog
-    if (field && box.contains(field) && field.tagName === "INPUT" && field.value
-        && ["text", "password", "search", "email", "url", "tel", "number"].includes(field.type)) {
-      field.blur(); return;
+    if (field && box.contains(field) && field.tagName === "INPUT" && (field as any).value
+        && ["text", "password", "search", "email", "url", "tel", "number"].includes((field as any).type)) {
+      (field as any).blur(); return;
     }
     done(null);
   };
 }
 
-function stackedDialog(build, cls) {
-  document.querySelector("dialog.stacked")?.close();
+function stackedDialog(build: any, cls: any) {
+  (document.querySelector("dialog.stacked") as any)?.close();
   const box = el("dialog", `${cls} stacked`.trim());
   box.tabIndex = -1;
   document.body.append(box);
   return new Promise((resolve) => {
     let settled = false, cleanOutside = () => {};
-    const done = (value) => {
+    const done = (value: any) => {
       if (settled) return;
       settled = true;
       cleanOutside();
@@ -646,8 +645,8 @@ function stackedDialog(build, cls) {
   });
 }
 
-function choose(title, text, options) {
-  return openDialog((box, done) => {
+function choose(title: any, text: any, options: any) {
+  return openDialog((box: any, done: any) => {
     box.append(el("h2", "", title));
     if (text) box.append(typeof text === "string" ? el("p", "", text) : text);
     const list = el("div", "choices");
@@ -662,8 +661,8 @@ function choose(title, text, options) {
   });
 }
 
-function askText(title, text, value = "", { secret = false, action = "OK" } = {}) {
-  return openDialog((box, done) => {
+function askText(title: any, text: any, value = "", { secret = false, action = "OK" } = {}) {
+  return openDialog((box: any, done: any) => {
     const form = el("form");
     const input = el("input");
     input.type = secret ? "password" : "text";
@@ -676,14 +675,14 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
     cancel.addEventListener("click", () => done(null));
     row.append(cancel, ok);
     form.append(el("h2", "", title), el("p", "", text), input, row);
-    form.addEventListener("submit", (event) => { event.preventDefault(); done(input.value.trim() || null); });
+    form.addEventListener("submit", (event: any) => { event.preventDefault(); done(input.value.trim() || null); });
     box.append(form);
     setTimeout(() => input.select());
   });
 }
 
 function confirmDialog(title: any, text: any, action: any, { danger = false, extra = null }: any = {}): any {
-  return openDialog((box, done) => {
+  return openDialog((box: any, done: any) => {
     box.append(el("h2", "", title), el("p", "", text));
     if (extra) box.append(extra);
     const row = el("div", "row");
@@ -759,7 +758,7 @@ function add(node: any, where?: any): any {
 
 // A first line as a title, as the server makes one (session.clip_title): ended at a word, with an ellipsis, instead
 // of cut in the middle of one until the server's comes.
-function clipTitle(text, limit = 80) {
+function clipTitle(text: any, limit = 80) {
   const line = String(text || "").trim().split("\n")[0];
   if (line.length <= limit) return line;
   const cut = line.slice(0, limit - 1), space = cut.lastIndexOf(" ");
@@ -769,7 +768,7 @@ function clipTitle(text, limit = 80) {
 const calm = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
 
 // what just came in settles into place, once; history read back is simply there
-function freshly(node) {
+function freshly(node: any) {
   node.classList.add("fresh");
   setTimeout(() => node.classList.remove("fresh"), 450);
 }
@@ -792,13 +791,13 @@ function scheduleRender() {
 const PACE = { min: 45, max: 900, catchup: 1.2 };     // characters a second; seconds
 let pacer = 0, pacedAt = 0;
 
-function paced(node, draw, end) {
+function paced(node: any, draw: any, end: any) {
   const p = { node, draw, end, raw: "", shown: 0, drawn: 0, budget: 0, closed: false };
   view.paced.add(p);
   return p;
 }
 
-function feed(p, delta) {
+function feed(p: any, delta: any) {
   p.closed = false;
   view.paced.add(p);
   p.raw += delta;
@@ -807,7 +806,7 @@ function feed(p, delta) {
 }
 
 // *now*: shown in full at once, as when a reply is stopped
-function closePaced(p, now = false) {
+function closePaced(p: any, now = false) {
   p.closed = true;
   if (now || view.replaying || calm()) {
     view.paced.delete(p);
@@ -820,7 +819,7 @@ function pace() {
   if (!pacer) pacer = requestAnimationFrame(paceFrame);
 }
 
-function paceFrame(now) {
+function paceFrame(now: any) {
   pacer = 0;
   // a frame long in coming (a tab in the background) does not turn into a burst
   const dt = pacedAt ? Math.min(now - pacedAt, 100) : 1000 / 60;
@@ -831,7 +830,7 @@ function paceFrame(now) {
   for (const p of [...view.paced]) {
     if (!p.node.isConnected) { view.paced.delete(p); continue; }
     const behind = p.raw.length - p.shown;
-    if (!picked.isCollapsed && p.node.contains(picked.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
+    if (!picked!.isCollapsed && p.node.contains(picked!.anchorNode)) { more ||= behind > 0 || p.closed; continue; }
     if (behind > 0 && (view.replaying || calm() || p.node.closest("details:not([open])"))) p.shown = p.raw.length;
     else if (behind > 0) {
       p.budget += Math.min(PACE.max, Math.max(PACE.min, behind / PACE.catchup)) * dt / 1000;
@@ -884,13 +883,13 @@ function endGroup() {
   if (plain) box.open = true;                         // else it stays as the person left it
 }
 
-function step(kind, cls) {
+function step(kind: any, cls: any) {
   const box = el("details", `step ${cls || ""}`);
   box.dataset.kind = kind;
   return add(box, group());
 }
 
-function toolDescription(args) {
+function toolDescription(args: any) {
   return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
 }
 
@@ -934,7 +933,7 @@ function addTool(name: any, args: any): any {
   return { box, output, status, args, command: String(args.command ?? name), started: Date.now(), live: "" };
 }
 
-function endTool(tool, data) {
+function endTool(tool: any, data: any) {
   tool.box.classList.remove("running");
   const stopped = data.status === "stopped";
   tool.box.classList.toggle("stopped", stopped);
@@ -954,7 +953,7 @@ const WORK = ".work.cmds:not(.mine), .ctx.own, .ctx.live, .note.viewed, .note.lo
 // comes; what the model says on the way stays in sight above that line, and what it writes after its last command
 // below it (it may be the answer). Once the turn is over, everything before the answer folds, in the order it came.
 // Notes and questions for the person stay out of the fold.
-const seqOf = (n) => Number(n.dataset.seq || Number.MAX_SAFE_INTEGER);
+const seqOf = (n: any) => Number(n.dataset.seq || Number.MAX_SAFE_INTEGER);
 
 function workBody() {
   const body = el("div", "body");
@@ -964,11 +963,11 @@ function workBody() {
   return body;
 }
 
-function foldRun(nodes, took, live = false) {
-  let box = nodes.find((n) => n.matches(".turn.live")) || null;
-  const all = [...(box ? box.lastChild.children : []), ...nodes.filter((n) => n !== box)]
+function foldRun(nodes: any, took: any, live = false) {
+  let box = nodes.find((n: any) => n.matches(".turn.live")) || null;
+  const all = [...(box ? box.lastChild.children : []), ...nodes.filter((n: any) => n !== box)]
     .sort((a, b) => seqOf(a) - seqOf(b));
-  const lastOf = (selector) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
+  const lastOf = (selector: any) => all.reduce((at, node, i) => (node.matches(selector) ? i : at), -1);
   const work = lastOf(WORK);
   const answer = lastOf(".say:not(.think)");
   // While the turn runs, keep the same order the finished turn shows: progress text that a later step follows belongs
@@ -1001,7 +1000,7 @@ function foldRun(nodes, took, live = false) {
   // While the model works, its line stays at the foot of the turn, and what the model says goes in above it as it
   // comes (add). The line used to move below each thing said once a command followed it: a sentence came in under
   // "Working" and a moment later jumped above it. Once the turn is over the line heads it, over its answer.
-  const first = nodes.find((n) => n !== box);
+  const first = nodes.find((n: any) => n !== box);
   if (live) { if (!box.isConnected || box.nextElementSibling) log.append(box); }
   else if (first && first !== box) first.before(box);
   if (live) {
@@ -1100,7 +1099,7 @@ function drawRetry() {
     title.append(label, el("span", "retry-count"), el("span", "retry-countdown"));
     const stopButton = el("button", "link", "Stop");
     stopButton.type = "button";
-    stopButton.addEventListener("click", () => stop());
+    stopButton.addEventListener("click", () => stopTurn());
     title.append(stopButton);
     box.append(title, el("div", "diagnostic"));
     add(box);
@@ -1122,14 +1121,14 @@ function rollbackCall() {
   view.text = null;
 }
 
-function retryState(ev) {
+function retryState(ev: any) {
   view.retry = { ...ev, attempt: ev.attempt || 1,
     until: ev.retry_at ? ev.retry_at * 1000 : Date.now() + (ev.wait_s || 0) * 1000 };
   ensureLive();
   drawRetry();
 }
 
-function transportNotice(ev) {
+function transportNotice(ev: any) {
   if (!log.querySelector(".transport-warning")) {
     const note = el("div", "note transport-warning");
     note.append(el("span", "", ev.message), el("div", "diagnostic", ev.detail || ""));
@@ -1141,7 +1140,7 @@ function transportNotice(ev) {
 // A turn that ends settles instead of jumping: what the model said on the way folds into the turn's line, and what
 // stays in sight (the answer, a note under it) glides up to where it now is. Positions are taken before the change
 // and after it, and each is moved from the old to the new (the FLIP way).
-function settle(change) {
+function settle(change: any) {
   if (view.replaying || document.hidden || calm()) {
     change();
     return;
@@ -1209,7 +1208,7 @@ function foldTurn(end = view.clock) {
   else if (anchor && anchor.parentNode === root) log.scrollTop += anchor.getBoundingClientRect().top - top;
 }
 
-function setWorking(on) {
+function setWorking(on: any) {
   if (on) view.turnStart = view.turnStart || Date.now();
   else view.turnStart = 0;
   tick();
@@ -1228,7 +1227,7 @@ function tick() {
   if (view.tool) view.tool.status.textContent = `running · ${duration((Date.now() - view.tool.started) / 1000)}`;
 }
 setInterval(tick, 1000);
-const working = (label) => { view.label = label; tick(); };
+const working = (label: any) => { view.label = label; tick(); };
 
 const ENDINGS = {
   interrupted: "Stopped",
@@ -1239,9 +1238,9 @@ const ENDINGS = {
   stopped_max_cost: "Stopped at this session's cost limit.",
 };
 
-function filesChip(ev) {
-  const added = ev.files.reduce((n, f) => n + (f.added || 0), 0);
-  const deleted = ev.files.reduce((n, f) => n + (f.deleted || 0), 0);
+function filesChip(ev: any) {
+  const added = ev.files.reduce((n: any, f: any) => n + (f.added || 0), 0);
+  const deleted = ev.files.reduce((n: any, f: any) => n + (f.deleted || 0), 0);
   const chip = el("button", "chip files");
   chip.type = "button";
   chip.append(icon("pencil"), el("span", "", plural(ev.files.length, "file") + " changed"),
@@ -1252,7 +1251,7 @@ function filesChip(ev) {
 
 // Recognize the standalone references already stored in conversations, so old messages and other windows
 // render identically without changing the model transcript. Prose, commands and code blocks stay verbatim.
-function messageFile(token) {
+function messageFile(token: any) {
   let path = token;
   if (token.startsWith('"')) {
     try { path = JSON.parse(token); } catch { return null; }
@@ -1263,7 +1262,7 @@ function messageFile(token) {
   if (!name || !/\.[a-z0-9]{1,12}$/i.test(name)) return null;
   return { name, path };
 }
-function splitMessageFiles(text) {
+function splitMessageFiles(text: any) {
   const chunks = String(text || "").split(/(\r?\n[ \t]*\r?\n)/), files = [];
   let fence = null;
   for (let i = 0; i < chunks.length; i += 2) {
@@ -1290,7 +1289,7 @@ function splitMessageFiles(text) {
   }
   return { text: files.length ? chunks.join("").trim() : String(text || ""), files };
 }
-function sentFileList(files, remove) {
+function sentFileList(files: any, remove: any) {
   const list = el("div", "sent-files");
   list.setAttribute("role", "group");
   list.setAttribute("aria-label", "Attached files");
@@ -1316,7 +1315,7 @@ function sentFileList(files, remove) {
 }
 // The server supplies this text for the model when only images were sent.
 const IMAGE_ONLY_TEXT = "(see the image)";
-function userNode(ev) {
+function userNode(ev: any) {
   const node = el("div", "you" + (ev.queued ? " queued" : ""));
   if (ev.queued) node.append(el("span", "tag", "Sent while the model worked"));
   const message = splitMessageFiles(ev.text);
@@ -1341,13 +1340,13 @@ function userNode(ev) {
   } else if (ev.images) {
     node.append(el("span", "tag", cap(plural(ev.images, "image")) + " attached"));
   }
-  if (message.files.length) node.append(sentFileList(message.files));
+  if (message.files.length) node.append((sentFileList as any)(message.files));
   if (message.text && !(hasImages && ev.text === IMAGE_ONLY_TEXT)) {
     node.append(el("span", "text", message.text));
   }
   // under the message, when the pointer is over it: copy it, or rewind to before it
   const actions = el("div", "acts");
-  const action = (name, title, act, cls = "") => {
+  const action = (name: any, title: any, act: any, cls = "") => {
     const b = el("button", "act " + cls);
     b.type = "button";
     b.title = title;
@@ -1356,7 +1355,7 @@ function userNode(ev) {
     b.addEventListener("click", act);
     actions.append(b);
   };
-  action("copy", "Copy", (e) => copy(ev.text, "message copied", e.currentTarget));
+  action("copy", "Copy", (e: any) => copy(ev.text, "message copied", e.currentTarget));
   if (ev.n !== undefined) {
     node.dataset.n = ev.n;
     action("rewind", "Go back to before this message", () => rewind(ev.n, ev.text), "back");
@@ -1366,15 +1365,15 @@ function userNode(ev) {
 }
 
 // Keep the session with the click: opening a menu or waiting for the OS must not follow a later session switch.
-async function fileAction(sid, path, action) {
+async function fileAction(sid: any, path: any, action: any) {
   try {
     await api(`/api/sessions/${sid}/file-action`, { path, action,
       ...(action === "editor" ? { editor: recall("freehand.editor", "code") } : {}) });
   }
-  catch (err) { toast(err.message); }
+  catch (err) { toast((err as any).message); }
 }
 
-async function fileMenu(anchor, sid, path, extra = []) {
+async function fileMenu(anchor: any, sid: any, path: any, extra = []) {
   try {
     const info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
     if (view.session !== sid || !anchor.isConnected) return;
@@ -1394,10 +1393,10 @@ async function fileMenu(anchor, sid, path, extra = []) {
       ["Download", () => { void downloadFile(sid, path, info.name); }],
       ["Copy path", () => copy(info.path, "file path copied")],
     ]);
-  } catch (err) { toast(err.message); }
+  } catch (err) { toast((err as any).message); }
 }
 
-function fileClick(event) {
+function fileClick(event: any) {
   const target = event.target.closest("[data-file], img.md-img[data-path]");
   if (!target) return;
   event.preventDefault();
@@ -1409,10 +1408,10 @@ function fileClick(event) {
 }
 
 // Every image entry point shares the same fitted, zoomable viewer; documents keep their side-panel tabs.
-const isImagePath = (path) => /\.(png|jpe?g|gif|webp)$/i.test(path);
+const isImagePath = (path: any) => /\.(png|jpe?g|gif|webp)$/i.test(path);
 // Pictures shown together are stepped through together: one message's attachments, the composer's, one reply's.
 const PICTURES = ".pics > img, .image-preview > img, img.md-img[src]";
-function viewPicture(event) {
+function viewPicture(event: any) {
   const source = event.target.closest(".image-preview")?.querySelector("img")
     || (event.target.tagName === "IMG" ? event.target : null);
   if (!source) return;
@@ -1422,7 +1421,7 @@ function viewPicture(event) {
                shown.indexOf(source));
 }
 
-async function copyPicture(img) {
+async function copyPicture(img: any) {
   try {
     // Use the decoded image, not its scaled or cropped viewport. ClipboardItem accepts PNG across browsers.
     const canvas = el("canvas");
@@ -1430,12 +1429,12 @@ async function copyPicture(img) {
     canvas.height = img.naturalHeight;
     canvas.getContext("2d").drawImage(img, 0, 0);
     const png = new Promise((resolve) => canvas.toBlob(resolve, "image/png"));
-    await navigator.clipboard.write([new ClipboardItem({ "image/png": png })]);
+    await navigator.clipboard.write([new ClipboardItem({ "image/png": png as any })]);
     toast("Image copied");
   } catch { toast("Could not reach the clipboard"); }
 }
 
-async function savePicture({ url, title, path }) {
+async function savePicture({ url, title, path }: any) {
   const name = path ? path.split(/[\\/]/).pop() : title;
   const filename = isImagePath(name) ? name : "image";
   // Attachments already have a download URL. Keep session tickets out of the download history.
@@ -1444,11 +1443,11 @@ async function savePicture({ url, title, path }) {
   catch { toast("Could not save this image."); }
 }
 
-const showPicture = (url, title, path) => showPictures([{ url, title, path }], 0);
-function showPictures(pictures, at) {
+const showPicture = (url: any, title: any, path: any) => showPictures([{ url, title, path }], 0);
+function showPictures(pictures: any, at: any) {
   let cleanup = () => {};
   const sid = view.session;
-  return openDialog((box, done) => {
+  return openDialog((box: any, done: any) => {
     box.setAttribute("aria-label", "Image preview");
     const header = el("div", "picture-header");
     const heading = el("div", "picture-title");
@@ -1456,7 +1455,7 @@ function showPictures(pictures, at) {
     const count = el("span", "picture-count");
     heading.append(name);
     const controls = el("div", "picture-controls");
-    const button = (cls, text, label, action) => {
+    const button = (cls: any, text: any, label: any, action: any) => {
       const b = el("button", `picture-control ${cls}`, text);
       b.type = "button";
       b.title = label;
@@ -1464,15 +1463,15 @@ function showPictures(pictures, at) {
       b.addEventListener("click", action);
       return b;
     };
-    const less = button("picture-zoom-out", "−", "Zoom out", () => zoom(scale / 1.25));
-    const more = button("picture-zoom-in", "+", "Zoom in", () => zoom(scale * 1.25));
+    const less = button("picture-zoom-out", "−", "Zoom out", () => (zoom as any)(scale / 1.25));
+    const more = button("picture-zoom-in", "+", "Zoom in", () => (zoom as any)(scale * 1.25));
     const percent = el("span", "picture-scale", "—");
     percent.setAttribute("aria-label", "Zoom level");
-    const actual = button("picture-actual", "100%", "Actual size", () => zoom(1));
+    const actual = button("picture-actual", "100%", "Actual size", () => (zoom as any)(1));
     const fit = button("picture-fit", "Fit", "Fit to window", () => { fitted = true; x = y = 0; paint(); });
     controls.append(less, percent, more, actual, fit);
     const actions = el("div", "picture-actions");
-    const copyImage = button("icon picture-copy", "", "Copy image", () => copyPicture(img));
+    const copyImage: any = button("icon picture-copy", "", "Copy image", () => copyPicture(img));
     const save = button("icon picture-save", "", "Download image", () => savePicture(pictures[at]));
     copyImage.append(icon("copy"));
     save.append(icon("download"));
@@ -1483,7 +1482,7 @@ function showPictures(pictures, at) {
     const stage = el("div", "picture-stage");
     stage.title = "Scroll to zoom · Drag to pan · Double-click to fit";
     box.append(header, stage);
-    const step = (cls, glyph, label, by) => {
+    const step = (cls: any, glyph: any, label: any, by: any) => {
       const b = button(`icon picture-step ${cls}`, "", label, () => show(at + by));
       b.append(icon(glyph));
       return b;
@@ -1492,15 +1491,15 @@ function showPictures(pictures, at) {
     const later = step("picture-next", "chev", "Next image", 1);
     if (pictures.length > 1) { heading.append(count); box.append(earlier, later); }
 
-    let img = null;
-    let scale = 1, x = 0, y = 0, fitted = true, loaded = false, alive = true, pinched = false, swipe = null;
+    let img: any = null;
+    let scale = 1, x = 0, y = 0, fitted = true, loaded = false, alive = true, pinched = false, swipe: any = null;
     const pointers = new Map();
     // The picture follows the finger toward a neighbour; past either end there is none, so it only gives a little.
-    const pull = () => !swipe ? 0 : pictures[at - Math.sign(swipe.dx)] ? swipe.dx : swipe.dx / 3;
-    const fitScale = () => Math.min(1, stage.clientWidth / img.naturalWidth, stage.clientHeight / img.naturalHeight);
+    const pull: any = () => !swipe ? 0 : pictures[at - Math.sign(swipe.dx)] ? swipe.dx : swipe.dx / 3;
+    const fitScale: any = () => Math.min(1, stage.clientWidth / img.naturalWidth, stage.clientHeight / img.naturalHeight);
     const minScale = () => Math.min(.05, fitScale());
-    const clamp = (n, low, high) => Math.min(high, Math.max(low, n));
-    const paint = () => {
+    const clamp = (n: any, low: any, high: any) => Math.min(high, Math.max(low, n));
+    const paint: any = () => {
       for (const b of [less, more, actual, fit, copyImage, save]) b.disabled = !loaded;
       if (!loaded || !alive || !stage.clientWidth || !stage.clientHeight) return;
       if (fitted) scale = fitScale();
@@ -1518,7 +1517,7 @@ function showPictures(pictures, at) {
       more.disabled = scale >= 8;
     };
     // Keep the image point under the pointer fixed, including a moving two-finger pinch centre.
-    const zoom = (next, cx, cy, dx = 0, dy = 0) => {
+    const zoom = (next: any, cx: any, cy: any, dx = 0, dy = 0) => {
       if (!loaded) return;
       const r = stage.getBoundingClientRect();
       const px = cx === undefined ? 0 : cx - r.left - r.width / 2;
@@ -1529,13 +1528,13 @@ function showPictures(pictures, at) {
       scale = next; fitted = false;
       paint();
     };
-    stage.addEventListener("wheel", (event) => {
+    stage.addEventListener("wheel", (event: any) => {
       event.preventDefault();
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? stage.clientHeight : 1;
       const delta = clamp(event.deltaY * unit, -300, 300);
       zoom(scale * Math.exp(-delta * (event.ctrlKey ? .01 : .002)), event.clientX, event.clientY);
     }, { passive: false });
-    stage.addEventListener("dblclick", (event) => {
+    stage.addEventListener("dblclick", (event: any) => {
       if (event.target !== img && !stage.classList.contains("pannable")) return;
       event.preventDefault();
       if (fitted) zoom(Math.max(1, scale * 2), event.clientX, event.clientY);
@@ -1545,7 +1544,7 @@ function showPictures(pictures, at) {
       const [a, b = a] = [...pointers.values()];
       return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2, distance: Math.hypot(a.x - b.x, a.y - b.y) };
     };
-    stage.addEventListener("pointerdown", (event) => {
+    stage.addEventListener("pointerdown", (event: any) => {
       const touch = event.pointerType === "touch", pannable = stage.classList.contains("pannable");
       // A finger can still swipe past a picture that is loading or failed to; a mouse has the keys and buttons.
       if (event.button !== 0 || (touch ? !loaded && pictures.length < 2 : !pannable)) return;
@@ -1558,7 +1557,7 @@ function showPictures(pictures, at) {
       stage.classList.add("dragging");
       if (pointers.size > 1) { pinched = true; event.stopPropagation(); }
     });
-    stage.addEventListener("pointermove", (event) => {
+    stage.addEventListener("pointermove", (event: any) => {
       if (!pointers.has(event.pointerId)) return;
       const before = gesture();
       pointers.set(event.pointerId, { x: event.clientX, y: event.clientY });
@@ -1570,7 +1569,7 @@ function showPictures(pictures, at) {
         paint();
       } else { x += dx; y += dy; paint(); }
     });
-    const release = (event) => {
+    const release: any = (event: any) => {
       if (!pointers.delete(event.pointerId)) return;
       if (pinched) event.stopPropagation();
       if (!pointers.size) { stage.classList.remove("dragging"); pinched = false; }
@@ -1585,10 +1584,10 @@ function showPictures(pictures, at) {
     };
     for (const type of ["pointerup", "pointercancel", "lostpointercapture"]) stage.addEventListener(type, release);
     // Browsers already offer an image menu. Electron leaves the right-click to the page.
-    if (desktop) stage.addEventListener("contextmenu", async (event) => {
+    if (desktop) stage.addEventListener("contextmenu", async (event: any) => {
       if (!loaded || event.target !== img) return;
       event.preventDefault();
-      const picture = img, current = pictures[at], { path } = current;
+      const picture: any = img, current = pictures[at], { path } = current;
       const rows = [
         ["Copy image", () => copyPicture(picture), "", `${MOD}C`],
         ["Save image as…", () => savePicture(current), "", `${MOD}S`],
@@ -1596,7 +1595,7 @@ function showPictures(pictures, at) {
       if (sid && path) {
         try {
           const info = await api(`/api/sessions/${sid}/file-info?path=${encodeURIComponent(path)}`);
-          rows.push("-");
+          rows.push(("-" as any));
           if (info.can_preview) rows.push(["Open in Preview", () => fileAction(sid, path, "preview")]);
           else if (info.can_open) rows.push(["Open with default app", () => fileAction(sid, path, "open")]);
           rows.push([info.reveal_label, () => fileAction(sid, path, "reveal")],
@@ -1608,7 +1607,7 @@ function showPictures(pictures, at) {
         popMenu(picture, rows, "picture-menu", event);
       }
     });
-    const show = (next) => {
+    const show: any = (next: any) => {
       if (next < 0 || next >= pictures.length) return;
       if (box.querySelector(".picture-menu")) closeMenus();
       at = next;
@@ -1639,7 +1638,7 @@ function showPictures(pictures, at) {
       paint();
       picture.src = url;
     };
-    box.onkeydown = (event) => {
+    box.onkeydown = (event: any) => {
       if (composing(event) || event.altKey || event.defaultPrevented) return;
       if (event.ctrlKey || event.metaKey) {
         const key = event.key.toLowerCase();
@@ -1659,10 +1658,10 @@ function showPictures(pictures, at) {
       // and those stay reachable past a picture that is still loading or failed to.
       if (sideways && pictures.length > 1 && !stage.classList.contains("pannable")) show(at + sideways);
       else if (!loaded) return;
-      else if (["+", "="].includes(event.key)) zoom(scale * 1.25);
-      else if (event.key === "-") zoom(scale / 1.25);
+      else if (["+", "="].includes(event.key)) (zoom as any)(scale * 1.25);
+      else if (event.key === "-") (zoom as any)(scale / 1.25);
       else if (event.key === "0") { fitted = true; x = y = 0; paint(); }
-      else if (event.key === "1") zoom(1);
+      else if (event.key === "1") (zoom as any)(1);
       else if (event.key.startsWith("Arrow") && stage.classList.contains("pannable")) {
         x += event.key === "ArrowLeft" ? 40 : event.key === "ArrowRight" ? -40 : 0;
         y += event.key === "ArrowUp" ? 40 : event.key === "ArrowDown" ? -40 : 0;
@@ -1680,7 +1679,7 @@ function showPictures(pictures, at) {
   }, "picture").finally(() => cleanup());
 }
 
-function bindReplyImages(node) {
+function bindReplyImages(node: any) {
   for (const img of node.querySelectorAll("img.md-img:not([src])")) {
     if (!view.session) { img.replaceWith(img.alt || img.dataset.path); continue; }
     img.loading = "lazy";
@@ -1688,7 +1687,7 @@ function bindReplyImages(node) {
     img.tabIndex = 0;
     img.setAttribute("role", "button");
     img.setAttribute("aria-label", `Preview ${img.alt || baseName(img.dataset.path)}`);
-    img.addEventListener("keydown", (event) => {
+    img.addEventListener("keydown", (event: any) => {
       if (event.key === "Enter" || event.key === " ") { event.preventDefault(); img.click(); }
     });
     img.addEventListener("error", () => {
@@ -1701,7 +1700,7 @@ function bindReplyImages(node) {
   }
 }
 
-function fillSay(node, text) {
+function fillSay(node: any, text: any) {
   renderMarkdown(node, text);
   node.dataset.raw = text;
   node.querySelector(":scope > .copy-all")?.remove();
@@ -1714,20 +1713,20 @@ function fillSay(node, text) {
   node.prepend(button);
   return node;
 }
-const sayNode = (text, cls = "say") => fillSay(el("div", cls), text);
+const sayNode = (text: any, cls = "say") => fillSay(el("div", cls), text);
 
-function clockTime(ms) {
+function clockTime(ms: any) {
   const d = new Date(ms);
   const options = { hour: "2-digit", minute: "2-digit" };
-  return d.toDateString() === new Date().toDateString() ? d.toLocaleTimeString([], options)
-    : d.toLocaleString([], { month: "short", day: "numeric", ...options });
+  return d.toDateString() === new Date().toDateString() ? (d.toLocaleTimeString as any)([], options)
+    : (d.toLocaleString as any)([], { month: "short", day: "numeric", ...options });
 }
 
 // Under a turn's answer: copy it, branch the conversation from here into a new chat, and when the turn ended.
-function answerFoot(node, n, ended) {
+function answerFoot(node: any, n: any, ended: any) {
   node.classList.add("final");
   const foot = el("div", "foot");
-  const button = (name, title, act) => {
+  const button = (name: any, title: any, act: any) => {
     const b = el("button", "act");
     b.type = "button";
     b.title = title;
@@ -1736,7 +1735,7 @@ function answerFoot(node, n, ended) {
     b.addEventListener("click", act);
     foot.append(b);
   };
-  button("copy", "Copy", (e) => copy(node.dataset.raw || "", "reply copied", e.currentTarget));
+  button("copy", "Copy", (e: any) => copy(node.dataset.raw || "", "reply copied", e.currentTarget));
   if (Number.isInteger(n) && n >= 0) button("branch", "Branch in new chat", () => branch(n));
   if (ended > 0) {
     const time = el("time", "", clockTime(ended));
@@ -1747,7 +1746,7 @@ function answerFoot(node, n, ended) {
   node.append(foot);
 }
 
-function contextLine(what, note, cls = "") {
+function contextLine(what: any, note: any, cls = "") {
   const live = cls === "live";
   const line = el("div", `ctx ${cls}`);
   const words = el("span", "what");
@@ -1758,14 +1757,14 @@ function contextLine(what, note, cls = "") {
 }
 
 // Whether the model works on this session: here, or in another FreeHand-rs process (the terminal, another window).
-const atWork = (state) => Boolean(state && (state.busy || state.elsewhere));
+const atWork = (state: any) => Boolean(state && (state.busy || state.elsewhere));
 
 const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
 
 const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "context_edit", "turn_end", "interrupt",
   "retry_end", "transport_fallback"]);
 
-function show(ev) {
+function show(ev: any) {
   if (ev.type === "user") {
     // History and a live echo can name the same message; identical text in another turn is still a new one.
     const key = !ev.queued && Number.isSafeInteger(ev.n) ? `turn:${ev.n}`
@@ -1787,7 +1786,7 @@ function show(ev) {
   if (FOLDS_LIVE.has(ev.type) && busy) foldLive();
 }
 
-function showEvent(ev) {
+function showEvent(ev: any) {
   if (view.editing && !["tool_output", "tool_end", "context_edit"].includes(ev.type)) {
     view.editing.remove();                            // the command did not edit the context after all
     view.editing = null;
@@ -1800,7 +1799,7 @@ function showEvent(ev) {
       if (view.deleting === view.session) break;
       toast("this session was deleted (moved to FreeHand-rs's trash folder)");
       clearSession();
-      loadOverview().catch(() => {});
+      (loadOverview as any)().catch(() => {});
       break;
     case "suggestion":
       if (!view.replaying) window.freehandSuggestions?.display(ev);
@@ -1811,7 +1810,7 @@ function showEvent(ev) {
       if (!ev.state?.retry) { view.retry = null; drawRetry(); }
       if (ev.state?.retry && atWork(ev.state)) retryState(ev.state.retry);
       if (ev.state?.transport_notice && atWork(ev.state)) transportNotice(ev.state.transport_notice);
-      if (ev.type === "idle") { loadOverview().catch(() => {}); refreshChanged(); }
+      if (ev.type === "idle") { (loadOverview as any)().catch(() => {}); refreshChanged(); }
       if (ev.problem) notice(ev.problem);           // a model chosen mid-turn that could not be set
       break;
     case "user":
@@ -1830,7 +1829,7 @@ function showEvent(ev) {
       }
       if (!ev.queued) {                               // the one "Try again" sends, and only the newest failure has it
         view.asked = { n: ev.n, text: ev.text };
-        (view.replayRoot || log).querySelectorAll(".again").forEach((b) => b.remove());
+        (view.replayRoot || log).querySelectorAll(".again").forEach((b: any) => b.remove());
         if (!view.replaying) setChanges(null);        // a new message: nothing has changed since it yet
       }
       view.sent.push(ev.text);
@@ -1848,12 +1847,12 @@ function showEvent(ev) {
     case "returned": {
       if (view.replaying) break;
       restoreUserMessage(ev.texts.join("\n\n"));
-      view.images.push(...(ev.images || []).map((image) => ({
+      view.images.push(...(ev.images || []).map((image: any) => ({
         ...image, url: image.url || `data:image/png;base64,${image.data}`,
       })));
       drawThumbs();
       for (const text of ev.texts) {
-        const i = view.waiting.findIndex((n) => n.dataset.text === text);
+        const i = view.waiting.findIndex((n: any) => n.dataset.text === text);
         if (i !== -1) view.waiting.splice(i, 1)[0].remove();
       }
       syncOutbox();
@@ -1873,7 +1872,7 @@ function showEvent(ev) {
       break;
     case "title":                                     // named after its first exchange
       if (document.activeElement !== $("title")) setState({ ...view.state, title: ev.title });
-      loadOverview().catch(() => {});
+      (loadOverview as any)().catch(() => {});
       break;
     case "shell_start":
       if (view.replaying) break;
@@ -1900,7 +1899,7 @@ function showEvent(ev) {
       view.retry = null;
       drawRetry();
       // the message is on disk by now (the request is being made), so the sidebar can list and order it
-      if (view.relist) { view.relist = false; loadOverview().catch(() => {}); }
+      if (view.relist) { view.relist = false; (loadOverview as any)().catch(() => {}); }
       closeBlocks();
       // Each model call is its own stretch: the previous call's steps fold into their own group so the next
       // call's thinking is inserted after them, and the two never read as consecutive thinking blocks above one
@@ -1913,7 +1912,7 @@ function showEvent(ev) {
       if (!view.text) {
         endGroup();
         const node = add(el("div", "say"));
-        view.text = paced(node, (raw) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
+        view.text = paced(node, (raw: any) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
         view.callNodes?.add(node);
         if (!view.replaying) freshly(node);           // it comes in softly, then grows as it is written
       }
@@ -2038,7 +2037,7 @@ function showEvent(ev) {
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
       if (!ev.state.elsewhere && $("notice").textContent.includes("another FreeHand-rs window or terminal")) notice("");
       refreshChanged();
-      loadOverview().catch(() => {});
+      (loadOverview as any)().catch(() => {});
       if (ev.done) {
         announce("The model is done.");
         ended(view.session, view.state && view.state.title, "The model is done.");
@@ -2083,7 +2082,7 @@ function showEvent(ev) {
       endGroup();
       const good = ev.status === "replied" || ev.status === "done";
       if (!view.replaying && !Array.isArray(view.state?.queued_messages)) {
-        view.waiting = view.waiting.filter((note) => {
+        view.waiting = view.waiting.filter((note: any) => {
           if (good && note.dataset.mode === "queue") return true;
           note.remove();
           return false;
@@ -2092,7 +2091,7 @@ function showEvent(ev) {
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
       view.workDescription = "";
-      const text = good ? "" : ev.summary || ENDINGS[ev.status] || "The turn failed.";
+      const text = good ? "" : ev.summary || (ENDINGS as any)[ev.status] || "The turn failed.";
       if (text) {
         const receipt = add(withLinks(el("div", "receipt " + (ev.status === "interrupted" ? "" : "err")), text));
         if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
@@ -2126,7 +2125,7 @@ function showEvent(ev) {
 
 // A turn ended in session *id*: while the person is elsewhere the Dock (or taskbar) says so, and with notifications
 // on, the system does; a click on it brings the window up on that session.
-function ended(id, title, body) {
+function ended(id: any, title: any, body: any) {
   const away = document.hidden || !document.hasFocus();
   if (away && desktop && desktop.attention) desktop.attention();
   if (view.notify !== "system") return;
@@ -2154,7 +2153,7 @@ function ended(id, title, body) {
 }
 
 // An error often names the page that fixes it (credits, keys, status): its links can be followed.
-function withLinks(node, text) {
+function withLinks(node: any, text: any) {
   for (const [i, part] of text.split(/(https?:\/\/[^\s<>"']+[^\s<>"'.,;:!?)])/).entries()) {
     if (i % 2 === 0) { if (part) node.append(part); continue; }
     const a = el("a", "", part);
@@ -2166,7 +2165,7 @@ function withLinks(node, text) {
   return node;
 }
 
-function replay(history, busy, root) {
+function replay(history: any, busy: any, root: any) {
   Object.assign(view, { replayRoot: root, replaying: true, retry: null, callNodes: new Set(), text: null,
     tool: null, group: null, editing: null, workDescription: "", paced: new Set(), userMessages: new Set(),
     sent: [], asked: null, clock: 0 });
@@ -2183,7 +2182,7 @@ function replay(history, busy, root) {
   }
 }
 
-function earlierButton(cursor, previews) {
+function earlierButton(cursor: any, previews: any) {
   const button = el("button", "earlier", "Load earlier messages");
   button.type = "button";
   button.previews = previews;
@@ -2214,7 +2213,7 @@ function earlierButton(cursor, previews) {
         pending = null;
         button.disabled = false;
         button.textContent = "Load earlier messages";
-        toast(err.message);
+        toast((err as any).message);
       }
       return false;
     }
@@ -2224,7 +2223,7 @@ function earlierButton(cursor, previews) {
 
 // A stream may still be writing into the last turn. Replay only the older turns offscreen, without replacing
 // live nodes, their selection, images, expanded details, or the pending reply's state.
-function olderFragment(history) {
+function olderFragment(history: any) {
   const fragment = document.createDocumentFragment(), live = { ...view };
   try {
     view.state = view.sentPics = null;
@@ -2239,7 +2238,7 @@ function olderFragment(history) {
 }
 
 // Search and rail jumps can need more than one page. Share an in-flight scroll request, even on repeated clicks.
-async function loadThrough(n, wanted = () => true) {
+async function loadThrough(n: any, wanted = () => true) {
   const load = sessionLoad;
   while (load === sessionLoad && wanted()) {
     const earlier = log.querySelector(".earlier");
@@ -2249,7 +2248,7 @@ async function loadThrough(n, wanted = () => true) {
   return false;
 }
 
-function drawHistory(history, busy = false, older = null, previews = []) {
+function drawHistory(history: any, busy = false, older = null, previews = []) {
   backlog.at = -1;
   clearTimeout(view.retryTimer);
   view.waiting = [];
@@ -2270,9 +2269,9 @@ function drawHistory(history, busy = false, older = null, previews = []) {
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
-function renderMarkdown(node, text) {
+function renderMarkdown(node: any, text: any) {
   const selected = getSelection();
-  if (!selected.isCollapsed && node.contains(selected.anchorNode)) {
+  if (!selected!.isCollapsed && node.contains(selected!.anchorNode)) {
     clearTimeout(node._renderTimer);
     node._renderTimer = setTimeout(() => { if (node.isConnected) renderMarkdown(node, text); }, 200);
     return;
@@ -2289,12 +2288,12 @@ function renderMarkdown(node, text) {
     const previous = old[i];
     if (!previous) return;
     const code = previous.querySelector("code"), next = block.querySelector("code");
-    if (code.innerHTML !== next.innerHTML) code.innerHTML = next.innerHTML;
-    previous.querySelector(".code-bar > span").textContent = block.querySelector(".code-bar > span").textContent;
+    if (code.innerHTML !== next!.innerHTML) code.innerHTML = next!.innerHTML;
+    previous.querySelector(".code-bar > span")!.textContent = block!.querySelector(".code-bar > span")!.textContent;
     block.replaceWith(previous);
   });
   const images = new Map();
-  const imageKey = (img) => JSON.stringify([img.dataset.path, img.alt ?? img.dataset.alt]);
+  const imageKey = (img: any) => JSON.stringify([img.dataset.path, img.alt ?? img.dataset.alt]);
   for (const img of node.querySelectorAll("img.md-img, code.md-img-error")) {
     const key = imageKey(img), matches = images.get(key) || [];
     matches.push(img);
@@ -2312,7 +2311,7 @@ function renderMarkdown(node, text) {
   if (copyButton) node.prepend(copyButton);
   if (changed) node.append(changed);
   if (foot) node.append(foot);
-  if (focus?.isConnected) focus.focus({ preventScroll: true });
+  if (focus?.isConnected) (focus as any).focus({ preventScroll: true });
   bindReplyImages(node);
 }
 
@@ -2324,7 +2323,7 @@ function readingPosition() {
   const y = bounds.top + 32;
   const range = document.caretRangeFromPoint?.(x, y);
   if (range && log.contains(range.startContainer) && range.startContainer.nodeType === Node.TEXT_NODE) {
-    const count = range.startContainer.length;
+    const count = (range.startContainer as any).length;
     if (count) {
       const at = Math.min(range.startOffset, count - 1);
       range.setStart(range.startContainer, at);
@@ -2335,7 +2334,7 @@ function readingPosition() {
   const element = [...log.children].find((n) => n.getBoundingClientRect().bottom > bounds.top + 4);
   return element ? { element, top: element.getBoundingClientRect().top } : null;
 }
-function restoreReading(position) {
+function restoreReading(position: any) {
   if (!position) return;
   if (position.bottom) { if (nearBottom()) toBottom(); return; }
   const target = position.range || position.element;
@@ -2348,14 +2347,14 @@ function restoreReading(position) {
 }
 
 let drawerRequest = 0;
-const fileTabs = [];
-let activeFile = null, fileTabSequence = 0;
-const savePreviewScroll = () => {
+const fileTabs: any = [];
+let activeFile: any = null, fileTabSequence = 0;
+const savePreviewScroll: any = () => {
   if (activeFile?.panel && !activeFile.panelLoading && !activeFile.panel.hidden) {
     activeFile.scroll = activeFile.panel.scrollTop;
   }
 };
-function refreshFile(tab) {
+function refreshFile(tab: any) {
   if (tab.sid !== view.session) return;
   if (activeFile === tab) savePreviewScroll();
   tab.panel?.remove();
@@ -2366,7 +2365,7 @@ function refreshFile(tab) {
   tab.loading = true;
   previewFile(tab.sid, tab.path);
 }
-function previewIcon(name, label, action) {
+function previewIcon(name: any, label: any, action: any) {
   const button = el("button", "icon");
   button.type = "button";
   button.title = label;
@@ -2375,14 +2374,14 @@ function previewIcon(name, label, action) {
   button.addEventListener("click", action);
   return button;
 }
-function previewFile(sid, path) {
+function previewFile(sid: any, path: any) {
   if (sid !== view.session) return;
   if (isImagePath(path)) {
     void showPicture(authURL(`/api/sessions/${sid}/file?path=${encodeURIComponent(path)}`), baseName(path), path);
     return;
   }
   drawerRequest++;
-  let tab = fileTabs.find((t) => t.sid === sid && t.path === path);
+  let tab: any = fileTabs.find((t: any) => t.sid === sid && t.path === path);
   if (!tab) {
     tab = { sid, path, loading: true, source: false, scroll: 0, id: ++fileTabSequence };
     fileTabs.push(tab);
@@ -2402,13 +2401,13 @@ function previewFile(sid, path) {
   });
 }
 function drawFilePreview() {
-  const tab = activeFile;
+  const tab: any = activeFile;
   if (!tab || tab.sid !== view.session) return;
   // A document-looking symlink can resolve to an image; the server's classification takes precedence.
   if (tab.data?.kind === "image") {
     fileTabs.splice(fileTabs.indexOf(tab), 1);
     tab.panel?.remove();
-    activeFile = fileTabs.filter((t) => t.sid === tab.sid).at(-1) || null;
+    activeFile = fileTabs.filter((t: any) => t.sid === tab.sid).at(-1) || null;
     if (activeFile) drawFilePreview(); else closeDrawer();
     const { path, name } = tab.data;
     void showPicture(authURL(`/api/sessions/${tab.sid}/file?path=${encodeURIComponent(path)}`), name, path);
@@ -2422,8 +2421,8 @@ function drawFilePreview() {
   const tabs = el("div", "file-tabs");
   tabs.setAttribute("role", "tablist");
   tabs.setAttribute("aria-label", "Previewed files");
-  const available = fileTabs.filter((t) => t.sid === tab.sid);
-  available.forEach((t, i) => {
+  const available: any = fileTabs.filter((t: any) => t.sid === tab.sid);
+  available.forEach((t: any, i: any) => {
     const item = el("span", "file-tab" + (t === tab ? " current" : ""));
     const select = el("button", "tab-name");
     select.innerHTML = fileIcon(t.path);
@@ -2436,10 +2435,10 @@ function drawFilePreview() {
     select.setAttribute("aria-selected", String(t === tab));
     select.tabIndex = t === tab ? 0 : -1;
     select.addEventListener("click", () => previewFile(t.sid, t.path));
-    select.addEventListener("contextmenu", (event) => {
+    select.addEventListener("contextmenu", (event: any) => {
       event.preventDefault(); void fileMenu(select, t.sid, t.path);
     });
-    select.addEventListener("keydown", (event) => {
+    select.addEventListener("keydown", (event: any) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       const n = event.key === "Home" ? 0 : event.key === "End" ? available.length - 1
@@ -2473,7 +2472,7 @@ function drawFilePreview() {
     el("span", "preview-separator", "›"));
   const filename = el("span", "preview-filename file-name", baseName(tab.path));
   breadcrumb.append(filename);
-  breadcrumb.addEventListener("contextmenu", (event) => {
+  breadcrumb.addEventListener("contextmenu", (event: any) => {
     event.preventDefault(); void fileMenu(breadcrumb, tab.sid, tab.path);
   });
   const tools = el("div", "preview-tools");
@@ -2486,7 +2485,7 @@ function drawFilePreview() {
       tab.panel = null;
       drawFilePreview();
     }]] : [];
-    void fileMenu(more, tab.sid, tab.path, extra);
+    void fileMenu(more, tab.sid, tab.path, (extra as any));
   });
   more.setAttribute("aria-haspopup", "menu");
   if (tab.info?.can_browse) {
@@ -2545,7 +2544,7 @@ function drawFilePreview() {
       const table = el("table", "data-table");
       for (const [i, row] of tab.data.rows.entries()) {
         const tr = el("tr");
-        tr.append(el("th", "", i + 1), ...row.map((cell) => el(i === 0 ? "th" : "td", "", cell)));
+        tr.append(el("th", "", i + 1), ...row.map((cell: any) => el(i === 0 ? "th" : "td", "", cell)));
         table.append(tr);
       }
       panel.append(el("p", "lede", "Read only · first 1,000 rows / 100 columns"), table);
@@ -2591,7 +2590,7 @@ function drawFilePreview() {
 
 // The line a search found, cut so the match is in view however long the line, and the match marked. *before* is
 // how much leads up to the match: less in the narrow sidebar than in Go anywhere.
-function hitLine(line, q, before = 24) {
+function hitLine(line: any, q: any, before = 24) {
   let at = q ? line.toLowerCase().indexOf(q) : -1;
   if (at > before) { line = "…" + line.slice(at - before); at = before + 1; }
   const node = el("span", "line");
@@ -2602,7 +2601,7 @@ function hitLine(line, q, before = 24) {
 
 function commandPalette() {
   closeMenus();
-  openDialog((box, done) => {
+  openDialog((box: any, done: any) => {
     box.setAttribute("aria-label", "Quick switcher");
     box.append(el("h2", "", "Go anywhere"));
     const search = el("input", "palette-search");
@@ -2620,10 +2619,10 @@ function commandPalette() {
     results.setAttribute("aria-label", "Quick switcher results");
     const status = el("p", "lede");
     status.setAttribute("role", "status");
-    let choices = [], at = 0, generation = 0, timer;
-    let pressing = false, redraw = false, pendingFound = null;
+    let choices: any = [], at = 0, generation = 0, timer: any;
+    let pressing = false, redraw = false, pendingFound: any = null;
     results.addEventListener("pointerdown", () => { pressing = true; });
-    const release = () => {
+    const release: any = () => {
       pressing = false;
       // Preserve the pressed row until its click fires, even if a search finishes between down and up.
       setTimeout(() => {
@@ -2633,9 +2632,9 @@ function commandPalette() {
     };
     box.addEventListener("pointerup", release);
     box.addEventListener("pointercancel", release);
-    const run = (item) => { done(null); item.run(); };
+    const run = (item: any) => { done(null); item.run(); };
     const mark = () => {
-      results.querySelectorAll('[role="option"]').forEach((row, i) => {
+      results.querySelectorAll('[role="option"]').forEach((row: any, i: any) => {
         row.classList.toggle("on", i === at);
         row.setAttribute("aria-selected", String(i === at));
         if (i === at) {
@@ -2648,17 +2647,17 @@ function commandPalette() {
     const draw = (found = null) => {
       if (pressing) { redraw = true; pendingFound = found; return; }
       const q = search.value.trim().toLowerCase();
-      const matches = (text) => text.toLowerCase().includes(q);
+      const matches = (text: any) => text.toLowerCase().includes(q);
       const projects = view.overview?.projects || [];
-      const sessions = found ? found.hits : sessionGroups(view.overview).flatMap((p) => p.sessions || [])
+      const sessions = found ? (found as any).hits : sessionGroups(view.overview).flatMap((p) => p.sessions || [])
         .sort((a, b) => (b.updated || 0) - (a.updated || 0));
       const groups = [
-        ["Sessions", sessions.filter((s) => found || matches(s.title || "")).slice(0, 40).map((s) => ({
+        ["Sessions", sessions.filter((s: any) => found || matches(s.title || "")).slice(0, 40).map((s: any) => ({
           label: s.title || "(no title)", detail: s.project || "No project", line: found ? s.line : "",
           run: () => guard(openSession)(s.id),
         }))],
-        ["Projects", (found ? found.projects : projects.filter((p) => matches(p.name))).filter((p) => !p.missing)
-          .slice(0, 20).map((p) => ({ label: p.name, detail: short(p.path), run: () => guard(openFolder)(p.path) }))],
+        ["Projects", (found ? (found as any).projects : projects.filter((p: any) => matches(p.name))).filter((p: any) => !p.missing)
+          .slice(0, 20).map((p: any) => ({ label: p.name, detail: short(p.path), run: () => guard(openFolder)(p.path) }))],
         ["Actions", [
           ...(matches("Filter sessions") ? [{ label: "Filter sessions", detail: "Search in the sidebar",
             run: filterSessions }] : []),
@@ -2667,7 +2666,7 @@ function commandPalette() {
               run: () => showArchived(view.overview.no_project) }] : []),
           ...(matches("New conversation Start without a project") ? [{ label: "New conversation",
             detail: "Start without a project", run: () => newConversation() }] : []),
-          ...(window.freehandWorkbench?.actions() || []).filter((a) => matches(a.label + " " + a.detail)),
+          ...(window.freehandWorkbench?.actions() || []).filter((a: any) => matches(a.label + " " + a.detail)),
           ...COMMANDS.filter(([name, desc]) => matches(name + " " + desc)).map(([name, detail]) => ({
             label: name, detail, hint: name === "/new" ? `${MOD}N` : "", run: () => runCommand(name),
           })),
@@ -2711,10 +2710,10 @@ function commandPalette() {
         try {
           const found = await api(withCwd(`/api/search?q=${encodeURIComponent(q)}`));
           if (mine === generation && box.open && search.isConnected) draw(found);
-        } catch (err) { if (mine === generation && search.isConnected) status.textContent = err.message; }
+        } catch (err) { if (mine === generation && search.isConnected) status.textContent = (err as any).message; }
       }, 160);
     });
-    search.addEventListener("keydown", (event) => {
+    search.addEventListener("keydown", (event: any) => {
       if (event.isComposing) return;
       if (["ArrowDown", "ArrowUp"].includes(event.key)) {
         event.preventDefault();
@@ -2733,18 +2732,18 @@ function initPanelResize() {
   for (const [id, prop, min, max, direction] of [
     ["side", "--sidebar-width", 210, 420, 1], ["drawer", "--drawer-width", 340, 900, -1],
   ]) {
-    const panel = $(id), handle = el("div", `resize-handle resize-${id}`);
+    const panel = $((id as any)), handle = el("div", `resize-handle resize-${id}`);
     handle.tabIndex = 0;
     handle.setAttribute("role", "separator");
     handle.setAttribute("aria-label", `Resize ${id === "side" ? "sessions sidebar" : "details panel"}`);
     handle.setAttribute("aria-orientation", "vertical");
-    const set = (size, save = true) => {
+    const set = (size: any, save = true) => {
       const reading = readingPosition();
-      const limit = id === "drawer" ? Math.min(max, innerWidth - 350) : max;
-      size = Math.round(Math.max(min, Math.min(limit, size)));
+      const limit = id === "drawer" ? Math.min((max as any), innerWidth - 350) : max;
+      size = Math.round(Math.max((min as any), Math.min((limit as any), size)));
       $("app").style.setProperty(prop, `${size}px`);
       handle.setAttribute("aria-valuemin", String(min));
-      handle.setAttribute("aria-valuemax", String(Math.max(min, limit)));
+      handle.setAttribute("aria-valuemax", String(Math.max((min as any), (limit as any))));
       handle.setAttribute("aria-valuenow", String(size));
       if (save) keep(`freehand.${id}Width`, size);
       restoreReading(reading);
@@ -2756,13 +2755,13 @@ function initPanelResize() {
       handle.setAttribute("aria-valuemax", String(max));
       handle.setAttribute("aria-valuenow", String(id === "side" ? 264 : 500));
     }
-    handle.addEventListener("pointerdown", (event) => {
+    handle.addEventListener("pointerdown", (event: any) => {
       if (event.button !== 0) return;
       event.preventDefault();
       const start = event.clientX, width = panel.getBoundingClientRect().width;
       handle.setPointerCapture(event.pointerId);
       document.body.classList.add("resizing");
-      const move = (e) => set(width + direction * (e.clientX - start));
+      const move = (e: any) => set(width + (direction as any) * (e.clientX - start));
       const end = () => {
         document.body.classList.remove("resizing");
         handle.removeEventListener("pointermove", move);
@@ -2771,11 +2770,11 @@ function initPanelResize() {
       handle.addEventListener("pointermove", move);
       handle.addEventListener("lostpointercapture", end);
     });
-    handle.addEventListener("keydown", (event) => {
+    handle.addEventListener("keydown", (event: any) => {
       if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) return;
       event.preventDefault();
       set(event.key === "Home" ? min : event.key === "End" ? max
-        : panel.getBoundingClientRect().width + (event.key === "ArrowLeft" ? -20 : 20) * direction);
+        : panel.getBoundingClientRect().width + (event.key === "ArrowLeft" ? -20 : 20) * (direction as any));
     });
     handle.addEventListener("dblclick", () => {
       const reading = readingPosition();
@@ -2786,10 +2785,10 @@ function initPanelResize() {
     });
     panel.append(handle);
   }
-  let reading = null;
+  let reading: any = null;
   log.addEventListener("scroll", () => { reading = readingPosition(); }, { passive: true });
   log.addEventListener("load", () => restoreReading(reading), true);
-  log.addEventListener("click", (event) => {
+  log.addEventListener("click", (event: any) => {
     const summary = event.target.closest("summary");
     if (summary) {
       const before = readingPosition(), fold = summary.parentElement;
@@ -2802,7 +2801,7 @@ function initPanelResize() {
       });
     }
   }, true);
-  const resized = new ResizeObserver(() => { restoreReading(reading); reading = readingPosition(); });
+  const resized: any = new ResizeObserver(() => { restoreReading(reading); reading = readingPosition(); });
   resized.observe(log);
 }
 
@@ -2855,12 +2854,12 @@ function drawStopping() {
   drawSendButton();
   hint();
 }
-function setStopping(on) {
+function setStopping(on: any) {
   if (!view.state) return;
   view.state = { ...view.state, stopping: Boolean(on && view.state.busy) };
   drawStopping();
 }
-function setState(state) {
+function setState(state: any) {
   view.state = state;
   if (syncModels() && state) prefetchModels();
   syncWaiting(state);
@@ -2899,14 +2898,14 @@ function drawTitle() {
 // chosen for it (kept here, and set once the first message makes the session).
 // A model's name as people say it: "claude-opus-5-5" is Claude Opus 5.5, a gateway's prefix ("acme-dev-anthropic-")
 // and a date suffix dropped. The full name stays in the chip's tooltip and in the picker.
-function modelLabel(id) {
+function modelLabel(id: any) {
   let name = String(id || "").split("/").pop();
-  if (/^o\d/i.test(name)) return name;                                   // o3, o4-mini: their own spelling
-  const family = name.match(/(claude|gpt|gemini|deepseek|qwen|kimi|grok|llama|mistral|glm|o\d)(?=[-.\d]|$)/i);
-  if (family) name = name.slice(family.index);
-  name = name.replace(/-(\d{8}|\d{4}-\d{2}-\d{2}|latest|preview)$/i, "");
+  if (/^o\d/i.test((name as any))) return name;                                   // o3, o4-mini: their own spelling
+  const family = name!.match(/(claude|gpt|gemini|deepseek|qwen|kimi|grok|llama|mistral|glm|o\d)(?=[-.\d]|$)/i);
+  if (family) name = name!.slice(family.index);
+  name = name!.replace(/-(\d{8}|\d{4}-\d{2}-\d{2}|latest|preview)$/i, "");
   const words = name.split("-").filter(Boolean);
-  const out = [];
+  const out: any = [];
   for (const word of words) {
     const prev = out[out.length - 1];
     if (/^\d{1,2}$/.test(word) && prev && /(^|\D)\d{1,2}$/.test(prev) && !/^gpt$/i.test(prev)) {
@@ -2914,8 +2913,8 @@ function modelLabel(id) {
     } else out.push(word);
   }
   const brand = { gpt: "GPT", glm: "GLM", deepseek: "DeepSeek", qwen: "Qwen" };
-  const label = out.map((w, i) => i === 0 && /^o\d/i.test(w) ? w.toLowerCase()
-    : i === 0 && brand[w.toLowerCase()] ? brand[w.toLowerCase()]
+  const label: any = out.map((w: any, i: any) => i === 0 && /^o\d/i.test(w) ? w.toLowerCase()
+    : i === 0 && (brand as any)[w.toLowerCase()] ? (brand as any)[w.toLowerCase()]
     : /^gpt$/i.test(out[i - 1] || "") && /^\d/.test(w) ? w : w.charAt(0).toUpperCase() + w.slice(1)).join(" ")
     .replace(/^GPT (\d)/, "GPT-$1");
   return label || String(id || "");
@@ -2923,26 +2922,26 @@ function modelLabel(id) {
 
 // where a model's name comes from, when a gateway puts its own word before it: "acme" for
 // acme-gpt-6.1-sol. Two services offering a model of one name are told apart by it.
-function modelSource(id) {
+function modelSource(id: any) {
   const name = String(id || "").split("/").pop();
-  const family = name.match(/(claude|gpt|gemini|deepseek|qwen|kimi|grok|llama|mistral|glm|o\d)(?=[-.\d]|$)/i);
-  const prefix = family ? name.slice(0, family.index).replace(/[-_.]+$/, "") : "";
+  const family = name!.match(/(claude|gpt|gemini|deepseek|qwen|kimi|grok|llama|mistral|glm|o\d)(?=[-.\d]|$)/i);
+  const prefix = family ? name!.slice(0, family.index).replace(/[-_.]+$/, "") : "";
   return prefix.split(/[-_.]/)[0] || (id.includes("/") ? id.split("/")[0] : "");
 }
 
 // Discovery replaces the list as a whole. Count once per list, never on a filtered subset of its rows.
 const multipleSources = new WeakMap();
-function hasMultipleSources(models) {
+function hasMultipleSources(models: any) {
   if (!models?.length) return false;
   if (!multipleSources.has(models)) {
-    const sources = new Set(models.map((id) => modelSource(id).toLowerCase()).filter(Boolean));
+    const sources = new Set(models.map((id: any) => modelSource(id).toLowerCase()).filter(Boolean));
     multipleSources.set(models, sources.size > 1);
   }
   return multipleSources.get(models);
 }
 
 // Search the full origin even when a single source makes the prefix redundant on screen.
-function modelOrigin(id, connection, showPrefix = true) {
+function modelOrigin(id: any, connection: any, showPrefix = true) {
   const prefix = showPrefix ? modelSource(id) : "";
   return prefix && connection && prefix.toLowerCase() !== connection.toLowerCase()
     ? `${connection} › ${prefix}` : connection || prefix;
@@ -2953,8 +2952,8 @@ function modelOrigin(id, connection, showPrefix = true) {
 const modelIcons = new Map();                         // name -> icon ("" for none), once answered
 const iconsWanted = new Set(), iconWaiters = new Set();
 let iconsAsking = false;
-function wantIcons(names, redraw) {
-  names.forEach((n) => { if (n && !modelIcons.has(n)) iconsWanted.add(n); });
+function wantIcons(names: any, redraw: any) {
+  names.forEach((n: any) => { if (n && !modelIcons.has(n)) iconsWanted.add(n); });
   if (!iconsWanted.size) return;
   if (redraw) iconWaiters.add(redraw);
   if (iconsAsking) return;
@@ -2963,16 +2962,16 @@ function wantIcons(names, redraw) {
     const asked = [...iconsWanted];
     iconsWanted.clear();
     const data = await api("/api/model-icons", { models: asked }).catch(() => ({}));
-    asked.forEach((n) => modelIcons.set(n, (data.icons && data.icons[n]) || ""));
+    asked.forEach((n) => modelIcons.set(n, (data.icons && data.icons[n as any]) || ""));
     iconsAsking = false;
     const waiting = [...iconWaiters];
     iconWaiters.clear();
-    waiting.forEach((f) => f());
-    wantIcons([]);                                    // what was asked for meanwhile
+    waiting.forEach((f) => (f as any)());
+    (wantIcons as any)([]);                                    // what was asked for meanwhile
   });
 }
 
-function modelLogo(name, redraw) {
+function modelLogo(name: any, redraw: any) {
   if (!modelIcons.has(name)) { wantIcons([name], redraw); return null; }
   const slug = modelIcons.get(name);
   if (!slug) return null;
@@ -2983,9 +2982,9 @@ function modelLogo(name, redraw) {
   return logo;
 }
 
-function modelName(name, text) {
+function modelName(name: any, text: any) {
   const span = el("span", "name");
-  const logo = name ? modelLogo(name, () => { if (span.isConnected) span.prepend(modelLogo(name) || ""); }) : null;
+  const logo = name ? modelLogo(name, () => { if (span.isConnected) span.prepend((modelLogo as any)(name) || ""); }) : null;
   if (logo) span.append(logo);
   span.append(text);
   return span;
@@ -2993,21 +2992,21 @@ function modelName(name, text) {
 
 // The service beside Settings. Where it reports what is left of a plan (/api/workbench/limits), a ring shows its
 // shortest limit and hovering lists them all; a service that reports nothing is a name only.
-const serviceLimits = { name: null, item: null, at: 0, asking: false, drawn: "" };
-function limitName(w) {
+const serviceLimits: any = { name: null, item: null, at: 0, asking: false, drawn: "" };
+function limitName(w: any) {
   return w.minutes >= 10080 ? "Weekly limit" : w.minutes >= 1440 ? `${Math.round(w.minutes / 1440)}-day limit`
     : w.minutes ? `${Math.round(w.minutes / 60)}h limit` : "Limit";
 }
-function resetsIn(t) {
+function resetsIn(t: any) {
   const mins = Math.max(0, Math.round((t * 1000 - Date.now()) / 60000)), d = Math.floor(mins / 1440);
   const h = Math.floor(mins % 1440 / 60), m = mins % 60;
   return `Resets in ${d ? `${d}d ${h}h` : h ? `${h}h ${m}m` : `${m}m`}`;
 }
 function paintService() {
   const name = serviceLimits.name, item = serviceLimits.item, node = $("service"), card = $("service-card");
-  const windows = item && item.state === "ok" ? item.windows : [];
-  const left = (w) => Math.round(100 - w.used_percent);
-  const ring = (n) => {
+  const windows = item && (item).state === "ok" ? (item).windows : [];
+  const left = (w: any) => Math.round(100 - w.used_percent);
+  const ring = (n: any) => {
     const mark = el("span", "quota-ring" + (n <= 10 ? " low" : ""));
     mark.style.setProperty("--left", String(n));
     return mark;
@@ -3025,7 +3024,7 @@ function paintService() {
   }
   card.hidden = !windows.length;
   if (!windows.length) return;
-  card.replaceChildren(el("b", "", item.plan ? `${name} · ${item.plan}` : name));
+  card.replaceChildren(el("b", "", item!.plan ? `${name} · ${item!.plan}` : name));
   for (const w of windows) {
     const row = el("span", "row");
     row.append(ring(left(w)), el("span", "what", limitName(w)), el("span", "left", `${left(w)}% left`));
@@ -3033,7 +3032,7 @@ function paintService() {
     if (w.resets_at) card.append(el("span", "when", resetsIn(w.resets_at)));
   }
 }
-async function drawService(name, fresh = false) {
+async function drawService(name: any, fresh = false) {
   const changed = name !== serviceLimits.name;
   if (changed) Object.assign(serviceLimits, { name, item: null, at: 0 });
   paintService();
@@ -3043,7 +3042,7 @@ async function drawService(name, fresh = false) {
   try {
     const found = await api("/api/workbench/limits");
     if (name !== serviceLimits.name) return;
-    serviceLimits.item = (found.items || []).find((item) => item.service === name) || null;
+    serviceLimits.item = (found.items || []).find((item: any) => item.service === name) || null;
     serviceLimits.at = Date.now();
     paintService();
   } catch { /* the name stays; a ring that cannot be read is not drawn */ } finally { serviceLimits.asking = false; }
@@ -3083,7 +3082,7 @@ function hint() {
 
 // ---- sessions -----------------------------------------------------------------------------------------------------
 let sessionLoad = 0;
-let sessionReady = null;
+let sessionReady: any = null;
 
 function stopListening() {
   sessionLoad += 1;                                  // even two loads of the same session can finish out of order
@@ -3105,7 +3104,7 @@ function stopListening() {
 const drafts = (() => { try { return JSON.parse(localStorage.getItem("freehand.drafts") || "{}"); } catch { return {}; } })();
 const draftImages = recall("freehand.draftImages", {}), draftFiles = recall("freehand.draftFiles", {});
 for (const images of Object.values(draftImages)) {
-  for (const image of images) {
+  for (const image of (images as any)) {
     const mime = image.mime || (/\.png$/i.test(image.name) ? "image/png" : "image/jpeg");
     image.url = `data:${mime};base64,${image.data}`;
   }
@@ -3115,16 +3114,16 @@ let draftTimer = 0;
 const draftsTouched = new Set();                      // only these are this tab's to write: another tab has its own
 // The same for attachments. Their lists change in place, and a file's preview is added to it later, so what tells is a
 // copy of them as this tab last loaded or saved them.
-const copyAttachments = (all) => Object.fromEntries(
-  Object.entries(all).map(([key, list]) => [key, list.map((item) => ({ ...item }))]));
+const copyAttachments = (all: any) => Object.fromEntries(
+  Object.entries(all).map(([key, list]) => [key, (list as any).map((item: any) => ({ ...item }))]));
 const attachmentsSaved = { "freehand.draftImages": copyAttachments(draftImages),
                            "freehand.draftFiles": copyAttachments(draftFiles) };
-function saveAttachments(name, all) {
-  const before = attachmentsSaved[name], now = copyAttachments(all);
+function saveAttachments(name: any, all: any) {
+  const before = (attachmentsSaved as any)[name], now = copyAttachments(all);
   const same = (a = [], b = []) => a.length === b.length
-    && a.every((item, i) => Object.keys({ ...item, ...b[i] }).every((k) => item[k] === b[i][k]));
+    && a.every((item, i) => Object.keys({ ...(item as any), ...(b[i] as any) }).every((k) => item[k] === b[i][k]));
   const changed = Object.keys({ ...before, ...now }).filter((key) => !same(before[key], now[key]));
-  attachmentsSaved[name] = now;
+  (attachmentsSaved as any)[name] = now;
   if (!changed.length) return;
   const stored = recall(name, {});
   for (const key of changed) { if (now[key]?.length) stored[key] = now[key]; else delete stored[key]; }
@@ -3134,7 +3133,7 @@ function saveDrafts() {
   clearTimeout(draftTimer);
   try {
     const stored = JSON.parse(localStorage.getItem("freehand.drafts") || "{}");
-    for (const key of draftsTouched) { if (key in drafts) stored[key] = drafts[key]; else delete stored[key]; }
+    for (const key of draftsTouched) { if ((key as any) in drafts) stored[key as any] = drafts[key as any]; else delete stored[key as any]; }
     draftsTouched.clear();
     const keys = Object.keys(stored);
     for (const key of keys.slice(0, Math.max(0, keys.length - 40))) delete stored[key];   // bounded
@@ -3161,9 +3160,9 @@ function keepDraft() {
   const key = draftKey(), had = hasDraft(key);
   if ((drafts[key] || "") !== input.value) draftsTouched.add(key);
   if (input.value) drafts[key] = input.value; else delete drafts[key];
-  if (view.images.length || pendingAttachments().some((r) => r.image)) draftImages[key] = view.images;
+  if (view.images.length || pendingAttachments().some((r: any) => r.image)) draftImages[key] = view.images;
   else delete draftImages[key];
-  if (view.files.length || pendingAttachments().some((r) => !r.image)) draftFiles[key] = view.files;
+  if (view.files.length || pendingAttachments().some((r: any) => !r.image)) draftFiles[key] = view.files;
   else delete draftFiles[key];
   clearTimeout(draftTimer);
   draftTimer = setTimeout(saveDrafts, 300);
@@ -3183,7 +3182,7 @@ function bringDraft() {
 
 // Text that comes back to the input (a rewound message, messages a stop left unsent) goes before what is being
 // typed there, never in its place.
-function putInInput(text) {
+function putInInput(text: any) {
   const typed = input.value;
   setInput(text + (typed.trim() ? "\n\n" + typed : ""), text.length);
   backlog.at = -1;
@@ -3215,7 +3214,7 @@ function clearSession(loading = false) {
   if (!document.querySelector(".pop")) $("input").focus();
 }
 
-function drawOpening(data) {
+function drawOpening(data: any) {
   setState(null);
   drawHistory(data.history, atWork(data.state), data.older, data.previews);
   setState(data.state);
@@ -3227,7 +3226,7 @@ function drawOpening(data) {
 
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
-async function openSession(id, carry = false, onOpen) {
+async function openSession(id: any, carry = false, onOpen: any) {
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const load = stopListening();
@@ -3261,7 +3260,7 @@ async function openSession(id, carry = false, onOpen) {
       bringDraft();
     }
   }
-  markSeen(id);
+  (markSeen as any)(id);
   keep("freehand.lastSession", id);
   if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
   drawOpening(data);
@@ -3284,9 +3283,9 @@ async function openSession(id, carry = false, onOpen) {
     const hadCursor = data.seq != null && Number.isFinite(Number(data.seq));
     const stream = new EventSource(eventsPath(id, data.seq, view.assetTicket));
     view.stream = stream;
-    const ready = () => {
+    const ready: any = () => {
       if (sessionReady === ready) sessionReady = null;
-      resolve();
+      (resolve as any)();
     };
     sessionReady = ready;
     let greeted = false;
@@ -3351,7 +3350,7 @@ async function openSession(id, carry = false, onOpen) {
   return true;
 }
 
-function watchServer(id, stream) {
+function watchServer(id: any, stream: any) {
   const check = async () => {
     if (view.stream !== stream || view.session !== id) return;
     try {
@@ -3362,8 +3361,8 @@ function watchServer(id, stream) {
       guard(openSession)(id);                         // back: the session again, as it now is
     } catch (err) {
       if (view.stream !== stream || view.session !== id) return;
-      notice(err.message);
-      if (err.code === "gone") setTimeout(check, 3000);
+      notice((err as any).message);
+      if ((err as any).code === "gone") setTimeout(check, 3000);
     }
   };
   setTimeout(check, 1000);
@@ -3371,19 +3370,19 @@ function watchServer(id, stream) {
 
 async function createSession() {
   const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
-  const made = (id) => {
+  const made = (id: any) => {
     dispatchEvent(new CustomEvent("freehand-session-created", { detail: { id, ...extra } }));
     return id;
   };
   try {
     return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
   } catch (err) {
-    if (err.code !== "needs_trust") throw err;
+    if ((err as any).code !== "needs_trust") throw err;
     // the folder on a line of its own, where it can be read, and what trusting it does and does not mean
     const about = el("div");
     const folder = el("div", "trust-folder");
-    folder.title = err.project;
-    folder.append(icon("folder"), el("span", "", short(err.project)));
+    folder.title = (err as any).project;
+    folder.append(icon("folder"), el("span", "", short((err as any).project)));
     about.append(folder, el("p", "", "Either way, commands run with your permissions: FreeHand-rs has no sandbox. "
       + "Use a container for code you do not trust."));
     const trusted = await choose("Do you trust the files in this folder?", about, [
@@ -3395,7 +3394,7 @@ async function createSession() {
   }
 }
 
-async function ensureSession(onOpen) {
+async function ensureSession(onOpen: any) {
   if (view.session) return true;
   const load = sessionLoad;
   if (view.opening) await view.opening.catch(() => {});   // the project just chosen, not the one before it
@@ -3433,38 +3432,38 @@ function sentElsewhere() {
     return [];
   }
 }
-function rememberSent(text) {
+function rememberSent(text: any) {
   const all = sentElsewhere().filter((t) => t !== text);
   all.push(text);
   try { localStorage.setItem(SENT_KEY, JSON.stringify(all.slice(-100))); } catch { /* full or private */ }
 }
 // Returns whether it moved through the history; when not, the key moves the caret as usual.
-function backlogStep(older) {
+function backlogStep(older: any) {
   const before = input.value.slice(0, input.selectionStart), after = input.value.slice(input.selectionEnd);
   // a draft is left only from its very start (a long line wraps: ↑ first goes up its rows); a recalled message
   // from its first line, as before
   if (older && backlog.at < 0 && before) return false;
   if (older ? before.includes("\n") : backlog.at < 0 || after.includes("\n")) return false;
   if (backlog.at < 0) {
-    backlog = { at: -1, draft: input.value, cursor: log.querySelector(".earlier")?.cursor, list: [] };
+    backlog = { at: -1, draft: input.value, cursor: log.querySelector(".earlier")?.cursor, list: [] } as any;
     appendSent(backlog, view.sent);
   }
   const next = backlog.at + (older ? 1 : -1);
-  if (next >= backlog.list.length && !backlog.cursor) return false;
+  if (next >= (backlog as any).list.length && !(backlog as any).cursor) return false;
   backlog.at = next;
-  if (next < backlog.list.length) showBacklog();
-  else if (!backlog.loading) void olderInputs(backlog);
+  if (next < (backlog as any).list.length) showBacklog();
+  else if (!(backlog as any).loading) void olderInputs(backlog);
   return true;
 }
-function appendSent(browse, sent) {
+function appendSent(browse: any, sent: any) {
   const fallback = browse.cursor ? [] : sentElsewhere().reverse();
   browse.list = [...new Set([...browse.list, ...sent.slice().reverse(), ...fallback])];
 }
 function showBacklog() {
-  setInput(backlog.at < 0 ? backlog.draft : backlog.list[backlog.at]);
+  setInput(backlog.at < 0 ? (backlog as any).draft : (backlog as any).list[backlog.at]);
   grow();
 }
-async function olderInputs(browse) {
+async function olderInputs(browse: any) {
   // Repeated arrows move the requested position while one fetch is pending. A new draft or session wins.
   const load = sessionLoad;
   const current = () => load === sessionLoad && backlog === browse && browse.at >= browse.list.length;
@@ -3480,13 +3479,13 @@ async function olderInputs(browse) {
     browse.at = Math.min(browse.at, browse.list.length - 1);
     showBacklog();
   } catch (err) {
-    if (current()) { browse.at = browse.list.length - 1; toast(err.message); }
+    if (current()) { browse.at = browse.list.length - 1; toast((err as any).message); }
   } finally {
     browse.loading = false;
   }
 }
 // What the page puts in the input, through the editing commands, so Cmd+Z takes it back.
-function setInput(text, caret = text.length) {
+function setInput(text: any, caret = text.length) {
   window.freehandSuggestions?.editing();
   view.settingInput = true;
   input.focus();
@@ -3512,7 +3511,7 @@ function revealLastLine() {
 
 // Shift+Enter inside a list: the next line starts with the next marker ("1. " -> "2. ", "- " -> "- "), and on an
 // item left empty it ends the list instead, as text editors do. Returns null outside a list.
-function continueList(text, at) {
+function continueList(text: any, at: any) {
   const start = text.lastIndexOf("\n", at - 1) + 1;
   const end = text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at);
   const m = /^(\s*)(?:(\d{1,3})([.)])|([-*•]))( +)/.exec(text.slice(start, end));
@@ -3530,8 +3529,8 @@ function drawThumbs() {
   keepDraft();
   const box = $("thumbs");
   box.replaceChildren();
-  box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r) => r.key === draftKey());
-  view.files.forEach((file, i) => {
+  box.hidden = !view.images.length && !view.files.length && !attachmentReads.some((r: any) => r.key === draftKey());
+  view.files.forEach((file: any, i: any) => {
     if (file.path) { box.append(localFileCard(file, i)); return; }
     const chip = el("span", "file");
     chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
@@ -3546,7 +3545,7 @@ function drawThumbs() {
     chip.append(remove);
     box.append(chip);
   });
-  view.images.forEach((image, i) => {
+  view.images.forEach((image: any, i: any) => {
     const figure = el("figure", "image-thumb");
     const preview = el("button", "image-preview");
     preview.type = "button";
@@ -3573,7 +3572,7 @@ function drawThumbs() {
     figure.append(preview, remove);
     box.append(figure);
   });
-  for (const read of attachmentReads.filter((r) => r.key === draftKey())) {
+  for (const read of attachmentReads.filter((r: any) => r.key === draftKey())) {
     const chip = el("span", "file" + (read.error ? " bad" : " reading"));
     chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
     const remove = el("button", "", "×");
@@ -3592,13 +3591,13 @@ function drawThumbs() {
 // Local file cards keep paths out of the editable message. Only the path goes to the model, not the thumbnail;
 // images and text keep their existing content-attachment behavior. Shift-drop explicitly inserts editable paths.
 const filePreviews = new WeakMap();
-function localFileCard(file, index) {
+function localFileCard(file: any, index: any) {
   const card = el("figure", "file-card");
   card.title = file.path;
   const preview = el("img", "file-card-preview");
   preview.alt = "";
   preview.hidden = true;
-  const showPreview = (url) => {
+  const showPreview = (url: any) => {
     if (!/^data:image\/png;base64,/.test(url || "")) return;
     preview.onload = () => { preview.hidden = false; };
     preview.onerror = () => { preview.hidden = true; };
@@ -3635,13 +3634,13 @@ const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml
 // Match text media types, not substrings: Office ZIP containers also have "openxmlformats" in their MIME type.
 const TEXT_MIME =
   /^application\/(?:(?:[\w.-]+\+)?(?:json|xml)|(?:x-)?(?:yaml|toml|javascript|typescript|sh|sql))(?:;|$)/i;
-const isText = (file) => /^text\//.test(file.type)
+const isText = (file: any) => /^text\//.test(file.type)
   || TEXT_MIME.test(file.type) || TEXTISH.test(file.name)
   || /^(Makefile|Dockerfile|LICENSE|README|Gemfile|Procfile)$/i.test(file.name);
-const pathOf = (file) => (desktop && desktop.pathFor ? desktop.pathFor(file) : "");
+const pathOf = (file: any) => (desktop && desktop.pathFor ? desktop.pathFor(file) : "");
 
-const quotePath = (path) => /\s/.test(path) ? JSON.stringify(path) : path;
-function insertPaths(paths) {
+const quotePath = (path: any) => /\s/.test(path) ? JSON.stringify(path) : path;
+function insertPaths(paths: any) {
   const at = input.selectionStart, text = paths.map(quotePath).join(" ");
   const before = input.value.slice(0, at), after = input.value.slice(input.selectionEnd);
   const pad = before && !/\s$/.test(before) ? " " : "";
@@ -3649,13 +3648,13 @@ function insertPaths(paths) {
   grow();
 }
 
-const attachmentReads = [];
-const pendingAttachments = () => attachmentReads.filter((r) => r.key === draftKey() && !r.error);
-const fileSize = (n) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
+const attachmentReads: any = [];
+const pendingAttachments: any = () => attachmentReads.filter((r: any) => r.key === draftKey() && !r.error);
+const fileSize = (n: any) => n < 1000 ? `${n} B` : n < 1e6 ? `${(n / 1000).toFixed(1)} KB` : `${(n / 1e6).toFixed(1)} MB`;
 // Keep the wire payload small even when several Retina screenshots are dropped together. Decode
 // large originals one at a time; the preview, draft and message all use the same prepared bytes.
 let imageWork = Promise.resolve();
-async function fitImage(file, budget) {
+async function fitImage(file: any, budget: any) {
   const url = file.url || URL.createObjectURL(file), image = new Image(), canvas = document.createElement("canvas");
   try {
     await new Promise((resolve, reject) => {
@@ -3671,12 +3670,12 @@ async function fitImage(file, budget) {
       canvas.width = Math.max(1, Math.round(w * scale));
       canvas.height = Math.max(1, Math.round(h * scale));
       const ctx = canvas.getContext("2d");
-      ctx.imageSmoothingQuality = "high";
-      ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
+      ctx!.imageSmoothingQuality = "high";
+      ctx!.drawImage(image, 0, 0, canvas.width, canvas.height);
       const copy = await new Promise(resolve => canvas.toBlob(resolve, mime, 0.9));
       if (!copy) throw new Error("Could not resize this image");
-      if (copy.size <= budget) return copy;
-      scale *= Math.min(0.9, Math.sqrt(budget / copy.size) * 0.96);
+      if ((copy as any).size <= budget) return copy;
+      scale *= Math.min(0.9, Math.sqrt(budget / (copy as any).size) * 0.96);
     }
     throw new Error("Too large after resizing");
   } finally {
@@ -3686,14 +3685,14 @@ async function fitImage(file, budget) {
 }
 
 const imageBudget = () => view.state?.image_max_bytes || view.overview?.image_max_bytes || 4e6;
-function readImage(file, read, budget = imageBudget()) {
+function readImage(file: any, read: any, budget = imageBudget()) {
   // Queue the entire read so a small attachment cannot overtake a screenshot being resized.
   const task = imageWork.then(() => read.cancelled ? null : imageCopy(file, read, budget));
   imageWork = task.then(() => {}, () => {});
   return task;
 }
 
-async function imageCopy(file, read, budget) {
+async function imageCopy(file: any, read: any, budget: any) {
   const blob = file.size > budget ? await fitImage(file, budget) : file;
   if (read.cancelled) return;
   const data = await new Promise((resolve, reject) => {
@@ -3706,7 +3705,7 @@ async function imageCopy(file, read, budget) {
                                 mime: blob.type, data, url: URL.createObjectURL(blob) };
 }
 
-function attach(files, asPaths = false) {
+function attach(files: any, asPaths = false) {
   const paths = [], key = draftKey(), texts = view.files, images = view.images;
   // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
   draftFiles[key] = texts;
@@ -3718,14 +3717,14 @@ function attach(files, asPaths = false) {
     const text = !/^image\//.test(file.type) && isText(file);
     if (!text && !image) {
       if (path) {
-        if (texts.some((f) => f.path === path)) continue;
+        if (texts.some((f: any) => f.path === path)) continue;
         const attached = { name: file.name, size: file.size, path };
         texts.push(attached);
         if (desktop?.thumbnailFor) {
           // A slow/unavailable system preview must not block sending, move drafts, or resurrect a removed file.
           const preview = Promise.resolve().then(() => desktop.thumbnailFor(file)).catch(() => "").then((url) => {
             if (texts.includes(attached) && /^data:image\/png;base64,/.test(url || "")) {
-              attached.preview = url;
+              (attached as any).preview = url;
               saveDrafts();
             }
             return url;
@@ -3742,21 +3741,21 @@ function attach(files, asPaths = false) {
     const read = { key, name: file.name || "image", image };
     attachmentReads.push(read);
     const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
-    if (file.size > limit) { read.error = `Too large · limit ${fileSize(limit)}`; continue; }
-    if (image && images.length + pendingAttachments().filter((r) => r.image).length > 8) {
-      read.error = "Eight images at most";
+    if (file.size > limit) { (read as any).error = `Too large · limit ${fileSize(limit)}`; continue; }
+    if (image && images.length + pendingAttachments().filter((r: any) => r.image).length > 8) {
+      (read as any).error = "Eight images at most";
       continue;
     }
     const promise = text ? file.text() : readImage(file, read);
-    promise.then((data) => {
-      if (read.cancelled) return;
+    promise.then((data: any) => {
+      if ((read as any).cancelled) return;
       if (text && data.includes("\u0000")) throw new Error("Not a text file");
       if (text) texts.push({ name: file.name, size: file.size, text: data });
       else images.push(data);
       draftFiles[key] = texts;
       draftImages[key] = images;
       attachmentReads.splice(attachmentReads.indexOf(read), 1);
-    }).catch((err) => { if (!read.cancelled) read.error = err.message || "Could not read this file"; })
+    }).catch((err: any) => { if (!(read as any).cancelled) (read as any).error = err.message || "Could not read this file"; })
       .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
   }
   if (paths.length) { insertPaths(paths); toast("Paths inserted only — file contents are not attached"); }
@@ -3764,8 +3763,8 @@ function attach(files, asPaths = false) {
 }
 
 // Keep the existing model-facing representation: local paths, or text contents fenced under their name.
-function withFiles(text, files) {
-  const blocks = files.map((f) => {
+function withFiles(text: any, files: any) {
+  const blocks = files.map((f: any) => {
     if (f.path) return quotePath(f.path);
     const longest = Math.max(2, ...[...f.text.matchAll(/`+/g)].map((m) => m[0].length));
     const fence = "`".repeat(longest + 1);
@@ -3776,9 +3775,9 @@ function withFiles(text, files) {
 }
 
 // Images kept with the session (a message's, given back by a rewind) into the input again.
-async function attachStored(names) {
+async function attachStored(names: any) {
   const sid = view.session, key = draftKey(), images = view.images;
-  const reads = (names || []).map((name) => ({ name, key, image: true }));
+  const reads = (names || []).map((name: any) => ({ name, key, image: true }));
   attachmentReads.push(...reads);
   draftImages[key] = images;
   drawThumbs();
@@ -3808,12 +3807,12 @@ function syncOutbox() {
   const box = $("outbox");
   // Keep focused controls and expanded details attached across routine state refreshes.
   for (const node of [...box.children]) if (!view.waiting.includes(node)) node.remove();
-  view.waiting.forEach((node, i) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
+  view.waiting.forEach((node: any, i: any) => { if (box.children[i] !== node) box.insertBefore(node, box.children[i] || null); });
   box.hidden = !view.waiting.length;
 }
 
-function removeWaiting(ev) {
-  const i = view.waiting.findIndex((n) => ev.queue_id ? n.dataset.id === ev.queue_id
+function removeWaiting(ev: any) {
+  const i = view.waiting.findIndex((n: any) => ev.queue_id ? n.dataset.id === ev.queue_id
     : n.dataset.text === ev.text && (!ev.queued || n.dataset.mode !== "queue"));
   if (i !== -1) {
     const note = view.waiting.splice(i, 1)[0];
@@ -3823,14 +3822,14 @@ function removeWaiting(ev) {
       if (at !== -1) queued.splice(at, 1);
       view.state = { ...view.state, queued };
       if (view.state.queued_messages) {
-        view.state.queued_messages = view.state.queued_messages.filter((e) => e.id !== note.dataset.id);
+        view.state.queued_messages = view.state.queued_messages.filter((e: any) => e.id !== note.dataset.id);
       }
     }
   }
   syncOutbox();
 }
 
-function waitingNode(entry) {
+function waitingNode(entry: any) {
   const sid = view.session;
   const node = el("div", "note queued");
   node.dataset.text = entry.text;
@@ -3848,7 +3847,7 @@ function waitingNode(entry) {
   });
   details.append(summary);
   const body = el("div", "queue-body", message.text);
-  if (message.files.length) body.append(sentFileList(message.files));
+  if (message.files.length) body.append((sentFileList as any)(message.files));
   if (entry.images?.length) {
     const pics = el("div", "pics");
     for (const image of entry.images) {
@@ -3868,7 +3867,7 @@ function waitingNode(entry) {
     back.disabled = true;
     try {
       // Read attachments before withdrawing: a failed read must leave the message safely in the queue.
-      const images = await Promise.all((entry.images || []).map(async (image) => {
+      const images = await Promise.all((entry.images || []).map(async (image: any) => {
         if (image.data) return image;
         const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
                                      { headers: window.freehandAuthHeaders() });
@@ -3880,7 +3879,7 @@ function waitingNode(entry) {
           reader.onerror = reject;
           reader.readAsDataURL(blob);
         });
-        return { name: image.name, data: url.split(",")[1], url, size: blob.size };
+        return { name: image.name, data: (url as any).split(",")[1], url, size: blob.size };
       }));
       const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
       if (view.session === sid) {
@@ -3904,11 +3903,11 @@ function waitingNode(entry) {
   return node;
 }
 
-function syncWaiting(state) {
+function syncWaiting(state: any) {
   if (state && !Array.isArray(state.queued_messages) && !Array.isArray(state.queued)) return;
-  const entries = state?.queued_messages || (state?.queued || []).map((text) => ({ text }));
+  const entries = state?.queued_messages || (state?.queued || []).map((text: any) => ({ text }));
   const previous = [...view.waiting];
-  view.waiting = entries.map((entry) => {
+  view.waiting = entries.map((entry: any) => {
     const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
     return i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
   });
@@ -3918,7 +3917,7 @@ function syncWaiting(state) {
 async function send(mode = "steer") {
   if (view.sending) return;                           // prevent duplicate turns on rapid double-Enter
   if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
-  if (attachmentReads.some((r) => r.key === draftKey() && r.error)) {
+  if (attachmentReads.some((r: any) => r.key === draftKey() && r.error)) {
     notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
     return;
   }
@@ -3950,20 +3949,20 @@ async function send(mode = "steer") {
   }
   // A model switch or restored draft may have a tighter budget than the initial attachment.
   const budget = imageBudget(), draft = view.images;
-  if (draft.some(image => image.size > budget)) {
+  if (draft.some((image: any) => image.size > budget)) {
     view.sending = true;
     try {
       for (const [i, image] of draft.entries()) {
         if (!(image.size > budget)) continue;
         const copy = await readImage(image, image, budget);
-        if (draft !== view.images || draft[i] !== image) { URL.revokeObjectURL(copy.url); return; }
+        if (draft !== view.images || draft[i] !== image) { URL.revokeObjectURL(copy!.url); return; }
         if (image.url.startsWith("blob:")) URL.revokeObjectURL(image.url);
         draft[i] = copy;
         drawThumbs();
       }
-    } catch (error) { notice(error.message); return; }
+    } catch (error) { notice((error as any).message); return; }
     finally { view.sending = false; }
-    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some(r => r.key === draftKey())) {
+    if (input.value.trim() !== text || imageBudget() !== budget || attachmentReads.some((r: any) => r.key === draftKey())) {
       return;
     }
   }
@@ -4000,11 +3999,11 @@ async function send(mode = "steer") {
   drawThumbs();
   grow();
   try {
-    if (!(await ensureSession((id) => { sentKey = id; }))) { giveBack(); return; }
+    if (!(await ensureSession((id: any) => { sentKey = id; }))) { giveBack(); return; }
     sentKey = draftKey();
     log.querySelector(".welcome")?.remove();
-    view.sentPics = images.length ? images.map((i) => i.url) : null;
-    const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
+    view.sentPics = images.length ? images.map((i: any) => i.url) : null;
+    const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }: any) => ({ name, data })) };
     const sentSession = view.session, sentState = view.state;
     const { result } = await api(at("message"), body);
     if (view.session !== sentSession) return;
@@ -4021,20 +4020,20 @@ async function send(mode = "steer") {
       view.turnStart = Date.now();
       // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
       if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
-      loadOverview().catch(() => {});                 // on the sidebar's list from its first message
+      (loadOverview as any)().catch(() => {});                 // on the sidebar's list from its first message
       view.relist = true;                             // and again once it is on disk: see model_call
     }
   } catch (err) {
     view.sentPics = null;
     const keptElsewhere = giveBack();
-    notice(err.message + (keptElsewhere ? " The unsent message was kept in its original conversation's draft." : ""));
-    if (/freehand login/.test(err.message)) connect("chatgpt");
+    notice((err as any).message + (keptElsewhere ? " The unsent message was kept in its original conversation's draft." : ""));
+    if (/freehand login/.test((err as any).message)) connect("chatgpt");
   } finally {
     view.sending = false;
   }
 }
 
-const runShell = async (text) => {
+const runShell = async (text: any) => {
   const share = !text.startsWith("!!");
   const command = text.slice(share ? 1 : 2).trim();
   if (!command) {
@@ -4042,14 +4041,14 @@ const runShell = async (text) => {
     return;
   }
   try {
-    if (!(await ensureSession())) return;
+    if (!(await (ensureSession as any)())) return;
     input.value = "";
     grow();
     log.querySelector(".welcome")?.remove();
     await api(at("shell"), { command, share });
   } catch (err) {
     if (!input.value.trim()) putInInput(text);       // not run: the command back, to try again
-    notice(err.message);
+    notice((err as any).message);
   }
 };
 
@@ -4072,22 +4071,22 @@ const COMMANDS = [
   ["/archive", "archive this session (search still finds it)",
    () => (view.session ? flagSession(view.session, "archived", !view.state.archived)
      : toast("there is no session yet"))],
-  ["/mcp", "MCP servers", () => openSettings("mcp")],
-  ["/skills", "the skills a session here is told about", () => openSettings("skills")],
-  ["/login", "sign in, or add an API key", () => openSettings("account")],
-  ["/settings", "theme, notifications and the rest", () => openSettings("defaults")],
+  ["/mcp", "MCP servers", () => openSettings(("mcp"))],
+  ["/skills", "the skills a session here is told about", () => openSettings(("skills"))],
+  ["/login", "sign in, or add an API key", () => openSettings(("account"))],
+  ["/settings", "theme, notifications and the rest", () => openSettings(("defaults"))],
   ["/help", "keys and commands", () => help()],
 ];
 
 // "ran", "unknown" (said so, the text stays in the input), or "message": a command that is a message (the server
 // puts in its text), or a path such as /usr/local/bin, sent as it is.
-function runCommand(text) {
+function runCommand(text: any) {
   const name = text.split(/\s/)[0];
   const found = COMMANDS.find((c) => c[0] === name);
-  if (found) { found[2](); return "ran"; }
-  if (view.commands.some((c) => `/${c.name}` === name.toLowerCase())) return "message";
+  if (found) { (found as any)[2](); return "ran"; }
+  if (view.commands.some((c: any) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
-  const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c) => `/${c.name}`)]
+  const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c: any) => `/${c.name}`)]
     .find((c) => c.slice(1, 3) === name.slice(1, 3));
   notice(`${name} is not a command here${near ? ` (${near}?)` : ""}. Type / to see them; `
     + "start with a space to send it to the model as it is.");
@@ -4095,7 +4094,7 @@ function runCommand(text) {
 }
 
 let fileQuery = 0, fileSuggestPending = false;
-function showPopup(items, pick) {
+function showPopup(items: any, pick: any) {
   if (items.length) window.freehandSuggestions?.cancel();
   const popup = $("popup");
   view.popupItems = items;
@@ -4103,13 +4102,13 @@ function showPopup(items, pick) {
   view.popupAt = Math.min(view.popupAt, Math.max(items.length - 1, 0));
   popup.replaceChildren();
   popup.hidden = !items.length;
-  items.forEach((item, i) => {
+  items.forEach((item: any, i: any) => {
     const button = el("button", i === view.popupAt ? "on" : "");
     button.type = "button";
     button.setAttribute("role", "option");
     button.setAttribute("aria-selected", String(i === view.popupAt));
     button.append(el("span", "k", item.key), el("span", "d", item.detail || ""));
-    button.addEventListener("mousedown", (event) => { event.preventDefault(); pick(item); });
+    button.addEventListener("mousedown", (event: any) => { event.preventDefault(); pick(item); });
     popup.append(button);
   });
   popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
@@ -4129,10 +4128,10 @@ async function suggest() {
   const before = input.value.slice(0, input.selectionStart);
   if (/^\/[\w-]*$/.test(before)) {
     const word = before.toLowerCase();
-    const items = [...COMMANDS.filter((c) => c[0].startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
-                   ...view.commands.filter((c) => `/${c.name}`.startsWith(word))
-                     .map((c) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
-    showPopup(items, (item) => {
+    const items = [...COMMANDS.filter((c) => (c[0] as any).startsWith(word)).map(([key, detail, run]) => ({ key, detail, run })),
+                   ...view.commands.filter((c: any) => `/${c.name}`.startsWith(word))
+                     .map((c: any) => ({ key: `/${c.name}`, detail: c.description, message: true }))];
+    showPopup(items, (item: any) => {
       hidePopup();
       if (item.message) {                             // a command that is a message: written out, for its words
         const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
@@ -4157,7 +4156,7 @@ async function suggest() {
     fileSuggestPending = false;
     if (draft !== draftKey() || document.activeElement !== input
         || input.value.slice(0, input.selectionStart) !== before) return;
-    showPopup(files.map((f) => ({ key: f })), (item) => {
+    showPopup(files.map((f: any) => ({ key: f })), (item: any) => {
       const start = before.length - mention[2].length - 1;
       setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(input.selectionStart),
                start + item.key.length + 1);
@@ -4176,7 +4175,7 @@ function copyLast() {
 }
 
 function help() {
-  openDialog((box, done) => {
+  openDialog((box: any, done: any) => {
     box.append(el("h2", "", "Keys and commands"));
     const list = el("div", "list");
     const rows = [["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
@@ -4188,7 +4187,7 @@ function help() {
                   ...(desktop ? [[`${MOD}F`, "find in this conversation"]] : []),
                   ["@", "mention a file"], ["!command", "run in your own shell and share it"],
                   ["!!command", "run without sharing"], ...COMMANDS.map(([k, d]) => [k, d]),
-                  ...view.commands.map((c) => [`/${c.name}`, `${c.description} (sent to the model)`])];
+                  ...view.commands.map((c: any) => [`/${c.name}`, `${c.description} (sent to the model)`])];
     for (const [key, detail] of rows) {
       const row = el("button");
       row.type = "button";
@@ -4209,7 +4208,7 @@ function help() {
 // does not start a session (nor ask whether the folder is trusted).
 const nextModel = () => ({ model: view.next?.model || view.overview?.model,
                            reasoning_effort: view.next?.reasoning_effort || view.overview?.reasoning_effort });
-const chooseNext = (key, value, scope) => {
+const chooseNext = (key: any, value: any, scope: any) => {
   view.next = { ...(view.next || {}), [key]: value };
   if (key === "model") view.next.models_scope = scope ?? view.overview?.models_scope;
   keep("next", view.next);
@@ -4235,7 +4234,7 @@ function syncModels() {
   view.modelEfforts = {};
   const pop = document.querySelector(".pop.models");
   // The picker's own activation changes the scope while it stays open. External changes still dismiss it.
-  if (pop && (view.session || pop.dataset.activating !== pickerConnection())) closeMenus();
+  if (pop && (view.session || (pop as any).dataset.activating !== pickerConnection())) closeMenus();
   return true;
 }
 
@@ -4249,7 +4248,7 @@ function prefetchModels() {
     .then((got) => {
       if (!current()) return;
       if (got.models_scope && got.models_scope !== scope) {
-        loadOverview().catch(() => {});              // the default connection changed while discovery was in flight
+        (loadOverview as any)().catch(() => {});              // the default connection changed while discovery was in flight
         return;
       }
       view.models = got.models || [];
@@ -4279,12 +4278,12 @@ const modelFavorites = (connection = pickerConnection()) => {
   return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
 };
 
-async function chooseModel(picked) {
+async function chooseModel(picked: any) {
   const before = effortNow();
   if (!view.session) {
-    chooseNext("model", picked);
+    (chooseNext as any)("model", picked);
     const fitted = fitEffort(before, effortsFor(picked));
-    if (fitted !== before) chooseNext("reasoning_effort", fitted);
+    if (fitted !== before) (chooseNext as any)("reasoning_effort", fitted);
     toast(`model: ${picked}, for this new session${effortChange(before, picked)}`);
   } else if (picked !== modelNow() || view.state.pending?.model) {
     setState((await api(at("config"), { key: "model", value: picked })).state);
@@ -4297,44 +4296,44 @@ async function chooseModel(picked) {
 // "Make default" does, and keeps the picked model pending for the first message. A connection that has no default
 // model (the server's own rule: its saved model, or the provider's default) is activated with the picked model in
 // one request; the server sets only the model on the stored profile, so edits made elsewhere are never overwritten.
-async function chooseConnectionModel(source, model) {
+async function chooseConnectionModel(source: any, model: any) {
   const connection = source.profile;
   const hasDefault = Boolean(connection.config.model || connection.default_model);
   await api("/api/workbench/connection", { operation: "activate", id: connection.id,
     ...(hasDefault ? {} : { model }) });
   if (!hasDefault) connection.default_model = model;
-  const data = await loadOverview();
+  const data = await (loadOverview as any)();
   if (data.connection !== source.id || view.session) return;
   // If a poll superseded our reload, wait for the activated scope before refreshing the open picker.
-  if (pickerConnection() !== source.id) await loadOverview();
+  if (pickerConnection() !== source.id) await (loadOverview as any)();
   if (pickerConnection() !== source.id || view.session) return;
   chooseNext("model", model, data.models_scope);   // a concurrent overview poll may have superseded this reload
   const before = effortNow(), fitted = fitEffort(before, source.efforts?.[model] || effortsFor(model));
-  if (fitted !== before) chooseNext("reasoning_effort", fitted);
+  if (fitted !== before) (chooseNext as any)("reasoning_effort", fitted);
   toast(hasDefault ? `New conversations will use ${connection.name} with ${model}`
     : `Saved ${model} as ${connection.name}'s default; new conversations will use ${connection.name}`);
 }
 
-async function setEffort(effort) {
-  if (!view.session) chooseNext("reasoning_effort", effort);
+async function setEffort(effort: any) {
+  if (!view.session) (chooseNext as any)("reasoning_effort", effort);
   else setState((await api(at("config"), { key: "reasoning_effort", value: effort })).state);
 }
 const effortNow = () => (view.state ? view.state.pending?.reasoning_effort || view.state.reasoning_effort
   : nextModel().reasoning_effort);
 // The efforts a model takes at this service. The server lists them for the open session's model, the default one
 // and every listed model; any other name (typed, or behind a gateway) is offered every level but "none".
-function effortsFor(model) {
+function effortsFor(model: any) {
   if (view.state && model === modelNow() && view.state.efforts) return view.state.efforts;
   if (view.modelEfforts?.[model]) return view.modelEfforts[model];
   if (!view.state && model === view.overview?.model && view.overview?.efforts) return view.overview.efforts;
   return view.overview?.default_efforts || ["low", "medium", "high", "xhigh", "max"];
 }
 // Said, not done quietly: a model that does not take the effort set gets the nearest one it does.
-function effortChange(before, model) {
+function effortChange(before: any, model: any) {
   const after = effortNow(), offered = effortsFor(model);
   if (!before || !after || after === before || !offered.length) return "";
-  return ` · reasoning effort ${effortName(before)} → ${effortName(after, offered)} (${model} takes `
-    + `${offered.map((e) => effortName(e, offered)).join(", ")})`;
+  return ` · reasoning effort ${(effortName as any)(before)} → ${effortName(after, offered)} (${model} takes `
+    + `${offered.map((e: any) => effortName(e, offered)).join(", ")})`;
 }
 
 function pickModelAndEffort() {
@@ -4376,7 +4375,7 @@ function pickModelAndEffort() {
   // Browsing another connection is local to this panel. Only a model pick changes the default.
   const initial = { id: pickerConnection(), name: pickerName(), models: view.models, error: view.modelsError };
   const sources = [initial];
-  let browsing = initial, searchFrom = initial, shown = [], at = -1, lastQuery = null;
+  let browsing = initial, searchFrom = initial, shown: any = [], at = -1, lastQuery: any = null;
   let navigating = false, saving = false;
   const query = () => search.value.trim().toLowerCase();
   const place = () => {
@@ -4390,7 +4389,7 @@ function pickModelAndEffort() {
     pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
     growFrom(pop, box, left, below);
   };
-  const mark = (index) => {
+  const mark: any = (index: any) => {
     shown[at]?.button.classList.remove("on");
     at = index;
     const active = shown[at]?.button;
@@ -4399,7 +4398,7 @@ function pickModelAndEffort() {
     active.scrollIntoView({ block: "nearest" });
     search.setAttribute("aria-activedescendant", active.id);
   };
-  const apply = guard(async (change, close = false) => {
+  const apply = guard(async (change: any, close = false) => {
     if (saving) return;
     saving = true;
     try {
@@ -4413,7 +4412,7 @@ function pickModelAndEffort() {
       saving = false;
     }
   });
-  const pick = (row, close = false) => apply(async () => {
+  const pick = (row: any, close = false) => apply(async () => {
     const { source, name } = row;
     if (source.id === pickerConnection()) await chooseModel(name);
     else {
@@ -4428,15 +4427,15 @@ function pickModelAndEffort() {
     browsing = source;
     if (!close && query()) sources.forEach(discover);
   }, close);
-  const toggleFavorite = ({ source, name }) => {
+  const toggleFavorite: any = ({ source, name }: any) => {
     const stars = new Set(modelFavorites(source.id));
     if (stars.has(name)) stars.delete(name); else stars.add(name);
     keep("freehand.favoritesByConnection", { ...favoriteLists(), [source.id]: [...stars] });
     render();
-    mark(shown.findIndex((r) => r.source === source && r.name === name));
+    mark(shown.findIndex((r: any) => r.source === source && r.name === name));
     search.focus({ preventScroll: true });
   };
-  const addRow = (source, name, starred) => {
+  const addRow = (source: any, name: any, starred: any) => {
     const listed = starred !== undefined;
     const current = source.id === pickerConnection() && name === modelNow();
     const button = el("button", current ? "current" : "");
@@ -4466,7 +4465,7 @@ function pickModelAndEffort() {
       star.append(icon("star"));
       button.append(star);
     }
-    button.addEventListener("click", (event) => {
+    button.addEventListener("click", (event: any) => {
       if (event.target.closest(".star")) toggleFavorite(row);
       else pick(row);
     });
@@ -4476,7 +4475,7 @@ function pickModelAndEffort() {
     });
     list.append(button);
   };
-  const drawList = () => {
+  const drawList: any = () => {
     const q = query();
     if (lastQuery !== q) navigating = false;
     if (q && !lastQuery) searchFrom = browsing;  // a pick must not move matching connections under the pointer
@@ -4488,7 +4487,7 @@ function pickModelAndEffort() {
     const title = global ? el("span", "picker-label", "All connections")
       : el("span", "picker-label raw", browsing.name);
     switcher.replaceChildren(icon("globe"), title, icon("down"));
-    const order = global ? [searchFrom, ...sources.filter((s) => s !== searchFrom && !s.setup)] : [browsing];
+    const order = global ? [searchFrom, ...sources.filter((s) => s !== searchFrom && !(s as any).setup)] : [browsing];
     let loading = false;
     for (const source of order) {
       if (source.error) {
@@ -4497,26 +4496,26 @@ function pickModelAndEffort() {
       }
       if (!source.models) { loading = true; continue; }
       const available = new Set(source.models);
-      const fallback = source.id === pickerConnection() ? modelNow() : source.current;
+      const fallback = source.id === pickerConnection() ? modelNow() : (source as any).current;
       if (!available.size && fallback) available.add(fallback);
       const stars = new Set(modelFavorites(source.id).filter((name) => available.has(name)));
-      const rest = [...available].filter((name) => !stars.has(name));
+      const rest = [...available].filter((name) => !stars.has((name as any)));
       for (const [heading, names] of [["Favorites", [...stars]], ["All models", rest]]) {
         if (!q && stars.size && names.length) list.append(el("h3", "model-heading", heading));
         for (const name of names) {
           if (q && !`${name} ${modelLabel(name)} ${modelOrigin(name, source.name)}`.toLowerCase().includes(q)) continue;
-          addRow(source, name, stars.has(name));
+          addRow(source, name, stars.has((name as any)));
         }
       }
       if (!q && !source.models.length) {
         list.append(el("p", "empty", "This service does not list its models. Type a model's name to use it."));
       }
     }
-    if (q && !shown.length && !loading) addRow(browsing, search.value.trim());
+    if (q && !shown.length && !loading) (addRow as any)(browsing, search.value.trim());
     if (loading) list.append(el("p", "empty", "Loading models…"));
     // Keep an explicit keyboard or pointer highlight as other results arrive. Otherwise prefer an exact ID.
-    let index = prev ? shown.findIndex((r) => r.source === prev.source && r.name === prev.name) : -1;
-    if (index < 0) index = shown.findIndex((r) => q ? r.name.toLowerCase() === q : r.button.matches(".current"));
+    let index = prev ? shown.findIndex((r: any) => r.source === prev.source && r.name === prev.name) : -1;
+    if (index < 0) index = shown.findIndex((r: any) => q ? r.name.toLowerCase() === q : r.button.matches(".current"));
     mark(index < 0 && shown.length ? 0 : index);
   };
   const drawEfforts = () => {
@@ -4542,19 +4541,19 @@ function pickModelAndEffort() {
     else render();
   };
   list.addEventListener("pointerleave", () => { if (deferred) render(); });
-  const updateActive = (source) => {
+  const updateActive = (source: any) => {
     Object.assign(source, { models: view.models, current: modelNow(), error: view.modelsError,
                             efforts: view.modelEfforts });
     onDiscovery();
   };
   // Discovery for other services is on demand. A closed panel never shares its callbacks with a later one.
-  const discover = async (source) => {
+  const discover = async (source: any) => {
     if (source.id === pickerConnection() || source.setup || source.loading || source.models || source.error) return;
     source.loading = true;
     try {
       const data = await fetchConnectionModels(source.id);
       Object.assign(source, { models: data.models || [], current: data.current, efforts: data.efforts });
-    } catch (err) { source.error = err.message; }
+    } catch (err) { source.error = (err as any).message; }
     source.loading = false;
     if (pop.isConnected && (query() || source === browsing)) onDiscovery();
   };
@@ -4563,7 +4562,7 @@ function pickModelAndEffort() {
     render();
   };
   search.addEventListener("input", refresh);
-  search.addEventListener("keydown", (event) => {
+  search.addEventListener("keydown", (event: any) => {
     if (event.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -4582,7 +4581,7 @@ function pickModelAndEffort() {
     menu.hidden = true;
     switcher.setAttribute("aria-expanded", "false");
   };
-  const manage = () => { closeMenus(); openSettings("account"); };
+  const manage = () => { closeMenus(); openSettings(("account")); };
   switcher.addEventListener("click", () => {
     if (!menu.hidden) { hideMenu(); return; }
     menu.replaceChildren();
@@ -4594,9 +4593,9 @@ function pickModelAndEffort() {
       button.setAttribute("aria-checked", String(source === browsing));
       button.append(el("span", "picker-label raw", source.name));
       if (source.id === pickerConnection()) button.append(el("span", "picker-note", "Default"));
-      else if (source.setup) button.append(el("span", "picker-note", "Sign in"));
+      else if ((source as any).setup) button.append(el("span", "picker-note", "Sign in"));
       if (source === browsing) button.append(icon("check"));
-      button.addEventListener("click", source.setup ? manage : () => {
+      button.addEventListener("click", (source as any).setup ? manage : () => {
         hideMenu();
         browsing = source;
         search.value = "";
@@ -4617,10 +4616,10 @@ function pickModelAndEffort() {
     switcher.setAttribute("aria-expanded", "true");
     menu.querySelector('[aria-checked="true"]').focus();
   });
-  pop.addEventListener("focusin", (event) => {
+  pop.addEventListener("focusin", (event: any) => {
     if (!menu.hidden && event.target !== switcher && !menu.contains(event.target)) hideMenu();
   });
-  menu.addEventListener("keydown", (event) => {
+  menu.addEventListener("keydown", (event: any) => {
     if (event.key === "Escape") {
       event.stopPropagation();
       hideMenu();
@@ -4644,12 +4643,12 @@ function pickModelAndEffort() {
       if (!pop.isConnected || active !== initial.id || items.length < 2) return;
       for (const profile of items) {
         if (profile.id === active) {
-          initial.profile = profile;
+          (initial as any).profile = profile;
           initial.name = profile.name;
         } else {
           // Compatible endpoints may list and run models without credentials.
           const setup = !profile.credential?.ready && profile.config.provider !== "openai-chat";
-          sources.push({ id: profile.id, name: profile.name, profile, setup });
+          sources.push({ id: profile.id, name: profile.name, profile, setup } as any);
         }
       }
       switcher.hidden = false;
@@ -4660,17 +4659,17 @@ function pickModelAndEffort() {
   }
 }
 
-function pickEffort(anchor) {
+function pickEffort(anchor: any) {
   const offered = effortsFor(modelNow());
   if (!offered.length) { toast(`The reasoning effort of ${modelNow()} is set by the model`); return; }
-  popMenu(anchor, ["reasoning effort", ...offered.map((effort) => [
+  popMenu(anchor, ["reasoning effort", ...offered.map((effort: any) => [
     effortName(effort, offered).toLowerCase() + (effort === effortNow() ? "  ✓" : ""),
     guard(async () => { await setEffort(effort); input.focus(); })])]);
 }
 
 // ---- the drawer: changes, context ---------------------------------------------------------------------------------
-let drawerFocusFrom = null;
-function openDrawer(kind, title, tools, body) {
+let drawerFocusFrom: any = null;
+function openDrawer(kind: any, title: any, tools: any, body: any) {
   if (!view.drawer) drawerFocusFrom = document.activeElement;
   const reading = readingPosition();
   if (view.drawer === "files" && kind !== "files") savePreviewScroll();
@@ -4682,7 +4681,7 @@ function openDrawer(kind, title, tools, body) {
   if (kind === "files") {
     // Replace the header without moving the still-connected document host (PDF viewers reload on reparenting).
     for (const node of [...container.childNodes]) if (!body.includes(node)) node.remove();
-    body.forEach((node, i) => { if (container.childNodes[i] !== node) container.insertBefore(node,
+    body.forEach((node: any, i: any) => { if (container.childNodes[i] !== node) container.insertBefore(node,
       container.childNodes[i] || null); });
   } else container.replaceChildren(...body);
   $("drawer").classList.toggle("document-preview", kind === "files");
@@ -4696,7 +4695,7 @@ function openDrawer(kind, title, tools, body) {
 }
 
 // an empty panel says what would be there, and how it gets there, in the middle of the space it would fill
-function panelEmpty(glyph, title, detail, ...actions) {
+function panelEmpty(glyph: any, title: any, detail: any, ...actions: any[]) {
   const box = el("div", "panel-empty");
   const mark = el("span", "mark");
   mark.append(icon(glyph));
@@ -4723,7 +4722,7 @@ function closeDrawer() {
   restoreReading(reading);
   drawSideButtons();
   if (returnFocus) {
-    const target = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
+    const target: any = drawerFocusFrom?.isConnected && drawerFocusFrom.checkVisibility()
       && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
     target?.focus({ preventScroll: true });
   }
@@ -4731,10 +4730,10 @@ function closeDrawer() {
 }
 
 // Overview counts use the same checkpoint as Undo and the Changes panel, not the repository's working-tree count.
-const since = (label) => (label ? `since “${label.length > 60 ? label.slice(0, 59) + "…" : label}”`
+const since = (label: any) => (label ? `since “${label.length > 60 ? label.slice(0, 59) + "…" : label}”`
   : "since your last message");
 let changesRequest = 0;
-function setChanges(data) {
+function setChanges(data: any) {
   changesRequest += 1;
   view.changes = data;
   dispatchEvent(new Event("freehand-changes"));
@@ -4754,8 +4753,8 @@ let changedTimer = 0;
 const refreshChangedSoon = () => { clearTimeout(changedTimer); changedTimer = setTimeout(refreshChanged, 700); };
 
 const diffPreferences = { split: recall("freehand.diffSplit", false), wrap: recall("freehand.diffWrap", false) };
-let diffKey = "", diffData = null;
-const showChanges = guard(async (commit, to, background = false, current = null) => {
+let diffKey = "", diffData: any = null;
+const showChanges = guard(async (commit: any, to: any, background = false, current = null) => {
   if (!view.session) { toast("no session yet"); return; }
   const load = sessionLoad;
   const query = commit ? `?commit=${encodeURIComponent(commit)}${to ? `&to=${encodeURIComponent(to)}` : ""}` : "";
@@ -4773,7 +4772,7 @@ const showChanges = guard(async (commit, to, background = false, current = null)
     if (!background) {
       const retry = el("button", "btn", "Try again");
       retry.addEventListener("click", () => showChanges(commit, to));
-      $("drawer-body").replaceChildren(el("p", "lede", error.message), retry);
+      $("drawer-body").replaceChildren(el("p", "lede", (error as any).message), retry);
     }
     return;
   }
@@ -4781,8 +4780,8 @@ const showChanges = guard(async (commit, to, background = false, current = null)
   diffData = { data, commit, to, key };
   drawChanges(same);
 });
-async function revertFiles(paths) {
-  const sure = await confirmDialog(`Revert ${paths.length === 1 ? paths[0] : plural(paths.length, "file")}?`,
+async function revertFiles(paths: any) {
+  const sure: any = await confirmDialog(`Revert ${paths.length === 1 ? paths[0] : plural(paths.length, "file")}?`,
     `Back as ${paths.length === 1 ? "it was" : "they were"} ${since(diffData?.data?.label)}. The other files keep `
     + "their changes; the model is told with your next message.", "Revert", { danger: true });
   if (!sure) return;
@@ -4792,7 +4791,7 @@ async function revertFiles(paths) {
 }
 
 function drawChanges(preserve = true) {
-  const { data, commit, key } = diffData;
+  const { data, commit, key }: any = diffData;
   const pane = $("drawer-body"), scroll = preserve ? pane.scrollTop : 0;
   const folded = preserve ? new Set([...pane.querySelectorAll(".d-file:not([open])")].map((n) => n.dataset.path))
     : new Set();
@@ -4807,14 +4806,14 @@ function drawChanges(preserve = true) {
     "No file has changed" + (commit ? " in that turn." : ` ${since(data.label)}. What the model edits shows up `
       + "here, to review before you keep it.")));
   else {
-    const added = data.files.reduce((n, f) => n + f.added, 0), deleted = data.files.reduce((n, f) => n + f.deleted, 0);
+    const added = data.files.reduce((n: any, f: any) => n + f.added, 0), deleted = data.files.reduce((n: any, f: any) => n + f.deleted, 0);
     const lede = el("p", "lede", `${plural(data.files.length, "file")} · `);
     lede.append(el("span", "plus", `+${added}`), " ", el("span", "minus", `−${deleted}`),
                 commit ? " in that turn" : ` ${since(data.label)}`);
     const list = el("div", "d-list");
     const diff = el("div", "diff" + (diffPreferences.wrap ? " wrap" : ""));
     diff.innerHTML = diffHtml(data.patch, diffPreferences.split);
-    diff.querySelectorAll(".d-file").forEach((n) => {
+    diff.querySelectorAll(".d-file").forEach((n: any) => {
       n.open = !folded.has(n.dataset.path);
       n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
       const tools = el("div", "d-tools");
@@ -4830,7 +4829,7 @@ function drawChanges(preserve = true) {
         tools.append(back);
       }
       n.append(tools);
-      n.querySelector(".d-body").addEventListener("click", (event) => {
+      n.querySelector(".d-body").addEventListener("click", (event: any) => {
         const num = event.target.closest(".d-num");
         if (!num || !window.freehandWorkbench) return;
         const text = num.parentElement.querySelector(".d-text")?.textContent || "";
@@ -4842,7 +4841,7 @@ function drawChanges(preserve = true) {
       const row = el("button");
       row.type = "button";
       row.dataset.path = f.path;
-      row.append(el("span", `st ${f.status}`, names[f.status] || f.status), el("span", "path", "\u200e" + f.path),
+      row.append(el("span", `st ${f.status}`, (names as any)[f.status] || f.status), el("span", "path", "\u200e" + f.path),
                  el("span", "plus", f.binary ? "" : `+${f.added}`),
                  el("span", "minus", f.binary ? "bin" : `−${f.deleted}`));
       row.addEventListener("click", () => {
@@ -4871,11 +4870,11 @@ function drawChanges(preserve = true) {
     button.type = "button";
     button.append(icon(glyph));
     button.title = label;
-    button.setAttribute("aria-pressed", String(diffPreferences[key]));
+    button.setAttribute("aria-pressed", String((diffPreferences as any)[key]));
     button.setAttribute("aria-label", key === "split" ? "Side-by-side diff" : "Wrap diff lines");
     button.addEventListener("click", () => {
-      diffPreferences[key] = !diffPreferences[key];
-      keep(key === "split" ? "freehand.diffSplit" : "freehand.diffWrap", diffPreferences[key]);
+      (diffPreferences as any)[key] = !(diffPreferences as any)[key];
+      keep(key === "split" ? "freehand.diffSplit" : "freehand.diffWrap", (diffPreferences as any)[key]);
       drawChanges();
       $("drawer-tools").querySelectorAll("button")[key === "split" ? 0 : 1]?.focus({ preventScroll: true });
     });
@@ -4885,7 +4884,7 @@ function drawChanges(preserve = true) {
   view.drawerCommit = commit || null;
   diffKey = key;
   pane.scrollTop = scroll;
-  pane.querySelectorAll(".d-file").forEach((n) => {
+  pane.querySelectorAll(".d-file").forEach((n: any) => {
     n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
   });
   if (anchor) {
@@ -4897,7 +4896,7 @@ function drawChanges(preserve = true) {
     const edge = pane.getBoundingClientRect().top + 8;
     const files = [...pane.querySelectorAll(".d-file")];
     const current = files.find((n) => n.getBoundingClientRect().bottom > edge) || files.at(-1);
-    pane.querySelectorAll(".d-list button").forEach((n) => {
+    pane.querySelectorAll(".d-list button").forEach((n: any) => {
       if (n.dataset.path === current?.dataset.path) n.setAttribute("aria-current", "true");
       else n.removeAttribute("aria-current");
     });
@@ -4913,7 +4912,7 @@ const undo = guard(async () => {
   if (data.off) { notice(data.off); return; }
   if (!data.files.length) { toast("no file has changed since your last message"); return; }
   const verbs = { A: "remove ", M: "restore", D: "restore" };
-  const lines = data.files.map((f) => `${verbs[f.status] || f.status}  ${f.path}`);
+  const lines = data.files.map((f: any) => `${(verbs as any)[f.status] || f.status}  ${f.path}`);
   const listing = el("div", "files-list", lines.join("\n"));
   listing.style.whiteSpace = "pre";
   const about = `The files go back to how they were before “${data.label}”. `
@@ -4926,20 +4925,20 @@ const undo = guard(async () => {
   await refreshChanged();
 });
 
-async function rewindPreview(id, n) {
+async function rewindPreview(id: any, n: any) {
   const base = `/api/sessions/${id}`;
   try { return await api(`${base}/rewind-preview?n=${n}`); }
-  catch (error) { if (error.httpStatus !== 404) throw error; }
+  catch (error) { if ((error as any).httpStatus !== 404) throw error; }
   // Source-mode desktop can show new UI while an older service keeps a turn alive. Its existing diff API
   // can preview a recorded checkpoint; never substitute the latest turn for the message the person chose.
   const { history, state } = await api(base);
   if (state && atWork(state)) throw new Error("This waits until the model is done.");
-  const start = history.findIndex(event => event.type === "user" && event.n === n);
+  const start = history.findIndex((event: any) => event.type === "user" && event.n === n);
   if (start < 0) throw new Error("There is no such message to go back to.");
   const later = history.slice(start + 1);
-  const next = later.findIndex(event => event.type === "user" && Number.isInteger(event.n));
+  const next = later.findIndex((event: any) => event.type === "user" && Number.isInteger(event.n));
   const turn = next < 0 ? later : later.slice(0, next);
-  const checkpoint = turn.find(event => event.type === "changes" && /^[a-f0-9]{7,64}$/.test(event.commit || ""));
+  const checkpoint = turn.find((event: any) => event.type === "changes" && /^[a-f0-9]{7,64}$/.test(event.commit || ""));
   if (!checkpoint) {
     if (next < 0) {
       const current = await api(`${base}/changes`);
@@ -4949,16 +4948,16 @@ async function rewindPreview(id, n) {
       + "You can still choose whether to revert files; they will be checked when you confirm."),
       { code: "preview_unsupported" });
   }
-  const owned = new Set(later.filter(event => event.type === "changes")
-    .flatMap(event => (event.files || []).map(file => file.path)));
+  const owned = new Set(later.filter((event: any) => event.type === "changes")
+    .flatMap((event: any) => (event.files || []).map((file: any) => file.path)));
   const data = await api(`${base}/changes?commit=${encodeURIComponent(checkpoint.commit)}`);
   if (!Array.isArray(data.files)) throw new Error("The service returned an invalid file preview.");
-  return { ...data, files: data.files.filter(file => owned.has(file.path)), legacy: true,
-    partial: later.some(event => event.type === "changes" && event.files?.length >= 200) };
+  return { ...data, files: data.files.filter((file: any) => owned.has(file.path)), legacy: true,
+    partial: later.some((event: any) => event.type === "changes" && event.files?.length >= 200) };
 }
 
-function confirmRewind(id, n) {
-  return openDialog((box, done) => {
+function confirmRewind(id: any, n: any) {
+  return openDialog((box: any, done: any) => {
     const form = el("form"), header = el("div", "rewind-header");
     const title = el("h2", "", "Confirm Undo");
     title.id = "rewind-title";
@@ -4992,13 +4991,13 @@ function confirmRewind(id, n) {
     form.append(header, about, label, listing, status, actions);
     box.append(form);
     const active = () => box.open && form.isConnected && view.session === id;
-    form.addEventListener("submit", (event) => {
+    form.addEventListener("submit", (event: any) => {
       event.preventDefault();
       const revert = files.checked && !files.disabled;
       if (confirm.disabled || !active()) return;
       done({ what: revert ? "both" : "conversation", force: revert && conflicts > 0 });
     });
-    box.onkeydown = (event) => {
+    box.onkeydown = (event: any) => {
       if (event.key === "Enter" && event.target === box && !composing(event)) {
         event.preventDefault();
         if (!confirm.disabled) form.requestSubmit();
@@ -5045,7 +5044,7 @@ function confirmRewind(id, n) {
         files.disabled = Boolean(data.off) || !data.files.length;
         files.checked = desiredFiles && !files.disabled;
         listing.classList.toggle("not-restoring", !files.checked);
-        conflicts = data.files.filter((file) => file.conflict).length;
+        conflicts = data.files.filter((file: any) => file.conflict).length;
         relabel();
         status.textContent = data.off || (conflicts
           ? `${plural(conflicts, "file")} also changed after the agent edited ${conflicts > 1 ? "them" : "it"}, in the `
@@ -5060,14 +5059,14 @@ function confirmRewind(id, n) {
         // A missing preview is not a failed safety check and must not silently change the person's choice.
         files.disabled = false;
         files.checked = desiredFiles;
-        recordDiag("rewind-preview", error.message);
+        recordDiag("rewind-preview", (error as any).message);
         status.replaceChildren(el("span", "", "File preview unavailable. Your selection has not changed."),
-          el("span", "rewind-error-detail", error.message));
+          el("span", "rewind-error-detail", (error as any).message));
         const retry = el("button", "btn", "Try again");
         retry.type = "button";
         retry.addEventListener("click", load);
         status.append(retry);
-        if (error.code === "preview_unsupported" && window.freehandWorkbench) {
+        if ((error as any).code === "preview_unsupported" && window.freehandWorkbench) {
           const health = el("button", "btn", "Service health");
           health.type = "button";
           health.addEventListener("click", () => { done(null); window.freehandWorkbench.open("health"); });
@@ -5081,16 +5080,16 @@ function confirmRewind(id, n) {
   }, "rewind-dialog");
 }
 
-function restoreUserMessage(text) {
+function restoreUserMessage(text: any) {
   const message = splitMessageFiles(text);
   if (message.text) putInInput(message.text);
   for (const file of message.files) {
-    if (!view.files.some((f) => f.path === file.path)) view.files.push(file);
+    if (!view.files.some((f: any) => f.path === file!.path)) view.files.push(file);
   }
   drawThumbs();
 }
 
-const rewind = guard(async (n, text) => {
+const rewind = guard(async (n: any, text: any) => {
   if (!view.state) return;
   const id = view.session, load = sessionLoad;
   const current = () => load === sessionLoad && view.session === id;
@@ -5118,24 +5117,24 @@ const rewind = guard(async (n, text) => {
     : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
   overwritten.length ? ["Put them back", putBack(id)] : null);
   refreshChanged();
-  loadOverview().catch(() => {});
+  (loadOverview as any)().catch(() => {});
 }, true);
 
 // What a forced rewind replaced, back as the person had it.
-function putBack(id) {
+function putBack(id: any) {
   return async () => {
     try {
       const done = await api(`/api/sessions/${id}/put-back`, {});
       if (view.session === id) setState(done.state);
       toast(`${plural(done.files.length, "file")} put back`);
       refreshChanged();
-    } catch (error) { toast(error.message); }
+    } catch (error) { toast((error as any).message); }
   };
 }
 
 // "Try again": the conversation back to before the person's message *n*, and *text* sent in its place with the
 // message's images. Not sent, the words and images go to the input.
-const tryAgain = guard(async (n, text) => {
+const tryAgain = guard(async (n: any, text: any) => {
   if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
   const id = view.session, load = sessionLoad;
   const current = () => view.session === id && sessionLoad === load;
@@ -5144,7 +5143,7 @@ const tryAgain = guard(async (n, text) => {
   drawHistory(done.history);
   setState(done.state);
   const pictures = done.pictures || [];
-  view.sentPics = pictures.length ? pictures.map((name) => authURL(`/api/sessions/${view.session}/images/${name}`)) : null;
+  view.sentPics = pictures.length ? pictures.map((name: any) => authURL(`/api/sessions/${view.session}/images/${name}`)) : null;
   const sentState = view.state;
   try {
     await api(at("message"), { text, pictures });
@@ -5161,11 +5160,11 @@ const tryAgain = guard(async (n, text) => {
   input.focus();
 });
 
-const branch = guard(async (n) => {
+const branch = guard(async (n: any) => {
   if (view.state && view.state.busy) { toast("this waits until the model is done"); return; }
   const done = await api(at("branch"), { n });
-  await openSession(done.id);
-  loadOverview();
+  await (openSession as any)(done.id);
+  (loadOverview as any)();
   toast("branched into a new chat");
 });
 
@@ -5184,7 +5183,7 @@ const showContext = guard(async () => {
   const request = ++drawerRequest;
   const data = await api(at("context"));
   if (load !== sessionLoad || request !== drawerRequest) return;
-  const used = data.tokens || data.items.reduce((n, i) => n + i.tokens, 0);
+  const used = data.tokens || data.items.reduce((n: any, i: any) => n + i.tokens, 0);
   const lede = el("p", "lede", `${plural(data.items.length, "item")}, about ${tokens(used)} tokens`
     + (data.window ? ` of ${tokens(data.window)}. ` : ". ")
     + "This is the transcript the model reads on every step and edits itself: when something is no longer needed, "
@@ -5193,7 +5192,7 @@ const showContext = guard(async () => {
   const legend = el("div", "legend");
   const sums = {};
   for (const item of data.items) {
-    sums[item.kind] = (sums[item.kind] || 0) + item.tokens;
+    (sums as any)[item.kind] = ((sums as any)[item.kind] || 0) + item.tokens;
     const last = strip.lastChild;
     if (last && last.dataset.kind === item.kind && data.items.length > 160) {   // too many to draw one by one
       last.style.flexGrow = String(Number(last.style.flexGrow) + item.tokens);
@@ -5201,24 +5200,24 @@ const showContext = guard(async () => {
     }
     const block = el("i");
     block.dataset.kind = item.kind;
-    block.style.background = KINDS[item.kind][1];
+    block.style.background = (KINDS as any)[item.kind][1];
     block.style.flexGrow = String(Math.max(item.tokens, 1));
-    block.title = `${KINDS[item.kind][0]} · ${tokens(item.tokens)}`;
+    block.title = `${(KINDS as any)[item.kind][0]} · ${tokens(item.tokens)}`;
     strip.append(block);
   }
   for (const [kind, [label, colour]] of Object.entries(KINDS)) {
-    if (!sums[kind]) continue;
+    if (!(sums as any)[kind]) continue;
     const entry = el("span");
     const dot = el("i");
     dot.style.background = colour;
-    entry.append(dot, `${label} ${tokens(sums[kind])}`);
+    entry.append(dot, `${label} ${tokens((sums as any)[kind])}`);
     legend.append(entry);
   }
   const table = el("table", "items");
-  data.items.forEach((item) => {
+  data.items.forEach((item: any) => {
     const row = el("tr");
-    const kind = el("td", "kind", KINDS[item.kind][0]);
-    kind.style.color = KINDS[item.kind][1];
+    const kind = el("td", "kind", (KINDS as any)[item.kind][0]);
+    kind.style.color = (KINDS as any)[item.kind][1];
     row.append(kind, el("td", "size", tokens(item.tokens)),
                el("td", "prev", item.preview + (item.images ? `  [${plural(item.images, "image")}]` : "")));
     table.append(row);
@@ -5252,7 +5251,7 @@ const WORKBENCH_TABS = { context: "compaction", appearance: "appearance", shortc
   usage: "usage", workspaces: "workspaces", trash: "trash" };
 
 // an option with a glyph shows only the glyph; its words stay in the button, for a screen reader and a tooltip
-function seg(options, current, change) {
+function seg(options: any, current: any, change: any) {
   const box = el("div", "seg");
   for (const [value, label, glyph] of options) {
     const button = el("button", value === current ? "on" : "", glyph ? "" : label);
@@ -5270,7 +5269,7 @@ function seg(options, current, change) {
 
 // a service's or a model's brand mark on a quiet tile, the first of *names* that has one, or its initial while
 // none does (the marks come from the server, once asked for, as before a model's name)
-function brandTile(names, initial) {
+function brandTile(names: any, initial: any) {
   const tile = el("span", "svc-mark");
   tile.setAttribute("aria-hidden", "true");
   const fill = () => {
@@ -5285,17 +5284,17 @@ function brandTile(names, initial) {
 // the brand of a service as the icon catalog names it: ChatGPT is OpenAI's, Anthropic shows Claude's spark (what
 // people know it by), a mainland endpoint its maker's
 // Kimi's coloured mark has a black K lost on a dark page: Moonshot's one-colour mark takes the text's colour
-const serviceBrand = (id) => ({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot",
-  vertex: "vertexai" })[id]
+const serviceBrand = (id: any) => (({ chatgpt: "openai", anthropic: "claude", kimi: "moonshot", "kimi-cn": "moonshot",
+  vertex: "vertexai" } as Record<string, string>)[id])
   || String(id || "").replace(/-cn$/, "");
 // a service's tile: its brand, with the service named on it for styles that want it
-function serviceTile(id, initial) {
+function serviceTile(id: any, initial: any) {
   const tile = brandTile([serviceBrand(id)], initial);
   tile.classList.add(`svc-${id}`);
   return tile;
 }
 
-function card(title, detail, ...controls) {
+function card(title: any, detail: any, ...controls: any[]) {
   const row = el("div", "card");
   const what = el("div", "what");
   what.append(el("b", "", title));
@@ -5305,7 +5304,7 @@ function card(title, detail, ...controls) {
 }
 
 // an on/off choice, drawn as the system draws one
-function toggle(on, change, label) {
+function toggle(on: any, change: any, label: any) {
   const button = el("button", "switch");
   button.type = "button";
   button.setAttribute("role", "switch");
@@ -5320,24 +5319,24 @@ function toggle(on, change, label) {
 }
 
 // *adding*: open Models on adding a connection, to that service ("pick" for the list of them)
-async function openSettings(tab = null, adding = null) {
+async function openSettings(tab: any = null, adding: any = null) {
   // the models page while there is none to talk to; the general one after
   // the old Advanced page is each connection's Advanced settings now; a page there is not, General
   if (tab === "connections") { tab = "account"; adding = "advanced"; }
-  tab = { health: "about" }[tab] || tab || (view.overview && !view.overview.ready ? "account" : "defaults");
-  if (!SETTINGS_HEADS[tab]) tab = "defaults";
-  let data = null, loadError = null;
+  tab = ({ health: "about" } as any)[tab] || tab || (view.overview && !view.overview.ready ? "account" : "defaults");
+  if (!(SETTINGS_HEADS as any)[tab]) tab = "defaults";
+  let data: any = null, loadError: any = null;
   const settingsUrl = withCwd("/api/settings"), settingsLocation = locationBody();
   let poll = 0;
   // a question asked in place (a dialog cannot open over this one): what would be removed or replaced
-  let confirming = null, notifyNote = "";
+  let confirming: any = null, notifyNote = "";
   window.freehandWorkbench?.resetModels(adding);
   const progressSession = view.session;
   const communicationScopes = {progress_updates: progressSession ? "current" : "defaults",
     next_question: progressSession ? "current" : "defaults"};
   const mcpDraft = { name: "", target: "", pairs: "" };
-  await openDialog((box, done) => {
-    const alive = () => dialog.open && dialogResolve === done;
+  await openDialog((box: any, done: any) => {
+    const alive: any = () => dialog.open && dialogResolve === done;
     const close = el("button", "icon settings-close");
     close.type = "button";
     close.setAttribute("aria-label", "Close settings");
@@ -5354,21 +5353,21 @@ async function openSettings(tab = null, adding = null) {
     const head = el("header", "page-head");
     const pane = el("div", "pane");
     page.append(head, pane);
-    const post = async (path, body) => {
+    const post = async (path: any, body: any) => {
       try {
         data = await api(path, { ...body, ...settingsLocation });
         if (data?.values) view.notify = data.values.notify;
         draw();
-        loadOverview().then(() => { if (!view.session) log.replaceChildren(welcome(true)); });
+        (loadOverview as any)().then(() => { if (!view.session) log.replaceChildren(welcome(true)); });
         return true;
       } catch (err) {
-        toast(err.message);
+        toast((err as any).message);
         return false;
       }
     };
-    const set = (key, value) => post("/api/settings", { key, value });
+    const set = (key: any, value: any) => post("/api/settings", { key, value });
     // "Remove" asks first, in place: the button becomes the question
-    const ask = (key, question, action, run) => {
+    const ask: any = (key: any, question: any, action: any, run: any) => {
       if (confirming !== key) {
         const button = el("button", "btn danger", action);
         button.type = "button";
@@ -5383,13 +5382,13 @@ async function openSettings(tab = null, adding = null) {
       setTimeout(() => no.focus());
       return [q, no, yes];
     };
-    let modelConnection = null;
-    const panes = {
+    let modelConnection: any = null;
+    const panes: any = {
       account() {
         const modelSettings = el("div", "settings-more model-settings");
         pane.append(modelSettings);
         window.freehandWorkbench?.render("models", modelSettings, {connectionId: modelConnection,
-          selected: (id) => { modelConnection = id; }, saved: async () => {
+          selected: (id: any) => { modelConnection = id; }, saved: async () => {
           if (!alive()) return;
           data = await api(settingsUrl);
           if (alive()) draw();
@@ -5398,14 +5397,14 @@ async function openSettings(tab = null, adding = null) {
       defaults() {
         const v = data.values;
         pane.append(el("h3", "", "Conversation"));
-        const communicationSetting = (key, words) => {
+        const communicationSetting = (key: any, words: any) => {
           const cls = key === "progress_updates" ? "progress" : "suggestion";
-          const current = communicationScopes[key] === "current" && progressSession === view.session && view.state;
-          const has = (obj) => Object.prototype.hasOwnProperty.call(obj, key);
+          const current = (communicationScopes as any)[key] === "current" && progressSession === view.session && view.state;
+          const has = (obj: any) => Object.prototype.hasOwnProperty.call(obj, key);
           const supported = has(v) && (!current || has(view.state));
           const on = current ? (view.state.pending?.[key] ?? view.state[key]) === true
             : (v[key] ?? words.default) === true;
-          const control = toggle(on, async (enabled) => {
+          const control = toggle(on, async (enabled: any) => {
             // Consent, where asked, precedes persistence: cancelling, Esc or a failed save leave the switch as it was.
             control.setAttribute("aria-checked", String(on));
             control.disabled = true;
@@ -5422,7 +5421,7 @@ async function openSettings(tab = null, adding = null) {
               } else {
                 await post("/api/settings", {key, value: enabled});
               }
-            } catch (err) { toast(err.message); }
+            } catch (err) { toast((err as any).message); }
             finally {
               control.disabled = false;
               if (alive()) pane.querySelector(`.${cls}-setting .switch`)?.focus();
@@ -5441,7 +5440,7 @@ async function openSettings(tab = null, adding = null) {
                 try {
                   keepDraft(); saveDrafts(); await window.freehandStorage.flush();
                   await window.freehandDesktop.restartService();
-                } catch (err) { toast(err.message); }
+                } catch (err) { toast((err as any).message); }
                 finally { shown.disabled = false; }
               });
             } else {
@@ -5460,9 +5459,9 @@ async function openSettings(tab = null, adding = null) {
               option.value = value;
               scope.append(option);
             }
-            scope.value = communicationScopes[key];
+            scope.value = (communicationScopes as any)[key];
             scope.setAttribute("aria-label", words.apply);
-            scope.addEventListener("change", () => { communicationScopes[key] = scope.value; draw(); });
+            scope.addEventListener("change", () => { (communicationScopes as any)[key] = scope.value; draw(); });
             const scopeCard = card(words.apply, "", scope);
             scopeCard.classList.add(`${cls}-scope`);
             pane.append(scopeCard);
@@ -5508,7 +5507,7 @@ async function openSettings(tab = null, adding = null) {
           notifyNote = blocked;
         }
         pane.append(card("When a reply is ready", "A notification, while you are in another window or conversation",
-          toggle(v.notify === "system", async (on) => {
+          toggle(v.notify === "system", async (on: any) => {
             notifyNote = "";
             if (on && !web) set("notify", "system");
             else if (on) {
@@ -5536,10 +5535,10 @@ async function openSettings(tab = null, adding = null) {
             tools.textContent = "Asking…";
             try {
               const found = await api(`/api/mcp/${encodeURIComponent(server.name)}/tools`);
-              const lines = found.tools.map((t) => `${t.name}: ${(t.description || "").split("\n")[0]}`);
+              const lines = found.tools.map((t: any) => `${t.name}: ${(t.description || "").split("\n")[0]}`);
               tools.textContent = lines.length ? lines.join("\n") : "It answers, and offers no tools.";
             } catch (err) {
-              tools.textContent = err.message;
+              tools.textContent = (err as any).message;
             }
           });
           const remove = ask(`mcp:${server.name}`, `Remove ${server.name}?`, "Remove", async () => {
@@ -5553,14 +5552,14 @@ async function openSettings(tab = null, adding = null) {
         if (!data.mcp.length) pane.append(el("div", "card empty", "No MCP servers yet."));
         pane.append(el("h3", "", "Add a server"));
         const form = el("form");
-        const field = (label, detail, placeholder, key) => {
+        const field = (label: any, detail: any, placeholder: any, key: any) => {
           const wrap = el("label", "wb-field"), node = el("input"), name = el("span", "", label);
           if (detail) name.append(el("small", "", detail));
           node.type = "text";
           node.placeholder = placeholder;
           node.spellcheck = false;
-          node.value = mcpDraft[key];                 // kept while the pane is drawn again (a question, an error)
-          node.addEventListener("input", () => { mcpDraft[key] = node.value; });
+          node.value = (mcpDraft as any)[key];                 // kept while the pane is drawn again (a question, an error)
+          node.addEventListener("input", () => { (mcpDraft as any)[key] = node.value; });
           wrap.append(name, node);
           form.append(wrap);
           return node;
@@ -5580,7 +5579,7 @@ async function openSettings(tab = null, adding = null) {
           }
         };
         const row = el("div", "row settings-actions");
-        const taken = data.mcp.some((m) => m.name === mcpDraft.name.trim());
+        const taken = data.mcp.some((m: any) => m.name === mcpDraft.name.trim());
         if (confirming === "mcp-replace" && taken) {
           row.append(el("span", "ask note", `There is a server named ${mcpDraft.name.trim()} already. Replace it?`));
           const no = el("button", "btn", "Cancel"), yes = el("button", "btn danger", "Replace");
@@ -5593,9 +5592,9 @@ async function openSettings(tab = null, adding = null) {
           row.append(el("button", "btn ink", "Add server"));
         }
         form.append(row);
-        form.addEventListener("submit", (event) => {
+        form.addEventListener("submit", (event: any) => {
           event.preventDefault();
-          if (data.mcp.some((m) => m.name === mcpDraft.name.trim())) { confirming = "mcp-replace"; draw(); return; }
+          if (data.mcp.some((m: any) => m.name === mcpDraft.name.trim())) { confirming = "mcp-replace"; draw(); return; }
           add();
         });
         pane.append(form);
@@ -5603,7 +5602,7 @@ async function openSettings(tab = null, adding = null) {
       skills() {
         // the person's own skills are listed (and edited) above, by the workbench; a project's come from its folder
         const mine = `${data.home}/skills/`;
-        const project = data.skills.filter((skill) => !skill.path.startsWith(mine));
+        const project = data.skills.filter((skill: any) => !skill.path.startsWith(mine));
         if (project.length) {
           pane.append(el("h3", "", "From this project"));
           for (const skill of project) pane.append(card(skill.name, skill.description || short(skill.path)));
@@ -5640,15 +5639,15 @@ async function openSettings(tab = null, adding = null) {
       },
     };
 
-    const draw = () => {
+    const draw: any = () => {
       if (dialogResolve !== done) return;
       pane.replaceChildren();
       pane.dataset.tab = tab;
-      const [title, detail] = SETTINGS_HEADS[tab];
+      const [title, detail] = (SETTINGS_HEADS as any)[tab];
       head.replaceChildren(el("h2", "", title));
       if (detail) head.append(el("p", "", detail));
       select.value = tab;
-      nav.querySelectorAll("button").forEach((b) => {
+      nav.querySelectorAll("button").forEach((b: any) => {
         b.classList.toggle("on", b.dataset.tab === tab);
         if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
         else b.removeAttribute("aria-current");
@@ -5663,11 +5662,11 @@ async function openSettings(tab = null, adding = null) {
         }
         return;
       }
-      if (WORKBENCH_TABS[tab]) { window.freehandWorkbench?.render(WORKBENCH_TABS[tab], pane); return; }
+      if ((WORKBENCH_TABS as any)[tab]) { window.freehandWorkbench?.render((WORKBENCH_TABS as any)[tab], pane); return; }
       panes[tab]();
       // a page of the workbench's with this one's own part: the person's skills above the rest, the service's
       // health below what this is
-      const extra = { skills: "skills", about: "health" }[tab];
+      const extra = ({ skills: "skills", about: "health" } as any)[tab];
       if (extra && window.freehandWorkbench) {
         const more = el("div", "settings-more");
         if (tab === "skills") pane.prepend(more); else pane.append(more);
@@ -5675,11 +5674,11 @@ async function openSettings(tab = null, adding = null) {
       }
     };
     for (const [id, label] of TABS) {
-      if (SETTINGS_GROUPS[id]) nav.append(el("h3", "settings-group", SETTINGS_GROUPS[id]));
+      if ((SETTINGS_GROUPS as any)[id]) nav.append(el("h3", "settings-group", (SETTINGS_GROUPS as any)[id]));
       const button = el("button", "", label);
       button.type = "button";
       button.dataset.tab = id;
-      button.addEventListener("click", () => { tab = id; confirming = null; page.scrollTop = 0; draw(); });
+      button.addEventListener("click", () => { (tab) = id; confirming = null; page.scrollTop = 0; draw(); });
       nav.append(button);
       const option = el("option", "", label);
       option.value = id;
@@ -5700,7 +5699,7 @@ async function openSettings(tab = null, adding = null) {
         draw();
       } catch (error) {
         if (!alive()) return;
-        loadError = error.message;
+        loadError = (error as any).message;
         draw();
       } finally { pane.removeAttribute("aria-busy"); }
     };
@@ -5710,8 +5709,8 @@ async function openSettings(tab = null, adding = null) {
   if (data) view.notify = data.values.notify;
 }
 
-function connect(which) {
-  openSettings("account", which === "more" || !which ? "pick" : which);
+function connect(which: any) {
+  openSettings(("account"), which === "more" || !which ? "pick" : which);
 }
 
 // ---- wiring -------------------------------------------------------------------------------------------------------
@@ -5732,11 +5731,11 @@ $("new").querySelector("kbd").textContent = NEW_KEY;
 if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
-const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
+const composing = (event: any) => Boolean(event.isComposing || event.keyCode === 229);
 
 // A message sent while the model is working follows the visible insert-mode choice beside the model chip (insert
 // into the running reply, or queue for after this turn); Ctrl/Cmd+Enter always queues, with no confirmation dialog.
-$("composer").addEventListener("submit", (event) => {
+$("composer").addEventListener("submit", (event: any) => {
   event.preventDefault();
   send(view.state && view.state.busy ? sendMode() : "steer");
 });
@@ -5746,7 +5745,7 @@ $("insert-mode").addEventListener("click", () => {
   hint();
   input.focus();
 });
-input.addEventListener("input", (event) => {
+input.addEventListener("input", (event: any) => {
   if (view.settingInput) return;
   window.freehandSuggestions?.editing();
   backlog.at = -1;
@@ -5754,7 +5753,7 @@ input.addEventListener("input", (event) => {
   if (event.inputType === "insertLineBreak") revealLastLine();
   suggest();
 });
-input.addEventListener("keydown", (event) => {
+input.addEventListener("keydown", (event: any) => {
   if (composing(event)) return;
   const menu = view.popupItems.length > 0;
   if (!menu && !fileSuggestPending && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
@@ -5796,15 +5795,15 @@ input.addEventListener("keydown", (event) => {
     revealLastLine();
   }
 });
-input.addEventListener("paste", (event) => {
+input.addEventListener("paste", (event: any) => {
   const files = [...(event.clipboardData?.files || [])];
   if (files.length) { event.preventDefault(); attach(files); }
 });
 input.addEventListener("blur", () => setTimeout(hidePopup, 150));
 $("attach").addEventListener("click", () => $("file").click());
-$("file").addEventListener("change", (event) => { attach([...event.target.files]); event.target.value = ""; });
+$("file").addEventListener("change", (event: any) => { attach([...event.target.files]); event.target.value = ""; });
 // Files dropped anywhere on the window attach to the message (the input lights up while they are over it).
-const carriesFiles = (event) => [...(event.dataTransfer?.types || [])].includes("Files");
+const carriesFiles = (event: any) => [...(event.dataTransfer?.types || [])].includes("Files");
 let dragDepth = 0;
 document.addEventListener("dragenter", (event) => {
   if (!carriesFiles(event)) return;
@@ -5823,10 +5822,10 @@ document.addEventListener("drop", (event) => {
   event.preventDefault();                             // never let the window navigate to the file
   dragDepth = 0;
   $("composer").classList.remove("drop");
-  attach([...event.dataTransfer.files], event.shiftKey);    // with Shift, in the desktop app: their paths
+  attach([...event!.dataTransfer!.files], event.shiftKey);    // with Shift, in the desktop app: their paths
   input.focus();
 });
-const stop = () => {
+const stopTurn = () => {
   if (!view.state || !view.state.busy || view.state.stopping) return;
   const load = sessionLoad;
   setStopping(true);
@@ -5836,12 +5835,12 @@ const stop = () => {
     notice(err.message);
   });
 };
-$("send").addEventListener("click", (event) => {
+$("send").addEventListener("click", (event: any) => {
   if (!$("send").classList.contains("stop")) { setTimeout(() => input.focus()); return; }   // the form sends
   event.preventDefault();
   // the second click of a double click, or one just after sending, would stop the turn it has just started
   if (event.detail > 1 || Date.now() - view.sentAt < 700) { input.focus(); return; }
-  stop();
+  stopTurn();
   input.focus();
 });
 $("new").addEventListener("click", () => {
@@ -5874,7 +5873,7 @@ function drawSideButtons() {
   const focusWasInside = $("side").contains(document.activeElement);
   $("side").inert = sideHidden;
   $("side").setAttribute("aria-hidden", String(sideHidden));
-  document.querySelector("main").inert = overlay;
+  document!.querySelector("main")!.inert = overlay;
   $("drawer").inert = overlay;
   if (sideHidden && focusWasInside && !dialog.open) $("menu").focus();
   $("hide-side").title = docked ? `Hide the sidebar (${MOD}B)` : "Close the sidebar";
@@ -5893,7 +5892,7 @@ $("scrim").addEventListener("click", () => {
   if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); } else closeDrawer();
 });
 $("settings").addEventListener("click", () => openSettings());
-$("service").addEventListener("click", () => openSettings("usage"));
+$("service").addEventListener("click", () => openSettings(("usage")));
 for (const kind of ["mouseenter", "focus"]) {
   $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
 }
@@ -5914,7 +5913,7 @@ $("latest").addEventListener("click", () => {
   view.latestSettle = setTimeout(done, 900);
 });
 const find = $("find");
-function search(on) {
+function search(on: any) {
   find.parentNode.hidden = !on;
   if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
   find.value = view.filter = "";
@@ -5940,7 +5939,7 @@ find.addEventListener("input", () => {
     } catch { /* the names already shown stay */ }
   }, 250);
 });
-find.addEventListener("keydown", (event) => {
+find.addEventListener("keydown", (event: any) => {
   if (event.key === "Escape") { event.stopPropagation(); search(false); $("input").focus(); }
   if (event.key === "Enter") { event.preventDefault(); $("sessions").querySelector(".row")?.click(); }
   if (event.key === "ArrowDown") { event.preventDefault(); $("sessions").querySelector(".row")?.focus(); }
@@ -5953,7 +5952,7 @@ for (const node of [log, $("drawer-body")]) {
 log.addEventListener("scroll", followScroll);
 initPanelResize();
 conversationTimeline(log, () => { view.stuck = false; syncLatest(); }, loadThrough);
-for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event) => {
+for (const node of [log, $("drawer-body")]) node.addEventListener("click", (event: any) => {
   const button = event.target.closest("[data-copy], [data-wrap]");
   if (!button) return;
   const block = button.closest(".code");
@@ -5973,19 +5972,19 @@ $("more").addEventListener("click", () => {
   const used = st.context_window ? `${tokens(st.context_tokens)} of ${tokens(st.context_window)} tokens in context`
     : "";
   popMenu($("more"), sessionMenu(view.session, st.title, st, $("more"), [
-    ...(used || st.cost ? [[used, st.cost].filter(Boolean).join(" · ")] : []),
-    ["Undo those changes", () => undo()],
-    ["Go back to an earlier message", () => pickRewind()],
-    ["Look inside the model's context", () => showContext()],
-    ["Copy the last reply", () => copyLast()],
-    "-",
-    ["Copy working directory", () => copy(view.state.cwd, "working directory copied")],
-    "-",
+    ...((used || st.cost ? [[used, st.cost].filter(Boolean).join(" · ")] : [])),
+    (["Undo those changes", () => undo()]),
+    (["Go back to an earlier message", () => pickRewind()]),
+    (["Look inside the model's context", () => showContext()]),
+    (["Copy the last reply", () => copyLast()]),
+    ("-"),
+    (["Copy working directory", () => copy(view.state.cwd, "working directory copied")]),
+    ("-"),
   ]));
 });
 
 // The title is renamed in place: a click, or Enter on it, or F2 anywhere.
-$("title").addEventListener("keydown", (event) => {
+$("title").addEventListener("keydown", (event: any) => {
   if (event.key === "Enter" && !$("title").isContentEditable && !composing(event)) {
     event.preventDefault();
     $("title").click();
@@ -5996,17 +5995,17 @@ $("title").addEventListener("click", () => {
   if (!view.session || title.isContentEditable) return;
   title.contentEditable = "true";
   title.focus();
-  document.getSelection().selectAllChildren(title);
-  const finish = guard(async (save) => {
+  document!.getSelection()!.selectAllChildren(title);
+  const finish = guard(async (save: any) => {
     title.contentEditable = "false";
     title.removeEventListener("keydown", keys);
     const cur = view.state?.title || "";
     const name = title.textContent.trim();
     if (!save || !view.session || !name || name === cur) { title.textContent = cur || "New conversation"; return; }
     setState((await api(at("title"), { title: name })).state);
-    loadOverview();
+    (loadOverview as any)();
   });
-  const keys = (event) => {
+  const keys = (event: any) => {
     if (composing(event)) return;
     if (event.key === "Enter") { event.preventDefault(); title.blur(); }
     if (event.key === "Escape") {                     // the rename is cancelled; the model is not stopped
@@ -6025,7 +6024,7 @@ $("title").addEventListener("click", () => {
 // there (ensureSession), and the conversation it opens is left open; what is typed meanwhile stays in the input.
 // Before, the message went to the project before, and the page went back to the new one's start, empty.
 let folderLoad = 0;
-const openFolder = guard(async (folder) => {
+const openFolder = guard(async (folder: any) => {
   const load = ++folderLoad;
   clearSession();
   const shown = input.value;
@@ -6043,17 +6042,17 @@ const newConversation = () => {
   drawSideButtons();
   return openFolder(null);
 };
-const addProject = guard(async (folder) => {
+const addProject = guard(async (folder: any) => {
   const picked = folder || (desktop ? await desktop.pickFolder()
     : await askText("Add a project", "A folder on this machine to work in, as a path.", view.cwd || "",
                     { action: "Add" }));
   if (!picked) return;
   await openFolder((await api("/api/projects", { path: picked })).path);
 });
-const removeProject = guard(async (p) => {
+const removeProject = guard(async (p: any) => {
   await api("/api/projects", { path: p.path, remove: true });
   const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
-  if (p.path !== view.cwd) await loadOverview();
+  if (p.path !== view.cwd) await (loadOverview as any)();
   else if (next) await openFolder(next.path);
   else { toast("this is the folder FreeHand-rs was opened in: it stays"); return; }
   toast("removed from the sidebar; its sessions are kept");
@@ -6063,7 +6062,7 @@ $("new-conversation").addEventListener("click", newConversation);
 
 // Typing with nothing to type into (after clicking the conversation, say) writes in the message input, as chat apps
 // do. Not over a control that takes keys of its own, nor in a dialog.
-const takesKeys = (node) => node && (node.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A",
+const takesKeys = (node: any) => node && (node.isContentEditable || ["INPUT", "TEXTAREA", "SELECT", "BUTTON", "A",
                                                                   "SUMMARY"].includes(node.tagName));
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented) return;
@@ -6085,7 +6084,7 @@ document.addEventListener("keydown", (event) => {
     else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
     else if (view.drawer) closeDrawer();
     else if (view.shelling) api(at("interrupt"), {}).catch(() => {});
-    else if (view.state && view.state.busy) stop();
+    else if (view.state && view.state.busy) stopTurn();
   } else if (dialog.open) {
     // ⌘N or ⌘K behind Settings changed the page under it
   } else if (mod && ((event.key.toLowerCase() === "n" && !event.shiftKey)
@@ -6115,10 +6114,10 @@ document.addEventListener("keydown", (event) => {
 // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
 const finder = { ranges: [], at: -1 };
 // Search through inline Markdown, but never join separate paragraphs, lines or messages.
-function findTextRanges(query) {
+function findTextRanges(query: any) {
   const inline = new Set(["STRONG", "EM", "DEL", "CODE", "A", "SPAN"]);
   const pattern = new RegExp(query.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"), "giu");
-  const nodes = [], ranges = [];
+  const nodes: any = [], ranges: any = [];
   let text = "";
   function flush() {
     if (!text) return;
@@ -6136,7 +6135,7 @@ function findTextRanges(query) {
     nodes.length = 0;
     text = "";
   }
-  function visit(parent) {
+  function visit(parent: any) {
     for (const node of parent.childNodes) {
       if (node.nodeType === Node.TEXT_NODE) {
         nodes.push(node);
@@ -6184,14 +6183,14 @@ function showMatch() {
   $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
     : "none";
   if (!here) return;
-  for (let n = here.startContainer.parentElement; n && n !== log; n = n.parentElement) {
+  for (let n = (here as any).startContainer.parentElement; n && n !== log; n = n.parentElement) {
     if (n.tagName === "DETAILS" && !n.open) n.open = true;
   }
   // A match can sit deep inside command output, itself inside the bounded work panel. Centre the text, not
   // its containing <pre>, from the innermost scrollport out so it is visible through every clipping edge.
-  for (let n = here.startContainer.parentElement; n; n = n.parentElement) {
+  for (let n = (here as any).startContainer.parentElement; n; n = n.parentElement) {
     const style = getComputedStyle(n);
-    const rect = here.getClientRects()[0] || here.getBoundingClientRect();
+    const rect = (here as any).getClientRects()[0] || (here as any).getBoundingClientRect();
     const box = n.getBoundingClientRect();
     if (/auto|scroll/.test(style.overflowY) && n.scrollHeight > n.clientHeight) {
       n.scrollTop += rect.top + rect.height / 2 - box.top - n.clientTop - n.clientHeight / 2;
@@ -6204,7 +6203,7 @@ function showMatch() {
   view.stuck = false;
   syncLatest();
 }
-function stepMatch(by) {
+function stepMatch(by: any) {
   if (!finder.ranges.length) return findMatches();
   finder.at = (finder.at + by + finder.ranges.length) % finder.ranges.length;
   showMatch();
@@ -6228,7 +6227,7 @@ function closeFind() {
   input.focus();
 }
 $("findtext").addEventListener("input", () => { finder.at = 0; findMatches(); });
-$("findtext").addEventListener("keydown", (event) => {
+$("findtext").addEventListener("keydown", (event: any) => {
   if (event.key === "Enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); closeFind(); }
 });
@@ -6248,7 +6247,7 @@ document.addEventListener("keydown", (event) => {
 });
 
 if (desktop && desktop.onCommand) {                   // the application menu's items
-  desktop.onCommand((name, value) => {
+  desktop.onCommand((name: any, value: any) => {
     if (dialog.open) {
       if (name === "settings" && dialog.classList.contains("settings")
           && !document.querySelector("dialog.stacked[open]")) dialog.focus();
@@ -6278,7 +6277,7 @@ document.addEventListener("visibilitychange", () => {
 const missing = () => { clearSession(); notice("That session is not here: deleted, or from another machine."); };
 window.addEventListener("hashchange", () => {
   const id = location.hash.slice(1);
-  if (id && id !== view.session) openSession(id).catch(missing);
+  if (id && id !== view.session) (openSession as any)(id).catch(missing);
   else if (!id && view.session) clearSession();
 });
 
@@ -6293,22 +6292,22 @@ window.addEventListener("hashchange", () => {
     await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
     if (sessionLoad !== initialLoad || view.session) {
       // Navigation may still be loading; startup must not cancel the person's selection.
-    } else if (wanted) await openSession(wanted).catch(missing); else clearSession(true);
+    } else if (wanted) await (openSession as any)(wanted).catch(missing); else clearSession(true);
     // The overview makes the controls usable; a slow settings response must not reset them afterwards.
     const initialNotify = (await api(withCwd("/api/settings")).catch(() => ({ values: {} }))).values.notify;
     if (view.notify === undefined) view.notify = initialNotify;
   } catch (err) {
-    notice(err.message);
+    notice((err as any).message);
   }
   // the sidebar follows sessions working elsewhere: often while any works, rarely otherwise
   // (and, while one works, in a tab out of sight too: its end is what a notification says)
   let last = Date.now();
   setInterval(() => {
-    const working = sessionGroups(view.overview).some((p) => p.sessions.some((s) => s.busy));
+    const working = sessionGroups(view.overview).some((p) => p.sessions.some((s: any) => s.busy));
     if (document.hidden && !working) return;
     if (!document.hidden && ($("sessions").contains(document.activeElement) || document.querySelector(".pop"))) return;
     if (!working && Date.now() - last < 20000) return;
     last = Date.now();
-    loadOverview().catch(() => {});
+    (loadOverview as any)().catch(() => {});
   }, 3000);
 })();

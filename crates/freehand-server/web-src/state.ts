@@ -2,33 +2,33 @@
 (() => {
   const nativeGet = Storage.prototype.getItem, nativeSet = Storage.prototype.setItem;
   const nativeRemove = Storage.prototype.removeItem;
-  const known = (key) => key.startsWith("freehand.") || ["folded", "next", "noside"].includes(key);
+  const known = (key: any) => key.startsWith("freehand.") || ["folded", "next", "noside"].includes(key);
   const dictionary = new Set(["freehand.drafts", "freehand.draftImages", "freehand.draftFiles", "freehand.seen"]);
   const saved = window.freehandSavedState || {};
   const values = { ...saved };
-  let pending = {}, timer = 0, flight = null, sending = null, lastError = "", seq = 0;
+  let pending = {}, timer = 0, flight: any = null, sending: any = null, lastError = "", seq = 0;
   const client = crypto.randomUUID();
   const report = () => window.dispatchEvent(new CustomEvent("freehand-storage", { detail: lastError }));
-  const enqueue = (key, value, old) => {
+  const enqueue = (key: any, value: any, old: any) => {
     if (!known(key) || old === value) return;
     if (dictionary.has(key)) {
       try {
         const before = JSON.parse(old || "{}"), after = JSON.parse(value || "{}");
-        const delta = pending[key] || {};
+        const delta = (pending as any)[key] || {};
         for (const name of new Set([...Object.keys(before), ...Object.keys(after)])) {
           if (JSON.stringify(before[name]) !== JSON.stringify(after[name])) delta[name] = after[name] ?? null;
         }
         if (!Object.keys(delta).length) return;
-        pending[key] = delta;
-      } catch { pending[key] = value; }
-    } else pending[key] = value;
-    window.freehandDesktop?.saveUIState?.({ [key]: pending[key] }).catch(() => {
+        (pending as any)[key] = delta;
+      } catch { (pending as any)[key] = value; }
+    } else (pending as any)[key] = value;
+    window.freehandDesktop?.saveUIState?.({ [key]: (pending as any)[key] }).catch(() => {
       lastError = "Desktop recovery backup could not be saved. Check disk space."; report();
     });
     clearTimeout(timer);
     timer = setTimeout(() => flush(), 150);
   };
-  const merge = (older, newer) => {
+  const merge = (older: any, newer: any) => {
     const result = { ...older };
     for (const [key, value] of Object.entries(newer)) {
       result[key] = dictionary.has(key) && value && typeof value === "object" && result[key]
@@ -36,7 +36,7 @@
     }
     return result;
   };
-  async function flush(leaving = false) {
+  async function flush(leaving = false): Promise<any> {
     clearTimeout(timer);
     if (flight && leaving !== true) { const ok = await flight; return ok ? flush() : false; }
     // Unloading cannot wait for an older request. Its higher revision covers that request too, in case it dies.
@@ -63,7 +63,7 @@
         // A pagehide save supersedes the older one; its late failure must not resurrect stale drafts or warnings.
         if (sent === seq) {
           pending = merge(changes, pending);
-          const why = error.name === "AbortError" ? "the local service did not respond" : error.message;
+          const why = (error as any).name === "AbortError" ? "the local service did not respond" : (error as any).message;
           lastError = "Changes have not synced to the local service: " + why
             + ". Retrying automatically; keep this window open or export your draft.";
         }
@@ -79,13 +79,13 @@
   try {
     for (let i = 0; i < localStorage.length; i++) {
       const key = localStorage.key(i);
-      if (known(key) && !(key in saved)) {
-        values[key] = nativeGet.call(localStorage, key);
-        enqueue(key, values[key], null);
+      if (known(key) && !(key! in saved)) {
+        values[key as any] = nativeGet.call(localStorage, (key as any));
+        enqueue(key, values[key as any], null);
       }
     }
     for (const [key, value] of Object.entries(saved)) {
-      try { nativeSet.call(localStorage, key, value); } catch { /* large attachments live on the server */ }
+      try { nativeSet.call(localStorage, key, (value as any)); } catch { /* large attachments live on the server */ }
     }
   } catch { /* memory + the server also work when browser storage is disabled */ }
   Storage.prototype.getItem = function(key) {
@@ -107,7 +107,7 @@
   };
   addEventListener("storage", (event) => {
     if (known(event.key || "")) {
-      if (event.newValue === null) delete values[event.key]; else values[event.key] = event.newValue;
+      if (event.newValue === null) delete values[event.key as any]; else values[event.key as any] = event.newValue;
     }
   });
   addEventListener("pagehide", () => { window.saveDrafts?.(); flush(true); });

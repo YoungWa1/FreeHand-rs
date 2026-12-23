@@ -10,7 +10,7 @@
   /* The outline's points, *step* apart along it. Worked out here from the path data, which takes a few milliseconds:
      the browser's getPointAtLength, asked once per point, takes the better part of a second for the logo. Absolute
      M, L, Q, C and Z are what the drawings use; anything else is left to the browser. */
-  function outline(d, step) {
+  function outline(d: any, step: any) {
     const tokens = d.match(/[A-Za-z]|-?(?:\d+\.?\d*|\.\d+)(?:e-?\d+)?/g) || [];
     const fine = [];  // the outline as short straight pieces
     let at = 0, cmd = "", x = 0, y = 0, x0 = 0, y0 = 0;
@@ -46,8 +46,8 @@
     }
     return P;
   }
-  const lerp = (a, b, k) => a + (b - a) * k;
-  function slowly(path, step) {
+  const lerp = (a: any, b: any, k: any) => a + (b - a) * k;
+  function slowly(path: any, step: any) {
     const L = path.getTotalLength(), N = Math.max(8, Math.ceil(L / step)), P = [];
     for (let i = 0; i < N; i++) { const q = path.getPointAtLength(i * L / N); P.push([q.x, q.y]); }
     return P;
@@ -56,23 +56,23 @@
   // the points of an outline, for whoever needs its size or its turn without a pen (null: ask the browser)
   window.freehandOutline = outline;
 
-  window.freehandPen = function freehandPen(path, step = .5) {
+  window.freehandPen = function freehandPen(path: any, step = .5) {
     const whole = path.getAttribute("d"), key = step + " " + whole;
     if (made.has(key)) return made.get(key);
     const P = outline(whole, step) || slowly(path, step), N = P.length;
     let iS = 0, iE = 0;  // the two caps: the leftmost and the rightmost point of the outline
     P.forEach((q, i) => { if (q[0] < P[iS][0]) iS = i; if (q[0] > P[iE][0]) iE = i; });
-    const A = [], B = [];
+    const A: any = [], B: any = [];
     for (let i = iS; ; i = (i + 1) % N) { A.push(P[i]); if (i === iE) break; }
     for (let i = iS; ; i = (i - 1 + N) % N) { B.push(P[i]); if (i === iE) break; }
     const n = A.length, m = B.length, D = new Float32Array(n * m);
-    const dist = (i, j) => Math.hypot(A[i][0] - B[j][0], A[i][1] - B[j][1]);
+    const dist: any = (i: any, j: any) => Math.hypot(A[i][0] - B[j][0], A[i][1] - B[j][1]);
     for (let i = 0; i < n; i++) for (let j = 0; j < m; j++) {  // the shortest rungs stay square to the stroke
       const best = !i && !j ? 0 : Math.min(i ? D[(i - 1) * m + j] : Infinity, j ? D[i * m + j - 1] : Infinity,
         i && j ? D[(i - 1) * m + j - 1] : Infinity);
       D[i * m + j] = dist(i, j) + best;
     }
-    const steps = [];
+    const steps: any = [];
     for (let i = n - 1, j = m - 1; ;) {
       steps.push([i, j]);
       if (!i && !j) break;
@@ -90,15 +90,15 @@
       const q = [A[i0], A[i1], B[j1], B[j0]];
       for (let v = 0; v < 4; v++) turn += q[v][0] * q[(v + 1) % 4][1] - q[(v + 1) % 4][0] * q[v][1];
     }
-    const f = (v) => v.toFixed(2), str = (q) => f(q[0]) + " " + f(q[1]);
+    const f = (v: any) => v.toFixed(2), str = (q: any) => f(q[0]) + " " + f(q[1]);
     const sa = A.map(str), sbr = B.map(str).reverse(), sweep = turn > 0 ? 1 : 0, total = cum[cum.length - 1];
-    function at(k) {
+    function at(k: any) {
       if (k >= 1) return whole;
       if (k <= 0) return "";
       const target = k * total;
       let lo = 0, hi = cum.length - 1;
       while (lo < hi) { const mid = (lo + hi) >> 1; if (cum[mid] < target) lo = mid + 1; else hi = mid; }
-      const [i, j] = steps[lo], r = (dist(i, j) / 2).toFixed(2);
+      const [i, j]: any = steps[lo], r = (dist(i, j) / 2).toFixed(2);
       // the leading edge is a half circle from one edge to the other: a round nib
       return "M" + sa.slice(0, i + 1).join("L") + `A${r} ${r} 0 0 ${sweep} ` + sbr.slice(m - 1 - j).join("L") + "Z";
     }

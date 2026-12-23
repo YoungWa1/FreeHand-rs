@@ -3,28 +3,28 @@
 (() => {
   const T = window.FreehandTerminal;
   const zh = () => document.documentElement.lang === "zh-CN";
-  const tr = (en, cn) => (zh() && cn ? cn : en);
-  let summary = null, summaryFor = "", summaryReq = 0, scripts = [], scriptsFor = "";
+  const tr = (en     , cn     ) => (zh() && cn ? cn : en);
+  let summary      = null, summaryFor = "", summaryReq = 0, scripts      = [], scriptsFor = "";
   let scriptsRevision = 0;
 
   // ---- where the controls act: the open conversation, else the project chosen on the new-session page ----------
   const place = () => (view.session ? { session: view.session }
     : view.cwd ? { folder: view.cwd } : null);
   const placeKey = () => (view.session ? `s:${view.session}` : view.cwd ? `f:${view.cwd}` : "");
-  const get = (name, data = {}) => {
+  const get = (name     , data = {}) => {
     const where = place();
     if (!where) return Promise.reject(new Error(tr("Choose a project first.", "请先选择项目。")));
-    return api(`/api/workbench/${name}?${new URLSearchParams({ ...where, ...data })}`);
+    return api(`/api/workbench/${name}?${new URLSearchParams(({ ...where, ...data }       ))}`);
   };
-  const post = (name, data = {}) => api(`/api/workbench/${name}`, { ...place(), ...data });
-  const button = (cls, title, ...children) => {
+  const post = (name     , data = {}) => api(`/api/workbench/${name}`, { ...place(), ...data });
+  const button = (cls     , title     , ...children       ) => {
     const b = el("button", cls);
     b.type = "button";
     if (title) { b.title = title; b.setAttribute("aria-label", title); }
     b.append(...children);
     return b;
   };
-  const openUrl = (url) => { if (url) window.open(url, "_blank", "noopener"); };
+  const openUrl = (url     ) => { if (url) window.open(url, "_blank", "noopener"); };
 
   // ---- header ---------------------------------------------------------------------------------------------------
   const workspaceButton = button("icon workspace-menu", "Workspace overview", icon("overview"));
@@ -46,7 +46,7 @@
     if (terminalLabel) terminalLabel.textContent = tr(dock.hidden ? "Terminal" : "Hide terminal",
       dock.hidden ? "终端" : "隐藏终端");
   }
-  const overviewRow = (label, action, glyph, hint = "", cls = "") => {
+  const overviewRow = (label     , action     , glyph     , hint = "", cls = "") => {
     const row = el("span", "overview-row");
     row.append(typeof glyph === "string" ? icon(glyph) : glyph, el("span", "menu-label", label),
       el("span", "overview-hint", hint));
@@ -56,16 +56,16 @@
     const row = document.querySelector(".workspace-overview .overview-changes");
     if (!row) return;
     const count = view.changes?.files.length || 0;
-    row.querySelector(".overview-hint").textContent = count ? tr(plural(count, "file"), `${count} 个文件`) : "";
+    row .querySelector(".overview-hint") .textContent = count ? tr(plural(count, "file"), `${count} 个文件`) : "";
     const label = view.changes?.label;
-    row.title = tr(`What the files changed ${since(label)}`,
+    (row       ).title = tr(`What the files changed ${since(label)}`,
       label ? `自“${label}”以来的文件改动` : "自上一条消息以来的文件改动");
   }
   addEventListener("freehand-changes", drawChangeCount);
   // The editor chosen in Settings, by name and, for VS Code, by its own blue mark.
   const EDITORS = { code: "VS Code", cursor: "Cursor", windsurf: "Windsurf", zed: "Zed" };
   function editorRow() {
-    const id = recall("freehand.editor", "code"), name = EDITORS[id];
+    const id = recall("freehand.editor", "code"), name = (EDITORS       )[id];
     let glyph = "code";
     if (id === "code" && typeof FILE_ICONS !== "undefined") {
       const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
@@ -73,7 +73,7 @@
       svg.setAttribute("viewBox", "0 0 16 16");
       svg.setAttribute("aria-hidden", "true");
       svg.innerHTML = FILE_ICONS.symbols.vscode;
-      glyph = svg;
+      (glyph       ) = svg;
     }
     return overviewRow(name ? tr(`Open in ${name}`, `在 ${name} 中打开`) : tr("Open in editor", "在编辑器中打开"),
       () => guard(() => window.freehandWorkbench.editor("."))(), glyph, "", "overview-editor");
@@ -81,7 +81,7 @@
   // Everything is in this one list, short as it is; the web preview is a tab of the side panel.
   workspaceButton.addEventListener("click", () => {
     const project = view.session ? view.state?.project : view.cwd;
-    const quick = summary?.quick;
+    const quick      = summary?.quick;
     popMenu(workspaceButton, [
       overviewRow(tr("Files", "文件"), () => openPanel("files"), "file"),
       ...(view.session ? [overviewRow(tr("Changes", "改动"), () => openPanel("changes"), "pencil", "",
@@ -90,18 +90,18 @@
         () => terminal.toggle(), "terminal", `${MOD}J`, "overview-terminal"),
       ...(view.session ? ["-", editorRow()] : []),
       ...(summary?.repo && view.session ? ["-",
-        ...(quick?.action ? [overviewRow(tr(quick.label, QUICK_ZH[quick.label]),
+        ...(quick?.action ? [overviewRow(tr(quick.label, (QUICK_ZH       )[quick.label]),
           () => guard(runGit)(quick.action), "git", "", "git-action")] : []),
         overviewRow(tr("Git actions…", "Git 操作…"), showGitMenu, "more")] : []),
       ...(project ? ["-", overviewRow(tr("Project scripts…", "项目脚本…"), showScriptsMenu, "terminal")] : []),
     ], "workspace-overview");
     drawChangeCount();
     const quickButton = document.querySelector(".workspace-overview .git-action");
-    if (quickButton) quickButton.title = describe(quick.action);
+    if (quickButton) (quickButton       ).title = describe(quick.action);
   });
   function showScriptsMenu() {
     popMenu(workspaceButton, [
-      ...scripts.map((s) => [s.name, () => guard(runScript)(s)]),
+      ...scripts.map((s     ) => [s.name, () => guard(runScript)(s)]),
       ...(scripts.length ? ["-"] : []),
       [tr(scripts.length ? "Edit scripts…" : "Add script…", scripts.length ? "编辑脚本…" : "添加脚本…"),
         () => guard(editScripts)()],
@@ -111,10 +111,10 @@
   const QUICK_ZH = { "Commit": "提交", "Commit & push": "提交并推送", "Commit, push & PR": "提交、推送并开 PR",
     "Push": "推送", "Push & create PR": "推送并创建 PR", "Pull": "拉取", "View PR": "查看 PR", "Create PR": "创建 PR",
     "Sync": "同步", "Up to date": "已是最新" };
-  function describe(action) {
-    const s = summary || {};
+  function describe(action     ) {
+    const s      = summary || {};
     const to = s.push_to || s.upstream || (s.remote ? `${s.remote}/${s.branch}` : "");
-    return {
+    return ({
       commit: tr(`Commit all ${s.changes} changed files on ${s.branch}`, `提交 ${s.branch} 上全部 ${s.changes} 个改动文件`),
       "commit-push": tr(`Commit all changes and push to ${to}`, `提交全部改动并推送到 ${to}`),
       "commit-push-pr": tr(`Commit, push to ${to} and open a pull request into ${s.default}`,
@@ -124,7 +124,7 @@
       pr: tr(`Open a pull request into ${s.default}`, `向 ${s.default} 发起 PR`),
       pull: tr(`Pull ${s.behind} commits from ${to}`, `从 ${to} 拉取 ${s.behind} 个提交`),
       "view-pr": s.pr?.url || "",
-    }[action] || "";
+    }                          )[action] || "";
   }
 
   async function refresh({ pr = true } = {}) {
@@ -132,7 +132,7 @@
     const id = ++summaryReq, revision = scriptsRevision;
     if (!key) { summary = null; scripts = []; drawAll(); return; }
     try {
-      const [s, sc] = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
+      const [s, sc]      = await Promise.all([get("git-summary", pr ? {} : { pr: "0" }),
         scriptsFor === key ? Promise.resolve({ items: scripts }) : get("scripts")]);
       if (id !== summaryReq) return;
       summary = s; summaryFor = key;
@@ -151,19 +151,19 @@
   // ---- the Git action ----------------------------------------------------------------------------------------------
   async function commitMessage() {
     // a start the person edits: the conversation's title, or the files it touches (no model writes it)
-    const names = (summary?.changed || []).map((p) => p.split("/").pop());
-    const title = view.state?.title || (names.length ? `Update ${names.slice(0, 3).join(", ")}`
+    const names      = (summary?.changed || []).map((p     ) => p.split("/").pop());
+    const title      = view.state?.title || (names.length ? `Update ${names.slice(0, 3).join(", ")}`
       + (summary.changes > 3 ? ` and ${summary.changes - 3} more` : "") : "");
     return askText(tr("Commit message", "提交说明"), describe(summary?.quick?.action) || "", title,
       { action: tr("Continue", "继续") });
   }
-  async function runGit(action) {
-    const s = summary;
+  async function runGit(action     ) {
+    const s      = summary;
     if (!s?.repo) return;
     const to = s.push_to || s.upstream || `${s.remote}/${s.branch}`;
     // The target the person confirms is sent back: the server pushes only if it is still where the branch goes.
     const expect = s.push_to || undefined;
-    const sure = (title, detail, act) => confirmDialog(title, detail, act);
+    const sure = (title     , detail     , act     ) => confirmDialog(title, detail, act);
     let result = null;
     if (action === "commit") {
       const message = await commitMessage(); if (!message) return;
@@ -200,7 +200,7 @@
     } else if (action === "view-pr") {
       openUrl(s.pr?.url);
     } else if (action === "merge-back") {
-      const main = summary.main;
+      const main      = summary.main;
       if (!await sure(tr("Merge into the main folder?", "合并回主目录？"), tr(`The commits of ${s.branch} are merged `
         + `into the branch checked out in ${short(main)}. A merge that conflicts is undone.`, `${s.branch} 的提交将合并到 `
         + `${short(main)} 当前检出的分支。若有冲突，将撤销合并。`), tr("Merge", "合并"))) return;
@@ -211,9 +211,9 @@
     return result;
   }
   function showGitMenu() {
-    const s = summary;
+    const s      = summary;
     if (!s?.repo) return;
-    const can = (cond, row) => (cond ? [row] : []);
+    const can = (cond     , row     ) => (cond ? [row] : []);
     popMenu(workspaceButton, [
       `${s.branch || "HEAD"}${s.upstream ? ` → ${s.upstream}` : ""}`,
       ...can(s.changes, [tr("Commit all changes…", "提交全部改动…"), () => guard(runGit)("commit")]),
@@ -230,11 +230,11 @@
 
   // ---- project scripts ----------------------------------------------------------------------------------------------
   async function editScripts() {
-    let items = scripts.map((s) => ({ ...s }));
-    const saved = await openDialog((box, done) => {
-      const list = el("div", "script-list");
+    let items      = scripts.map((s     ) => ({ ...s }));
+    const saved = await openDialog((box     , done     ) => {
+      const list        = el("div", "script-list");
       const draw = () => {
-        list.replaceChildren(...items.map((item, i) => {
+        (list       ).replaceChildren(...items.map((item     , i     ) => {
           const row = el("div", "script-row");
           const name = el("input"); name.value = item.name; name.placeholder = tr("Name (Dev server)", "名称（开发服务器）");
           const command = el("input"); command.value = item.command; command.placeholder = "npm run dev";
@@ -254,12 +254,12 @@
       const add = el("button", "btn", tr("Add a script", "添加脚本"));
       add.type = "button";
       add.addEventListener("click", () => { items.push({ name: "", command: "", setup: false }); draw();
-        list.lastElementChild?.querySelector("input")?.focus(); });
+        (list       ).lastElementChild?.querySelector("input")?.focus(); });
       const row = el("div", "row");
       const cancel = el("button", "quiet", tr("Cancel", "取消")); cancel.type = "button";
       cancel.addEventListener("click", () => done(null));
       const save = el("button", "primary", tr("Save", "保存")); save.type = "button";
-      save.addEventListener("click", () => done(items.filter((i) => i.name.trim() || i.command.trim())));
+      save.addEventListener("click", () => done(items.filter((i     ) => i.name.trim() || i.command.trim())));
       row.append(cancel, save);
       box.append(el("h2", "", tr("Project scripts", "项目脚本")), el("p", "", tr("Commands you run often in this "
         + "project. Run starts one in a terminal of the conversation's folder; nothing is sent to the model. They are "
@@ -275,8 +275,8 @@
     drawHeader();
     toast(tr("Scripts saved", "脚本已保存"));
   }
-  async function runScript(item) {
-    if (!view.session && !(await ensureSession())) return;
+  async function runScript(item     ) {
+    if (!view.session && !(await (ensureSession       )())) return;
     await terminal.start(item.command, item.name);
   }
 
@@ -285,7 +285,7 @@
   branchChip.setAttribute("aria-haspopup", "dialog");
   $("attach").after(branchChip);
   function drawBranch() {
-    const s = summary;
+    const s      = summary;
     const next = view.session ? null : view.nextWorktree;
     branchChip.hidden = !s?.repo || (!view.session && !view.cwd);
     if (branchChip.hidden) return;
@@ -303,7 +303,7 @@
     const slug = words.slice(0, 5).join("-").slice(0, 40);
     return `freehand/${slug || new Date().toISOString().slice(0, 10)}`;
   };
-  async function chooseWorktree(base) {
+  async function chooseWorktree(base     ) {
     const branch = await askText(tr("New worktree", "新工作树"), tr(`The conversation gets a folder of its own on a new `
       + `branch from ${base}, so it can work beside others without touching your checkout. Name the branch:`,
     `会话将获得独立目录，基于 ${base} 新建分支，可与其他会话并行而不影响当前检出。分支名：`), suggestBranch(),
@@ -312,7 +312,7 @@
     view.nextWorktree = { branch: branch.trim(), base };
     drawBranch();
   }
-  function branchMenu(before, branches, select, after = []) {
+  function branchMenu(before     , branches     , select     , after        = []) {
     if (toggleMenuClosed(branchChip)) return;
     closeMenus();
     view.menuFrom = branchChip;
@@ -321,7 +321,7 @@
     const pop = el("div", "pop branches-menu");
     pop.setAttribute("role", "dialog");
     pop.setAttribute("aria-label", tr("Choose a branch", "选择分支"));
-    const actions = (rows, cls) => {
+    const actions = (rows     , cls     ) => {
       const box = el("div", cls);
       for (const row of rows) {
         if (row === "-") { box.append(el("hr")); continue; }
@@ -339,28 +339,28 @@
     search.setAttribute("aria-label", search.placeholder);
     search.setAttribute("aria-controls", "branch-list");
     search.autocomplete = "off";
-    const list = el("div", "branch-list");
-    list.id = "branch-list";
-    list.setAttribute("role", "menu");
-    list.setAttribute("aria-label", tr("Branches", "分支"));
+    const list        = el("div", "branch-list");
+    (list       ).id = "branch-list";
+    (list       ).setAttribute("role", "menu");
+    (list       ).setAttribute("aria-label", tr("Branches", "分支"));
     const draw = () => {
       const q = search.value.trim().toLowerCase();
-      list.replaceChildren();
-      for (const name of branches.filter((b) => b.toLowerCase().includes(q))) {
+      (list       ).replaceChildren();
+      for (const name of branches.filter((b     ) => b.toLowerCase().includes(q))) {
         const b = button("", "", switching ? tr(`Switch to ${name}`, `切换到 ${name}`) : name);
         b.title = name;
         b.tabIndex = -1;
         b.setAttribute("role", "menuitem");
         b.addEventListener("click", () => { closeMenus(); select(name); });
-        list.append(b);
+        (list       ).append(b);
       }
-      if (!list.childElementCount) list.append(el("p", "empty", q ? tr("No branches match", "没有匹配的分支")
+      if (!(list       ).childElementCount) (list       ).append(el("p", "empty", q ? tr("No branches match", "没有匹配的分支")
         : tr("No other branches", "没有其他分支")));
     };
-    pop.addEventListener("keydown", (event) => {
+    pop.addEventListener("keydown", (event     ) => {
       if (composing(event) || event.ctrlKey || event.metaKey || event.altKey) return;
-      if (event.target !== search && !list.contains(event.target)) return;
-      const items = [...list.querySelectorAll("button")], at = items.indexOf(document.activeElement);
+      if (event.target !== search && !(list       ).contains(event.target)) return;
+      const items = [...(list       ).querySelectorAll("button")], at = items.indexOf(document.activeElement);
       if (event.key === "Enter" && event.target === search) {
         event.preventDefault();
         items[0]?.click();
@@ -380,8 +380,8 @@
     const box = branchChip.getBoundingClientRect();
     const belowRoom = innerHeight - box.bottom - 16, aboveRoom = box.top - 16;
     const below = belowRoom >= pop.offsetHeight || belowRoom >= aboveRoom;
-    const chrome = pop.offsetHeight - list.offsetHeight;
-    list.style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
+    const chrome = pop.offsetHeight - (list       ).offsetHeight;
+    (list       ).style.maxHeight = `${Math.max(0, Math.min(320, (below ? belowRoom : aboveRoom) - chrome))}px`;
     const place = () => {
       const left = Math.min(Math.max(box.right - pop.offsetWidth, 8), innerWidth - pop.offsetWidth - 8);
       pop.style.left = `${left}px`;
@@ -395,9 +395,9 @@
     watchMenu(pop, branchChip);
   }
   branchChip.addEventListener("click", () => {
-    const s = summary;
+    const s      = summary;
     if (!s?.repo) return;
-    const others = (s.branches || []).filter((b) => b !== s.branch);
+    const others = (s.branches || []).filter((b     ) => b !== s.branch);
     if (!view.session) {
       branchMenu([
         tr("Where the conversation works", "会话工作位置"),
@@ -411,28 +411,28 @@
     }
     branchMenu([
       `${tr("On", "当前")} ${s.branch || "HEAD"}${s.changes ? ` · ${s.changes} ${tr("changed", "个改动")}` : ""}`,
-    ], others, guard(async (branch) => {
+    ], others, guard(async (branch     ) => {
       await post("git", { action: "switch", branch });
       toast(tr(`On ${branch}`, `已切换到 ${branch}`));
       await refresh();
     }), [
-      "-",
-      [tr("New branch…", "新建分支…"), () => guard(async () => {
+      ("-"),
+      ([tr("New branch…", "新建分支…"), () => guard(async () => {
         const name = await askText(tr("New branch", "新建分支"), tr(`From ${s.branch || "HEAD"}; your changes come along.`,
           `基于 ${s.branch || "HEAD"}；未提交的改动会一起带过去。`), suggestBranch(), { action: tr("Create", "创建") });
         if (!name) return;
         await post("git", { action: "branch", branch: name.trim() }); await refresh();
-      })()],
-      "-",
-      [tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")],
+      })()]),
+      ("-"),
+      ([tr("Open the Git panel", "打开 Git 面板"), () => openPanel("git")]),
     ]);
   });
   // what a new conversation is created with: its worktree, then the person's setup scripts in it
   window.freehandNewSession = () => (view.nextWorktree && view.cwd ? { worktree: view.nextWorktree } : {});
   addEventListener("freehand-session-created", (event) => {
-    if (!event.detail.worktree) return;
+    if (!(event       ).detail.worktree) return;
     view.nextWorktree = null;
-    const setup = scripts.filter((s) => s.setup);
+    const setup      = scripts.filter((s     ) => s.setup);
     setTimeout(() => guard(async () => { for (const s of setup) await terminal.start(s.command, s.name); })(), 300);
   });
 
@@ -448,14 +448,14 @@
   back.hidden = true;
   back.addEventListener("click", () => openPanel("files"));
   tabs.before(back);
-  function openPanel(key) {
+  function openPanel(key     ) {
     if (!TABS.some(([tab]) => tab === key) || (key === "changes" && !view.session)) key = "files";
     keep("freehand.panelTab", key);
     if (key === "changes") return guard(showChanges)();
     return window.freehandWorkbench.open(key);
   }
-  function drawTabs(kind) {
-    const focused = tabs.contains(document.activeElement) ? document.activeElement.dataset.panel : null;
+  function drawTabs(kind     ) {
+    const focused = tabs.contains(document.activeElement) ? (document .activeElement       ).dataset.panel : null;
     // a document open from the list is not the list: the panel goes back to it instead
     const active = kind === "workbench" ? window.freehandWorkbench?.selected() : kind === "files" ? null : kind;
     tabs.hidden = !TABS.some(([key]) => key === active);
@@ -478,7 +478,7 @@
     // what was looked at last, while it still has something to show: a preview only where a site was opened, and
     // changes only in a conversation; else what this conversation changed, if anything, or its files
     const sid = view.session, saved = recall("freehand.panelTab", null);
-    const shows = { changes: Boolean(sid), files: true, git: Boolean(summary?.repo),
+    const shows      = { changes: Boolean(sid), files: true, git: Boolean(summary?.repo),
       preview: Boolean(sid && recall("freehand.previewURLs", {})[sid]) };
     openPanel(saved && shows[saved] ? saved : sid && view.changes?.files?.length ? "changes" : "files");
   }
@@ -504,16 +504,16 @@
   dock.append(grip, bar, screenNode, keys, status);
   $("dock").after(dock);
 
-  const terminal = (() => {
-    let list = [], current = null, cursor = 0, polling = null, timer = 0, owner = "", lastOutput = 0;
-    let revision = 0, loading = null, creating = null;
+  const terminal      = (() => {
+    let list        = [], current      = null, cursor = 0, polling      = null, timer = 0, owner = "", lastOutput = 0;
+    let revision = 0, loading      = null, creating      = null;
     const starting = new Map();
-    const live = (version, sid) => version === revision && sid === view.session && !dock.hidden;
-    const screen = new T.Screen(24, 80, (reply) => send(reply));
-    const send = (text) => current && owner === view.session
+    const live = (version     , sid     ) => version === revision && sid === view.session && !dock.hidden;
+    const screen = new T.Screen(24, 80, (reply     ) => send(reply));
+    const send = (text     ) => current && owner === view.session
       && post("terminal", { action: "input", session: owner, id: current.id, text })
       .catch((err) => { status.textContent = err.message; });
-    const name = (t, i) => t.name || `${tr("Terminal", "终端")} ${i + 1}`;
+    const name = (t     , i     ) => t.name || `${tr("Terminal", "终端")} ${i + 1}`;
     function drawTermTabs() {
       termTabs.replaceChildren(...list.map((t, i) => {
         const tab = el("span", `term-tab${t.id === current?.id ? " on" : ""}`);
@@ -526,7 +526,7 @@
       }));
     }
     function draw() { T.render(screen, screenNode); }
-    function choose(t) {
+    function choose(t     ) {
       current = t; cursor = 0; screen.reset(); draw(); drawTermTabs(); fit(true); poll();
       if (!dock.hidden && !dialog.open) keys.focus();
     }
@@ -544,7 +544,7 @@
         cursor = found.cursor;
         status.textContent = found.exit === null || found.exit === undefined ? short(found.cwd)
           : `${tr("Exited", "已退出")} (${found.exit}) · ${short(found.cwd)}`;
-      } catch (err) { if (live(version, sid)) status.textContent = err.message; }
+      } catch (err) { if (live(version, sid)) status.textContent = (err       ).message; }
       finally { if (polling === request) polling = null; }
     }
     const tick = () => {
@@ -557,7 +557,7 @@
         }
       });
     };
-    let cell = null;
+    let cell      = null;
     function fit(force = false) {
       if (dock.hidden) return;
       if (!cell) {
@@ -580,10 +580,10 @@
       }
     }
     new ResizeObserver(() => fit()).observe(screenNode);
-    async function load(version) {
+    async function load(version     ) {
       // a terminal belongs to a conversation: opened on the new-session page, it makes one (no model call)
       if (!view.session && view.cwd !== undefined) {
-        if (!creating) creating = ensureSession().finally(() => { creating = null; });
+        if (!creating) creating = (ensureSession       )().finally(() => { creating = null; });
         await creating;
       }
       const sid = view.session;
@@ -599,9 +599,9 @@
       if (!live(version, sid)) return;
       list = found.items;
       if (!list.length) { await start(null, null, version); return; }
-      if (!current || !list.some((t) => t.id === current.id)) choose(list[0]); else drawTermTabs();
+      if (!current || !list.some((t     ) => t.id === current.id)) choose(list[0]); else drawTermTabs();
     }
-    async function start(command, label, version = revision) {
+    async function start(command     , label     , version = revision) {
       if (!view.session) { return show(); }
       const sid = view.session;
       if (dock.hidden) { dock.hidden = false; layout(); }
@@ -622,7 +622,7 @@
       choose(t);
       tick();
     }
-    async function closeTerminal(t) {
+    async function closeTerminal(t     ) {
       const sid = owner, version = revision;
       await post("terminal", { action: "close", session: sid, id: t.id });
       if (!live(version, sid)) return;
@@ -656,7 +656,7 @@
       drawHeader();
       requestAnimationFrame(() => fit(true));
     }
-    keys.addEventListener("keydown", (event) => {
+    keys.addEventListener("keydown", (event     ) => {
       if (event.isComposing) return;
       if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "c" &&
         window.getSelection()?.toString()) return;
@@ -665,12 +665,12 @@
       const value = T.keyInput(event, screen);
       if (value) { event.preventDefault(); event.stopPropagation(); send(value); }
     });
-    keys.addEventListener("input", (event) => {
+    keys.addEventListener("input", (event     ) => {
       if (event.isComposing) return;
       if (keys.value) { send(keys.value); keys.value = ""; }
     });
     keys.addEventListener("compositionend", () => { if (keys.value) { send(keys.value); keys.value = ""; } });
-    keys.addEventListener("paste", (event) => {
+    keys.addEventListener("paste", (event     ) => {
       event.preventDefault();
       const text = event.clipboardData.getData("text");
       send(screen.bracketedPaste ? `\x1b[200~${text}\x1b[201~` : text);
@@ -678,7 +678,7 @@
     screenNode.addEventListener("mouseup", () => { if (!window.getSelection()?.toString()) keys.focus(); });
     add.addEventListener("click", () => guard(async () => {
       add.disabled = true;
-      try { await start(); } finally { add.disabled = false; }
+      try { await (start       )(); } finally { add.disabled = false; }
     })());
     interrupt.addEventListener("click", () => { send("\x03"); keys.focus(); });
     clear.addEventListener("click",
@@ -687,14 +687,14 @@
     // the drawer's height, dragged at its top edge and kept
     const height = recall("freehand.termHeight", 260);
     document.documentElement.style.setProperty("--term-height", `${height}px`);
-    grip.addEventListener("pointerdown", (event) => {
+    grip.addEventListener("pointerdown", (event     ) => {
       event.preventDefault();
       const startY = event.clientY, from = dock.getBoundingClientRect().height;
-      const move = (e) => {
+      const move = (e     ) => {
         const h = Math.max(120, Math.min(innerHeight - 200, from + startY - e.clientY));
         document.documentElement.style.setProperty("--term-height", `${h}px`);
       };
-      const up = (e) => {
+      const up = (e     ) => {
         removeEventListener("pointermove", move); removeEventListener("pointerup", up);
         keep("freehand.termHeight", Math.max(120, Math.min(innerHeight - 200, from + startY - e.clientY)));
         fit();
