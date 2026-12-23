@@ -3,9 +3,9 @@
 // The contract is the same one the previous shell (and `docs/29` IT-1) used:
 //   * GitHub's latest-release API (or `FREEHAND_UPDATE_FEED` / `$FREEHAND_HOME/update-feed.json`) is the feed;
 //   * a manual check reports `{available, version, latest, url, notes, sha256, signed, message}`;
-//   * an automatic startup check only offers a newer release whose feed carries a signed manifest;
+//   * an automatic startup check offers a newer release whose feed carries a signed manifest or a release-asset SHA-256;
 //   * an available update is downloaded sequentially (curl with resume + stall watchdog), verified against the
-//     signed manifest (or the release asset's SHA-256 on the manual path), then installed or remembered for restart.
+//     signed manifest when present (otherwise the release asset's SHA-256), then installed or remembered for restart.
 import { spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
@@ -293,8 +293,9 @@ export function autoUpdateDecision(
   if (!feed) return "up-to-date";
   if (!feed.version || !versionNewer(feed.version, current)) return "up-to-date";
   if (!feed.url) return "no-download";
-  if (!(feed.manifest_url && feed.manifest_sig_url)) return "unsigned";
-  return "ready";
+  if (feed.manifest_url && feed.manifest_sig_url) return "ready";
+  if (isSha256Hex(feed.sha256)) return "ready";
+  return "unsigned";
 }
 
 export function installerPathAllowed(file: string, home: string, tempDir: string): boolean {
@@ -823,11 +824,11 @@ export function updateAvailableDialog(lang: "zh" | "en", version: string): { tit
   return lang === "zh"
     ? {
         title: "FreeHand-rs 更新可用",
-        message: `发现新版本 FreeHand-rs ${version}（更新清单已签名）。\n\n是否现在后台下载？下载完成后会提示重启安装。`,
+        message: `发现新版本 FreeHand-rs ${version}。\n\n是否现在后台下载？下载完成后会提示重启安装。`,
       }
     : {
         title: "FreeHand-rs update available",
-        message: `FreeHand-rs ${version} is available and its update manifest is signed.\n\nDownload it in the background now? You will be asked before restarting to install.`,
+        message: `FreeHand-rs ${version} is available.\n\nDownload it in the background now? You will be asked before restarting to install.`,
       };
 }
 
@@ -845,8 +846,10 @@ export function updateReadyDialog(lang: "zh" | "en", version: string): { title: 
 
 export async function backgroundDownload(env: UpdateEnv, feed: Feed): Promise<PendingUpdate> {
   const assetName = safeAssetFileName(feed.url);
-  const digest = await verifiedUpdateDigest(env, feed, assetName);
-  if (!digest) throw new Error("the feed carries no signed update manifest");
+  // A signed manifest is preferred; without one, fall back to the GitHub release asset digest (docs/18 L-102).
+  const signed = feed.manifest_url && feed.manifest_sig_url ? await verifiedUpdateDigest(env, feed, assetName) : null;
+  const digest = signed ?? (isSha256Hex(feed.sha256) ? feed.sha256.trim() : null);
+  if (!digest) throw new Error("the feed carries neither a signed update manifest nor a release SHA-256");
   const dir = path.join(env.home(), "updates");
   fs.mkdirSync(dir, { recursive: true });
   cleanupStaleUpdates(dir, null);

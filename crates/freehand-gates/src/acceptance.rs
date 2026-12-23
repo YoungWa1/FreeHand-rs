@@ -2100,7 +2100,7 @@ fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
             ("旧版本不提示", updates_test.contains("an older release is never offered")),
             ("设置项 freehand.autoCheckUpdates 写入 shell 状态", main_ts.contains("AUTO_CHECK_KEY") && main_ts.contains("remember({ [AUTO_CHECK_KEY]")),
             ("启动检查延迟可配且 SMOKE 跳过", main_ts.contains("scheduleAutoUpdate") && main_ts.contains("FREEHAND_AUTO_UPDATE_DELAY_SECS")),
-        ], "启动 15 秒后静默检查（可设 FREEHAND_AUTO_UPDATE_DELAY_SECS）；只在自动检查开启且 feed 为更新版本并带签名清单时提示下载；无签名/离线/旧版本均安静"),
+        ], "启动 15 秒后静默检查（可设 FREEHAND_AUTO_UPDATE_DELAY_SECS）；自动检查开启且 feed 为更新版本并带签名清单或 Release 资产 SHA-256 时提示下载；两者皆无/离线/旧版本均安静"),
         "P0-FE-01" => {
             let parity = check_web_parity(root, repo);
             let parity_ok = parity.status == PASS;

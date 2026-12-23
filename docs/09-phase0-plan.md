@@ -1,5 +1,7 @@
 # Phase 0 详细方案：前端 + Tauri 桌面端（在 Python 后端上）
 
+> **历史文档（2026-12-23 更新）：桌面壳已改回 **Electron + TypeScript**，Tauri 相关文件/命令（`src-tauri`、`tauri-shim.js`、Tauri commands/events）已删除；现行桌面实现见 `desktop/src/*.ts` 与 `docs/25` §6。**
+
 本方案只做**前端与桌面端**，后端继续用现有 Python `freehand web --background`。Rust 重构（Phase 1）不在本阶段范围内。
 
 验收总纲见 [08-phase0-frontend-desktop.md](08-phase0-frontend-desktop.md)；本文是可执行方案。

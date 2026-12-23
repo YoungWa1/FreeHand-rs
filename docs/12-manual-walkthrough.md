@@ -1,5 +1,7 @@
 # Phase 0 人工验收单
 
+> **历史走查脚本（2026-12-23 更新）：`desktop/scripts/verify-phase0.ps1` 已随 Tauri 壳删除；桌面壳当前为 Electron + TypeScript，自动冒烟用 `FREEHAND_DESKTOP_SMOKE=1` 与 `desktop/test/*.test.mjs`，人工项保留作参考。**
+
 自动判据由 `desktop/scripts/verify-phase0.ps1` 覆盖（当前 **20 通过 / 0 失败**，证据 `desktop/verify-out-v7/`）。本文只列 **Phase 0 必须由人操作**的 16 项；全项目 46 条 manual + 3 unknown 见 `docs/11`。
 
 记法：完成后在「状态」列写 `通过 <日期> <证据路径>`。

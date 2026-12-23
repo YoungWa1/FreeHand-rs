@@ -1,5 +1,7 @@
 # 总纲：文档全清单 + 顺序 + 要求逐条
 
+> **历史总纲（2026-12-23 更新）：桌面壳已由 Tauri v2 改为 **Electron + TypeScript**（`8d5c031`），下文涉及 Tauri 的需求/设计项均已由 Electron 等价实现替代；现行桌面验收见 `docs/11` 与 `docs/25` §6。**
+
 **这是唯一清单。** 新增要求一律追加到本文对应阶段，不另开文档；验收判据统一放 [11-acceptance.md](11-acceptance.md)。
 
 - 规模：35 份主文档（另 8 份 audit）、232+ 章节、696+ 行含约束表述（stat 见 §1 表与 README 地图）。
@@ -436,7 +438,7 @@ Phase 1（Rust 重构）
 | 1 | 原生支持 Windows（能力扩张，需替换 POSIX 依赖） |
 | 2 | 跟随上游：前端不为 Tauri 改造，缺口由壳与 shim 承担 |
 | 3 | workbench：**19 GET / 18 POST**（新增 `limits`/`model-metadata`/`limits-install`）。旧口径"19 是全站 POST 总数"= 0.1.1 时代的 17+2；`docs/03` 的 **30 GET/27 POST（57 条）**是另一套全站路由编号，勿混用 |
-| 4 | 桌面端用 Tauri v2，不用 Electron |
+| 4 | 桌面端用 Tauri v2，不用 Electron（**2026-12-23 已推翻：迁回 Electron + TypeScript**） |
 | 5 | 只交付文档的旧约束已由 Phase 0 实施取代：Phase 0 允许写壳代码 |
 
 ---

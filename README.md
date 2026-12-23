@@ -1,121 +1,128 @@
 # FreeHand-rs（FreeHand 的 Rust 重写）
 
-A source-level Rust rewrite of [microsoft/FreeHand](https://github.com/microsoft/FreeHand) 0.1.6: an agent harness
-that leaves the decisions to the model — one `bash` tool, a transcript the model edits itself, and four front ends
-(CLI, TUI, Web, Tauri desktop) over one runtime.
+这是对 [microsoft/FreeHand](https://github.com/microsoft/FreeHand) 0.1.6 的源码级 Rust 重写：一个把决策交给模型的
+agent harness —— 只有一个 `bash` 工具、一份模型自己可编辑的 transcript，以及同一套运行时上的四个前端
+（CLI、TUI、Web、Electron + TypeScript 桌面端）。
 
-This repository is the port, not the upstream project. The baseline it is measured against is pinned in
-[`UPSTREAM.lock`](UPSTREAM.lock) (0.1.6, 51 files, 23,718 lines).
+本仓库是移植项目，不是上游项目本身。测量所用的上游基线锁定在
+[`UPSTREAM.lock`](UPSTREAM.lock)（0.1.6，51 个文件，23,718 行）。
 
-## Unified runtime and productization layer (`freehand-rs`)
+## 统一运行时与产品化层（`freehand-rs`）
 
-The installer ships one runtime, `freehand-rs.exe` (`crates/freehand-extras`), which contains the whole core CLI
-in process (`freehand-cli` as a library): there is no separate `freehand.exe` beside it. The core's command
-surface, wire protocol and file formats are unchanged (no `$FREEHAND_HOME/extras.json` = the core's own
-behaviour), and the wrapper switches add the productization layer:
+安装包只带一个运行时 `freehand-rs.exe`（`crates/freehand-extras`），它在进程内包含完整核心 CLI
+（`freehand-cli` 作为库）：旁边没有单独的 `freehand.exe`。核心的命令面、协议与文件格式保持不变
+（没有 `$FREEHAND_HOME/extras.json` 时就是核心原有行为），包装层开关增加产品化能力：
 
 ```powershell
-freehand-rs --setup                 # presets incl. OpenRouter-free (budget 50/day) and ModelScope (budget 2000/day)
-freehand-rs --doctor                # local self-check (embedded core, auth.json, routes/keys, approval gate)
-freehand-rs --routes                # routing pool + cooldown/budget status
-freehand-rs --report                # local per-route counters + session stats (no telemetry)
-freehand-rs --serve [PORT]          # read-only loopback status page (default http://127.0.0.1:8787/)
-freehand-rs -p "task"               # routes via the configured pool; other args go to the embedded core
-freehand-rs --yolo -p "task"        # one-run override of the gate (mode "deny"; "ask" prompts on a terminal)
+freehand-rs --setup                 # 预设：含 OpenRouter-free（每日预算 50）与 ModelScope（每日预算 2000）
+freehand-rs --doctor                # 本机自检（内嵌核心、auth.json、路由/密钥、审批门）
+freehand-rs --routes                # 路由池 + 冷却/预算状态
+freehand-rs --report                # 本机按路由计数 + 会话统计（无遥测）
+freehand-rs --serve [PORT]          # 只读回环状态页（默认 http://127.0.0.1:8787/）
+freehand-rs -p "task"               # 经已配置路由池运行；其余参数透传给内嵌核心
+freehand-rs --yolo -p "task"        # 单次覆盖审批门（默认模式 "deny"；"ask" 在终端提示）
 ```
 
-Copilot is the one optional provider that needs an external runtime. The native Rust bridge `freehand-copilot-bridge`
-(built by `cargo build -p freehand-extras`, source `crates/freehand-extras/src/bin/freehand_copilot_bridge.rs`) is
-discovered beside the executable (override with `FREEHAND_COPILOT_BIN`) and talks JSON-RPC 2.0 over stdio to the
-official Copilot CLI runtime (`copilot --headless --no-auto-update --stdio`, found via `COPILOT_CLI_PATH` or `PATH`;
-the runtime is the `github/copilot-cli` release package). `FREEHAND_COPILOT_PYTHON` still accepts the official
-Python SDK adapter (`uv tool install --python 3.12 "freehand-ai[copilot]"`). Nothing else in the product needs Python.
+Copilot 是唯一需要外部运行时的可选 provider。原生 Rust 桥 `freehand-copilot-bridge`
+（`cargo build -p freehand-extras` 构建，源码 `crates/freehand-extras/src/bin/freehand_copilot_bridge.rs`）
+会从可执行文件同级目录被发现（可用 `FREEHAND_COPILOT_BIN` 覆盖），通过 stdio 上的 JSON-RPC 2.0 与官方
+Copilot CLI 运行时通信（`copilot --headless --no-auto-update --stdio`，经 `COPILOT_CLI_PATH` 或 `PATH` 查找；
+该运行时即 `github/copilot-cli` 发布包）。`FREEHAND_COPILOT_PYTHON` 仍接受官方 Python SDK 适配器
+（`uv tool install --python 3.12 "freehand-ai[copilot]"`）。产品中其余部分不需要 Python。
 
-`$FREEHAND_HOME/extras.json` holds routes (priority, daily_budget, cooldown_s), the default route and the approval
-settings. See `docs/18` L-70 and `docs/26` §10. When the pool has routes (and no explicit `--provider/--model`
-flag is given), `freehand-rs` enables request-level failover in the core: 401/402/403/404 and quota/auth codes cool
-a route by status and switch to the next available one inside the same model call; 429/5xx/connection failures keep
-using the turn loop's retry budget and cool the route after two consecutive failures; 400/413/415/422 and
-context/content errors go back to the core's own recovery branches untouched; every attempt counts against the
-route's daily budget (non-primary routes need a `model`; only routes with the same transcript API are mixed; Copilot
-does not fail over). See `docs/18` L-71.
+`$FREEHAND_HOME/extras.json` 保存路由（priority、daily_budget、cooldown_s）、默认路由与审批设置，见
+`docs/18` L-70 与 `docs/26` §10。路由池非空且未显式传 `--provider/--model` 时，`freehand-rs` 在核心启用请求级
+故障转移：401/402/403/404 与配额/认证类错误按状态冷却路由，并在同一次模型调用内切到下一条可用路由；
+429/5xx/连接失败沿用 turn 循环的重试预算，连续两次失败后冷却路由；400/413/415/422 与上下文/内容类错误
+仍回到核心自身的恢复分支、不做改动；每次尝试都计入该路由的每日预算（非主路由必须有 `model`；只混用同一
+transcript API 的路由；Copilot 不参与故障转移）。见 `docs/18` L-71。
 
-`--serve [PORT]` (default 8787, `--serve=PORT` or `FREEHAND_RS_SERVE_PORT`) binds only `127.0.0.1` and serves a
-read-only HTML status page (`/`) and JSON (`/api/status`, `/healthz`): route counters/budgets/cooldowns, approval
-mode, session totals. It answers GET/HEAD only, rejects a Host header that is not the bound loopback address, and
-never exposes key values, prompts or transcripts (`docs/18` L-73, `docs/26` §10).
+`--serve [PORT]`（默认 8787，也支持 `--serve=PORT` 或 `FREEHAND_RS_SERVE_PORT`）只绑定 `127.0.0.1`，提供
+只读 HTML 状态页（`/`）与 JSON（`/api/status`、`/healthz`）：路由计数/预算/冷却、审批模式、会话汇总。
+只响应 GET/HEAD，拒绝 Host 不是绑定回环地址的请求，且绝不暴露密钥值、prompt 或 transcript（`docs/18` L-73、`docs/26` §10）。
 
-Optional parallel subtasks: set `FREEHAND_SUBTASKS=1` to add a `subtask` tool to the model (the default tool list
-is still only `bash`). Several `subtask` calls in one turn start together in fresh `freehand-rs -p <task> --json`
-children (same workdir/home, inherited approval gate and connection settings as CLI flags; `FREEHAND_SUBTASK_CHILD=1` keeps
-them out of a second routing-pool pick), bounded by
-`FREEHAND_SUBTASK_CONCURRENCY` (default 4), `FREEHAND_SUBTASK_MAX_DEPTH` (default 2) and
-`FREEHAND_SUBTASK_TIMEOUT_S` (default 600, per-call `timeout_s` 1–3600); timeouts and cancellation kill the child
-process tree, and results are recorded in the model's original call order.
+可选并行子任务：设置 `FREEHAND_SUBTASKS=1` 后模型工具表增加 `subtask`（默认仍只有 `bash`）。同一 turn 内多个
+`subtask` 调用并行启动为新的 `freehand-rs -p <task> --json` 子进程（同工作目录/home，继承审批门与连接设置；
+`FREEHAND_SUBTASK_CHILD=1` 避免再次参与路由池选择），并发/深度/超时上限由
+`FREEHAND_SUBTASK_CONCURRENCY`（默认 4）、`FREEHAND_SUBTASK_MAX_DEPTH`（默认 2）、`FREEHAND_SUBTASK_TIMEOUT_S`
+（默认 600，单次 `timeout_s` 1–3600）控制；超时与取消会杀掉子进程树，结果按模型调用原始顺序记录。
 
-## Build and test
+## 构建与测试
 
 ```powershell
-. .\env.ps1                      # finds cargo/MSVC/NSIS on this machine; installs nothing
-pwsh -File build.ps1 build       # cargo build (workspace)
-pwsh -File build.ps1 test        # cargo test (workspace); short flags pass through: test -p freehand-core
+. .\env.ps1                      # 在本机查找 cargo/MSVC/NSIS，不安装任何软件
+pwsh -File build.ps1 build       # cargo build（workspace）
+pwsh -File build.ps1 test        # cargo test（workspace）；短参数透传：test -p freehand-core
 # 环境、构建、测试、打包与依赖的完整手册见 docs/25-build-test-release.md
 cargo fmt --all --check
-cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings
-cargo test -p freehand-gates --test gates repository_static_checks_pass                # Python-free gates: structure + upstream checks, NUL bytes, README test count, web manifest + patch replay
-cargo test -p freehand-gates --test gates acceptance_gate_passes  # Python-free acceptance: docs/11-acceptance.md 119 criteria
-cargo test -p freehand-gates --test gates parity_guard_passes        # corpus guard: recorded hashes, held-out isolation, anti-cheat (no Python)
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --no-fail-fast
+node --test tools/web-tests/*.test.mjs                                                 # 前端测试（25 项）
+npm test --prefix desktop                                                              # 桌面 Electron+TS：严格类型检查 + 29 项 Node 测试
+cargo test -p freehand-gates --test gates repository_static_checks_pass                # 无 Python 静态门禁：结构/上游校验、NUL 字节、README 测试数、web 清单/补丁重放
+cargo test -p freehand-gates --test gates acceptance_gate_passes                       # 无 Python 验收：docs/11-acceptance.md 119 条判据
+cargo test -p freehand-gates --test gates parity_guard_passes                          # 语料守卫：录制哈希、留出隔离、反作弊（无 Python）
 ```
 
-The desktop shell and installer:
+桌面壳与安装包（Electron + TypeScript，electron-builder 解包 + NSIS）：
 
 ```powershell
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.3
-# -> dist\installer\FreeHand_0.1.6.3_x64-setup.exe + version.json
+npm ci --prefix desktop
+pwsh -File desktop\scripts\build-desktop.ps1                 # 编译 Rust release 运行时 + Electron 解包应用（含运行时/web）
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
+# -> dist\installer\FreeHand_0.1.6.13_x64-setup.exe + version.json
 ```
 
-## Where things are
+## 目录在哪里
 
-| Path | What |
+| 路径 | 内容 |
 |---|---|
-| `crates/freehand-core` | pure helpers: config, pricing, tool spec, Python-compatible JSON/float spelling, locks |
-| `crates/freehand-providers` | SSE, the four provider transports, format conversion, retry, call trace |
-| `crates/freehand-agent` | the turn loop, transcript, bash tool, compaction, hooks, status line |
-| `crates/freehand-session` | session folder layout, settings merge, attachments |
-| `crates/freehand-cli` / `-tui` / `-server` / `-workbench` | the four front ends |
+| `crates/freehand-core` | 纯辅助：配置、定价、tool spec、Python 兼容 JSON/浮点拼写、锁 |
+| `crates/freehand-providers` | SSE、四类 provider 传输、格式转换、重试、calltrace |
+| `crates/freehand-agent` | turn 循环、transcript、bash 工具、压缩、hooks、状态行 |
+| `crates/freehand-session` | 会话目录布局、设置合并、附件 |
+| `crates/freehand-cli` / `-tui` / `-server` / `-workbench` | 四个前端库 |
 | `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70、L-86） |
-| `desktop/` | Tauri v2 shell + NSIS installer |
-| `docs/` | architecture, per-module specs, acceptance, audit reports |
 | `desktop/` | Electron + TypeScript 桌面壳（`src/*.ts` → `dist/*.js`，`notice.html`、`installer.nsi`、`scripts/package-exe.ps1`）；`npm test` 跑更新/壳契约测试 |
-| `tools/` | benchmarks, packaging/release scripts, the front-end tests (`tools/web-tests`) and the TypeScript toolchain for `crates/freehand-server/web-src` (`tools/web-types`); the static/acceptance/parity gates live in `cargo run -p freehand-gates --` |
-| `vendor/freehand-0.1.6/` | the upstream baseline itself (MIT), so a clone can verify equivalence without a machine-local checkout |
+| `docs/` | 架构、逐模块规格、验收标准、审计报告 |
+| `tools/` | 基准、打包/发布脚本、前端测试（`tools/web-tests`）与 `crates/freehand-server/web-src` 的 TypeScript 工具链（`tools/web-types`）；静态/验收/parity 门禁在 `cargo run -p freehand-gates --` |
+| `vendor/freehand-0.1.6/` | 上游基线本身（MIT），用于无本机 checkout 时核对等价性 |
 
-Start with [`docs/README.md`](docs/README.md) (document map), [`docs/00-overview.md`](docs/00-overview.md)
-(architecture) and [`docs/22-rust-idiom-equivalence.md`](docs/22-rust-idiom-equivalence.md) (how the port stays
-equivalent where Rust cannot copy Python literally).
+建议先读 [`docs/README.md`](docs/README.md)（文档地图）、[`docs/00-overview.md`](docs/00-overview.md)（架构）与
+[`docs/22-rust-idiom-equivalence.md`](docs/22-rust-idiom-equivalence.md)（Rust 无法照搬 Python 时如何保持等价）。
 
-## Status
+## 当前状态
 
-- Tests: 树内 `#[test]` 函数 1942 个（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；`cargo test --workspace --no-fail-fast` 全量实跑结果见下方“当前状态”；桌面壳已改为 **Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`，`npm test` 覆盖更新逻辑与 preload/IPC 契约，`npm run build` 为严格类型检查+tsc 构建）；`fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁与验收门禁通过。
-  （静态 `#[test]` 属性计数为 1942；2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate 后由 1970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与 `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试。）
-- Equivalence evidence status (2026-12-22): `parity/reports/parity-0.1.6-2026-12-21.json` records the re-recorded **0.1.6** differential run on Windows: **124/124 pass, 0 fail, 0 baseline drift** (cli 39 / http 40 / session 5 / fuzz 40), with provenance fields matching `UPSTREAM.lock` (`upstream.version=0.1.6`, `tree_sha256`, `generated_at`, `source_digest`); all 124 `parity/baselines` records are `source.lock.version=0.1.6`. `A-M9-06` is therefore `auto-pass`. The re-record used a temporary reconstruction of the archived parity harness from git history, a temporary copy of upstream 0.1.6 carrying the documented `docs/13` Windows/opencode-go patches, and the registered comparison normalisations (downstream build label 0.1.6.x, product-name rename in `index.html`, local `context_prompt` extension) — see `parity/reports/README.md`. Limits: parity covers the registered inputs, not every upstream behaviour.
-- Upstream 0.1.6 is vendored and verified by fingerprint; Rust comments name upstream symbols
-  (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in
-  [`docs/27-upstream-symbol-map.md`](docs/27-upstream-symbol-map.md) and the checker in
-  `cargo test -p freehand-gates --test gates repository_static_checks_pass`. The equivalence audit, the control-flow matrix
-  ([`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)) and the known gaps are in
-  [`docs/audit/Q-upstream-equivalence-2026-12-13.md`](docs/audit/Q-upstream-equivalence-2026-12-13.md) and the
-  independent review in [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md).
-- Known gaps / release notes: automatic desktop updates no longer require a signed `update-manifest.json` (since
-  2026-12-23): when a release carries one it is verified with the embedded public key (`FREEHAND_UPDATE_PUBKEY` is
-  debug-only) and its SHA-256 is used, otherwise the installer is checked against the release API asset's `sha256`
-  (and an update with neither is still installed). Local installers and non-release remote URLs are refused unless
-  `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` is set exactly; a signed manifest older than the running version is refused. Web ChatGPT sign-in and ACP private MCP use
-  cross-platform Rust implementations (shared OAuth flow for web + CLI; session MCP servers persisted in
-  `.state/acp-mcp.json` and the persistent MCP proxy over a loopback daemon), so neither depends on POSIX. The TUI
-  colours its blocks from the upstream palettes (`docs/18` L-23); the security model for users is in
-  [`docs/26-security.md`](docs/26-security.md).
+- 测试：树内 `#[test]` 函数 1,942 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
+  `cargo test --workspace --no-fail-fast` 实跑 **1,969 passed / 0 failed / 0 ignored**（133 个测试结果集）；
+  前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
+  **29/29**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
+  `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 auto-pass）与 parity guard 通过。
+  （静态 `#[test]` 计数 1,942：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
+  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试。）
+- 等价性证据（2026-12-22）：`parity/reports/parity-0.1.6-2026-12-21.json` 记录了在 Windows 上重录的 **0.1.6** 差分结果：
+  **124/124 pass、0 fail、0 baseline drift**（cli 39 / http 40 / session 5 / fuzz 40），来源字段与 `UPSTREAM.lock`
+  一致（`upstream.version=0.1.6`、`tree_sha256`、`generated_at`、`source_digest`）；124 条 `parity/baselines` 均为
+  `source.lock.version=0.1.6`，因此 `A-M9-06` auto-pass。重录使用从 git 历史临时恢复的归档 parity 台架、应用了
+  `docs/13` Windows/opencode-go 补丁的 0.1.6 上游副本，以及登记过的归一化（下游构建号 0.1.6.x、`index.html` 产品名、
+  本地 `context_prompt` 扩展），详见 `parity/reports/README.md`。限度：parity 只覆盖登记输入，不覆盖上游全部行为。
+- 上游 0.1.6 已 vendor 并以指纹校验；Rust 注释用上游符号名（如 `agent.Agent.run_turn`）而不是漂移的行号，映射表见
+  [`docs/27-upstream-symbol-map.md`](docs/27-upstream-symbol-map.md)，检查器为
+  `cargo test -p freehand-gates --test gates repository_static_checks_pass`。等价性审计、控制流矩阵
+  （[`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)）与已知缺口见
+  [`docs/audit/Q-upstream-equivalence-2026-12-13.md`](docs/audit/Q-upstream-equivalence-2026-12-13.md) 与独立审查
+  [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md)。
+- 桌面发布/更新说明（2026-12-23）：桌面壳已为 **Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`，由
+  electron-builder 产出解包应用，再由 `desktop/installer.nsi` 打进 NSIS 安装包，与 Rust `freehand-rs` 运行时同装；
+  Tauri 壳与 `freehand-desktop-core` crate 已删除）。`v0.1.6.12` 按用户要求**无签名清单**发布（不提供
+  `update-manifest.json`/`.sig`）；`v0.1.6.13` 修复 Electron 更新器：有签名清单时优先验签并用清单 SHA-256，否则回退
+  GitHub Release 资产 `sha256`（两者皆无时拒绝自动下载/安装；本地安装器与非本项目 Release URL 仍需
+  `FREEHAND_ALLOW_UNSIGNED_UPDATE=1`；签名清单版本旧于当前版本会被拒绝）。Web ChatGPT 登录与 ACP 私有 MCP 使用跨平台
+  Rust 实现（Web 与 CLI 共用 OAuth 流程；会话 MCP 服务器持久化到 `.state/acp-mcp.json`，常驻 MCP 代理走回环守护进程），
+  均不依赖 POSIX。TUI 颜色块取自上游调色板（`docs/18` L-23）；面向用户的安全模型见
+  [`docs/26-security.md`](docs/26-security.md)。
 
-## License
+## 许可证
 
-MIT. See [`LICENSE`](LICENSE).
+MIT，见 [`LICENSE`](LICENSE)。

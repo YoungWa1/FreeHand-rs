@@ -56,10 +56,10 @@ if ($SkipBuild) {
         Invoke-Checked 'cargo clippy（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks }
         Invoke-Checked 'cargo test（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test --workspace --no-fail-fast }
         Invoke-Checked 'desktop Electron+TypeScript tests' { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\build-desktop.ps1') -TestOnly }
-        Invoke-Checked 'web frontend tests' { node --test (Join-Path $root 'tools\web-tests\dom.test.mjs'), (Join-Path $root 'tools\web-tests\frontend-state.test.mjs'), (Join-Path $root 'tools\web-tests\i18n.test.mjs'), (Join-Path $root 'tools\web-tests\i18n-coverage.test.mjs'), (Join-Path $root 'tools\web-tests\turn-fold.test.mjs') }
+        Invoke-Checked 'web frontend tests' { $webTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'tools\web-tests') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName }); Write-Host ('web test files: ' + (($webTests | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')); node --test @webTests }
     }
     # 2. 安装包与源码包
-    Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }
+    Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version -SkipGates }
     if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成：$installer" }
     Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
 }

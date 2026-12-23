@@ -86,34 +86,43 @@
 - **模型发现的出站边界（2026-12-18）**：所有带凭据的模型发现（OpenAI-compatible、Anthropic、ChatGPT Plan）共用同一个客户端构造：只允许 `http(s)`，拒绝链路本地/云元数据等目标，解析结果固定（防 DNS rebinding），且不跟随任何重定向。ChatGPT Plan token 只对官方 `https://api.openai.com/v1` 生效；`auth:"chatgpt"` 配非官方 `api_base` 会在高级设置校验时拒绝。自定义的公网 `api_base`（你自己的网关）仍会收到你为它保存的 Anthropic / OpenAI-compatible key——这是自定义网关功能本身；上述边界只保证凭据不会被发往回环/保留网段、链路本地/元数据地址或重定向目标。
 - **导出 HTML**：会话文本的 Markdown 普通链接和 `<…>` 自动链接都经过同一 scheme 白名单（`http/https/mailto/本地 file:`）；`javascript:`、`data:text/html` 等不会成为可点击链接，`file://host/...` 与 UNC 形态被拒绝。
 
-## 5. 桌面壳（Tauri）
+## 5. 桌面壳（Electron + TypeScript）
 
-- 壳只加载本地服务页面（`http://127.0.0.1:<port>/?token=…`），并带 `on_navigation` 守卫：主窗口只能停留在服务
-  自身的 origin（或 `about:blank`），被重定向/跳到其它环回端口会被取消并记日志。
-- **IPC 调用方守卫**：Tauri capability 因端口动态而把远程授权写到 `http://127.0.0.1:*`；真正的收窄在每个命令的
-  运行时检查里（`trusted_caller`）：窗口标签必须是 `main`，其当前 URL 必须是本次服务端口上的 `http://127.0.0.1`
-  或 `http://localhost`，否则一律返回拒绝，不执行命令。页面面向的命令保持原对外名（`pick_folder`、`check_updates` 等），内部实现为 `*_impl`，包装由
-  `guarded_command!` 生成；菜单直接调用的内部函数不经过桥，不受影响。唯一例外是 `focus`：壳自有的非聚焦通知卡（标签 `notice`，只加载内置 `notice.html`）点击时可用它唤起主窗口；其它窗口/标签仍被拒绝。
-- **页面 CSP**：`tauri.conf.json` 的 `csp` 不再是 `null`，而是与 Web 服务同级的严格策略（`default-src 'self'`、
-  外链图片仅 Google favicon、frame 仅本机回环的 HTML 预览、`connect-src 'self' ipc: http://ipc.localhost`）。
-- 暴露给页面的能力是白名单（dialog、通知、文件夹选择、重启服务、更新检查、UI 状态等）；`file_thumbnail` 只做
-  路径存在性判断，不读文件内容。
-- **页面不暴露全局 `__TAURI__`（2026-12-18，R6）**：`tauri.conf.json` 的 `withGlobalTauri` 为 `false`；注入 shim、
-  `ui-shell/drag-shim.js` 与 `notice.html` 改用 Tauri v2 的 `window.__TAURI_INTERNALS__`（`invoke` 直连；事件走
-  `plugin:event|emit` / `plugin:event|listen` + `transformCallback`）。页面只看到闭包里的 `window.freehandDesktop` 桥，
-  不再拿到整个 `__TAURI__` 命名空间。菜单与“检查更新”对话框文案按 `documentElement.lang` 上报的语言中英双语。
+> 2026-12-23 起桌面壳由 Tauri v2 迁回 Electron + TypeScript（`desktop/src/*.ts` → `dist/*.js`）；Tauri 壳与
+> `freehand-desktop-core` crate 已删除。以下为当前 Electron 壳的安全边界（历史 Tauri 说明见 git 历史）。
+
+- **窗口与导航**：主窗口 `BrowserWindow` 使用 `preload: dist/preload.js`（编译后 JS）、`contextIsolation: true`、
+  `sandbox: true`、`nodeIntegration: false`。只加载本地服务页面 `http://127.0.0.1:<port>/?token=…`；
+  `will-navigate` 拒绝跳到服务 origin 之外的地址（外部 http/https 交系统浏览器打开），`setWindowOpenHandler`
+  拒绝新窗口并只对外部链接调用 `shell.openExternal`。开发模式（`!app.isPackaged`）才启用内存中的界面覆盖协议。
+- **IPC 调用方守卫**：主进程只用 `trusted(event)` —— `event.sender === win.webContents` 且 `senderFrame.url` 的
+  origin 等于当前服务 origin —— 校验页面发来的 `ipcMain.handle/on` 调用；不匹配一律拒绝（`assertTrusted` / 静默丢弃）。
+  通知卡（独立 `notice` 窗口、`notice-preload.js`）只可上报尺寸/指针/点击，点击后由主进程唤起主窗口；其它窗口不能调用壳命令。
+- **页面桥白名单**：preload 只通过 `contextBridge.exposeInMainWorld("freehandDesktop", …)` 暴露
+  `platform / pickFolder / setShortcuts / saveAs / restartService / checkUpdates / installUpdate / saveUIState /
+  ackUIState / lastFolder / rememberFolder / attention / focus / notify / pathFor / thumbnailFor / onCommand`；
+  `pathFor/thumbnailFor` 用 Electron `webUtils.getPathForFile` 取路径（页面拿不到 Node 能力），`installUpdate` 不接收调用方 URL，
+  只安装主进程已核对过的 feed 资产；页面语言变化经 `MutationObserver` 以 `language` IPC 上报，用于菜单双语。
+- **页面 CSP**：页面由本机服务提供，普通页面沿用上游 `CSP`（`default-src self`，外链图片仅 Google favicon，
+  frame 仅回环 HTML 预览）；服务端保留 `CSP_DESKTOP`（`GET /?desktop=1`）仅作为兼容分支，不再需要 Tauri IPC 协议。
+- **状态与数据**：桌面状态 `desktop-state.json` 与草稿恢复 `draft-recovery.json` 位于
+  `$LOCALAPPDATA%\FreeHand-rs\.freehand-home`（开发态为仓库 `.freehand-home`），Electron 自身缓存放在同一 home 的
+  `.electron`；卸载保留 `.freehand-home` 里的会话/凭据/草稿，只清缓存、安装目录与日志。
 - **更新**：桌面壳读取更新 feed 的优先级为 `FREEHAND_UPDATE_FEED`（本地路径或 URL）→ `$FREEHAND_HOME/update-feed.json`
-  → **本项目 GitHub 最新 Release**（`https://api.github.com/repos/YoungWa1/FreeHand-rs/releases/latest`，页面“设置 → 关于 →
-  检查更新”与菜单“检查更新…”默认走这里）。GitHub 路径只取 Windows 的 `*setup.exe`（其它平台取 `.dmg/.pkg/.deb/.AppImage`）
-  资产，并携带该资产的 `digest`（`sha256:…`）作为校验值。
-- **未签名安装的边界**：远程 URL 只有在设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE` 时才会下载；例外是本项目自己的
-  Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，且路径不含 `..`/空段）。Release 资产下载后
-  若 feed 给出 `sha256`（Release API 的资产 digest）则必须一致，不一致立即删除并报错；feed 没有摘要时仍会安装（记录日志）。
-  下载文件名限制为安全字符集。
-  本地路径分支也不接受任意可执行文件——必须是位于临时目录或 FreeHand-rs home 内、扩展名为
-  `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的现有文件（`installer_path_allowed`），否则拒绝。
-- **`report` 命令**（冒烟测试钩子）只能写 FreeHand-rs home 下的固定文件名 `shell-report.txt`；release 构建还要求
-  设置 `FREEHAND_ALLOW_REPORT`，否则不写任何文件。
+  → **本项目 GitHub 最新 Release**（`https://api.github.com/repos/YoungWa1/FreeHand-rs/releases/latest`，菜单“检查更新…”与
+  设置页默认走这里）。GitHub 路径只取 Windows 的 `*setup.exe`（其它平台取 `.dmg/.pkg/.deb/.AppImage`）资产，并携带该资产的
+  `digest`（`sha256:…`）作为校验值。启动约 15 秒后静默检查（设置项 `freehand.autoCheckUpdates` 默认开启，关闭后不发请求）。
+- **未签名/签名更新的边界**：
+  - 发布带 `update-manifest.json` + `.sig` 时，打包态用内嵌 `RELEASE_UPDATE_PUBKEY_HEX`（32 字节 ed25519 公钥；打包门禁禁止
+    空值/开发占位公钥）验签并要求清单版本更新；开发态可用 `FREEHAND_UPDATE_PUBKEY` 覆盖。
+  - 没有签名清单时（例如用户要求“不要签名”的 0.1.6.12/0.1.6.13 发布），回退到 Release API 资产 `sha256`（必须是 64 位 hex）；
+    自动检查与后台下载同样适用此回退；**签名清单和 Release 资产 SHA-256 两者都没有时拒绝自动下载/安装**。
+  - 远端 URL 只允许本项目 Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，拒绝 `..`/空段/
+    编码穿越）；其它远端 URL 与本地路径安装器必须设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1`。本地安装器还必须是临时目录或
+    home 的 `updates` 目录内扩展名为 `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的已存在文件（`installerPathAllowed`）。
+  - 下载先写到私有临时目录（`freehand-update-<pid>-…` 或 `home/updates`），20 秒无增长即终止并续传，HTTP 416 时删残片重下；
+    校验不符立即删除并拒绝；下载完成后记为 `pendingUpdate`，重启提示确认后才启动安装器。安装器启动前先停本地服务并等待退出。
+- **冒烟钩子**：Electron 的 `FREEHAND_DESKTOP_SMOKE=1` 使用临时 userData/home，加载页面后输出结构化报告并退出，不写用户数据。
 
 ## 6. `freehand update` 与原生二进制自更新
 

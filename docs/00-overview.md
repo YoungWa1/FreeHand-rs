@@ -1,5 +1,7 @@
 # 架构解剖与 crate 划分
 
+> **2026-12-23 更新：桌面壳已由 Tauri v2 改为 **Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`，electron-builder 解包 + `desktop/installer.nsi` NSIS，Rust 统一运行时 sidecar）；下文保留原有分层分析，桌面相关以本注、`docs/25` §6、`docs/26` §5 为准。**
+
 ## 1. 运行模型：一个 session 就是一个目录
 
 这是理解整个项目的钥匙。一次运行（headless 或交互）的全部状态都在一个目录里，默认 `$FREEHAND_SESSION`（容器内 `/freehand`）：
@@ -86,7 +88,7 @@ freehand-session       会话磁盘布局 / 设置合并 / context_block / 附�
       ↑
 freehand-cli  freehand-tui  freehand-server  freehand-workbench
       ↑                ↑              ↑
-      └────────────────┴──────────────┴──→ freehand-desktop (Tauri v2 壳)
+      └────────────────┴──────────────┴──→ desktop（Electron + TypeScript 壳，独立进程）
 ```
 
 划分原则：
@@ -95,7 +97,7 @@ freehand-cli  freehand-tui  freehand-server  freehand-workbench
 - **`providers` 不依赖 `runtime`**。它只负责"把 items 变成一次 HTTP 请求，把流变成 items"。这样它可以用假服务器单测，不需要跑完整 agent。
 - **`runtime` 持有 `Agent`**，是唯一有状态、有线程/任务并发的地方。
 - **界面层只依赖 `runtime`/`session`**：`tui`、`server`、`workbench` 三者互不依赖；`cli` 是聚合入口，它依赖 `tui`（交互模式）、`server`（`freehand web`）与 `workbench`（`models --sync`）。这样三个界面可以并行开发、某个界面出错不会拖垮别的，而 `cli` 的耦合只在一处。
-- **`desktop` 最薄**，只做窗口与生命周期，业务逻辑全在后端进程里。
+- **`desktop` 最薄**：Electron + TypeScript 壳（`desktop/src/*.ts`）只做窗口、菜单、preload 桥、通知与更新，业务逻辑全在 Rust 运行时进程里（2026-12-23 由 Tauri v2 迁回 Electron）。
 
 ## 5. Python 文件 → Rust 模块映射
 
@@ -114,7 +116,7 @@ freehand-cli  freehand-tui  freehand-server  freehand-workbench
 | `cli.py` | 60KB | `freehand-cli` | 15 个顶层命令 + mcp 6 个二级动作 |
 | `tui.py` + `ui.py` + `style.py` + `terminal*.py` | ~260KB | `freehand-tui` | 自绘 ANSI 界面 |
 | `server.py` + `control.py` | 125KB | `freehand-server`: `http.rs` `control.rs` `static.rs` `sse.rs` | 浏览器后端（SSE，非 WS） |
-| `web/*` (JS/CSS) | 700KB | **原样复用**，不移植 | 由 `freehand-server` 静态服务 |
+| `web/*` (JS/CSS) | 700KB | **复用并局部修补**，不重写 | 现行源码为 `web-src/*.ts` → `web/*.js`（15 个脚本），上游 14 个文件有登记补丁（`docs/18` L-68/L-101），由 `freehand-server` 静态服务 |
 | `workbench.py` + `workbench_state.py` | 40KB | `freehand-workbench`: `workbench.rs` | 工作台 |
 | `snapshots.py` | 18KB | `freehand-workbench`: `snapshots.rs` | 快照/回滚 |
 | `export.py` | 19KB | `freehand-workbench`: `export.rs` | 导出 |
@@ -132,10 +134,10 @@ freehand-cli  freehand-tui  freehand-server  freehand-workbench
 | HTTP 客户端 | `reqwest` + `rustls-tls` | 避免 OpenSSL 与平台依赖；支持流式 body |
 | WebSocket 客户端 | `tokio-tungstenite` | provider 的 WS 模式 |
 | JSON | `serde_json` + **`preserve_order`** | **关键**：Python dict 保序，`serde_json` 默认按字母序排序会破坏字节对齐 |
-| CLI | `clap` 4（derive） | 19 个子命令与选项 |
+| CLI | `clap` 4（derive） | 15 个顶层命令 + `mcp` 6 个二级动作 |
 | TUI | 自绘 ANSI + 原生控制台 | 与 rich 的能力最接近，Windows 兼容好 |
 | Web 服务 | `axum` + `tower-http` | 原生支持 SSE（`axum::response::sse`）；与 tokio 同栈。**不要用 `ServeDir` 管静态资源**，原实现是启动时内存快照、无 SPA 回退（见 server 规格 §3） |
-| 桌面 | `tauri` v2 | 用户已定；复用 webview 与前端，自动更新有官方插件 |
+| 桌面 | **Electron 45 + TypeScript**（electron-builder 解包 + NSIS） | 2026-12-23 起替代 Tauri v2；与上游同为 Electron，`webSrc` 用严格 TypeScript，preload 暴露 `window.freehandDesktop`；更新验签/回退与打包由 `desktop/src/updates.ts` + `desktop/scripts/package-exe.ps1` 实现 |
 | 日志 | `tracing` + `tracing-subscriber` | 结构化；落盘格式需映射原版 `harness.log` |
 | 错误 | `thiserror`（库）/ `anyhow`（CLI） | 库要有类型化错误，CLI 要能一口气打印 |
 

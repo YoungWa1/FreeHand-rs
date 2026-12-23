@@ -1,5 +1,7 @@
 # 上游更新时如何调研（已实施：当前基准 0.1.6）
 
+> **2026-12-23 更新：桌面壳已由 Tauri 迁移为 **Electron + TypeScript**（`desktop/src/*.ts`），`UPSTREAM.lock` 仍钉 0.1.6；下文涉及 `desktop/src-tauri`、`tauri.conf.json` 的条目为历史记录，现行桌面校验见 `docs/25` §6 与 `docs/26` §5。**
+
 > 状态：`UPSTREAM.lock` 已落地；现行门禁为 `cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` / `cargo run -p freehand-gates -- guard`（原 Python 工具 2026-12-18 归档，`docs/18` L-87）。2026-12-07 按本文纪律把基准从 0.1.1 升到 0.1.3，2026-12-11 升到 0.1.5，**2026-12-21 当前基准为 0.1.6（51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d…`）**；升级记录见 §7.38。本文保留早期“做不到”的记录作为历史，**以 §7 的当前结论为准**。
 
 ## 0. 现状（不好听但真实；0.1.1 时代的历史记录，见 §6/§7 的当前状态）

@@ -223,6 +223,27 @@ test("an unsigned newer update is not offered or downloaded by the automatic che
   assert.ok(calls.logs.some((line) => line.includes("skipped (unsigned)")));
 });
 
+test("an unsigned newer update falls back to the release asset SHA-256 in the automatic check", async () => {
+  const payload = Buffer.from("new-installer");
+  const sha = crypto.createHash("sha256").update(payload).digest("hex");
+  const { env, calls, state } = fakeEnv({
+    answers: [0, 1],
+    fetchJson: async () => ({
+      tag_name: "v0.1.6.20",
+      body: "",
+      assets: [{ name: "FreeHand-setup.exe", browser_download_url: baseFeed().url, digest: "sha256:" + sha, size: payload.length }],
+    }),
+    download: async (_url, file) => fs.writeFileSync(file, payload),
+  });
+  env.readState = () => state;
+  await updates.autoCheckOnStartup(env);
+  assert.equal(calls.dialogs.length, 2, "the available prompt and the restart prompt are both shown");
+  assert.equal(calls.downloads.length, 1);
+  assert.equal(calls.saved.length, 1);
+  assert.equal(state.pendingUpdate.sha256, sha);
+  assert.ok(calls.logs.some((line) => line.includes("background download verified")));
+});
+
 test("turning automatic checks off makes no request at all", async () => {
   const { env, calls, state } = fakeEnv();
   state["freehand.autoCheckUpdates"] = "false";

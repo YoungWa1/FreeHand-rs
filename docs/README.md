@@ -2,14 +2,14 @@
 
 面向：负责把 `microsoft/FreeHand`（Python）重写为 Rust 的实现者。目标读者应当能只读本套文档就写出等价实现，不需要反复翻 Python 源码；需要精确到某一行时，文档给出文件名与行号。
 
-## 当前状态（2026-12-22）
+## 当前状态（2026-12-23）
 
-- 版本：`v0.1.6.3`（`HEAD 8725650`；`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.3`），工作树干净。
+- 版本：`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.13`；桌面壳 `desktop/package.json` 的 `version = 0.1.6`、`freehandProductVersion = 0.1.6.13`。GitHub Release `v0.1.6.12` 已发布（Electron + TypeScript 桌面壳、无签名清单）；`v0.1.6.13` 修复 Electron 自动更新在无签名清单时回退 Release 资产 SHA-256。
+- 桌面壳：**Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`；electron-builder 解包 + `desktop/installer.nsi` NSIS 安装包；Rust 统一运行时 `freehand-rs.exe` 与 `web/` 随包分发）。原 **Tauri v2** 壳与 `freehand-desktop-core` crate 已于 2026-12-23 删除（`8d5c031`）；文档中仍写 Tauri 的 `05/08/09/10/12/archive/audit` 等章节为历史口径，**现行桌面说明以 `docs/25` §6、`docs/26` §5、`README` 为准**。
 - 上游基准：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（`vendor/freehand-0.1.6`）。
-- 门禁（2026-12-22 实跑）：`fmt`、`clippy -D warnings`、`cargo test -p freehand-gates --test gates repository_static_checks_pass`、`cargo test -p freehand-gates --test gates parity_guard_passes`、`cargo test -p freehand-gates --test gates acceptance_gate_passes`（**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**）、`node --test tools/web-tests/*.test.mjs` 13/13；全量 `cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 passed / 0 failed / 0 ignored**；`freehand-desktop --bins` 17 passed。
+- 门禁（2026-12-23）：`fmt`、`clippy -D warnings`、`cargo test -p freehand-gates --test gates repository_static_checks_pass`、`parity_guard_passes`、`acceptance_gate_passes`（**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**）；前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 `npm test --prefix desktop` **29/29**；Rust 全量 `cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**。
 - 差分证据：`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（0 fail / 0 drift），`A-M9-06` auto-pass。
-- 现行命令入口见 `docs/25` §5；原 Python 工具（`tools/*.py`）已于 2026-12-18 归档（`docs/18` L-87）。本套文档中的历史章节保留当时口径，**以本块与各文档顶部/末尾的“当前”说明为准**。
-
+- 现行命令入口见 `docs/25` §1/§5；原 Python 工具（`tools/*.py`）已于 2026-12-18 归档（`docs/18` L-87）。本套文档中的历史章节保留当时口径，**以本块与各文档顶部/末尾的“当前”说明为准**。
 
 ## 文档地图
 
@@ -32,14 +32,14 @@
 | [03-interfaces-cli.md](archive/03-interfaces-cli.md)（已归档） | 15 顶层命令 + mcp 6 二级动作、headless、退出码、环境变量 | 写 CLI 时 |
 | [03-interfaces-tui.md](archive/03-interfaces-tui.md)（已归档） | ratatui 界面：键位、斜杠命令、流式渲染、降级 | 写 TUI 时 |
 | [03-interfaces-server.md](archive/03-interfaces-server.md)（已归档） | 57 条路由、SSE、静态快照、Bearer/ticket 鉴权 | 写 Web 后端时 |
-| [03-interfaces-desktop-tauri.md](archive/03-interfaces-desktop-tauri.md)（已归档） | Electron→Tauri v2 迁移：sidecar、IPC、更新、跨平台坑 | 写桌面端时 |
+| [03-interfaces-desktop-tauri.md](archive/03-interfaces-desktop-tauri.md)（已归档） | **历史**：Electron→Tauri v2 迁移；2026-12-23 已迁回 Electron + TypeScript，现行壳见 `desktop/src/*.ts` | 历史参考 |
 | [04-modules-extras.md](04-modules-extras.md) | workbench / snapshots / export / mcp / meter / gitflow / connections | 写外围时 |
 | [05-plan.md](05-plan.md) | 里程碑、每阶段验收门槛、风险与回滚 | 排期时 |
 | [06-playbook.md](06-playbook.md) | 实现总纲：顺序、跨模块契约、验证流水线 | 动手前 |
 | `archive/06-impl-*.md`（已归档，共 9 份；索引见 [archive/README.md](archive/README.md)） | 逐模块实现手册（怎么原样实现、怎么验证） | 写某个模块时 |
 | [07-reconciliation.md](07-reconciliation.md) | 三方对照规程与已知差异台账 | 改文档/实现后 |
-| [08-phase0-frontend-desktop.md](08-phase0-frontend-desktop.md) | **阶段调整：先做前端与桌面端，再启动 Rust 重构** | **先读这个** |
-| [09-phase0-plan.md](09-phase0-plan.md) | Phase 0 详细方案、IPC 契约、进度与实测结论 | 做桌面端 |
+| [08-phase0-frontend-desktop.md](08-phase0-frontend-desktop.md) | **历史（2026-12-23 起桌面壳已改为 Electron + TypeScript）**：阶段调整：先做前端与桌面端（当时为 Tauri），再启动 Rust 重构 | 历史参考 |
+| [09-phase0-plan.md](09-phase0-plan.md) | **历史（Tauri 时期）**：Phase 0 详细方案、IPC 契约、进度与实测结论；现行 Electron 壳见 `desktop/`、`docs/25` §6、`docs/26` §5 | 历史参考 |
 | [10-master-plan.md](10-master-plan.md) | **总纲：一条主线、顺序、逐项要求** | **第二个读** |
 | [11-acceptance.md](11-acceptance.md) | **验收标准：每项怎么验、判据、证据** | **第三个读** |
 | [16-upstream-tracking.md](16-upstream-tracking.md) | 上游跟踪：基准锁、升级流程、未闭合项 | 升级上游时 |
@@ -60,6 +60,8 @@
 | [24-refactoring-rationale.md](24-refactoring-rationale.md) | **两天重构思路总整理（2026-12-14 ~ 12-15）**：批次轨迹、按主题的纵向线索、协作方式、经验教训、复现配方、未决项 | **接手/复盘/追上游升级前** |
 
 ## 当前执行路线
+
+**2026-12-23 Electron + TypeScript 桌面壳迁移与 0.1.6.12/0.1.6.13（台账 `docs/07` 283–285，`docs/18` L-102 附注）**：桌面壳由 Tauri v2 迁回 Electron + TypeScript（`8d5c031`：`desktop/src/*.ts` → `dist/*.js`，electron-builder 解包 + `desktop/installer.nsi` NSIS；删除 `desktop/src-tauri` 与 `crates/freehand-desktop-core`；验收门禁 P0-*/A-M7 锚点同步；前端 `web-src` 增补 transcript 模块）；`e7b3116` 修复解包产物找不到 `freehand-rs.exe`（`findFreehand` 回退 + 构建脚本把运行时/页面复制进 `win-unpacked` 与 Medium 副本）；`v0.1.6.12` 按用户要求无签名发布（仅 `.exe` + 源码 zip，自动更新回退 Release 资产 `sha256`）；随后 `updates.ts` 的 `autoUpdateDecision`/`backgroundDownload` 补齐无签名清单回退（`8ef7102` 台账 285），版本升至 `0.1.6.13`。
 
 **2026-12-21 / 2026-12-22 0.1.6 升级与收尾（台账 `docs/07` 269–272，`docs/18` L-93～L-97）**：0.1.6.0 上游升级（vendor 0.1.6 / 51 文件 / 23,718 行）；R4 复评收尾（OAuth 回调、`upstream_root`、foldRun、`TrustedOrigin`、acceptance unknown 清零）；0.1.6.1 修复桌面检查更新 TypeError，并让 Tauri IPC 携带可信 Origin（仅 `/?desktop=1` 的 CSP 放行 Tauri IPC，普通页面与上游逐字节一致）；0.1.6.2 补齐 48 条中文提示；0.1.6.3 重录 0.1.6 parity（124/124，0 fail / 0 drift，A-M9-06 → auto-pass）、内嵌 model-icons、依赖安全修复（serde_json 1.0.157 / serde 1.0.230）；R5 复评收尾（`--doctor` 版本口径、README 测试数、parity 报告状态、历史标签）。
 
@@ -161,14 +163,14 @@ FreeHand 是一个**极简 agent harness**：约 200 词系统提示、**唯一�
 | CLI | `freehand <cmd>` | clap 4 | 15 个顶层命令 + mcp 6 个二级动作；headless 运行与 `--json` 事件流；退出码 0/1/2/130 |
 | TUI | `freehand`（无子命令，TTY） | 自绘 ANSI + 原生控制台（Windows VT） | 键位、斜杠命令、流式渲染、Markdown/代码高亮、非 TTY 降级 |
 | Web | `freehand web` | axum + **SSE** | GET 30 条 + POST 27 条路由（合计 57）、SSE 首帧与断线补发、静态资源内存快照；浏览器场景前端可零改动 |
-| Desktop | 安装包 | **Tauri v2** | 窗口/单实例/通知/拖拽、更新检查（`latest.json`）；**自动安装未签名**：默认拒绝下载安装包，只有显式 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 才执行（见 `docs/19` 的 🟠）；**桌面场景需要宿主适配层**，见下 |
+| Desktop | 安装包 | **Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`，electron-builder + NSIS；Rust 统一运行时 sidecar） | 窗口/单实例/通知/拖拽（`webUtils.getPathForFile`）、更新检查与后台下载/重启提示；**自动更新校验**：优先验签 `update-manifest.json(.sig)`，无签名清单时回退 Release 资产 `sha256`，两者皆无拒绝安装；本地安装器/非 Release URL 仍需 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` |
 
-原版的 Electron 外壳被 Tauri 取代。
+原版 Electron 外壳曾在 2026-12-15 被 Tauri v2 取代；**2026-12-23 已迁回 Electron + TypeScript**（`8d5c031`），前端源码为 `web-src/*.ts`。以下关于 Tauri 适配层的段落为历史说明。
 
 **关于"前端零改动"的准确边界**（此前文档表述过于笼统，已修正）：
 
 - **浏览器场景**：前端可零改动——前提是后端 57 条路由、SSE、静态快照、Bearer/ticket 鉴权全部对齐。**2026-12-16 起的唯一例外**：`app.js`、`i18n.js`、`workbench.js`、`index.html` 有登记本地补丁（运行态分段+中文文案+关于页「安装更新」按钮；`patches/web-ui.patch`、`docs/18` L-68、台账第 241 条），这四份不再与上游 SHA256 全等，改由 A-M6-09 验“上游原文 + 补丁 == 本目录”；其余 21 个文件仍与上游逐一相等。
-- **桌面场景**：**不可能零改动**。`web/app.js` 依赖 Electron 专属能力（`desktop.platform` 分支、preload 桥的 9 invoke / 7 send / 3 receive、`-webkit-app-region`、`webUtils.getPathForFile` 等），Tauri 无一一对应物。目标是把这些收敛到**一个新增的适配层**（`tauri-shim.js` + Tauri commands/events），而不是散落修改 `app.js`；具体清单见 [03-interfaces-frontend.md](03-interfaces-frontend.md)。
+- **桌面场景**：页面通过 Electron preload 的 `window.freehandDesktop`（`desktop/src/preload.ts`，与前端 `app.ts` 约定一致）访问宿主能力：`platform`、`pickFolder`、`setShortcuts`、`saveAs`、`restartService`、`checkUpdates`、`installUpdate`、`saveUIState`、`ackUIState`、`lastFolder`、`rememberFolder`、`attention`、`focus`、`notify`、`pathFor`、`thumbnailFor`、`onCommand`；语言经 `language` IPC 上报。浏览器场景仍可零改动运行（登记补丁除外）。
 
 前端不重写是本项目最重要的成本决策：`web/` 是约 1MB 的纯 JS/CSS（`app.js` 297KB、`workbench.js` 164KB、`app.css` 133KB 等），零依赖、零构建步骤，只要 Rust 侧把 HTTP/SSE 契约实现对了，前端一行都不用改。
 

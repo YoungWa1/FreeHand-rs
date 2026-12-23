@@ -1,5 +1,7 @@
 # 里程碑、验收与风险
 
+> **历史计划（2026-12-23 起桌面壳为 **Electron + TypeScript**，替代本计划中的 Tauri v2；M7 的当前实现与验收见 `docs/25` §6、`docs/26` §5、`docs/11`）**
+
 四个界面（CLI / TUI / Web / Desktop）全部要实现，各自独立成阶段、独立验收。下面是顺序与门槛。
 
 > **注（2026-12-22）**：文中 `tools/gen_fixtures.py` 等 Python 工具已于 2026-12-18 归档（`docs/18` L-87）；现行夹具/基线检查见 `docs/25` §5 与 `cargo test -p freehand-gates --test gates acceptance_gate_passes`。
@@ -189,7 +191,7 @@ M0 骨架+验收体系
 | M4 | 6–8 | 会话 + CLI 命令面 |
 | M5 | 12–18 | TUI 细节最多 |
 | M6 | 8–12 | 57 条路由 + SSE + 静态快照 |
-| M7 | 5–8 | Tauri 壳 + 打包 + 更新 |
+| M7 | 5–8 | 桌面壳 + 打包 + 更新（2026-12-23 起为 Electron + TypeScript + NSIS；历史计划为 Tauri） |
 | M8 | 6–10 | 外围模块 |
 | M9 | 8–12 | Windows 原生（能力扩张，横切） |
 | **合计** | **70–106** | 不含与上游 Python 同步演进的开销 |

@@ -14,13 +14,18 @@ Medium 副本、每条命令怎么跑、测试哪些用例对环境敏感、NSIS
 . .\env.ps1
 
 # 2) 编译 / 检查（build.ps1 自动注入 MSVC 的 VsDevCmd；短参数原样透传给 cargo）
-pwsh -File build.ps1 check --workspace --exclude freehand-desktop --all-targets
-pwsh -File build.ps1 clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+pwsh -File build.ps1 check --workspace --all-targets
+pwsh -File build.ps1 clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
 pwsh -File build.ps1 fmt --all --check
 pwsh -File build.ps1 test -p freehand-core -- --nocapture
 
-# 3) 全量测试
-pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast
+# 3) 全量 Rust 测试
+pwsh -File build.ps1 test --workspace --no-fail-fast
+
+# 3b) 前端与桌面（Electron + TypeScript）
+node --test tools/web-tests/*.test.mjs                      # 前端（25 项）
+npm test --prefix desktop                                   # 桌面：tsc 严格类型检查 + Node 测试（29 项）
+pwsh -File desktop\scripts\build-desktop.ps1                 # 编译 Rust release 运行时 + Electron 解包应用
 
 # 4) 文档 / 验收 / 语料门禁（`crates/freehand-gates`，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.1.6 作上游基线）
 cargo test -p freehand-gates --test gates repository_static_checks_pass                          # 结构/上游/前端清单等静态门禁（原 tools\selfcheck.py，已归档，docs/18 L-87）
@@ -30,10 +35,10 @@ cargo test -p freehand-gates --test gates parity_guard_passes                 # 
 #    需要时从 git 历史 d7c65f9 临时恢复运行；0.1.6 重录见 parity/reports/README.md
 
 # 5) 出 NSIS 安装包（版本号默认跟随上游 0.1.6；四段产品版本用 -ProductVersion）
-pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.6.0
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 ```
 
-2026-12-22 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；全量测试 **1,963 通过 / 0 失败 / 0 ignored（130 个测试目标；桌面 `--bins` 另 17 通过）**；
+2026-12-23 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；Rust 全量 **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；前端测试 **25/25**；桌面 Electron+TS 测试 **29/29**；
 `cargo test -p freehand-gates --test gates repository_static_checks_pass`、`cargo test -p freehand-gates --test gates acceptance_gate_passes`（119/0/0/0）、`cargo test -p freehand-gates --test gates parity_guard_passes` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
 
 ---
@@ -116,18 +121,17 @@ pwsh -File build.ps1 <cargo 子命令> [cargo 参数...]
 - 含空格的参数会被加引号，cargo 自己会剥掉。
 - 退出码即 cargo 的退出码。
 
-桌面壳自己的编译走 `desktop/scripts/build-desktop.ps1`（可选 `-Bundle -Bundles nsis`，见 §6.4）；
-`package-exe.ps1` 内部调用 `desktop/build.ps1 build --release`。
+桌面壳是 Electron + TypeScript：`desktop\scripts\build-desktop.ps1` 编译 Rust release 运行时并调 `npm run build`（tsc）+ `electron-builder --win dir --x64`（见 §6.4）；`package-exe.ps1` 内部复用同一脚本的编译产物。
 
 ### 3.2 常用命令
 
 ```powershell
 . .\env.ps1
-pwsh -File build.ps1 check  --workspace --exclude freehand-desktop --all-targets      # 快速类型检查
-pwsh -File build.ps1 build  --workspace --exclude freehand-desktop                   # debug 构建
+pwsh -File build.ps1 check  --workspace --all-targets                                 # 快速类型检查
+pwsh -File build.ps1 build  --workspace                                               # debug 构建
 pwsh -File build.ps1 build  --release -p freehand-cli                                # 发布版 CLI（release 配置见 §7.4）
-pwsh -File build.ps1 clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
-pwsh -File build.ps1 check  -p freehand-desktop --all-targets                        # 桌面壳只做 check/clippy（CI 同）
+pwsh -File build.ps1 clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+npm --prefix desktop run typecheck                                                    # 桌面壳（Electron + TS）严格类型检查（CI 同）
 pwsh -File build.ps1 fmt    --all --check                                            # 或 fmt --all 直接改
 ```
 
@@ -142,13 +146,15 @@ pwsh -File build.ps1 fmt    --all --check                                       
 
 ```powershell
 . .\env.ps1
-pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast
+pwsh -File build.ps1 test --workspace --no-fail-fast
+node --test tools/web-tests/*.test.mjs                                                # 前端测试（25 项）
+npm --prefix desktop test                                                             # 桌面 Electron+TS 测试（29 项）
 pwsh -File build.ps1 test -p freehand-agent --test bash_tool -- --nocapture      # 单个二进制
 pwsh -File build.ps1 test -p freehand-core -- --list                             # 只列不跑
 ```
 
-2026-12-22 实测（Windows，Medium 工具链）：`cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 通过 / 0 失败 / 0 ignored**；`cargo test -p freehand-desktop --bins` 另 17 通过（`desktop-core --lib` 15 已含在 130 个目标内）。
-静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass`，含 `#[cfg(test)]` 单测）：agent 244、cli 272、core 152、desktop-core 15、extras 45、providers 311、routing 16、server 363、session 78、tui 230、workbench 213（合计 1,956）。
+2026-12-23 实测（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；桌面壳为 Electron + TypeScript：`npm test --prefix desktop` **29/29 通过**；前端 `node --test tools/web-tests/*.test.mjs` **25/25 通过**。
+静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）：**1,942**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
@@ -245,7 +251,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 - **留出集**：`parity/guard/heldout.jsonl`（每行一个 JSON：`name`/`op`/`body`）是 13 条**不在**录例语料与任何夹具里的用例，
   由 `parity_modelcalls.py` 以 `split: heldout` 一并跑差分；`--strict` 拒绝与录例 body/name 重复的留出用例，并要求
   `recorded ≥ 30`、`heldout ≥ 10` 条。
-- **反作弊静态检查**：生产源码（`crates/*/src` + `desktop/src-tauri/src`，去掉 `tests` 目录与 `#[cfg(test)]` 段）不得
+- **反作弊静态检查**：生产源码（`crates/*/src`，去掉 `tests` 目录与 `#[cfg(test)]` 段；桌面壳为 Electron+TypeScript，不在该 Rust 扫描内）不得
   ① 用 `Command::new("python"|"python3"|"py"|"python.exe")` 启动 Python；② 出现 `parity/guard`、`heldout.jsonl`、`parity/cases`
   路径；③ 出现 48 字符以上、在任一语料文件中原样存在的字符串字面量；工作区 `Cargo.toml` 不得依赖 `pyo3`。
 - **报告校验**：`--report <json>` 要求 recorded/heldout 两个 split 的未解释差异均为 0，且 heldout 用例数与 manifest 一致。
@@ -258,92 +264,91 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 
 ---
 
-## 6. 打包（NSIS 安装包）
+## 6. 打包（Electron + TypeScript 壳 + NSIS 安装包）
+
+> 2026-12-23 起桌面壳为 **Electron + TypeScript**：源码在 `desktop\src\*.ts`，`tsc` 编译到 `desktop\dist\*.js`，
+> `electron-builder` 产出解包应用，最后由 `desktop\installer.nsi`（本机 `makensis`）打包。Tauri 壳
+> （`desktop\src-tauri`）与 `crates\freehand-desktop-core` 已删除；旧 Tauri 打包说明只在 git 历史与
+> `docs/archive/` 中保留。
 
 ### 6.1 版本号规则
 
-- **两个真源必须一致**：`desktop/src-tauri/tauri.conf.json` 的 `"version"` 与 `desktop/src-tauri/Cargo.toml` 的
-  `[package] version`（三段 semver）。打包脚本只改这两行。
-- semver **默认保持上游基准 `0.1.6`**（不要为了出包递增它）；需要连续出包时用四段产品版本：
-  `-ProductVersion 0.1.6.0`（或 `-Bump` 才动三段 semver，口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）。
-- `-ProductVersion` 覆盖产物名、NSIS `DisplayVersion`/文件版本、`version.json`，并同步改写
-  `crates/freehand-core/src/lib.rs` 的 `APP_VERSION`（“设置 → 关于”显示的 `Freehand 0.1.6.xx` 与桌面“检查更新”的当前版本）；
-  Cargo/Tauri 的三段 semver 与 `PRODUCT_VERSION`（与上游一致的线协议/落盘版本 `0.1.5`）不变。
+- `desktop\package.json` 的 `version`：三段 semver，Electron / electron-builder 使用，默认保持上游基准 `0.1.6`。
+- `desktop\package.json` 的 `freehandProductVersion`：四段产品版本（当前 `0.1.6.13`）；`-ProductVersion` 写入它并同步
+  `crates\freehand-core\src\lib.rs` 的 `APP_VERSION`（“关于”面板、`--version` 与更新比较的当前版本）。
+- `-Bump` 才会递增三段 semver（口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）；默认不改 semver。
+- 更新验签公钥：`desktop\src\updates.ts` 的 `RELEASE_UPDATE_PUBKEY_HEX`（64 位 hex）；打包门禁要求它是有效的 32 字节公钥且
+  不得等于开发占位公钥；换公钥用 `-UpdatePubkey <hex>` 写入。**用户要求无签名发布时不设置签名私钥、不上传
+  `update-manifest.json(.sig)`**，桌面更新回退 Release 资产 SHA-256（见 §6.5 与 `docs/26` §5）。
 
 ### 6.2 `desktop/scripts/package-exe.ps1`
 
 ```powershell
-pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.6.0
-pwsh -File desktop\scripts\package-exe.ps1 -DryRun          # 只打印会用什么版本
-pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.5.19 -SkipBuild -SkipBackendBuild   # 复用已编译产物
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
+pwsh -File desktop\scripts\package-exe.ps1 -DryRun                       # 只打印会用什么版本
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13 -SkipBuild -SkipBackendBuild   # 复用已编译产物
 ```
 
 | 开关 | 作用 |
 |---|---|
-| `-Bundle nsis\|msi` | 默认 `nsis`；msi 需要 WiX（本机没有） |
-| `-Method auto\|tauri\|makensis` | `auto` 优先官方 tauri bundler（需 `%LOCALAPPDATA%\tauri` 下缓存齐全，缺则要联网下载 NSIS/插件/WebView2 安装器），否则用本机 `makensis` 离线出包。本机用 `makensis` |
-| `-ProductVersion x.y.z[.w]` | 产品版本（四段或三段），见 §6.1 |
-| `-Bump` / `-NoBump` | 递增/保持三段 semver（默认保持） |
-| `-SkipBackendBuild` | 不重新 `cargo build --release -p freehand-extras`，用 `%CARGO_TARGET_DIR%\release\freehand-rs.exe` |
-| `-SkipBuild` | 不重新编译桌面壳，直接用 release 产物 bundle |
+| `-Bundle nsis` | 目前只支持 NSIS（`msi` 由 electron-builder 另行配置） |
+| `-ProductVersion x.y.z[.w]` | 产品版本（三段或四段），写入 `freehandProductVersion` 与 `APP_VERSION` |
+| `-Bump` | 递增三段 semver（默认保持） |
+| `-UpdatePubkey <hex>` | 写入 `RELEASE_UPDATE_PUBKEY_HEX`（发布用 ed25519 公钥） |
+| `-SkipBackendBuild` | 不重新 `cargo build --release -p freehand-extras`，用 `%CARGO_TARGET_DIR%\release` |
+| `-SkipBuild` | 不重新编译 Electron 解包应用（复用 `desktop\dist-app\win-unpacked`） |
+| `-SkipGates` | 跳过发布门禁（fmt / clippy / workspace 测试 / 前端测试 / 桌面测试）；`tools/release.ps1` 已先跑门禁，打包时传它 |
+| `-SkipNpmInstall` | `desktop\node_modules` 已存在时不自动 `npm ci` |
 | `-DryRun` | 只算版本，不写文件不打包 |
 | `-OutputDir` | 归档目录，默认 `dist\installer` |
 
-脚本步骤：读版本 → 编译统一运行时 `freehand-rs.exe` → 把 `freehand-rs.exe` 与 `crates\freehand-server\web\`（整个 `web/` 目录，26 个文件约
-0.99 MB）暂存到 release 目录 → `desktop/build.ps1 build --release` 编译桌面壳（除非 `-SkipBuild`）→ 检查
-`freehand-desktop.exe`、`freehand-rs.exe`、`web\index.html` 三样输入都在 → `makensis` → 归档 + 写 `version.json`。
+脚本步骤：读版本 → 编译统一运行时 `freehand-rs.exe`（cargo workspace，含 `freehand-copilot-bridge.exe`）→
+`npm run build`（`tsc`）→ `electron-builder --win dir --x64` 产出 `desktop\dist-app\win-unpacked\` →
+把 `freehand-rs.exe`、`freehand-copilot-bridge.exe`、`crates\freehand-server\web\` 复制进 `win-unpacked` 并同步一份到
+`%CARGO_TARGET_DIR%\electron-app\win-unpacked`（Medium 目录，Low 树里 Electron 不能直接启动）→
+暂存 `desktop\dist-app\stage\electron\` → `makensis` 编译 `desktop\installer.nsi` → 归档 + 写 `version.json`。
 
 ### 6.3 `makensis` 路径与 NSIS 脚本
 
-- 脚本：`desktop/src-tauri/nsis/installer.nsi`（MUI2，`RequestExecutionLevel admin`，复制 `${srcdir}` 下的
-  `freehand-desktop.exe`、`freehand-rs.exe`、`web\`，版本由 `/Dversion` `/Dvier` `/Dsrcdir` `/Doutfile` `/Dicon` 注入）。
-- 离线路径的 `makensis.exe` **必须在 Medium 位置**：`%LOCALAPPDATA%\runtime-medium\nsis-3.13`（`env.ps1` 第一候选），
-  否则会 `Can't open output file`（Low 写不了 Medium 输出目录）。
-- 产物：`%CARGO_TARGET_DIR%\release\bundle\nsis\FreeHand_<产品版本>_x64-setup.exe`，再复制到 `dist\installer\`，
-  同目录 `version.json` 记录 `version / code_version / product / bundle / file / bytes / sha256 / built_at / source`。
-- 2026-12-15 的示例（含本轮修复）：`dist\installer\FreeHand_0.1.5.18_x64-setup.exe`，12,074,092 B，
-  SHA256 `b06bcb1b39efce4a10cceb36da7c581f38ce2fa50f918810aa2a537eea06c3fd`。
-- 唯一已知告警：`warning 6012: label "legacy_keys" not used`（脚本内既有标签），不影响产物。
+- 脚本：`desktop\installer.nsi`（MUI2，`RequestExecutionLevel admin`，安装 `${srcdir}\electron\*.*` 到 `$INSTDIR`；
+  含 `freehand-desktop.exe`、`freehand-rs.exe`、`freehand-copilot-bridge.exe`、`web\`、Electron 的 `resources\`/locales/DLL）。
+- 离线路径的 `makensis.exe` 必须在 Medium 位置：`%LOCALAPPDATA%\runtime-medium\nsis-3.13`（`env.ps1` 第一候选），
+  否则会 `Can't open output file`。
+- 产物：`dist\installer\FreeHand_<产品版本>_x64-setup.exe` + `dist\installer\version.json`
+  （`version / code_version / product / bundle / file / bytes / sha256 / built_at / source`）。
+- 安装器升级：静默安装与“直接覆盖安装”都会先 `KillProcessesUnder $INSTDIR`（结束该安装目录下的 Electron/运行时进程），
+  再覆盖文件；旧品牌（`FreeHand`）与旧的每用户安装（`%LOCALAPPDATA%\FreeHand`）先清理/卸载。
+- 二进制目前**没有代码签名证书**（electron-builder 输出 `no code signing certificate configured, signing is skipped`）；
+  首次安装会有系统安全提示。
 
-### 6.4 `desktop/scripts/build-desktop.ps1`（只编译或 tauri 打包）
-
-```powershell
-pwsh -File desktop\scripts\build-desktop.ps1                      # 只编译桌面壳
-pwsh -File desktop\scripts\build-desktop.ps1 -Bundle -Bundles nsis # 走 tauri bundler
-```
-
-- `-Bundle`：启用打包；`-Bundles nsis,msi,…`：限定产物；`-NoBuild`：跳过编译；
-- `-Release`：合并 `tauri.release.conf.json`（`createUpdaterArtifacts=true`，产出 `.sig`，需要 `TAURI_SIGNING_PRIVATE_KEY`）；
-  没有私钥时用 `-AllowUnsigned` 显式承认产物不可用于更新（**默认拒绝未签名自动安装**，产物更新检查可用但自动安装关闭）；
-- `-Target`：默认取 `rustc -vV` 的 host；`-SkipSidecarCheck` 仅排查用。
-
-### 6.5 安装器行为要点（打包前需知）
-
-- 安装到 per-machine，需管理员；NSIS 卸载时会清理 `.webview-data` 与 shell 日志，`.freehand-home`（会话、快照、凭据）
-  **有意保留**；
-- 桌面壳启动本机 `freehand web --background` 服务，页面来自同一套 `web\` 静态文件；
-- 桌面壳的 webview 只允许导航到服务自身的 origin（`on_navigation` 守卫）；IPC capability 的 remote 白名单虽为
-  `http://127.0.0.1:*`，但别的环回页面不会在 webview 里被加载。
-
-
-### 6.6 原生二进制自更新（`FREEHAND_UPDATE_MANIFEST`）
-
-默认的 `freehand update` 与上游一致（uv/pipx/pip 收据或 checkout 提示，见 `update.rs` 模块注释）。设置环境变量
-`FREEHAND_UPDATE_MANIFEST`（本地路径或 `https://` URL）走**原生二进制更新**，不新增 CLI 选项（`--help` 选项集要与上游对照）：
-
-- 清单是 `sha256sum` 格式：`<64 位十六进制>  <资产名>`（支持 `#` 注释与 `*` 二进制前缀；格式错报行号）；
-- 资产名按平台选择：优先 `freehand-<target-triple>[.exe]`，回退 `freehand[.exe]`；没有匹配项报错并列出找过的名字；
-- 读取/下载资产（上限 512 MiB）→ 全量 SHA-256 比对（不符**不改动**可执行文件）→ 两步 rename 替换（旧镜像
-  `.<name>.old-<pid>`；第二步失败回滚）；旧镜像 best-effort 清理；
-- 信任来自清单的获取渠道；**无内建签名**（见 `docs/26-security.md` §6）。测试在 `crates/freehand-cli/src/update.rs`
-  的 `native` 测试组（解析、平台选择、位置解析、摘要拒绝、替换与回滚）。
+### 6.4 `desktop/scripts/build-desktop.ps1`
 
 ```powershell
-$env:FREEHAND_UPDATE_MANIFEST = "https://example.test/releases/0.1.5.18/SHA256SUMS"
-freehand update
+pwsh -File desktop\scripts\build-desktop.ps1                 # 编译 Rust release 运行时 + Electron 解包应用（含运行时/web 副本）
+pwsh -File desktop\scripts\build-desktop.ps1 -TestOnly       # 只跑 desktop 的 npm test（tsc + node --test）
+pwsh -File desktop\scripts\build-desktop.ps1 -SkipBackendBuild
 ```
 
----
+- 参数：`-SkipBackendBuild`（跳过 `cargo build --release -p freehand-extras`）、`-SkipNpmInstall`（跳过缺依赖时的 `npm ci`）、
+  `-TestOnly`（只做 `npm test`）。
+- 产物：`desktop\dist-app\win-unpacked\`（`freehand-desktop.exe` + `resources\app.asar` + 运行时 + `web\`），以及
+  `%CARGO_TARGET_DIR%\electron-app\win-unpacked\` 的 Medium 副本（冒烟/本机运行用）。
+- 直接运行解包壳：`desktop\dist-app\win-unpacked\freehand-desktop.exe`（或 Medium 副本）；壳会从自身/祖先目录、
+  `CARGO_TARGET_DIR`、`%LOCALAPPDATA%\fh-target`、`E:\fh-target` 找到 `freehand-rs.exe`，也可用 `FREEHAND_BIN` 指定。
+
+### 6.5 安装器与桌面壳行为要点
+
+- 安装到 per-machine（`$PROGRAMFILES64\FreeHand-rs`），需管理员；卸载清理 Electron 应用负载、`.webview-data`/`.electron`
+  缓存与 shell 日志，`.freehand-home`（会话、凭据、草稿恢复）**有意保留**。
+- 桌面壳（`desktop\src\main.ts`）启动 `freehand-rs web --background`，页面来自服务端 `web\` 静态快照；关窗不会停止后端服务
+  （运行中的 turn 继续），再次打开恢复状态。单实例由 `app.requestSingleInstanceLock()` + `second-instance` 聚焦已有窗口保证。
+- 壳只允许主窗口停留在服务 origin（`will-navigate` 守卫），外部链接交给系统浏览器；`contextIsolation: true`、`sandbox: true`、
+  `nodeIntegration: false`，页面只看到 preload 暴露的 `window.freehandDesktop`。
+- 自动更新：启动约 15 秒后静默检查（`FREEHAND_AUTO_UPDATE_DELAY_SECS` 可调，设置项 `freehand.autoCheckUpdates` 默认开启，
+  关闭后不发请求）；feed 为更新版本且带签名清单**或** Release 资产 `sha256`（64 位 hex）时提示并后台下载，两者皆无/离线/旧版本安静。
+  手动检查仍返回 `{available, version, latest, url, notes, sha256, signed, message}`；下载先验清单（有则用清单 SHA-256），
+  否则用 Release Feed 的 `sha256`；都没有时拒绝安装。远端只接受本项目 Release 资产 URL，本地安装器需
+  `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 且位于临时目录或 home 的 `updates\`。下载完成记为 `pendingUpdate`，重启提示后安装。
 
 ## 7. 依赖
 
@@ -370,7 +375,7 @@ freehand update
 | `freehand-workbench` | `rusqlite 0.43`（bundled）、`reqwest`（blocking + rustls-tls）、`sha2`、`thiserror` |
 | `freehand-tui` | `crossterm 0.29`、`arboard 3.7`、`unicode-width 0.2`、`regex` |
 | `freehand-cli` | 聚合入口：全部内部 crate + `clap 4`（derive/env）、`reqwest`（blocking + rustls-tls）、`tokio`、`base64`、`sha2`、`futures-util` |
-| `freehand-desktop`（Tauri） | `tauri 2`、`tauri-plugin-dialog 2`、`tauri-plugin-single-instance 2`、`serde`/`serde_json`；build-deps `tauri-build 2` |
+| `desktop`（Electron + TypeScript） | `electron 45.3.4`、`electron-builder ^26`、`typescript 5.9.3`、`@types/node`；无 Electron 运行时业务依赖；NSIS 安装器由 `desktop\installer.nsi` + 本机 `makensis` 产出 |
 
 ### 7.3 依赖约束（改依赖前必读）
 
@@ -381,7 +386,7 @@ freehand update
 - **`serde_json` 的三个特性是行为契约**：去掉任何一个都会改变数字格式/键顺序/浮点往返，进而破坏与上游的字节等价与 parity 夹具。
 - **Windows/Linux 目标专属依赖**写 `[target.'cfg(...)'.dependencies]`，不要把 `libc`/`windows-sys` 放进公共段。
 - 版本升级：改对应 `Cargo.toml` → `cargo check/test` → 更新 `Cargo.lock`（仓库内提交）→ 在提交说明里写原因；
-  不要顺手把大版本一起升（尤其 `reqwest`/`tokio-tungstenite`/`axum`/`tauri`）。`rust-toolchain.toml` 的版本改动单独一个提交。
+  不要顺手把大版本一起升（尤其 `reqwest`/`tokio-tungstenite`/`axum`）。`rust-toolchain.toml` 的版本改动单独一个提交。桌面 Electron 依赖（`electron` 45.3.4、`electron-builder` 26、`typescript` 5.9.3）锁在 `desktop/package-lock.json`。
 
 ### 7.4 profile 与体积
 
@@ -390,8 +395,8 @@ freehand update
 
 ### 7.5 规模与审计现状
 
-- `Cargo.lock` **573** 个包；`cargo tree -d` 有 **65** 条重复版本（如 `base64 0.22/0.23`、`bitflags 1/3 与 2`、
-  `getrandom 0.2/0.3/0.4`），主要来自 rustls/tauri 两条依赖栈汇合，属于可接受但可清理的范围。
+- `Cargo.lock` **288** 个包（Tauri 壳与 `freehand-desktop-core` 删除后显著收敛）；重复版本用 `cargo tree -d` 随时查看。
+  桌面 Electron 依赖在 `desktop/package-lock.json` 中单独锁定（electron 45.3.4、electron-builder 26、typescript 5.9.3、@types/node）。
 - `deny.toml` 已写好策略（`yanked = deny`、许可证白名单、`unknown-registry/git = deny`、`multiple-versions = warn`），
   且已接入 CI 的 `deny` job（`EmbarkStudios/cargo-deny-action`）。本机未装 cargo-deny 时可用 `cargo tree -d` 手工检查重复版本。
 - 离线：`%LOCALAPPDATA%\rust-env\cargo-home\registry` 就是缓存；断网时在根目录加 `--offline` 即可编译已锁定的依赖。
@@ -402,11 +407,11 @@ freehand update
 
 | job | 平台 | 内容 |
 |---|---|---|
-| `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --exclude freehand-desktop --no-fail-fast` |
+| `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --no-fail-fast` |
 | `gates` | ubuntu-latest | `cargo test -p freehand-gates --test gates repository_static_checks_pass`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo test -p freehand-gates --test gates acceptance_gate_passes`；`cargo test -p freehand-gates --test gates parity_guard_passes` |
 | `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`（前端 i18n 与状态回归测试） |
-| `windows` | windows-latest | `cargo test --workspace --exclude freehand-desktop --no-fail-fast`（Windows 专属路径/进程树测试） |
-| `desktop` | windows-latest | `cargo clippy -p freehand-desktop --all-targets -- -D warnings` |
+| `windows` | windows-latest | `cargo test --workspace --no-fail-fast`（Windows 专属路径/进程树测试） |
+| `desktop` | windows-latest | Node 24：`npm ci --no-audit --no-fund`；`npm test`（tsc 严格类型检查 + Node 测试 29 项）；`npx electron-builder --win dir --x64` |
 
 注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；
 CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）。

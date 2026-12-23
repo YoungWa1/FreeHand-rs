@@ -1,5 +1,7 @@
 # 对齐与验收
 
+> **2026-12-23 更新：桌面壳为 **Electron + TypeScript**（`desktop/src/*.ts`，electron-builder/NSIS），Tauri 壳已删除；下表 M7 的验收对象相应改为 Electron 壳与 `desktop/test/*.test.mjs`。**
+
 这份文档回答两个问题：**怎么证明 Rust 版和 Python 版行为一致**，以及**什么条件下才算验收通过**。
 
 > **注（2026-12-22）**：文中出现的 `tools/*.py` 命令示例已于 2026-12-18 归档（`docs/18` L-87）；现行等价门禁为 `cargo test -p freehand-gates --test gates repository_static_checks_pass` / `acceptance` / `guard`（`docs/25` §5），上游基准为 `vendor/freehand-0.1.6`。
@@ -152,7 +154,7 @@ python tools/gen_fixtures.py --check     # 上游未变
 | M4 session+cli | L4 快照通过，退出码一致 |
 | M5 tui | 行为清单全绿（键位、斜杠命令、降级行为） |
 | M6 server | 57 条路由逐条通过（workbench 按 0.1.3 是 **19 GET / 18 POST**；旧"17 GET + 19 POST"口径已过期，见 `docs/10` §7 #3。全站路由编号见 server 规格），SSE 首帧与补发语义通过；**前端 `web/` 不改一行**能正常跑 |
-| M7 desktop(Tauri) | 打包产物可启动、自动更新可走通、单实例正确 |
+| M7 desktop(Electron + TypeScript) | 打包产物可启动、自动更新可走通（无签名清单时回退 Release 资产 sha256）、单实例与关窗保活正确；`npm test --prefix desktop` 与 `four_entry_smoke` 覆盖 |
 | M8 Windows 原生 | 见 [05-plan.md](05-plan.md) 的 Windows 专项门槛 |
 
 ### Windows 原生支持带来的额外验收

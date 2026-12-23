@@ -154,7 +154,7 @@ if (-not $SkipGates) {
     Invoke-Checked 'cargo clippy -D warnings' { pwsh -NoProfile -File $buildPs1 clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks }
     Invoke-Checked 'cargo test workspace' { pwsh -NoProfile -File $buildPs1 test --workspace --no-fail-fast }
     if (Test-Path -LiteralPath (Join-Path $Root 'tools\web-tests\dom.test.mjs')) {
-        Invoke-Checked 'web tests' { node --test (Join-Path $Root 'tools\web-tests\dom.test.mjs'), (Join-Path $Root 'tools\web-tests\frontend-state.test.mjs'), (Join-Path $Root 'tools\web-tests\i18n.test.mjs'), (Join-Path $Root 'tools\web-tests\i18n-coverage.test.mjs'), (Join-Path $Root 'tools\web-tests\turn-fold.test.mjs') }
+        Invoke-Checked 'web tests' { $webTests = @(Get-ChildItem -LiteralPath (Join-Path $Root 'tools\web-tests') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName }); node --test @webTests }
     }
     if (-not $SkipBuild) {
         Invoke-Checked 'desktop tests' { pwsh -NoProfile -File $BuildScript -TestOnly }

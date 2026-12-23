@@ -1,5 +1,7 @@
 # 28 · 脱离上游约束后的优化机会清单
 
+> **2026-12-23 更新：桌面壳已由 Tauri 改为 **Electron + TypeScript**，`freehand-desktop-core` 与 `desktop/src-tauri` 已删除；下文 2026-12-18 前后关于 Tauri/desktop-core 的优化项为历史，其中 shell.log 轮转、更新校验等已在 Electron 壳（`desktop/src/main.ts`/`updates.ts`）重新实现。**
+
 > 面向：决定“不再以逐字节等价上游 Python 0.1.6 为硬约束”之后，下一步做什么。
 > 性质：**建议稿，未实施**。每条给出证据（文件/数字）、方案、收益、代价与风险，便于逐条拍板。
 > 范围外：**超长文件与高注释密度不动**（需求方已明确保留）；上游等价相关文档、符号映射表本次仅作为可选清理对象列出。

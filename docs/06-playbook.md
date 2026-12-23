@@ -13,7 +13,7 @@
 | [06-impl-cli.md](06-impl-cli.md) | clap 命令面、headless、daemon、快照测试 |
 | [06-impl-tui.md](06-impl-tui.md) | ratatui 渲染、折叠重排、输入时序、Windows 替换 |
 | [06-impl-server.md](06-impl-server.md) | 57 条路由、SSE、静态快照、鉴权、并发 |
-| [06-impl-desktop.md](06-impl-desktop.md) | Tauri sidecar、IPC、更新、拖拽 shim |
+| [06-impl-desktop.md](06-impl-desktop.md) | 历史（Tauri）；现行 Electron + TypeScript 壳见 `desktop/src/*.ts` 与 `docs/25` §6 |
 | [06-impl-extras.md](06-impl-extras.md) | workbench、快照、导出、MCP、计量、git 辅助 |
 
 ---

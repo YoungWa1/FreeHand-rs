@@ -2,7 +2,7 @@
   "name": "freehand-rs-desktop",
   "productName": "FreeHand-rs",
   "version": "0.1.6",
-  "freehandProductVersion": "0.1.6.12",
+  "freehandProductVersion": "0.1.6.13",
   "description": "FreeHand-rs desktop shell (Electron) around the local FreeHand-rs runtime.",
   "homepage": "https://github.com/YoungWa1/FreeHand-rs",
   "license": "MIT",
