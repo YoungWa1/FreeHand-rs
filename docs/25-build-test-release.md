@@ -333,6 +333,7 @@ pwsh -File desktop\scripts\build-desktop.ps1 -SkipBackendBuild
   `-TestOnly`（只做 `npm test`）。
 - 产物：`desktop\dist-app\win-unpacked\`（`freehand-desktop.exe` + `resources\app.asar` + 运行时 + `web\`），以及
   `%CARGO_TARGET_DIR%\electron-app\win-unpacked\` 的 Medium 副本（冒烟/本机运行用）。
+- electron-builder 优先使用本机缓存的官方 Electron zip（`%LOCALAPPDATA%\electron\Cache\*\electron-v<版本>-win32-x64.zip`，经 `-c.electronDist` 传入）；缓存存在时构建不需要访问 github.com。
 - 直接运行解包壳：`desktop\dist-app\win-unpacked\freehand-desktop.exe`（或 Medium 副本）；壳会从自身/祖先目录、
   `CARGO_TARGET_DIR`、`%LOCALAPPDATA%\fh-target`、`E:\fh-target` 找到 `freehand-rs.exe`，也可用 `FREEHAND_BIN` 指定。
 

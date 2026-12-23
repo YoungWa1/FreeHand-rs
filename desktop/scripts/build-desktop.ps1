@@ -67,7 +67,12 @@ try {
     & $npm run build
     if ($LASTEXITCODE -ne 0) { Stop-Build 'npm run build 失败' 3 }
     $builder = Join-Path $Desktop 'node_modules\.bin\electron-builder.cmd'
-    if (Test-Path -LiteralPath $builder) { & $builder --win dir --x64 } else { & $npm exec -- electron-builder --win dir --x64 }
+    $builderArgs = @('--win', 'dir', '--x64')
+    # 优先使用本机缓存的官方 Electron zip（网络受限时不必再访问 github.com）。
+    $electronVersion = (Get-Content -LiteralPath (Join-Path $Desktop 'node_modules\electron\package.json') -Raw | ConvertFrom-Json).version
+    $electronZip = Get-ChildItem -Path (Join-Path $env:LOCALAPPDATA "electron\Cache\*\electron-v$electronVersion-win32-x64.zip") -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($electronZip) { $builderArgs += "-c.electronDist=$($electronZip.FullName)"; Write-Host "  Electron 缓存：$($electronZip.FullName)" -ForegroundColor DarkGray }
+    if (Test-Path -LiteralPath $builder) { & $builder @builderArgs } else { & $npm exec -- electron-builder @builderArgs }
     if ($LASTEXITCODE -ne 0) { Stop-Build 'electron-builder 失败' 3 }
 } finally { Pop-Location }
 

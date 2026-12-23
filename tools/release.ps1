@@ -59,7 +59,7 @@ if ($SkipBuild) {
         Invoke-Checked 'web frontend tests' { $webTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'tools\web-tests') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName }); Write-Host ('web test files: ' + (($webTests | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')); node --test @webTests }
     }
     # 2. 安装包与源码包
-    Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version -SkipGates }
+    Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }
     if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成：$installer" }
     Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
 }
