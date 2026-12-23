@@ -26,6 +26,7 @@
     inverse: false });
 
   class Screen {
+                       
     constructor(rows = 24, cols = 80, respond = () => {}) {
       this.respond = respond;                 // what the terminal answers (cursor position, device attributes)
       this.scrollbackMax = 3000;

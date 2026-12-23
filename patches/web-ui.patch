@@ -1,8 +1,38 @@
 diff --git a/app.js b/app.js
-index b60436f..b8b120d 100644
+index b60436f..cd58cee 100644
 --- a/app.js
 +++ b/app.js
-@@ -91,7 +91,7 @@ const view = {
+@@ -2,9 +2,9 @@
+ // EventSource per open session, and draws what control.py reports. md.js turns text into markup.
+ "use strict";
+ 
+-const $ = (id) => document.getElementById(id);
+-const el = (tag, cls, text) => {
+-  const node = document.createElement(tag);
++const $ = (id        )      => document.getElementById(id);
++const el = (tag        , cls         , text      )      => {
++  const node      = document.createElement(tag);
+   if (cls) node.className = cls;
+   if (text !== undefined) node.textContent = text;
+   return node;
+@@ -49,7 +49,7 @@ const ICONS = {
+   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
+   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
+ };
+-const icon = (name) => {
++const icon      = (name        ) => {
+   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+   svg.setAttribute("viewBox", "0 0 24 24");
+   svg.setAttribute("class", "i");
+@@ -84,14 +84,14 @@ const activityGlyph = () => {
+ };
+ const desktop = window.freehandDesktop || null;
+ const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
+-const view = {
++const view      = {
+   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
+   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
+   label: "", workDescription: "", filter: "",
    editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
    userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
    busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
@@ -11,6 +41,15 @@ index b60436f..b8b120d 100644
  };
  // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
  const recall = (key, fallback) => {
+@@ -115,7 +115,7 @@ const readResponse = async (response) => {
+   return data;
+ };
+ 
+-async function api(path, body) {
++async function api(path        , body      )               {
+   const headers = { ...window.freehandAuthHeaders() };
+   if (body !== undefined) headers["Content-Type"] = "application/json";
+   const options = body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) };
 @@ -127,11 +127,12 @@ async function api(path, body) {
    }
    return readResponse(response);
@@ -37,6 +76,24 @@ index b60436f..b8b120d 100644
  
  // A popover shares the browser's top layer with modal dialogs; z-index alone cannot put a notice above them.
  const toastHost = $("toasts");
+@@ -239,7 +243,7 @@ function placeToasts() {
+ }
+ 
+ // *mark* "done": a finished session's notice, led by the same check as its notification
+-function toast(text, action = null, mark = null) {
++function toast(text     , action      = null, mark      = null) {
+   const host = toastHost, node = el("div", "toast");
+   if (mark === "done") {
+     const badge = el("span", "toast-mark");
+@@ -293,7 +297,7 @@ function recordDiag(where, detail) {
+   if (view.diag.length > 30) view.diag.shift();
+ }
+ 
+-function notice(text, { copyDiag = false } = {}) {
++function notice(text     , { copyDiag = false }      = {}) {
+   const box = $("notice");
+   box.replaceChildren();
+   if (!text) { box.hidden = true; return; }
 @@ -317,18 +321,6 @@ function notice(text, { copyDiag = false } = {}) {
    box.hidden = false;
  }
@@ -56,6 +113,15 @@ index b60436f..b8b120d 100644
  
  window.addEventListener("error", (event) => {
    recordDiag("error", event.error?.stack || event.message);
+@@ -377,7 +369,7 @@ const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n
+   : String(n || 0);
+ const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
+   ? "~" + path.slice(view.overview.home.length) : path;
+-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
++const plural = (n     , word     )         => `${n} ${word}${n === 1 ? "" : "s"}`;
+ 
+ function duration(s) {
+   s = Math.round(s);
 @@ -391,7 +383,7 @@ const when = (ts) => {
      : s < 7 * 86400 ? `${Math.round(s / 86400)}d`
        : new Date(ts * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -65,10 +131,29 @@ index b60436f..b8b120d 100644
  // "none" is thinking off; a model that only turns thinking on or off is offered ["none", "high"]: off and on.
  const effortName = (effort, offered) => (effort === "none" ? "Off"
    : effort === "high" && offered?.length === 2 && offered[0] === "none" ? "On"
+@@ -571,7 +563,7 @@ function dismissOnOutside(box, done) {
+   };
+ }
+ 
+-function openDialog(build, cls = "") {
++function openDialog(build     , cls = "")      {
+   if (document.querySelector(".pop")) leaveMenu();
+   // Settings stays open under a question it asks (remove this? which name?): that one gets a dialog of its own,
+   // on top, and the settings page is there as it was when it is answered.
+@@ -689,7 +681,7 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
+   });
+ }
+ 
+-function confirmDialog(title, text, action, { danger = false, extra = null } = {}) {
++function confirmDialog(title     , text     , action     , { danger = false, extra = null }      = {})      {
+   return openDialog((box, done) => {
+     box.append(el("h2", "", title), el("p", "", text));
+     if (extra) box.append(extra);
 @@ -731,14 +723,33 @@ function followScroll() {
    syncLatest();
  }
  
+-function add(node, where) {
 +// Content that belongs in the live turn's body the moment it arrives: thinking blocks, the reply being written,
 +// steps and the context lines between them. `add()` puts these straight where `seq` says they belong instead of
 +// at the log level until a later tool event folds them in (`docs/18` L-75).
@@ -80,7 +165,7 @@ index b60436f..b8b120d 100644
 +  return box && box.matches(".turn.live") ? box.lastElementChild : null;
 +}
 +
- function add(node, where) {
++function add(node     , where      )      {
    if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
    const stick = nearBottom();
    const parent = where || view.replayRoot || log;
@@ -111,7 +196,7 @@ index b60436f..b8b120d 100644
    if (view.text) {
      view.text.node.dataset.raw = view.text.raw;       // its copy button has it all while the rest flows in
      closePaced(view.text, now);
-@@ -881,12 +893,11 @@ function toolDescription(args) {
+@@ -881,15 +893,14 @@ function toolDescription(args) {
    return typeof args?.description === "string" ? args.description.replace(/\s+/g, " ").trim().slice(0, 120) : "";
  }
  
@@ -127,7 +212,11 @@ index b60436f..b8b120d 100644
 +  return view.state?.stopping ? "Stopping…" : "Working";
  }
  
- function addTool(name, args) {
+-function addTool(name, args) {
++function addTool(name     , args     )      {
+   const box = step("tool", "running");
+   const run = box.parentNode;
+   if (!run.classList.contains("cmds")) {
 @@ -930,6 +941,7 @@ function endTool(tool, data) {
    tool.status.textContent = data.status || "";
    tool.output.textContent = data.output || (data.done === false ? "" : "(no output)");
@@ -2059,7 +2148,7 @@ index f9a4044..2b49484 100644
  #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
  #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
 diff --git a/suggestions.js b/suggestions.js
-index 5a1d7ce..990ece2 100644
+index 5a1d7ce..9e5e557 100644
 --- a/suggestions.js
 +++ b/suggestions.js
 @@ -1,7 +1,7 @@
@@ -2088,3 +2177,59 @@ index 5a1d7ce..990ece2 100644
      input.placeholder = "";
      input.setAttribute("aria-describedby", "next-question-text");
    };
+@@ -47,7 +48,7 @@
+       return;
+     }
+     cancel();
+-    const item = job = {session: view.session, turn: view.state.suggestion_turn, dismissed: false};
++    const item      = job = {session: view.session, turn: view.state.suggestion_turn, dismissed: false};
+     item.timer = setTimeout(async () => {
+       if (!matches(item) || item.dismissed) return;
+       item.requested = true;
+diff --git a/md.js b/md.js
+index 859402f..e6e5b27 100644
+--- a/md.js
++++ b/md.js
+@@ -160,7 +160,7 @@ const CODE_ALIASES = {
+   cs: "csharp", "c#": "csharp", kt: "kotlin", html: "markup", xml: "markup", svg: "markup",
+   scss: "css", makefile: "make", docker: "dockerfile", conf: "ini", rscript: "r",
+ };
+-const CODE_WORDS = {
++const CODE_WORDS                         = {
+   python: "and as assert async await break class continue def del elif else except finally for from global if import "
+     + "in is lambda nonlocal not or pass raise return try while with yield True False None",
+   javascript: "async await break case catch class const continue debugger default delete do else export extends "
+@@ -373,7 +373,7 @@ const NEGATED = { "=": "≠", "&lt;": "≮", "&gt;": "≯", "∈": "∉", "∋":
+   "≻": "⊁", "⊢": "⊬", "⊨": "⊭" };
+ const NAMES = new Set(("sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim limsup liminf "
+   + "max min sup inf det dim ker gcd lcm deg arg Pr mod bmod").split(" "));
+-const MATH_ALPHABETS = {
++const MATH_ALPHABETS      = {
+   mathbb: { upper: 0x1d538, lower: 0x1d552, digit: 0x1d7d8,
+     exceptions: { C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ" } },
+   mathcal: { upper: 0x1d49c, lower: 0x1d4b6, exceptions: { B: "ℬ", E: "ℰ", F: "ℱ", H: "ℋ", I: "ℐ", L: "ℒ", M: "ℳ",
+diff --git a/terminal.js b/terminal.js
+index 39ebd36..5133424 100644
+--- a/terminal.js
++++ b/terminal.js
+@@ -26,6 +26,7 @@
+     inverse: false });
+ 
+   class Screen {
++                       
+     constructor(rows = 24, cols = 80, respond = () => {}) {
+       this.respond = respond;                 // what the terminal answers (cursor position, device attributes)
+       this.scrollbackMax = 3000;
+diff --git a/timeline.js b/timeline.js
+index 69113fa..c65297d 100644
+--- a/timeline.js
++++ b/timeline.js
+@@ -19,7 +19,7 @@ function conversationTimeline(log, beforeJump, loadThrough) {
+   // Pixel pitch of a dot and of a bar (kept in step with app.css), and the most height the rail may take: a short
+   // column reads as one control, where marks spread over the whole window read as scattered noise.
+   const DOT = 10, BAR = 16, REACH = 168;
+-  const date = (turn, options) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
++  const date = (turn     , options      ) => turn.at ? new Date(turn.at).toLocaleString(undefined, options) : "";
+   const time = (turn) => date(turn, { hour: "numeric", minute: "2-digit" });
+   const engaged = () => rail.matches(":hover") || preview.matches(":hover")
+     || rail.contains(document.activeElement) || preview.contains(document.activeElement);

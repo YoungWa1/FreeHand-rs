@@ -12,6 +12,7 @@ __pycache__/
 .tmp-test/
 tools/web/.scratch/
 tools/web-tests/node_modules/
+tools/web-types/node_modules/
 tools/desktop/out/
 
 

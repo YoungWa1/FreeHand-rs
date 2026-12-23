@@ -48,7 +48,7 @@
       return;
     }
     cancel();
-    const item = job = {session: view.session, turn: view.state.suggestion_turn, dismissed: false};
+    const item      = job = {session: view.session, turn: view.state.suggestion_turn, dismissed: false};
     item.timer = setTimeout(async () => {
       if (!matches(item) || item.dismissed) return;
       item.requested = true;

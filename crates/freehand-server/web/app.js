@@ -2,9 +2,9 @@
 // EventSource per open session, and draws what control.py reports. md.js turns text into markup.
 "use strict";
 
-const $ = (id) => document.getElementById(id);
-const el = (tag, cls, text) => {
-  const node = document.createElement(tag);
+const $ = (id        )      => document.getElementById(id);
+const el = (tag        , cls         , text      )      => {
+  const node      = document.createElement(tag);
   if (cls) node.className = cls;
   if (text !== undefined) node.textContent = text;
   return node;
@@ -49,7 +49,7 @@ const ICONS = {
   wrap: "M4 6h16M4 12h12.5a3 3 0 0 1 0 6H13M15 16l-2 2 2 2M4 18h5",
   checkCircle: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18zM8.5 12.5l2.5 2.5 4.5-5",
 };
-const icon = (name) => {
+const icon      = (name        ) => {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 24 24");
   svg.setAttribute("class", "i");
@@ -84,7 +84,7 @@ const activityGlyph = () => {
 };
 const desktop = window.freehandDesktop || null;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-const view = {
+const view      = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
@@ -115,7 +115,7 @@ const readResponse = async (response) => {
   return data;
 };
 
-async function api(path, body) {
+async function api(path        , body      )               {
   const headers = { ...window.freehandAuthHeaders() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const options = body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) };
@@ -243,7 +243,7 @@ function placeToasts() {
 }
 
 // *mark* "done": a finished session's notice, led by the same check as its notification
-function toast(text, action = null, mark = null) {
+function toast(text     , action      = null, mark      = null) {
   const host = toastHost, node = el("div", "toast");
   if (mark === "done") {
     const badge = el("span", "toast-mark");
@@ -297,7 +297,7 @@ function recordDiag(where, detail) {
   if (view.diag.length > 30) view.diag.shift();
 }
 
-function notice(text, { copyDiag = false } = {}) {
+function notice(text     , { copyDiag = false }      = {}) {
   const box = $("notice");
   box.replaceChildren();
   if (!text) { box.hidden = true; return; }
@@ -369,7 +369,7 @@ const tokens = (n) => n >= 1e6 ? `${(n / 1e6).toFixed(1)}M` : n >= 1000 ? `${(n 
   : String(n || 0);
 const short = (path) => path === null ? "No project" : view.overview && path.startsWith(view.overview.home)
   ? "~" + path.slice(view.overview.home.length) : path;
-const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+const plural = (n     , word     )         => `${n} ${word}${n === 1 ? "" : "s"}`;
 
 function duration(s) {
   s = Math.round(s);
@@ -563,7 +563,7 @@ function dismissOnOutside(box, done) {
   };
 }
 
-function openDialog(build, cls = "") {
+function openDialog(build     , cls = "")      {
   if (document.querySelector(".pop")) leaveMenu();
   // Settings stays open under a question it asks (remove this? which name?): that one gets a dialog of its own,
   // on top, and the settings page is there as it was when it is answered.
@@ -681,7 +681,7 @@ function askText(title, text, value = "", { secret = false, action = "OK" } = {}
   });
 }
 
-function confirmDialog(title, text, action, { danger = false, extra = null } = {}) {
+function confirmDialog(title     , text     , action     , { danger = false, extra = null }      = {})      {
   return openDialog((box, done) => {
     box.append(el("h2", "", title), el("p", "", text));
     if (extra) box.append(extra);
@@ -734,7 +734,7 @@ function liveBody() {
   return box && box.matches(".turn.live") ? box.lastElementChild : null;
 }
 
-function add(node, where) {
+function add(node     , where      )      {
   if (!node.dataset.seq) node.dataset.seq = String(view.seq = (view.seq || 0) + 1);   // the order things came in
   const stick = nearBottom();
   const parent = where || view.replayRoot || log;
@@ -900,7 +900,7 @@ function liveLabel() {
   return view.state?.stopping ? "Stopping…" : "Working";
 }
 
-function addTool(name, args) {
+function addTool(name     , args     )      {
   const box = step("tool", "running");
   const run = box.parentNode;
   if (!run.classList.contains("cmds")) {

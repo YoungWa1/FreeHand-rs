@@ -1,5 +1,5 @@
 {
-  "note": "上游 web/ 原样拷贝（0.1.6）；除 patches/web-ui.json 登记的 app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js 外，其余文件与上游 SHA256 全等。本地新增会话侧栏脚本 sessions-panel.js（从 app.js 拆出的侧栏/会话列表整段，index.html 在 app.js 之前加载它；不来自上游，故不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes）。",
+  "note": "上游 web/ 原样拷贝（0.1.6）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的 9 个上游补丁文件（app.js、i18n.js、workbench.js、suggestions.js、md.js、terminal.js、timeline.js、index.html、app.css）外，其余文件与上游 SHA256 全等。本地新增会话侧栏脚本 sessions-panel.js（从 app.js 拆出，不在上游）由 web-src/sessions-panel.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
   "files": [
     {
       "path": "app.css",
@@ -9,8 +9,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "857b9fcce318476c1b0fb89e68936def0e4a742c5ee8342b27d976409ea5ae07",
-      "bytes": 296847,
+      "sha256": "60b8025275f3f818887ef63fc014c9a6455f255a204ec869f2962d178a0dab1e",
+      "bytes": 297048,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -62,8 +62,8 @@
     },
     {
       "path": "md.js",
-      "sha256": "1736f0e4eb7558d787faf58b560ab61dec152c34d6e8a276f97f85216c23b4b5",
-      "bytes": 61776
+      "sha256": "381a058a264e5d37b2b8db5b24dda3440e09bf35244366287bdf161ab9e2c717",
+      "bytes": 61805
     },
     {
       "path": "panels.css",
@@ -97,19 +97,19 @@
     },
     {
       "path": "suggestions.js",
-      "sha256": "2acafbd5ee5b9ee0ce0711779257047fc165947d74bc1270fe96beff35e0220c",
-      "bytes": 4029,
+      "sha256": "06b821f477b904d33da3024b6457a974017f2b03faa5970994ac44f0a3a6f44d",
+      "bytes": 4034,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "terminal.js",
-      "sha256": "9181c2e608f53eae848fcd94e9125b8e7e9aa2748c863f17a8094856a7f64033",
-      "bytes": 17841
+      "sha256": "394158e11b9e0c080395f7f1a3556b6d3af39e7724b0bbc37e0e7f619c474b38",
+      "bytes": 17865
     },
     {
       "path": "timeline.js",
-      "sha256": "44b8142c3f6d995047d24a1018a3e915917c529b7166cd90d5c53c5ca6a0aab2",
-      "bytes": 11397
+      "sha256": "750dfa9acc03c551e3d2d573d1c0c91dc4a53f193ef10feba12027fab917fea8",
+      "bytes": 11408
     },
     {
       "path": "welcome-motion.js",

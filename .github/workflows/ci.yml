@@ -54,8 +54,8 @@ jobs:
         run: cargo test -p freehand-gates --test gates parity_guard_passes
 
   js:
-    # Front-end logic tests (R4 / docs/audit/Z 2026-12-18): i18n.js runs in a Node `vm` with a minimal DOM stub
-    # (tools/web-tests). No browser, no dependencies.
+    # Front-end: web-src/*.ts is type-checked with tsc and emitted to web/*.js by Node's type stripping (tools/web-types);
+    # the logic tests (tools/web-tests) run the served scripts in Node with jsdom. No browser.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -65,6 +65,12 @@ jobs:
       - name: front-end test dependencies
         # jsdom for the DOM-level tests (Markdown escaping, i18n exclusions, sidebar rows).
         run: npm ci --prefix tools/web-tests
+      - name: TypeScript toolchain
+        run: npm ci --prefix tools/web-types
+      - name: front-end type check
+        run: npm --prefix tools/web-types run typecheck
+      - name: front-end build check (web-src -> web)
+        run: npm --prefix tools/web-types run build:check
       - name: front-end logic tests
         # Every front-end test file (F67), not only i18n.
         run: node --test tools/web-tests/*.test.mjs

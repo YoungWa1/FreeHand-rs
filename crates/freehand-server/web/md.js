@@ -160,7 +160,7 @@ const CODE_ALIASES = {
   cs: "csharp", "c#": "csharp", kt: "kotlin", html: "markup", xml: "markup", svg: "markup",
   scss: "css", makefile: "make", docker: "dockerfile", conf: "ini", rscript: "r",
 };
-const CODE_WORDS = {
+const CODE_WORDS                         = {
   python: "and as assert async await break class continue def del elif else except finally for from global if import "
     + "in is lambda nonlocal not or pass raise return try while with yield True False None",
   javascript: "async await break case catch class const continue debugger default delete do else export extends "
@@ -373,7 +373,7 @@ const NEGATED = { "=": "≠", "&lt;": "≮", "&gt;": "≯", "∈": "∉", "∋":
   "≻": "⊁", "⊢": "⊬", "⊨": "⊭" };
 const NAMES = new Set(("sin cos tan cot sec csc arcsin arccos arctan sinh cosh tanh log ln lg exp lim limsup liminf "
   + "max min sup inf det dim ker gcd lcm deg arg Pr mod bmod").split(" "));
-const MATH_ALPHABETS = {
+const MATH_ALPHABETS      = {
   mathbb: { upper: 0x1d538, lower: 0x1d552, digit: 0x1d7d8,
     exceptions: { C: "ℂ", H: "ℍ", N: "ℕ", P: "ℙ", Q: "ℚ", R: "ℝ", Z: "ℤ" } },
   mathcal: { upper: 0x1d49c, lower: 0x1d4b6, exceptions: { B: "ℬ", E: "ℰ", F: "ℱ", H: "ℋ", I: "ℐ", L: "ℒ", M: "ℳ",

@@ -86,7 +86,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.3
 | `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70、L-86） |
 | `desktop/` | Tauri v2 shell + NSIS installer |
 | `docs/` | architecture, per-module specs, acceptance, audit reports |
-| `tools/` | benchmarks, packaging/release scripts and the front-end tests (`tools/web-tests`); the static/acceptance/parity gates live in `cargo run -p freehand-gates --` |
+| `tools/` | benchmarks, packaging/release scripts, the front-end tests (`tools/web-tests`) and the TypeScript toolchain for `crates/freehand-server/web-src` (`tools/web-types`); the static/acceptance/parity gates live in `cargo run -p freehand-gates --` |
 | `vendor/freehand-0.1.6/` | the upstream baseline itself (MIT), so a clone can verify equivalence without a machine-local checkout |
 
 Start with [`docs/README.md`](docs/README.md) (document map), [`docs/00-overview.md`](docs/00-overview.md)
