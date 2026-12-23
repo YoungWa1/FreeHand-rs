@@ -522,6 +522,11 @@ fn check_console_windows(root: &Path, problems: &mut Vec<String>) {
         if rel(root, &path).starts_with("crates/freehand-extras/") {
             continue;
         }
+        // The repository gates are developer tooling (the old `xtask` was outside `crates/`): their child
+        // processes are run from a terminal or CI, never over the GUI.
+        if rel(root, &path).starts_with("crates/freehand-gates/") {
+            continue;
+        }
         let text = read_text(&path);
         let lines: Vec<&str> = text.lines().collect();
         for m in re.find_iter(&text) {

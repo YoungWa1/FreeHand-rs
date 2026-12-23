@@ -162,12 +162,12 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
 ```powershell
 . .\env.ps1
 pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast   # 含鉴权、路径、权限、进程树用例
-pwsh -File build.ps1 xtask check                                                 # 结构与静态检查
-pwsh -File build.ps1 xtask acceptance --strict                                   # 验收矩阵
-pwsh -File build.ps1 xtask guard --strict                                        # 差分语料与反作弊静态检查
+pwsh -File build.ps1 test -p freehand-gates --test gates repository_static_checks_pass                                                 # 结构与静态检查
+pwsh -File build.ps1 test -p freehand-gates --test gates acceptance_gate_passes                                   # 验收矩阵
+pwsh -File build.ps1 test -p freehand-gates --test gates parity_guard_passes                                        # 差分语料与反作弊静态检查
 ```
 
-说明：旧的 Python 工具已于 2026-12-18 归档到仓库外，以上门禁由 `cargo xtask` 单一实现（`docs/18` L-87）。
+说明：旧的 Python 工具已于 2026-12-18 归档到仓库外，以上门禁由 `cargo run -p freehand-gates --` 单一实现（`docs/18` L-87）。
 
 相关文档：`docs/25-build-test-release.md`（环境与发布）、`docs/18-implementation-differences.md`（与上游的差异登记）、
 `docs/audit/` 下的独立审计。

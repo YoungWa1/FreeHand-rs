@@ -1,12 +1,12 @@
-//! `cargo xtask guard` — the Python-free port of `tools/parity_guard.py` (`docs/28` §2).
+//! `cargo test -p freehand-gates --test gates parity_guard_passes` — the Python-free port of `tools/parity_guard.py` (`docs/28` §2).
 //!
 //! Guards the differential bench's corpus: the recorded files pinned by `parity/guard/manifest.json`, the held-out
 //! set kept apart from the recorded corpus, and proof that production code does not embed recorded answers or start
 //! a Python interpreter. No upstream checkout and no Rust build are needed.
 //!
 //! Usage:
-//!   cargo xtask guard --strict [--report FILE]   the gate
-//!   cargo xtask guard --record                   rewrite the manifest from the current tree
+//!   cargo run -p freehand-gates -- guard --strict [--report FILE]   the gate
+//!   cargo run -p freehand-gates -- guard --record                   rewrite the manifest from the current tree
 //!
 //! The corpus is rebuilt from `streams.json` scenes, the fixed cases snapshotted in `parity/guard/corpus_cases.json`
 //! (synthetic edge cases, WebSocket frames, Anthropic relay events — the script that built them is archived) and
@@ -274,6 +274,10 @@ fn production_sources(root: &Path) -> Vec<(String, String)> {
         let mut crates: Vec<PathBuf> = entries.flatten().map(|entry| entry.path()).collect();
         crates.sort();
         for krate in crates {
+            // The repository gates (formerly `xtask`, outside `crates/`) legitimately name the corpus paths.
+            if krate.file_name().and_then(|name| name.to_str()) == Some("freehand-gates") {
+                continue;
+            }
             walk(&krate.join("src"), root, &mut out);
         }
     }
@@ -393,7 +397,7 @@ fn read_manifest(path: &Path, problems: &mut Vec<String>) -> BTreeMap<String, Pi
     let mut out = BTreeMap::new();
     if !path.is_file() {
         problems.push(format!(
-            "[manifest] {MANIFEST_FILE} is missing; run: cargo xtask guard --record"
+            "[manifest] {MANIFEST_FILE} is missing; run: cargo run -p freehand-gates -- guard --record"
         ));
         return out;
     }
@@ -593,7 +597,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         i += 1;
     }
     if record_flag == strict {
-        eprintln!("usage: cargo xtask guard <--strict [--report FILE] | --record>");
+        eprintln!("usage: cargo run -p freehand-gates -- guard <--strict [--report FILE] | --record>");
         return 2;
     }
     if record_flag {

@@ -47,7 +47,7 @@ MSYS 的 bash 建不了 `\BaseNamedObjects`（`0xC0000022`，terminal/tools_gate
 
 - 与需求方沟通、内部思考统一用**中文**。
 - 目标驱动：一个目标内的收尾按 `docs/10-master-plan.md` §14.3 的顺序推进，每次提交同步台账（`docs/07-reconciliation.md` 新条目、`docs/10` §14、`docs/16` §7、`docs/README.md` 状态段）。
-- 提交前跑 `cargo xtask check`（+ `cargo xtask guard --strict`）与相关 crate 的 `cargo test`（经 `build.ps1`），不得凭"看起来对"就提交。
+- 提交前跑 `cargo test -p freehand-gates --test gates repository_static_checks_pass`（+ `cargo test -p freehand-gates --test gates parity_guard_passes`）与相关 crate 的 `cargo test`（经 `build.ps1`），不得凭"看起来对"就提交。
 - 不为了"让测试过"修改上游基准 `E:\Agent\FreeHand`（见 `docs/16` §6.3）。
 - **语言实现差异必须登记**：同一行为在 Rust 与 Python 中写法不同的点（例如 `Command::creation_flags` 是赋值而 Python 的 `creationflags` 是位或），同一次提交里写进 `docs/18-implementation-differences.md`，并给出"上游升级时怎么复核"。追上游升级前先逐条复核该表。
 
@@ -58,6 +58,6 @@ MSYS 的 bash 建不了 `\BaseNamedObjects`（`0xC0000022`，terminal/tools_gate
 
 - 任何实现都必须回到**上游 Python（`UPSTREAM.lock` 钉住的 `E:\Agent\FreeHand`）**逐行对照后独立编写。
 - 参考项目与上游不一致时，一律以上游为准；参考项目的“改进”不是需求。
-- `cargo xtask check` 的 `reference-copy` 检查会扫描长逻辑行：与本机参考项目逐字相同即报 problem。
+- `cargo test -p freehand-gates --test gates repository_static_checks_pass` 的 `reference-copy` 检查会扫描长逻辑行：与本机参考项目逐字相同即报 problem。
 - 新实现若确实参考了它的某个**方法/结构**，在提交说明与对应 `docs/audit/F-reference.md` 中写明“只借思路”，
   但不得出现成段相同代码。

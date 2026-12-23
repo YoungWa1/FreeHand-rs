@@ -1,5 +1,5 @@
 diff --git a/app.js b/app.js
-index b60436f..08f293b 100644
+index b60436f..b8b120d 100644
 --- a/app.js
 +++ b/app.js
 @@ -91,7 +91,7 @@ const view = {
@@ -7,7 +7,7 @@ index b60436f..08f293b 100644
    userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
    busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
 -  assetTimer: null,
-+  assetTimer: null, latestSettle: 0,
++  assetTimer: null, latestSettle: 0, sendMode: "steer",
  };
  // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
  const recall = (key, fallback) => {
@@ -358,7 +358,46 @@ index b60436f..08f293b 100644
      note.onclick = () => {
        window.focus();
        if (desktop && desktop.focus) desktop.focus();
-@@ -2786,7 +2871,7 @@ function drawTitle() {
+@@ -2721,6 +2806,25 @@ function initPanelResize() {
+ }
+ 
+ // ---- state: the header, the composer's bar ------------------------------------------------------------------------
++// What a message written while the model works does: insert into the running reply (steer), or wait for this turn
++// to finish (queue). A visible choice beside the model chip instead of a confirmation dialog; it sticks for the page.
++const sendMode = () => (view.sendMode === "queue" ? "queue" : "steer");
++function drawInsertMode() {
++  const busy = Boolean(view.state && view.state.busy);
++  const mode = sendMode();
++  const button = $("insert-mode");
++  button.hidden = !busy;
++  button.dataset.mode = mode;
++  const label = mode === "queue" ? "Queue" : "Insert";
++  if (button.dataset.label !== label) {
++    button.dataset.label = label;
++    button.replaceChildren(el("span", "", label), icon("down"));
++  }
++  button.title = mode === "queue"
++    ? "Enter queues this message for after this session. Click to insert it after this turn"
++    : "Enter inserts this message after this turn. Click to queue it for after this session";
++  button.setAttribute("aria-label", label);
++}
+ // One button: send; while the model works and the input is empty, stop. With something typed it sends that to the
+ // model as it works (steering it where the service can, else for its next step).
+ function drawSendButton() {
+@@ -2738,10 +2842,11 @@ function drawSendButton() {
+     send.replaceChildren(icon(stop ? "stop" : "send"));
+   }
+   send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
+-    : busy ? "Steer (Enter)"
++    : busy ? (sendMode() === "queue" ? "Queue (Enter)" : "Insert (Enter)")
+       : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
+         : "Send (Enter)";
+   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
++  drawInsertMode();
+ }
+ function drawStopping() {
+   // State refreshes must use the same label path as tool events, not overwrite a model-provided description.
+@@ -2786,7 +2891,7 @@ function drawTitle() {
    // the open session by its live state: its row is only as fresh as the last overview
    const busy = atWork(st) || rows.some((r) => r.busy && r.id !== view.session);
    const unseen = rows.some(unreadRow);
@@ -367,11 +406,16 @@ index b60436f..08f293b 100644
  }
  
  // The model and the effort of this session. Before there is one: those a session started here would get, or those
-@@ -2969,669 +3054,11 @@ function hint() {
+@@ -2967,671 +3072,14 @@ function hint() {
+   const busy = view.state && view.state.busy;
+   const stopping = busy && view.state && view.state.stopping;
    const left = stopping ? "Stopping…"
-     : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
-       : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
+-    : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
+-      : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
 -    : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
++    : busy ? (sendMode() === "queue"
++      ? `Enter queues after this session · ${MOD}Enter inserts · Esc stops`
++      : `Enter inserts after this turn · ${MOD}Enter queues · Esc stops`)
 +    : view.state && view.state.elsewhere ? "Working in another FreeHand-rs window or terminal: followed here as it goes"
        : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
    $("hint").replaceChildren(el("span", "", left));
@@ -1038,7 +1082,7 @@ index b60436f..08f293b 100644
  // ---- sessions -----------------------------------------------------------------------------------------------------
  let sessionLoad = 0;
  let sessionReady = null;
-@@ -3830,7 +3257,10 @@ async function openSession(id, carry = false, onOpen) {
+@@ -3830,7 +3278,10 @@ async function openSession(id, carry = false, onOpen) {
    if (!current()) return false;
    refreshChanged();
    await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
@@ -1050,7 +1094,7 @@ index b60436f..08f293b 100644
      view.stream = stream;
      const ready = () => {
        if (sessionReady === ready) sessionReady = null;
-@@ -3846,6 +3276,24 @@ async function openSession(id, carry = false, onOpen) {
+@@ -3846,6 +3297,24 @@ async function openSession(id, carry = false, onOpen) {
        }
        const ev = JSON.parse(message.data);
        if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
@@ -1075,7 +1119,7 @@ index b60436f..08f293b 100644
        if (ev.type === "hello") {
          if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
          else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
-@@ -3858,12 +3306,21 @@ async function openSession(id, carry = false, onOpen) {
+@@ -3858,12 +3327,21 @@ async function openSession(id, carry = false, onOpen) {
        ready();
      };
      stream.onerror = () => {
@@ -1101,7 +1145,7 @@ index b60436f..08f293b 100644
        }
        ready();
      };
-@@ -3905,7 +3362,7 @@ async function createSession() {
+@@ -3905,7 +3383,7 @@ async function createSession() {
      const folder = el("div", "trust-folder");
      folder.title = err.project;
      folder.append(icon("folder"), el("span", "", short(err.project)));
@@ -1110,7 +1154,16 @@ index b60436f..08f293b 100644
        + "Use a container for code you do not trust."));
      const trusted = await choose("Do you trust the files in this folder?", about, [
        { value: true, label: "Yes, I trust this folder", detail: "Its AGENTS.md and project skills are loaded" },
-@@ -4491,24 +3948,29 @@ async function send(mode = "steer") {
+@@ -4358,7 +3836,7 @@ function waitingNode(entry) {
+   node.dataset.mode = entry.mode || "";
+   if (entry.id) node.dataset.id = entry.id;
+   const details = el("details"), summary = el("summary");
+-  const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
++  const how = entry.mode === "queue" ? "Queued for after this session" : "Waiting to be sent";
+   const message = splitMessageFiles(entry.text);
+   const preview = message.text.split("\n")[0]
+     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
+@@ -4491,24 +3969,29 @@ async function send(mode = "steer") {
    view.sending = true;
    view.sentAt = Date.now();
    const images = view.images, files = view.files;
@@ -1154,7 +1207,7 @@ index b60436f..08f293b 100644
    };
    input.value = "";
    view.images = [];
-@@ -4516,7 +3978,8 @@ async function send(mode = "steer") {
+@@ -4516,7 +3999,8 @@ async function send(mode = "steer") {
    drawThumbs();
    grow();
    try {
@@ -1164,7 +1217,7 @@ index b60436f..08f293b 100644
      log.querySelector(".welcome")?.remove();
      view.sentPics = images.length ? images.map((i) => i.url) : null;
      const body = { mode, text: withFiles(text, files), images: images.map(({ name, data }) => ({ name, data })) };
-@@ -4541,8 +4004,8 @@ async function send(mode = "steer") {
+@@ -4541,8 +4025,8 @@ async function send(mode = "steer") {
      }
    } catch (err) {
      view.sentPics = null;
@@ -1175,7 +1228,7 @@ index b60436f..08f293b 100644
      if (/freehand login/.test(err.message)) connect("chatgpt");
    } finally {
      view.sending = false;
-@@ -5747,18 +5210,18 @@ const showContext = guard(async () => {
+@@ -5747,18 +5231,18 @@ const showContext = guard(async () => {
  const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
                ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
                ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
@@ -1198,7 +1251,7 @@ index b60436f..08f293b 100644
    trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
    about: ["About", ""],
  };
-@@ -6138,7 +5601,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6138,7 +5622,7 @@ async function openSettings(tab = null, adding = null) {
          mark.src = "favicon.svg";
          mark.alt = "";
          const words = el("div");
@@ -1207,31 +1260,37 @@ index b60436f..08f293b 100644
                       el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
          hero.append(mark, words);
          pane.append(hero, el("h3", "", "Where things are"));
-@@ -6249,7 +5712,12 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
+@@ -6249,7 +5733,18 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform
  // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
  const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
  
 -$("composer").addEventListener("submit", (event) => { event.preventDefault(); send(); });
-+// A message sent while the model is working goes straight in as steer (Enter; Ctrl/Cmd+Enter queues for the
-+// next turn), with no confirmation dialog.
++// A message sent while the model is working follows the visible insert-mode choice beside the model chip (insert
++// into the running reply, or queue for after this turn); Ctrl/Cmd+Enter always queues, with no confirmation dialog.
 +$("composer").addEventListener("submit", (event) => {
 +  event.preventDefault();
-+  send("steer");
++  send(view.state && view.state.busy ? sendMode() : "steer");
++});
++$("insert-mode").addEventListener("click", () => {
++  view.sendMode = sendMode() === "queue" ? "steer" : "queue";
++  drawSendButton();
++  hint();
++  input.focus();
 +});
  input.addEventListener("input", (event) => {
    if (view.settingInput) return;
    window.freehandSuggestions?.editing();
-@@ -6285,7 +5753,8 @@ input.addEventListener("keydown", (event) => {
+@@ -6285,7 +5780,8 @@ input.addEventListener("keydown", (event) => {
      event.preventDefault();
    } else if (event.key === "Enter" && !event.shiftKey) {
      event.preventDefault();
 -    send(event.metaKey || event.ctrlKey ? "queue" : "steer");
 +    const mod = event.metaKey || event.ctrlKey;
-+    send(mod ? "queue" : "steer");
++    send(mod ? "queue" : view.state && view.state.busy ? sendMode() : "steer");
    } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
      const next = continueList(input.value, input.selectionStart);
      if (!next) return;
-@@ -6408,6 +5877,13 @@ $("latest").addEventListener("click", () => {
+@@ -6408,6 +5904,13 @@ $("latest").addEventListener("click", () => {
    view.unseenContent = false;
    lastScrollTop = log.scrollTop;
    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
@@ -1245,7 +1304,7 @@ index b60436f..08f293b 100644
  });
  const find = $("find");
  function search(on) {
-@@ -6551,7 +6027,7 @@ const removeProject = guard(async (p) => {
+@@ -6551,7 +6054,7 @@ const removeProject = guard(async (p) => {
    const next = sessionGroups(view.overview).find((other) => other.path !== p.path && !other.missing);
    if (p.path !== view.cwd) await loadOverview();
    else if (next) await openFolder(next.path);
@@ -1255,9 +1314,18 @@ index b60436f..08f293b 100644
  });
  $("add-project").addEventListener("click", () => addProject());
 diff --git a/i18n.js b/i18n.js
-index d95599d..8f0b323 100644
+index d95599d..9c86f64 100644
 --- a/i18n.js
 +++ b/i18n.js
+@@ -11,7 +11,7 @@
+     "Through your gateway": "通过你的网关", "Authentication": "认证方式",
+     "Endpoint key": "接口密钥", "Available models": "可用模型",
+     "Collapse queued message": "收起排队消息",
+-    "Waiting messages": "待发送消息", "Queued for after this turn": "排队中，当前轮结束后发送",
++    "Waiting messages": "待发送消息", "Queued for after this session": "排队中，当前会话完成后发送",
+     "Waiting to be sent": "等待发送",
+     ["This running service cannot queue a separate turn. Your message has not been sent. "
+       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough."]:
 @@ -34,7 +34,7 @@
      "Search": "搜索", "Filter sessions": "筛选会话", "Navigation": "导航",
      "More actions…": "更多操作…", "Export…": "导出…", "Loading changes…": "正在加载改动…",
@@ -1267,7 +1335,24 @@ index d95599d..8f0b323 100644
      "Your model. Your files. Room to get things done.": "用你选择的模型，在你的文件里，把想法变成成果。",
      "Local file": "本地文件", "Attached files": "附件",
      "Add images or files (or paste, or drop them here)": "添加图片或文件（也可以粘贴或拖入）",
-@@ -190,9 +190,12 @@
+@@ -178,6 +178,16 @@
+     "Each new session gets its own local work folder. Files stay when you close the app.":
+       "每个新会话都有自己的本地工作目录，关闭应用后文件仍会保留。",
+     "/ commands · @ files · ! your own shell": "/ 命令 · @ 文件 · ! 你自己的 shell",
++    "Insert": "插入",
++    "Queue": "排队",
++    "Insert (Enter)": "插入（Enter）",
++    "Queue (Enter)": "排队（Enter）",
++    "Enter inserts this message after this turn. Click to queue it for after this session": "Enter 在当前回合后插入这条消息。点击改为排队，当前会话完成后发送",
++    "Enter queues this message for after this session. Click to insert it after this turn": "Enter 排队，当前会话完成后发送这条消息。点击改为在当前回合后插入",
++    "Enter inserts after this turn · ⌘Enter queues · Esc stops": "Enter 当前回合后插入 · ⌘Enter 排队 · Esc 停止",
++    "Enter inserts after this turn · Ctrl+Enter queues · Esc stops": "Enter 当前回合后插入 · Ctrl+Enter 排队 · Esc 停止",
++    "Enter queues after this session · ⌘Enter inserts · Esc stops": "Enter 当前会话完成后发送 · ⌘Enter 插入 · Esc 停止",
++    "Enter queues after this session · Ctrl+Enter inserts · Esc stops": "Enter 当前会话完成后发送 · Ctrl+Enter 插入 · Esc 停止",
+     "Enter steers · ⌘Enter queues · Esc stops": "Enter 引导 · ⌘Enter 排队 · Esc 停止",
+     "Enter steers · Ctrl+Enter queues · Esc stops": "Enter 引导 · Ctrl+Enter 排队 · Esc 停止",
+     "Enter sends for the next step · ⌘Enter queues · Esc stops": "Enter 下一步读入 · ⌘Enter 排队 · Esc 停止",
+@@ -190,9 +200,12 @@
      "queue until the current turn finishes": "排队，当前任务完成后发送",
      "Esc stops the model · Enter steers it as it works": "Esc 停止模型 · Enter 在其工作时引导它",
      "Esc stops the model · Enter queues a message for its next step": "Esc 停止模型 · Enter 为下一步排队一条消息",
@@ -1281,7 +1366,7 @@ index d95599d..8f0b323 100644
      "Worked": "已完成",
      "Back to latest ↓": "回到最新 ↓",
      "What should the model do?": "希望模型做些什么？",
-@@ -250,14 +253,27 @@
+@@ -250,14 +263,27 @@
      [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
      [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
      [/^ since “(.+)”$/, " 自“$1”以来"],
@@ -1309,7 +1394,7 @@ index d95599d..8f0b323 100644
      for (const [re, to] of patterns) if (re.test(key)) return key.replace(re, to);
      return null;
    };
-@@ -281,8 +297,8 @@
+@@ -281,8 +307,8 @@
      "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
      "This service does not list its models. Type a model's name to use it.":
        "该服务没有提供模型列表。输入模型名称即可使用。",
@@ -1320,7 +1405,7 @@ index d95599d..8f0b323 100644
      "Your ChatGPT plan": "你的 ChatGPT 订阅", "Continue with ChatGPT": "使用 ChatGPT 登录",
      "Add a key": "添加密钥", "Hide other providers": "收起其他服务商", "saved": "已保存",
      "The model's thinking": "模型的思考过程",
-@@ -295,7 +311,7 @@
+@@ -295,7 +321,7 @@
      "This browser cannot show notifications.": "这个浏览器无法显示通知。",
      "Nothing spent in this period.": "这段时间没有花费。",
      "Open in editor": "在编辑器中打开",
@@ -1329,7 +1414,7 @@ index d95599d..8f0b323 100644
      "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
      "Terminal drawer": "终端抽屉", "Side panel": "侧边面板",
      ["Defaults for new conversations. Existing conversations keep their configuration. Keys stay in Account "
-@@ -339,31 +355,31 @@
+@@ -339,31 +365,31 @@
    });
    // the first things a new person meets: connecting a model, and whether a folder is trusted
    Object.assign(zh, {
@@ -1371,7 +1456,7 @@ index d95599d..8f0b323 100644
    );
    // what the foot of the page says after an action (said with a capital)
    Object.assign(zh, {
-@@ -378,8 +394,8 @@
+@@ -378,8 +404,8 @@
        "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
      "Requires a local file path": "需要本地文件路径",
      "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
@@ -1382,7 +1467,7 @@ index d95599d..8f0b323 100644
      "The sign-in could not start": "无法开始登录",
      "Choose a unique modified shortcut. Editing and system shortcuts are reserved.":
        "请选择一个未被占用、带修饰键的快捷键。编辑类和系统快捷键已被保留。",
-@@ -437,7 +453,7 @@
+@@ -437,7 +463,7 @@
        "重启本地服务后即可使用下一问建议。请停止并重新启动 freehand web，然后打开新的地址；仅刷新页面不会更新后端。",
      "Applies after the current turn": "将在当前轮次结束后生效",
      "This conversation and new ones": "当前会话及新会话",
@@ -1391,7 +1476,7 @@ index d95599d..8f0b323 100644
      "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
      "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
      "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
-@@ -448,12 +464,12 @@
+@@ -448,12 +474,12 @@
      "Instructions you keep for particular kinds of task, read by the model when one matches.":
        "为特定任务准备的说明，任务匹配时模型会读取。",
      "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
@@ -1408,7 +1493,7 @@ index d95599d..8f0b323 100644
      "Sign in or save a key once; every connection to that service uses it. Keys stay on this computer.":
        "登录或保存一次密钥，连接该服务的所有连接都会使用它。密钥保存在本机。",
      "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
-@@ -467,8 +483,8 @@
+@@ -467,8 +493,8 @@
      "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
      "Pick another service below with Make default. Conversations already open keep the one they started with.":
        "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
@@ -1419,7 +1504,7 @@ index d95599d..8f0b323 100644
      "As text, as a title you can open, or not at all":
        "显示为文字、可展开的标题，或不显示",
      "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
-@@ -497,6 +513,13 @@
+@@ -497,6 +523,13 @@
      "Nothing to commit": "没有可提交的内容", "Git actions": "Git 操作",
      "Close (Esc)": "关闭（Esc）", "Show": "显示", "Sort by": "排序",
      "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
@@ -1433,7 +1518,7 @@ index d95599d..8f0b323 100644
    });
    patterns.push(
      [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
-@@ -523,15 +546,79 @@
+@@ -523,15 +556,252 @@
      [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
        "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
    );
@@ -1495,6 +1580,179 @@ index d95599d..8f0b323 100644
 +    [new RegExp("^Push goes to (.+)\\.$"), "推送到 $1。"],
 +    [new RegExp("^Backup: (.+)$"), "备份：$1"],
 +  );
++  // Interface prompts that were still English in Chinese mode (audit 2026-12-23). Keep keys as the English text
++  // the page renders; dynamic messages with a name or count are patterns below.
++  Object.assign(zh, {
++    // app.js: connection, errors, endings, tool chrome and shortcut help
++    "FreeHand-rs's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
++      "无法连接 FreeHand-rs 服务。`freehand web` 还在运行吗？你输入的内容已保留。",
++    "This page is from a server that has since restarted. Open the address `freehand web` printed (running it again prints it); what you typed is kept.":
++      "此页面来自一个已经重启过的服务。请打开 `freehand web` 打印的地址（重新运行会再次打印）；你输入的内容已保留。",
++    "This conversation has no asset ticket; reopen it.": "此会话没有资源票据，请重新打开。",
++    "This page is from a server that does not issue session tickets; reload it.":
++      "此页面来自不支持会话票据的服务，请重新加载。",
++    "diagnostics copied": "诊断信息已复制",
++    "New content · Back to latest ↓": "有新内容 · 回到最新 ↓",
++    "Bash command": "Bash 命令", "Command output": "命令输出", "(no output)": "（无输出）",
++    "Work details": "工作详情", "File actions": "文件操作", "No matches": "没有匹配结果",
++    "Limit": "上限",
++    "The provider's safety classifier stopped this response; nothing from it was kept.":
++      "服务提供方的安全分类器拦截了此回复，其中内容均未保留。",
++    "The conversation no longer fits the model's context window.": "对话已超出模型的上下文窗口。",
++    "Usage limit reached.": "已达到用量上限。",
++    "Stopped at the limit of model calls for one turn.": "已达单轮模型调用次数上限，已停止。",
++    "Stopped at this session's cost limit.": "已达此会话的费用上限，已停止。",
++    "The model is editing its context": "模型正在编辑其上下文",
++    "You edited the context": "你编辑了上下文", "The model edited its context": "模型编辑了其上下文",
++    "another FreeHand-rs window or terminal": "另一个 FreeHand-rs 窗口或终端",
++    "Stopped mid-reply: the model has what it wrote so far.": "回复中途停止：模型已获得目前写出的内容。",
++    "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
++      "回复中途停止：模型不会保留这部分内容，刷新后即消失。",
++    "The turn failed.": "本轮失败。",
++    "The service this conversation uses": "此会话使用的服务",
++    "Set when the model is done, for your next message": "模型完成后设置，用于你的下一条消息",
++    "For the session your message starts": "用于你消息开启的会话",
++    "Eight images at most": "最多八张图片", "Not a text file": "不是文本文件", "Could not read this file": "无法读取此文件",
++    "reply copied": "回复已复制", "path copied": "路径已复制", "code copied": "代码已复制",
++    "working directory copied": "工作目录已复制", "Unwrap lines": "取消折行",
++    "Keys and commands": "按键与命令", "send; while working, steer": "发送；模型工作时则引导",
++    "queue until the current turn finishes": "排队，等到当前回合结束", "a new line": "换行",
++    "what you sent before": "你之前发送过的内容", "stop the model; close a menu or panel": "停止模型；关闭菜单或面板",
++    "show or hide the sidebar": "显示或隐藏侧栏", "this list": "此列表", "rename this session": "重命名此会话",
++    "run in your own shell and share it": "在你自己的 shell 中运行并共享", "run without sharing": "运行但不共享",
++    "mention a file": "提及文件", "there is no session yet": "还没有会话",
++    "The model sees this with your next message": "模型会在你的下一条消息中看到此内容",
++    "Not shared with the model": "未与模型共享",
++    "since your last message": "自你上一条消息以来", "Revert anyway": "仍然还原",
++    "Commands": "命令", "Output": "输出", "Notes": "备注",
++    "Stop and restart freehand web, then reopen its address.": "请停止并重新启动 freehand web，然后重新打开其地址。",
++    "This may increase your costs. Each suggestion sends recent conversation text to this conversation's model in a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. Suggestions never send themselves.":
++      "这可能会增加你的费用。每次建议都会把最近的对话文本放在单独的请求中发送给此会话的模型，不计入其费用统计。取消无法撤销已经计费的 token。建议不会自动发送。",
++    // / commands
++    "start a new session in this folder": "在此文件夹中新建会话", "switch the model": "切换模型",
++    "what the files changed since your last message": "自你上一条消息以来的文件改动",
++    "put the files back as they were before your last message": "把所有文件还原到你上一条消息之前的状态",
++    "go back to before one of your messages": "回退到你某条消息之前", "give this session a title": "为当前会话起标题",
++    "save this session as a web page": "将此会话保存为网页", "copy the model's last reply": "复制模型的最后一条回复",
++    "pin this session to the top of its project, or unpin it": "将此会话置顶到项目顶部，或取消置顶",
++    "archive this session (search still finds it)": "归档此会话（仍可搜索到）",
++    "the skills a session here is told about": "此目录会话可用的技能",
++    "sign in, or add an API key": "登录或添加 API 密钥", "theme, notifications and the rest": "主题、通知及其他设置",
++    // sessions-panel.js
++    "Something went wrong.": "出了点问题。", "draft in its input": "输入框中有草稿",
++    "(this folder is gone)": "（此文件夹已不存在）", "Project menu": "项目菜单",
++    "No session matches.": "没有匹配的会话。", "Searching…": "正在搜索…",
++    // state.js: draft sync and recovery
++    "Desktop recovery backup could not be saved. Check disk space.": "无法保存桌面恢复备份，请检查磁盘空间。",
++    "Draft storage unavailable": "草稿存储不可用",
++    // workbench.js: settings, connections, Git and worktree dialogs
++    "Connection check timed out. Try again later.": "连接检查超时，请稍后再试。",
++    "Absolute destination path, including the new name. Existing files are never overwritten.":
++      "目标绝对路径，需包含新名称。绝不覆盖已有文件。",
++    "Unknown model": "未知模型", "Move to project": "移动到项目",
++    "Choose a new absolute project folder. Files will be copied or moved there. You will choose how to preserve the original files next.":
++      "选择一个新的项目文件夹绝对路径。文件将被复制或移动过去。接下来你会选择如何保留原文件。",
++    "Copy or move working files?": "复制还是移动工作文件？",
++    "The original conversation and its context stay in place. Moving leaves its working folder empty and old file links may no longer work.":
++      "原会话及其上下文留在原处。移动后原工作文件夹会变空，旧文件链接可能失效。",
++    "Shared workspaces can only be copied.": "共享工作空间只能复制。",
++    "Copy (keep original)": "复制（保留原文件）", "Move files": "移动文件",
++    "Use this branch's configured remote? Git credentials and hooks are used.": "使用此分支已配置的远程仓库？将使用 Git 凭据和钩子。",
++    "Pull is fast-forward only; push never force-pushes.": "拉取仅限快进；推送从不强制推送。",
++    "Set upstream": "设置上游分支", "Remote name for this branch": "此分支的远程仓库名称",
++    "Select files first.": "请先选择文件。", "Discard unstaged changes?": "丢弃未暂存的改动？", "Discard": "丢弃",
++    "Commit staged files?": "提交已暂存的文件？",
++    "Git hooks and signing run as configured. Only the index is committed.": "Git 钩子与签名按配置执行。仅提交暂存区内容。",
++    "Delete branch?": "删除分支？", "Only merged branches can be deleted here. Worktrees are kept.": "此处只能删除已合并的分支。工作树会保留。",
++    "Merge": "合并", "Commit": "提交", "New branch": "新建分支", "Branch name": "分支名称", "Local branches and commits are kept.": "本地分支与提交会保留。",
++    "Remote name": "远程仓库名称", "For example: origin": "例如：origin", "Remote URL": "远程仓库 URL",
++    "HTTPS or git@host:repository; no embedded passwords.": "HTTPS 或 git@host:repository；不要把密码写进 URL。",
++    "Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index while sharing repository history.":
++      "共享同一文件夹的并行会话可能互相干扰。工作树能隔离文件与 Git 索引，同时共享仓库历史。",
++    "Detached HEAD": "游离 HEAD", "Only a clean worktree without active conversations can be removed.": "只能移除没有活动会话且干净的工作树。",
++    "Git refuses dirty trees. The branch and history are kept.": "Git 拒绝移除有未提交改动的工作树。分支与历史会保留。",
++    "New worktree": "新建工作树", "New branch name. The folder is managed under FreeHand-rs/worktrees.": "新分支名称。文件夹由 FreeHand-rs/worktrees 管理。",
++    "Use a different local development port, not FreeHand-rs's own service. Example: http://localhost:3000":
++      "请使用其他本地开发端口，不要使用 FreeHand-rs 自己的服务。例如：http://localhost:3000",
++    "Override service_tier": "覆盖 service_tier", "Custom": "自定义",
++    // index.html
++    "Insert into the running reply": "插入到运行中的回复",
++  });
++  patterns.push(
++    // app.js: dynamic notices, toasts and aria labels
++    [/^The server answered (.+)\.$/, "服务器返回了 $1。"],
++    [/^Unexpected interface error: (.+)$/, "界面意外错误：$1"],
++    [/^Unexpected error: (.+)$/, "意外错误：$1"],
++    [/^The model looked at (.+)$/, "模型查看了 $1"],
++    [/^Not sent: (.+?) · back in the input$/, "未发送：$1 · 已放回输入框"],
++    [/^Not sent: (.+)$/, "未发送：$1"],
++    [/^(.+) · (.+) characters, sent with the message$/, "$1 · $2 个字符，随消息发送"],
++    [/^Remove the image (.+)$/, "移除图片 $1"],
++    [/^(.+): only images and text files go with a message here\. Put it in the project and mention it with @, or attach it as a local file in the desktop app$/,
++      "$1：这里只能随消息发送图片和文本文件。请把它放进项目并用 @ 提及，或在桌面版中将其作为本地文件添加。"],
++    [/^Too large · limit (.+)$/, "过大 · 上限 $1"],
++    [/^(.+) \(sent to the model\)$/, "$1（发送给模型）"],
++    [/^model: (.+), for this new session · reasoning effort (.+) → (.+) \((.+) takes (.+)\)$/,
++      "模型：$1，用于这个新会话 · 推理强度 $2 → $3（$4 支持 $5）"],
++    [/^model: (.+), for this new session$/, "模型：$1，用于这个新会话"],
++    [/^model: (.+), from your next message · reasoning effort (.+) → (.+) \((.+) takes (.+)\)$/,
++      "模型：$1，从下一条消息开始生效 · 推理强度 $2 → $3（$4 支持 $5）"],
++    [/^model: (.+), from your next message$/, "模型：$1，从下一条消息开始生效"],
++    [/^model: (.+)$/, "模型：$1"],
++    [/^The reasoning effort of (.+) is set by the model$/, "$1 的推理强度由模型决定"],
++    [/^Revert (.+)\?$/, "还原 $1？"],
++    [/^Back as (?:it was|they were) since your last message\. The other files keep their changes; the model is told with your next message\.$/,
++      "回到你上一条消息之前的状态。其他文件保留其改动；模型会在你的下一条消息中得知。"],
++    [/^Back as (?:it was|they were) since “(.+)”\. The other files keep their changes; the model is told with your next message\.$/,
++      "回到“$1”之前的状态。其他文件保留其改动；模型会在你的下一条消息中得知。"],
++    [/^Put every file back as it was since your last message$/, "把所有文件还原到你上一条消息之前的状态"],
++    [/^Put every file back as it was since “(.+)”$/, "把所有文件还原到“$1”之前的状态"],
++    [/^(.+) also changed after the agent edited (?:it|them), in the same places\. Reverting replaces those changes; you can put them back afterwards\.$/,
++      "$1 也在智能体编辑后于相同位置发生了改动。还原会替换这些改动；之后你可以把它们放回去。"],
++    [/^rewound; your changes to (.+) were replaced$/, "已回退；你对 $1 的改动已被替换"],
++    [/^(\d+) files? put back$/, "$1 个文件已放回"],
++    [/^(\d+) items?, about (.+) tokens of (.+)\. This is the transcript the model reads on every step and edits itself: when something is no longer needed, it cuts it out\. Nothing here changes it\.$/,
++      "$1 项，约 $2 个 token（上下文共 $3）。这是模型每一步都会读取并自行编辑的上下文记录：当某些内容不再需要时，它会将其删去。这里的任何内容都不会改变它。"],
++    [/^(\d+) items?, about (.+) tokens\. This is the transcript the model reads on every step and edits itself: when something is no longer needed, it cuts it out\. Nothing here changes it\.$/,
++      "$1 项，约 $2 个 token。这是模型每一步都会读取并自行编辑的上下文记录：当某些内容不再需要时，它会将其删去。这里的任何内容都不会改变它。"],
++    [/^There is a server named (.+) already\. Replace it\?$/, "已存在名为 $1 的服务器。要替换它吗？"],
++    [/^Running (.+) in your shell · Esc stops it$/, "正在你的 shell 中运行 $1 · Esc 停止"],
++    [/^Shared with the model: (.+)$/, "已与模型共享：$1"],
++    [/^(.+) of (.+) tokens in context$/, "上下文 $1 / $2 个 token"],
++    // sessions-panel.js
++    [/^Menu of (.+)$/, "$1 的菜单"],
++    [/^(\d+ conversations?) working$/, "$1 正在处理中"],
++    [/^(\d+ conversations?) finished since you last looked$/, "自你上次查看后已有 $1 完成"],
++    [/^Only archived conversations$/, "仅显示已归档会话"], [/^Only archived sessions$/, "仅显示已归档会话"],
++    [/^Archived sessions \((.+)\)…$/, "已归档会话（$1）…"],
++    [/^Archived in (.+)$/, "归档于 $1"],
++    [/^Show (\d+) more projects?$/, "再显示 $1 个项目"],
++    // state.js: draft sync failure (the local service did not answer the save in time)
++    [/^Changes have not synced to the local service: the local service did not respond\. Retrying automatically; keep this window open or export your draft\.$/,
++      "改动尚未同步到本地服务：本地服务没有响应。正在自动重试；请保持此窗口打开或导出草稿。"],
++    [/^Changes have not synced to the local service: (.+)\. Retrying automatically; keep this window open or export your draft\.$/,
++      "改动尚未同步到本地服务：$1。正在自动重试；请保持此窗口打开或导出草稿。"],
++    // workbench.js
++    [/^More for (.+)$/, "$1 的更多操作"], [/^Override (.+)$/, "覆盖 $1"],
++  );
++  Object.assign(zh, {
++    "The unsent message was kept in its original conversation's draft.": "未发送的消息已保留在原会话的草稿中。",
++  });
++  patterns.push(
++    [/^(.+) is not a command here \((.+)\?\)\. Type \/ to see them; start with a space to send it to the model as it is\.$/,
++      "$1 在这里不是命令（你要找的是 $2？）。输入 / 查看可用命令；以空格开头可直接把内容原样发送给模型。"],
++    [/^(.+) is not a command here\. Type \/ to see them; start with a space to send it to the model as it is\.$/,
++      "$1 在这里不是命令。输入 / 查看可用命令；以空格开头可直接把内容原样发送给模型。"],
++    [/^(\d+) turns · (\d+)–(\d+) of (\d+)$/, "$1 个回合 · 第 $2–$3 个，共 $4 个"],
++    [/^Turn (\d+): (.+)$/, "第 $1 回合：$2"],
++    [/^Use “(.+)”$/, "使用“$1”"], [/^Close (.+)$/, "关闭 $1"], [/^Contents · (.+)$/, "内容 · $1"],
++    [/^Remove (.+)$/, "移除 $1"], [/^Select (.+)$/, "选择 $1"],
++  );
++  patterns.push(
++    [/^“(.+)”\nIt is moved to the trash folder in FreeHand-rs's home, not erased\. The files it changed stay as they are\.$/,
++      "“$1”\n它会被移到 FreeHand-rs 主目录下的废纸篓，并未真正删除。它改动过的文件保持原样。"],
++    [/^Running: (d+)$/, "运行中：$1"], [/^Needs review: (d+)$/, "待查看：$1"],
++  );
 +  const zhLower = new Map(Object.keys(zh).map((k) => [k.toLowerCase(), zh[k]]));
    const originals = new WeakMap();
    let language = "en", scheduled = false;
@@ -1516,7 +1774,7 @@ index d95599d..8f0b323 100644
    function update() {
      scheduled = false;
      for (const root of document.querySelectorAll(roots)) {
-@@ -558,8 +645,9 @@
+@@ -558,8 +828,9 @@
            // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
            const to = original === null ? null : translate(original);
            if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
@@ -1528,7 +1786,7 @@ index d95599d..8f0b323 100644
          }
        }
      }
-@@ -567,7 +655,15 @@
+@@ -567,7 +838,15 @@
    const observer = new MutationObserver(() => {
      if (!scheduled) { scheduled = true; requestAnimationFrame(update); }
    });
@@ -1735,7 +1993,7 @@ index 84ae5d2..3d96092 100644
          value(data.config_ok ? tr("Valid", "有效") : tr("Invalid", "无效")));
        if (!data.config_ok) config.append(button(tr("Back up and reset…", "备份并重置…"), async () => {
 diff --git a/index.html b/index.html
-index a87041d..bcc4bd6 100644
+index a87041d..129cc21 100644
 --- a/index.html
 +++ b/index.html
 @@ -4,7 +4,7 @@
@@ -1758,7 +2016,15 @@ index a87041d..bcc4bd6 100644
        </span>
        <span class="brand-tools">
          <button id="hide-side" class="icon" type="button" aria-label="Hide the sidebar"></button>
-@@ -141,6 +141,7 @@
+@@ -119,6 +119,7 @@
+                   aria-label="Attach images or files"></button>
+           <span class="grow"></span>
+           <button id="model" class="chip" type="button" title="Model and reasoning effort" hidden></button>
++          <button id="insert-mode" class="chip" type="button" title="Insert into the running reply" hidden></button>
+           <button id="send" class="round" type="submit" title="Send (Enter)"></button>
+         </div>
+       </form>
+@@ -141,6 +142,7 @@
  <script src="/md.js"></script>
  <script src="/timeline.js"></script>
  <script src="/state.js"></script>
@@ -1767,7 +2033,7 @@ index a87041d..bcc4bd6 100644
  <script src="/suggestions.js"></script>
  <script src="/i18n.js"></script>
 diff --git a/app.css b/app.css
-index f9a4044..bd3a93f 100644
+index f9a4044..2b49484 100644
 --- a/app.css
 +++ b/app.css
 @@ -469,8 +469,9 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
@@ -1782,6 +2048,16 @@ index f9a4044..bd3a93f 100644
  /* Work opens directly onto readable steps, not another command-count disclosure. */
  .work.cmds > summary { display: none; }
  
+@@ -609,6 +610,9 @@ code.math.display.m-src { display: block; text-align: left; padding: 8px 12px; b
+ }
+ #composer .bar #model .effort { color: var(--muted); white-space: nowrap; }
+ #composer .bar #model .i { width: 14px; height: 14px; color: var(--faint); }
++#composer .bar #insert-mode { display: inline-flex; align-items: center; gap: 5px; color: var(--ink); max-width: 46%; }
++#composer .bar #insert-mode .i { width: 14px; height: 14px; color: var(--faint); }
++#composer .bar #insert-mode[data-mode="queue"] { color: var(--amber); }
+ #thumbs { display: flex; gap: 8px; flex-wrap: wrap; padding: 2px 0 8px; }
+ #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
+ #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
 diff --git a/suggestions.js b/suggestions.js
 index 5a1d7ce..990ece2 100644
 --- a/suggestions.js

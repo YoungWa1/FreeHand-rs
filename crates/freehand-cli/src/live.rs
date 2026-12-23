@@ -782,6 +782,7 @@ $ {command}
     fn rename(&mut self, title: &str) {
         let dir = self.shared().dir.clone();
         let _ = store::set_title(&dir, title);
+        let _ = store::mark_user_title(&dir);
     }
 
     fn new_session(&mut self) -> String {

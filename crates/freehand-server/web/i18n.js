@@ -11,7 +11,7 @@
     "Through your gateway": "通过你的网关", "Authentication": "认证方式",
     "Endpoint key": "接口密钥", "Available models": "可用模型",
     "Collapse queued message": "收起排队消息",
-    "Waiting messages": "待发送消息", "Queued for after this turn": "排队中，当前轮结束后发送",
+    "Waiting messages": "待发送消息", "Queued for after this session": "排队中，当前会话完成后发送",
     "Waiting to be sent": "等待发送",
     ["This running service cannot queue a separate turn. Your message has not been sent. "
       + "Wait for running tasks to finish, then restart the local service; reloading the window is not enough."]:
@@ -178,6 +178,16 @@
     "Each new session gets its own local work folder. Files stay when you close the app.":
       "每个新会话都有自己的本地工作目录，关闭应用后文件仍会保留。",
     "/ commands · @ files · ! your own shell": "/ 命令 · @ 文件 · ! 你自己的 shell",
+    "Insert": "插入",
+    "Queue": "排队",
+    "Insert (Enter)": "插入（Enter）",
+    "Queue (Enter)": "排队（Enter）",
+    "Enter inserts this message after this turn. Click to queue it for after this session": "Enter 在当前回合后插入这条消息。点击改为排队，当前会话完成后发送",
+    "Enter queues this message for after this session. Click to insert it after this turn": "Enter 排队，当前会话完成后发送这条消息。点击改为在当前回合后插入",
+    "Enter inserts after this turn · ⌘Enter queues · Esc stops": "Enter 当前回合后插入 · ⌘Enter 排队 · Esc 停止",
+    "Enter inserts after this turn · Ctrl+Enter queues · Esc stops": "Enter 当前回合后插入 · Ctrl+Enter 排队 · Esc 停止",
+    "Enter queues after this session · ⌘Enter inserts · Esc stops": "Enter 当前会话完成后发送 · ⌘Enter 插入 · Esc 停止",
+    "Enter queues after this session · Ctrl+Enter inserts · Esc stops": "Enter 当前会话完成后发送 · Ctrl+Enter 插入 · Esc 停止",
     "Enter steers · ⌘Enter queues · Esc stops": "Enter 引导 · ⌘Enter 排队 · Esc 停止",
     "Enter steers · Ctrl+Enter queues · Esc stops": "Enter 引导 · Ctrl+Enter 排队 · Esc 停止",
     "Enter sends for the next step · ⌘Enter queues · Esc stops": "Enter 下一步读入 · ⌘Enter 排队 · Esc 停止",
@@ -603,6 +613,179 @@
     [new RegExp("^Merge (.+) into (.+)\\?$"), "把 $1 合并到 $2？"],
     [new RegExp("^Push goes to (.+)\\.$"), "推送到 $1。"],
     [new RegExp("^Backup: (.+)$"), "备份：$1"],
+  );
+  // Interface prompts that were still English in Chinese mode (audit 2026-12-23). Keep keys as the English text
+  // the page renders; dynamic messages with a name or count are patterns below.
+  Object.assign(zh, {
+    // app.js: connection, errors, endings, tool chrome and shortcut help
+    "FreeHand-rs's server cannot be reached. Is `freehand web` still running? What you typed is kept.":
+      "无法连接 FreeHand-rs 服务。`freehand web` 还在运行吗？你输入的内容已保留。",
+    "This page is from a server that has since restarted. Open the address `freehand web` printed (running it again prints it); what you typed is kept.":
+      "此页面来自一个已经重启过的服务。请打开 `freehand web` 打印的地址（重新运行会再次打印）；你输入的内容已保留。",
+    "This conversation has no asset ticket; reopen it.": "此会话没有资源票据，请重新打开。",
+    "This page is from a server that does not issue session tickets; reload it.":
+      "此页面来自不支持会话票据的服务，请重新加载。",
+    "diagnostics copied": "诊断信息已复制",
+    "New content · Back to latest ↓": "有新内容 · 回到最新 ↓",
+    "Bash command": "Bash 命令", "Command output": "命令输出", "(no output)": "（无输出）",
+    "Work details": "工作详情", "File actions": "文件操作", "No matches": "没有匹配结果",
+    "Limit": "上限",
+    "The provider's safety classifier stopped this response; nothing from it was kept.":
+      "服务提供方的安全分类器拦截了此回复，其中内容均未保留。",
+    "The conversation no longer fits the model's context window.": "对话已超出模型的上下文窗口。",
+    "Usage limit reached.": "已达到用量上限。",
+    "Stopped at the limit of model calls for one turn.": "已达单轮模型调用次数上限，已停止。",
+    "Stopped at this session's cost limit.": "已达此会话的费用上限，已停止。",
+    "The model is editing its context": "模型正在编辑其上下文",
+    "You edited the context": "你编辑了上下文", "The model edited its context": "模型编辑了其上下文",
+    "another FreeHand-rs window or terminal": "另一个 FreeHand-rs 窗口或终端",
+    "Stopped mid-reply: the model has what it wrote so far.": "回复中途停止：模型已获得目前写出的内容。",
+    "Stopped mid-reply: the model does not keep this part, and it is gone on a reload.":
+      "回复中途停止：模型不会保留这部分内容，刷新后即消失。",
+    "The turn failed.": "本轮失败。",
+    "The service this conversation uses": "此会话使用的服务",
+    "Set when the model is done, for your next message": "模型完成后设置，用于你的下一条消息",
+    "For the session your message starts": "用于你消息开启的会话",
+    "Eight images at most": "最多八张图片", "Not a text file": "不是文本文件", "Could not read this file": "无法读取此文件",
+    "reply copied": "回复已复制", "path copied": "路径已复制", "code copied": "代码已复制",
+    "working directory copied": "工作目录已复制", "Unwrap lines": "取消折行",
+    "Keys and commands": "按键与命令", "send; while working, steer": "发送；模型工作时则引导",
+    "queue until the current turn finishes": "排队，等到当前回合结束", "a new line": "换行",
+    "what you sent before": "你之前发送过的内容", "stop the model; close a menu or panel": "停止模型；关闭菜单或面板",
+    "show or hide the sidebar": "显示或隐藏侧栏", "this list": "此列表", "rename this session": "重命名此会话",
+    "run in your own shell and share it": "在你自己的 shell 中运行并共享", "run without sharing": "运行但不共享",
+    "mention a file": "提及文件", "there is no session yet": "还没有会话",
+    "The model sees this with your next message": "模型会在你的下一条消息中看到此内容",
+    "Not shared with the model": "未与模型共享",
+    "since your last message": "自你上一条消息以来", "Revert anyway": "仍然还原",
+    "Commands": "命令", "Output": "输出", "Notes": "备注",
+    "Stop and restart freehand web, then reopen its address.": "请停止并重新启动 freehand web，然后重新打开其地址。",
+    "This may increase your costs. Each suggestion sends recent conversation text to this conversation's model in a separate request, not included in its cost counter. Cancelling cannot undo tokens already billed. Suggestions never send themselves.":
+      "这可能会增加你的费用。每次建议都会把最近的对话文本放在单独的请求中发送给此会话的模型，不计入其费用统计。取消无法撤销已经计费的 token。建议不会自动发送。",
+    // / commands
+    "start a new session in this folder": "在此文件夹中新建会话", "switch the model": "切换模型",
+    "what the files changed since your last message": "自你上一条消息以来的文件改动",
+    "put the files back as they were before your last message": "把所有文件还原到你上一条消息之前的状态",
+    "go back to before one of your messages": "回退到你某条消息之前", "give this session a title": "为当前会话起标题",
+    "save this session as a web page": "将此会话保存为网页", "copy the model's last reply": "复制模型的最后一条回复",
+    "pin this session to the top of its project, or unpin it": "将此会话置顶到项目顶部，或取消置顶",
+    "archive this session (search still finds it)": "归档此会话（仍可搜索到）",
+    "the skills a session here is told about": "此目录会话可用的技能",
+    "sign in, or add an API key": "登录或添加 API 密钥", "theme, notifications and the rest": "主题、通知及其他设置",
+    // sessions-panel.js
+    "Something went wrong.": "出了点问题。", "draft in its input": "输入框中有草稿",
+    "(this folder is gone)": "（此文件夹已不存在）", "Project menu": "项目菜单",
+    "No session matches.": "没有匹配的会话。", "Searching…": "正在搜索…",
+    // state.js: draft sync and recovery
+    "Desktop recovery backup could not be saved. Check disk space.": "无法保存桌面恢复备份，请检查磁盘空间。",
+    "Draft storage unavailable": "草稿存储不可用",
+    // workbench.js: settings, connections, Git and worktree dialogs
+    "Connection check timed out. Try again later.": "连接检查超时，请稍后再试。",
+    "Absolute destination path, including the new name. Existing files are never overwritten.":
+      "目标绝对路径，需包含新名称。绝不覆盖已有文件。",
+    "Unknown model": "未知模型", "Move to project": "移动到项目",
+    "Choose a new absolute project folder. Files will be copied or moved there. You will choose how to preserve the original files next.":
+      "选择一个新的项目文件夹绝对路径。文件将被复制或移动过去。接下来你会选择如何保留原文件。",
+    "Copy or move working files?": "复制还是移动工作文件？",
+    "The original conversation and its context stay in place. Moving leaves its working folder empty and old file links may no longer work.":
+      "原会话及其上下文留在原处。移动后原工作文件夹会变空，旧文件链接可能失效。",
+    "Shared workspaces can only be copied.": "共享工作空间只能复制。",
+    "Copy (keep original)": "复制（保留原文件）", "Move files": "移动文件",
+    "Use this branch's configured remote? Git credentials and hooks are used.": "使用此分支已配置的远程仓库？将使用 Git 凭据和钩子。",
+    "Pull is fast-forward only; push never force-pushes.": "拉取仅限快进；推送从不强制推送。",
+    "Set upstream": "设置上游分支", "Remote name for this branch": "此分支的远程仓库名称",
+    "Select files first.": "请先选择文件。", "Discard unstaged changes?": "丢弃未暂存的改动？", "Discard": "丢弃",
+    "Commit staged files?": "提交已暂存的文件？",
+    "Git hooks and signing run as configured. Only the index is committed.": "Git 钩子与签名按配置执行。仅提交暂存区内容。",
+    "Delete branch?": "删除分支？", "Only merged branches can be deleted here. Worktrees are kept.": "此处只能删除已合并的分支。工作树会保留。",
+    "Merge": "合并", "Commit": "提交", "New branch": "新建分支", "Branch name": "分支名称", "Local branches and commits are kept.": "本地分支与提交会保留。",
+    "Remote name": "远程仓库名称", "For example: origin": "例如：origin", "Remote URL": "远程仓库 URL",
+    "HTTPS or git@host:repository; no embedded passwords.": "HTTPS 或 git@host:repository；不要把密码写进 URL。",
+    "Parallel conversations sharing a folder can overlap. A worktree isolates files and the Git index while sharing repository history.":
+      "共享同一文件夹的并行会话可能互相干扰。工作树能隔离文件与 Git 索引，同时共享仓库历史。",
+    "Detached HEAD": "游离 HEAD", "Only a clean worktree without active conversations can be removed.": "只能移除没有活动会话且干净的工作树。",
+    "Git refuses dirty trees. The branch and history are kept.": "Git 拒绝移除有未提交改动的工作树。分支与历史会保留。",
+    "New worktree": "新建工作树", "New branch name. The folder is managed under FreeHand-rs/worktrees.": "新分支名称。文件夹由 FreeHand-rs/worktrees 管理。",
+    "Use a different local development port, not FreeHand-rs's own service. Example: http://localhost:3000":
+      "请使用其他本地开发端口，不要使用 FreeHand-rs 自己的服务。例如：http://localhost:3000",
+    "Override service_tier": "覆盖 service_tier", "Custom": "自定义",
+    // index.html
+    "Insert into the running reply": "插入到运行中的回复",
+  });
+  patterns.push(
+    // app.js: dynamic notices, toasts and aria labels
+    [/^The server answered (.+)\.$/, "服务器返回了 $1。"],
+    [/^Unexpected interface error: (.+)$/, "界面意外错误：$1"],
+    [/^Unexpected error: (.+)$/, "意外错误：$1"],
+    [/^The model looked at (.+)$/, "模型查看了 $1"],
+    [/^Not sent: (.+?) · back in the input$/, "未发送：$1 · 已放回输入框"],
+    [/^Not sent: (.+)$/, "未发送：$1"],
+    [/^(.+) · (.+) characters, sent with the message$/, "$1 · $2 个字符，随消息发送"],
+    [/^Remove the image (.+)$/, "移除图片 $1"],
+    [/^(.+): only images and text files go with a message here\. Put it in the project and mention it with @, or attach it as a local file in the desktop app$/,
+      "$1：这里只能随消息发送图片和文本文件。请把它放进项目并用 @ 提及，或在桌面版中将其作为本地文件添加。"],
+    [/^Too large · limit (.+)$/, "过大 · 上限 $1"],
+    [/^(.+) \(sent to the model\)$/, "$1（发送给模型）"],
+    [/^model: (.+), for this new session · reasoning effort (.+) → (.+) \((.+) takes (.+)\)$/,
+      "模型：$1，用于这个新会话 · 推理强度 $2 → $3（$4 支持 $5）"],
+    [/^model: (.+), for this new session$/, "模型：$1，用于这个新会话"],
+    [/^model: (.+), from your next message · reasoning effort (.+) → (.+) \((.+) takes (.+)\)$/,
+      "模型：$1，从下一条消息开始生效 · 推理强度 $2 → $3（$4 支持 $5）"],
+    [/^model: (.+), from your next message$/, "模型：$1，从下一条消息开始生效"],
+    [/^model: (.+)$/, "模型：$1"],
+    [/^The reasoning effort of (.+) is set by the model$/, "$1 的推理强度由模型决定"],
+    [/^Revert (.+)\?$/, "还原 $1？"],
+    [/^Back as (?:it was|they were) since your last message\. The other files keep their changes; the model is told with your next message\.$/,
+      "回到你上一条消息之前的状态。其他文件保留其改动；模型会在你的下一条消息中得知。"],
+    [/^Back as (?:it was|they were) since “(.+)”\. The other files keep their changes; the model is told with your next message\.$/,
+      "回到“$1”之前的状态。其他文件保留其改动；模型会在你的下一条消息中得知。"],
+    [/^Put every file back as it was since your last message$/, "把所有文件还原到你上一条消息之前的状态"],
+    [/^Put every file back as it was since “(.+)”$/, "把所有文件还原到“$1”之前的状态"],
+    [/^(.+) also changed after the agent edited (?:it|them), in the same places\. Reverting replaces those changes; you can put them back afterwards\.$/,
+      "$1 也在智能体编辑后于相同位置发生了改动。还原会替换这些改动；之后你可以把它们放回去。"],
+    [/^rewound; your changes to (.+) were replaced$/, "已回退；你对 $1 的改动已被替换"],
+    [/^(\d+) files? put back$/, "$1 个文件已放回"],
+    [/^(\d+) items?, about (.+) tokens of (.+)\. This is the transcript the model reads on every step and edits itself: when something is no longer needed, it cuts it out\. Nothing here changes it\.$/,
+      "$1 项，约 $2 个 token（上下文共 $3）。这是模型每一步都会读取并自行编辑的上下文记录：当某些内容不再需要时，它会将其删去。这里的任何内容都不会改变它。"],
+    [/^(\d+) items?, about (.+) tokens\. This is the transcript the model reads on every step and edits itself: when something is no longer needed, it cuts it out\. Nothing here changes it\.$/,
+      "$1 项，约 $2 个 token。这是模型每一步都会读取并自行编辑的上下文记录：当某些内容不再需要时，它会将其删去。这里的任何内容都不会改变它。"],
+    [/^There is a server named (.+) already\. Replace it\?$/, "已存在名为 $1 的服务器。要替换它吗？"],
+    [/^Running (.+) in your shell · Esc stops it$/, "正在你的 shell 中运行 $1 · Esc 停止"],
+    [/^Shared with the model: (.+)$/, "已与模型共享：$1"],
+    [/^(.+) of (.+) tokens in context$/, "上下文 $1 / $2 个 token"],
+    // sessions-panel.js
+    [/^Menu of (.+)$/, "$1 的菜单"],
+    [/^(\d+ conversations?) working$/, "$1 正在处理中"],
+    [/^(\d+ conversations?) finished since you last looked$/, "自你上次查看后已有 $1 完成"],
+    [/^Only archived conversations$/, "仅显示已归档会话"], [/^Only archived sessions$/, "仅显示已归档会话"],
+    [/^Archived sessions \((.+)\)…$/, "已归档会话（$1）…"],
+    [/^Archived in (.+)$/, "归档于 $1"],
+    [/^Show (\d+) more projects?$/, "再显示 $1 个项目"],
+    // state.js: draft sync failure (the local service did not answer the save in time)
+    [/^Changes have not synced to the local service: the local service did not respond\. Retrying automatically; keep this window open or export your draft\.$/,
+      "改动尚未同步到本地服务：本地服务没有响应。正在自动重试；请保持此窗口打开或导出草稿。"],
+    [/^Changes have not synced to the local service: (.+)\. Retrying automatically; keep this window open or export your draft\.$/,
+      "改动尚未同步到本地服务：$1。正在自动重试；请保持此窗口打开或导出草稿。"],
+    // workbench.js
+    [/^More for (.+)$/, "$1 的更多操作"], [/^Override (.+)$/, "覆盖 $1"],
+  );
+  Object.assign(zh, {
+    "The unsent message was kept in its original conversation's draft.": "未发送的消息已保留在原会话的草稿中。",
+  });
+  patterns.push(
+    [/^(.+) is not a command here \((.+)\?\)\. Type \/ to see them; start with a space to send it to the model as it is\.$/,
+      "$1 在这里不是命令（你要找的是 $2？）。输入 / 查看可用命令；以空格开头可直接把内容原样发送给模型。"],
+    [/^(.+) is not a command here\. Type \/ to see them; start with a space to send it to the model as it is\.$/,
+      "$1 在这里不是命令。输入 / 查看可用命令；以空格开头可直接把内容原样发送给模型。"],
+    [/^(\d+) turns · (\d+)–(\d+) of (\d+)$/, "$1 个回合 · 第 $2–$3 个，共 $4 个"],
+    [/^Turn (\d+): (.+)$/, "第 $1 回合：$2"],
+    [/^Use “(.+)”$/, "使用“$1”"], [/^Close (.+)$/, "关闭 $1"], [/^Contents · (.+)$/, "内容 · $1"],
+    [/^Remove (.+)$/, "移除 $1"], [/^Select (.+)$/, "选择 $1"],
+  );
+  patterns.push(
+    [/^“(.+)”\nIt is moved to the trash folder in FreeHand-rs's home, not erased\. The files it changed stay as they are\.$/,
+      "“$1”\n它会被移到 FreeHand-rs 主目录下的废纸篓，并未真正删除。它改动过的文件保持原样。"],
+    [/^Running: (d+)$/, "运行中：$1"], [/^Needs review: (d+)$/, "待查看：$1"],
   );
   const zhLower = new Map(Object.keys(zh).map((k) => [k.toLowerCase(), zh[k]]));
   const originals = new WeakMap();

@@ -22,10 +22,10 @@ pwsh -File build.ps1 test -p freehand-core -- --nocapture
 # 3) 全量测试
 pwsh -File build.ps1 test --workspace --exclude freehand-desktop --no-fail-fast
 
-# 4) 文档 / 验收 / 语料门禁（cargo xtask，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.1.6 作上游基线）
-cargo xtask check                          # 结构/上游/前端清单等静态门禁（原 tools\selfcheck.py，已归档，docs/18 L-87）
-cargo xtask acceptance --strict            # docs/11-acceptance.md 119 条判据（原 tools\acceptance.py，已归档）
-cargo xtask guard --strict                 # 差分语料防篡改 + 留出隔离 + 反作弊静态检查（原 tools\parity_guard.py，已归档）
+# 4) 文档 / 验收 / 语料门禁（`crates/freehand-gates`，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.1.6 作上游基线）
+cargo test -p freehand-gates --test gates repository_static_checks_pass                          # 结构/上游/前端清单等静态门禁（原 tools\selfcheck.py，已归档，docs/18 L-87）
+cargo test -p freehand-gates --test gates acceptance_gate_passes            # docs/11-acceptance.md 119 条判据（原 tools\acceptance.py，已归档）
+cargo test -p freehand-gates --test gates parity_guard_passes                 # 差分语料防篡改 + 留出隔离 + 反作弊静态检查（原 tools\parity_guard.py，已归档）
 #    上游差分台架（parity.py / parity_modelcalls.py / bench.py）与夹具生成器已归档到仓库外（docs/18 L-87）
 #    需要时从 git 历史 d7c65f9 临时恢复运行；0.1.6 重录见 parity/reports/README.md
 
@@ -34,7 +34,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.
 ```
 
 2026-12-22 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；全量测试 **1,963 通过 / 0 失败 / 0 ignored（130 个测试目标；桌面 `--bins` 另 17 通过）**；
-`cargo xtask check`、`cargo xtask acceptance --strict`（119/0/0/0）、`cargo xtask guard --strict` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
+`cargo test -p freehand-gates --test gates repository_static_checks_pass`、`cargo test -p freehand-gates --test gates acceptance_gate_passes`（119/0/0/0）、`cargo test -p freehand-gates --test gates parity_guard_passes` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
 
 ---
 
@@ -50,7 +50,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -Method makensis -ProductVersion 0.1.
 | MSVC 环境 | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat` | 只有它提供 `link.exe`；必须由 `build.ps1` / 打包脚本注入 |
 | Python（可选，仅归档工具） | 仓库日常不再需要；原归档工具已不在工作区（`docs/18` L-87），需要复跑时从 git 历史 `d7c65f9` 临时恢复（见 `parity/reports/README.md`）；本机可用 `%LOCALAPPDATA%` 下 `runtime-medium` 的 py-embed `python.exe` | 3.13.9 |
 | NSIS 3.13 | `%LOCALAPPDATA%\runtime-medium\nsis-3.13` | 原始在 `E:\Agent\.tmp-build\nsis\nsis-3.13`（Low）；`makensis.exe` 写不了 Medium target |
-| 上游基线 | `vendor/freehand-0.1.6`（仓库内，51 文件 / 23,718 行） | `UPSTREAM.lock` 钉住；`xtask` 只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`，不读本机其它目录（R4 §4.2） |
+| 上游基线 | `vendor/freehand-0.1.6`（仓库内，51 文件 / 23,718 行） | `UPSTREAM.lock` 钉住；`freehand-gates` 只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`，不读本机其它目录（R4 §4.2） |
 | 构建产物 | `%LOCALAPPDATA%\fh-target`（`CARGO_TARGET_DIR`） | 也可用任意 Medium 可写目录；**不要**放在 `E:\Agent` 下 |
 | 安装包归档 | `dist\installer\` + `version.json` | 仓库内 |
 
@@ -148,8 +148,8 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 ```
 
 2026-12-22 实测（Windows，Medium 工具链）：`cargo test --workspace --exclude freehand-desktop --no-fail-fast -j 4` **130 个测试目标 / 1,963 通过 / 0 失败 / 0 ignored**；`cargo test -p freehand-desktop --bins` 另 17 通过（`desktop-core --lib` 15 已含在 130 个目标内）。
-静态 `#[test]` 计数（`cargo xtask check`，含 `#[cfg(test)]` 单测）：agent 244、cli 272、core 152、desktop-core 15、extras 45、providers 311、routing 16、server 363、session 78、tui 230、workbench 213（合计 1,956）。
-改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo xtask check` / `cargo xtask acceptance` 会核对。
+静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass`，含 `#[cfg(test)]` 单测）：agent 244、cli 272、core 152、desktop-core 15、extras 45、providers 311、routing 16、server 363、session 78、tui 230、workbench 213（合计 1,956）。
+改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
 
@@ -198,18 +198,18 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 
 ## 5. 门禁与等价性台架
 
-> **2026-12-18 去 Python 化**：本节提到的 Python 工具（`tools/selfcheck.py`、`tools/acceptance.py`、`tools/parity*.py`、`tools/bench.py` 等）已归档到仓库外（`docs/18` L-87）；本机已无该归档目录，需要复跑时从 git 历史 `d7c65f9` 临时恢复（见 `parity/reports/README.md`）。日常等价命令：`cargo xtask check` / `cargo xtask acceptance --strict` / `cargo xtask guard --strict`；以下保留原文供参照。
+> **2026-12-18 去 Python 化**：本节提到的 Python 工具（`tools/selfcheck.py`、`tools/acceptance.py`、`tools/parity*.py`、`tools/bench.py` 等）已归档到仓库外（`docs/18` L-87）；本机已无该归档目录，需要复跑时从 git 历史 `d7c65f9` 临时恢复（见 `parity/reports/README.md`）。日常等价命令：`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` / `cargo test -p freehand-gates --test gates parity_guard_passes`；以下保留原文供参照。
 
-### 5.1 `cargo xtask check`（原 `tools/selfcheck.py --strict`，已归档）
+### 5.1 `cargo test -p freehand-gates --test gates repository_static_checks_pass`（原 `tools/selfcheck.py --strict`，已归档）
 
 机械自检：文档里的 crate 名/测试数/路径/上游行引用、死枚举变体/死导出函数、算了没存的数据、未被生产代码调用的模块、
 `web/` 的 SHA256 清单。退出码 1 表示有 problem。只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`（当前 0.1.6），不读环境变量或本机其它目录（R4 §4.2）。输出里的 `reference-copy` 一行在非 GBK 控制台可能显示乱码，不影响结果。
 
-### 5.2 `cargo xtask acceptance --strict`（原 `tools/acceptance.py --strict`，已归档）
+### 5.2 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（原 `tools/acceptance.py --strict`，已归档）
 
-> **实现**：`cargo xtask acceptance --strict`（`xtask/src/acceptance.rs`，原 `tools/acceptance.py` + `tools/acceptance/*.py` 的 Rust 移植；Python 版已归档）。
-> 判定、汇总与退出码一致；`A-M0-02` 在 xtask 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
-> 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo xtask check` 覆盖原 `selfcheck.py` 的全部 16 项检查。
+> **实现**：`cargo test -p freehand-gates --test gates acceptance_gate_passes`（`crates/freehand-gates/src/acceptance.rs`，原 `tools/acceptance.py` + `tools/acceptance/*.py` 的 Rust 移植；Python 版已归档）。
+> 判定、汇总与退出码一致；`A-M0-02` 在 freehand-gates 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
+> 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo test -p freehand-gates --test gates repository_static_checks_pass` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
 119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-22 实跑：**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（`A-M9-06` 因 0.1.6 parity 报告转 auto-pass），其中 existence 档只核对测试/夹具
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
@@ -217,7 +217,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 ### 5.3 上游基线（只认仓库内 vendor）
 
 - 仓库内 `vendor/freehand-0.1.6`：唯一基线，随仓库分发，`UPSTREAM.lock` 的指纹（51 文件 / 23,718 行）就是它；
-- `cargo xtask check` / `acceptance` 的 `upstream_root` 只认 `vendor/freehand-<UPSTREAM.lock.version>`，不读 `FREEHAND_UPSTREAM` 或本机其它目录（R4 §4.2）；找不到时保持 manual/告警，不会悄悄漂移。
+- `cargo test -p freehand-gates --test gates repository_static_checks_pass` / `acceptance_gate_passes` 的 `upstream_root` 只认 `vendor/freehand-<UPSTREAM.lock.version>`，不读 `FREEHAND_UPSTREAM` 或本机其它目录（R4 §4.2）；找不到时保持 manual/告警，不会悄悄漂移。
 
 ### 5.4 `tools/parity.py` 与 `tools/parity_modelcalls.py`（已归档；0.1.6 已重录，见 `parity/reports/README.md`）
 
@@ -235,9 +235,9 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
   `parity_stream.exe`；`FREEHAND_UPSTREAM` 可覆盖上游。`--report <json>` 写出分 split 的报告（`summary.splits.recorded/heldout`），
   供 `parity_guard.py --strict --report` 校验。
 
-### 5.5 `cargo xtask guard --strict`（原 `tools/parity_guard.py`，已归档；录制语料 + 留出 + 反作弊门禁）
+### 5.5 `cargo test -p freehand-gates --test gates parity_guard_passes`（原 `tools/parity_guard.py`，已归档；录制语料 + 留出 + 反作弊门禁）
 
-差分台架可以被"悄悄改语料"或"实现里塞入录制答案 / 运行时调 Python"架空。`cargo xtask guard`（原 `tools/parity_guard.py`，已归档）把这三件事变成
+差分台架可以被"悄悄改语料"或"实现里塞入录制答案 / 运行时调 Python"架空。`cargo run -p freehand-gates -- guard`（原 `tools/parity_guard.py`，已归档）把这三件事变成
 机械检查：
 
 - **录例语料防篡改**：`parity/guard/manifest.json` 钉住 `parity/cases/*.json`、`providers` 的 `replay/streams.json`+`manifest.json`、
@@ -251,9 +251,9 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 - **报告校验**：`--report <json>` 要求 recorded/heldout 两个 split 的未解释差异均为 0，且 heldout 用例数与 manifest 一致。
 
 ```powershell
-pwsh -File build.ps1 xtask guard --record                    # 语料有意变更后重写 manifest（与变更同一个提交）
-pwsh -File build.ps1 xtask guard --strict                    # 门禁（不需要上游、不需要 Rust 编译；CI 的 gates job 跑它）
-pwsh -File build.ps1 xtask guard --strict --report parity-report.json   # 报告校验（可选）
+pwsh -File build.ps1 run -p freehand-gates -- guard --record                    # 语料有意变更后重写 manifest（与变更同一个提交）
+pwsh -File build.ps1 test -p freehand-gates --test gates parity_guard_passes                    # 门禁（不需要上游、不需要 Rust 编译；CI 的 gates job 跑它）
+pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-report.json   # 报告校验（可选）
 ```
 
 ---
@@ -403,7 +403,7 @@ freehand update
 | job | 平台 | 内容 |
 |---|---|---|
 | `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --exclude freehand-desktop --no-fail-fast` |
-| `gates` | ubuntu-latest | `cargo xtask check`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo xtask acceptance --strict`；`cargo xtask guard --strict` |
+| `gates` | ubuntu-latest | `cargo test -p freehand-gates --test gates repository_static_checks_pass`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo test -p freehand-gates --test gates acceptance_gate_passes`；`cargo test -p freehand-gates --test gates parity_guard_passes` |
 | `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`（前端 i18n 与状态回归测试） |
 | `windows` | windows-latest | `cargo test --workspace --exclude freehand-desktop --no-fail-fast`（Windows 专属路径/进程树测试） |
 | `desktop` | windows-latest | `cargo clippy -p freehand-desktop --all-targets -- -D warnings` |

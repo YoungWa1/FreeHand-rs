@@ -43,7 +43,7 @@
 | 编号 | 步骤 | 预期 | 状态 |
 |---|---|---|---|
 | `P0-SH-06` | 杀掉后端进程，等待 | 60s 内看门狗重启服务，页面自动导航到新 URL | 待验（`FREEHAND_WATCHDOG_SECS` 可缩短间隔） |
-| `P0-BE-05`（跨实现对比） | 同一 `bash -lc` 命令在 **Windows 上**由上游（`docs/13` 的 wincompat 补丁版）与本端口各跑一次 | 输出等价（忽略路径差异） | 已由 `cargo xtask acceptance` 的 `bash_boot` 自动检查（本端口 `bash -lc` 真实执行，输出对照 Linux 期望值；不再 manual）。与上游 wincompat 版的逐字节对照仍可选手工 |
+| `P0-BE-05`（跨实现对比） | 同一 `bash -lc` 命令在 **Windows 上**由上游（`docs/13` 的 wincompat 补丁版）与本端口各跑一次 | 输出等价（忽略路径差异） | 已由 `cargo test -p freehand-gates --test gates acceptance_gate_passes` 的 `bash_boot` 自动检查（本端口 `bash -lc` 真实执行，输出对照 Linux 期望值；不再 manual）。与上游 wincompat 版的逐字节对照仍可选手工 |
 
 ## 留证方式
 

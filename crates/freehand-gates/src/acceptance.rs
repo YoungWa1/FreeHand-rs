@@ -1,7 +1,8 @@
 //! Repository acceptance gates (docs/11-acceptance.md criteria), the Rust port of the archived `tools/acceptance.py`
 //! (docs/18 L-87). Every criterion runs here; ones without a mechanical check stay `manual` with a clear reason.
 //!
-//! Run: `cargo xtask acceptance [--strict] [--json] [--out FILE]`
+//! Run: `cargo test -p freehand-gates --test gates acceptance_gate_passes`; report form:
+//! `cargo run -p freehand-gates -- acceptance [--strict] [--json] [--out FILE]`
 //! Exit codes: 0 no auto-fail, 1 `--strict` with auto-fail, 2 modelling does not match the document.
 
 use crate::util::{read_text, sha256_hex, walk};
@@ -374,7 +375,7 @@ fn freehand_binary(root: &Path) -> Option<std::path::PathBuf> {
     None
 }
 
-/// One HTTP/1.1 GET over loopback (xtask has no HTTP client crate). Returns `(status, body)`.
+/// One HTTP/1.1 GET over loopback (the gates crate has no HTTP client dependency). Returns `(status, body)`.
 fn http_get(port: u16, path: &str, bearer: Option<&str>) -> Option<(u16, String)> {
     use std::io::{Read, Write};
     let mut stream = std::net::TcpStream::connect(("127.0.0.1", port)).ok()?;
@@ -1822,7 +1823,7 @@ fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
     }
     if !patched.is_empty() {
         let patch_file = patch_file.unwrap();
-        let tmp = std::env::temp_dir().join(format!("freehand-xtask-webparity-{}", std::process::id()));
+        let tmp = std::env::temp_dir().join(format!("freehand-gates-webparity-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&tmp);
         if std::fs::create_dir_all(&tmp).is_err() {
             return bad("无法创建临时目录重放 patches/web-ui.patch", "runtime");
@@ -2624,7 +2625,7 @@ fn render_table(rows: &[Row]) -> String {
     lines.join("\n")
 }
 
-/// `cargo xtask acceptance [--strict] [--json] [--out FILE]`; returns the process exit code.
+/// `cargo run -p freehand-gates -- acceptance [--strict] [--json] [--out FILE]`; returns the process exit code.
 pub fn run(root: &Path, args: &[String]) -> i32 {
     let mut json_mode = false;
     let mut strict = false;
@@ -2636,7 +2637,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             "--strict" => strict = true,
             "--out" => out_file = it.next().cloned(),
             other => {
-                eprintln!("未知参数：{other}\n用法: cargo xtask acceptance [--strict] [--json] [--out FILE]");
+                eprintln!("未知参数：{other}\n用法: cargo run -p freehand-gates -- acceptance [--strict] [--json] [--out FILE]");
                 return 2;
             }
         }
@@ -2697,7 +2698,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             })
             .collect();
         let payload = serde_json::json!({
-            "generated_by": "cargo xtask acceptance (port of tools/acceptance.py)",
+            "generated_by": "cargo run -p freehand-gates -- acceptance (port of tools/acceptance.py)",
             "doc": "docs/11-acceptance.md",
             "criteria_count": rows.len(),
             "summary": { PASS: pass, FAIL: fail, MANUAL: manual_n, UNKNOWN: unknown_n },

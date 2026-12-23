@@ -442,6 +442,8 @@ pub(crate) async fn p_title(
     let dir = controller.dir().to_path_buf();
     blocking::run(move || {
         freehand_session::store::set_title(&dir, &title)
+            .map_err(|error| reply::unexpected_error(format!("OSError: {error}")))?;
+        freehand_session::store::mark_user_title(&dir)
             .map_err(|error| reply::unexpected_error(format!("OSError: {error}")))
     })
     .await?;

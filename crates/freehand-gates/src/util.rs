@@ -1,4 +1,4 @@
-//! Helpers shared by the xtask entry points (X F19).
+//! Helpers shared by the gate entry points (X F19).
 
 use std::path::{Path, PathBuf};
 

@@ -8,7 +8,7 @@
 
 | 优先级 | 主题 | 代表项 | 投入 | 收益 |
 |---|---|---|---|---|
-| 已完成 | 工具链去 Python 依赖 | 2026-12-18 已由 `cargo xtask`（check/acceptance/guard）取代旧 Python 门禁 | 中 | 本地/CI 无条件可跑，去掉 setup-python |
+| 已完成 | 工具链去 Python 依赖 | 2026-12-18 已由 `cargo run -p freehand-gates --`（check/acceptance/guard）取代旧 Python 门禁 | 中 | 本地/CI 无条件可跑，去掉 setup-python |
 | P0 | 测试与 CI 结构 | 1,959 用例/130 个测试结果集、热构建约 3 分钟；桌面纯逻辑只能在 Windows 测 | 中 | CI 加速、跨平台覆盖 |
 | P1 | 拆掉 parity 包袱 | `vendor/` 7.9 MB、`parity/` 1.6 MB、行号→符号映射、`patches/`+MANIFEST 字节门禁 | 中 | 仓库/维护成本显著下降，前端可直接改 |
 | P1 | 运行时热点 | transcript 整份重写（§1.1 常驻 runtime 已完成） | 小~中 | 长会话/多工具轮次更快、写放大更低 |
@@ -88,7 +88,7 @@
 | 行号→符号映射 | `docs/27-upstream-symbol-map.md`（2,125 行）+ `tools/upstream_symbols.py`；注释里 ~3,300 个上游符号引用 | 注释改为描述“本实现的行为/不变量”，不再引用上游符号；映射表归档 | 注释自解释，不再绑定已移除的 vendor |
 | 前端字节门禁 | `patches/web-ui.patch` + `patches/web-ui.json` + `MANIFEST.json` + `acceptance.check_web_parity` + `selfcheck.check_web_manifest` | 删除 patch/MANIFEST 机制，直接改 `web/`，改为常规前端测试 | 改一行 UI 不再需要重放补丁/重算哈希/双门禁 |
 | Python 兼容层 | `freehand-core/src/jsonpy.rs` 410 行、`py.rs` 206 行、`jsonnum.rs`、`text.rs` 的 Python `repr`/转义/`retry_delay_base` 等；多处 `#[allow(dead_code)]` | 新代码统一 `serde_json`；`jsonpy` 仅在“读旧文件/导出兼容”路径保留，标为 legacy；新磁盘格式用 serde 默认拼写 | 少 600+ 行高维护代码；浮点/转义 clone 不再需要逐位测试 |
-| Python 工具链 | `tools/` 共 10,256 行 Python（含 3.1k 行 acceptance），本机无 Python 时 `selfcheck`/`acceptance` 直接跑不了 | 重写为 `cargo xtask`（或 Node，本机已有 Node）单二进制；合并 selfcheck+acceptance 共同扫描逻辑；CI 不再 `setup-python` | 门禁到处可跑、启动快、能单元测试 |
+| Python 工具链 | `tools/` 共 10,256 行 Python（含 3.1k 行 acceptance），本机无 Python 时 `selfcheck`/`acceptance` 直接跑不了 | 重写为 `cargo run -p freehand-gates --`（或 Node，本机已有 Node）单二进制；合并 selfcheck+acceptance 共同扫描逻辑；CI 不再 `setup-python` | 门禁到处可跑、启动快、能单元测试 |
 | 双版本号轨道 | `VERSION`/`PRODUCT_VERSION = 0.1.5` 与 `APP_VERSION = 0.1.5.25` 并存；测试大量断言 `"0.1.5"` | 统一为一个版本号（建议直接跳到 `1.0.0` 或继续 `0.x.y` semver），CLI/关于/导出/User-Agent 同源；旧字段做读兼容 | 心智/测试简单；不再需要打包脚本改源码常量 |
 
 **建议的顺序**：先做工具链去 Python 与前端去 patch 流程（独立、低风险），再归档 `vendor/`/`parity/` 与注释符号引用（大范围机械改动，单独一个提交），
@@ -125,7 +125,7 @@
 | 测试运行时长 | 1,822 用例 / 118 个测试二进制；热构建全量约 2–4 分钟（大量子进程、fake python、HTTP 夹具） | 引入 `cargo-nextest`（进程内并行 + 慢测试报告）；把必须起进程的用例聚成少量“场景”二进制；纯逻辑用属性/表驱动 | 开发反馈 3–5× 快 |
 | 桌面壳测试只限 Windows | `freehand-desktop` crate 依赖 Tauri/WebView2，Linux CI 不编 | 把纯逻辑抽成 `freehand-desktop-core`（`navigation_allowed`、`feed_from_github_release`、`installer_path_allowed`、版本比较、`trusted_caller` 的纯判定），Linux CI 全测；Windows job 只留打包冒烟 | 跨平台回归，CI 快 |
 | 依赖与构建缓存 | CI 已有 cargo-deny job；无 sccache/共享 target | 加 `Swatinem/rust-cache`/sccache；CI 测试 job 分 crate 并行 | CI 分钟数下降 |
-| 发布流程 | 目前是会话式脚本 + API 手工步骤（打包→zip→commit→push→建 release→传资产） | 写 `tools/release.ps1`（或 cargo xtask）一条命令：校验版本/测试/fmt/clippy→打包→sha256→push tag→API release→上传→输出摘要 | 可重复、可审计、不依赖记忆 |
+| 发布流程 | 目前是会话式脚本 + API 手工步骤（打包→zip→commit→push→建 release→传资产） | 写 `tools/release.ps1`（或 cargo run -p freehand-gates --）一条命令：校验版本/测试/fmt/clippy→打包→sha256→push tag→API release→上传→输出摘要 | 可重复、可审计、不依赖记忆 |
 | 仓库大小 | `.git` 14 MB；`vendor` 7.9 MB、`docs` 3.1 MB、`parity` 1.6 MB | 清理第 2 节的历史资产；`dist/` 与安装包不入库（已忽略） | clone/fetch 更快 |
 | 文档治理 | `docs/` 33k 行 / 3.1 MB，含 2026-12 之前大量逐日审计与上游对照 | 保留：README/架构/使用/安全/构建发布/差异登记；将其余审计与上游对照迁到 `docs/archive/` 或独立历史分支；`AGENTS.md` 里本机特定路径（`E:\Agent`、Low IL）移到本机 notes | 新人先读 5 篇就够 |
 
@@ -148,7 +148,7 @@
 ## 6. 建议的落地顺序（若按“不管上游”推进）
 
 ### 迭代 A（1–2 天，低风险，立刻受益）
-1. `tools/` 去 Python：先把 `selfcheck`/`acceptance` 里最常用的静态检查改写为 `cargo xtask check`（或 Node 脚本），CI 去掉 `setup-python`。
+1. `tools/` 去 Python：先把 `selfcheck`/`acceptance` 里最常用的静态检查改写为 `cargo test -p freehand-gates --test gates repository_static_checks_pass`（或 Node 脚本），CI 去掉 `setup-python`。
 2. 桌面纯逻辑抽 `freehand-desktop-core` + Linux CI 覆盖；加 `rust-cache`。
 3. 统一版本号口径（`APP_VERSION` 成为唯一对外版本；`PRODUCT_VERSION` 仅在读旧文件兼容路径保留）。
 4. `shell.log` 加轮转（小改动）。
@@ -177,7 +177,7 @@
 ## 8. 风险与迁移注意
 - 磁盘格式（transcript/meta/auth）变更必须提供**读旧写新**的过渡期；`session.json`/`meta.json` 是用户数据，不可静默丢。
 - 去掉 parity 后，需要把“关键不变量”改写成本仓库自己的测试断言（否则回归网出现空洞）；建议先补 golden 快照再删对照。
-- 工具链换成 `xtask` 时，保持当前 `build.ps1` 的 MSVC/Low-IL 环境包装（那是本机可构建的关键，不可丢）。
+- 门禁工具放在 `crates/freehand-gates` 时，保持当前 `build.ps1` 的 MSVC/Low-IL 环境包装（那是本机可构建的关键，不可丢）。
 
 ---
 
@@ -189,8 +189,8 @@
 - **§1.1 模型请求常驻 runtime**：`freehand-agent/src/send_client.rs` 用 `OnceLock` 共享 multi-thread runtime 取代每次请求新建的 `current_thread` runtime（`request_runtime()`）。
 - **§1.5 `shell.log` 轮转**：桌面壳 `shell_log` 在超过 1 MiB 时轮转为 `shell.log.1`（`freehand-desktop-core::rotate_log_if_big`）。
 - **§4 桌面纯逻辑抽 crate**：新增 `crates/freehand-desktop-core`（`navigation_allowed`、`split_service_url`、`service_url_from_line`、`version_newer`、`feed_from_github_release`、`is_release_asset_url`、`installer_path_allowed`、日志轮转 + 11 个测试），Linux CI 可测；`desktop/src-tauri` 仅保留 Tauri/WebView 胶水。
-- **§4 发布流程脚本化**：新增 `tools/release.ps1`：`-Version 0.1.5.26` 一条命令完成 xtask 检查 →（可选）测试 → NSIS 安装包 → 源码 zip → git 提交/推送（重试）→ GitHub Release（已存在则复用）→ 上传资产 → 打印 SHA256。凭据优先 `$env:GITHUB_TOKEN`，否则读 Git Credential Manager。
-- **§2/§4 Python-free 门禁起步**：新增 `xtask` crate（`cargo xtask check`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py` 的 13 项检查已全部移植进 `xtask check`（`xtask/src/selfcheck.rs`）；`tools/acceptance.py` 与 `tools/acceptance/*.py`（18 个检查器、119 条判据，约 2900 行）也已移植为 `cargo xtask acceptance`（`xtask/src/acceptance.rs`）：`--strict` 通过，汇总 69 auto-pass / 0 auto-fail / 47 manual / 3 unknown（原 Python 版 70/0/46/3，差的 1 条是 `A-M0-02` 需要 Python 跑 `gen_fixtures.py --check`）。`parity*.py`、`gen_fixtures.py`、`contract_extract.py` 仍需上游 Python 作参照，保留 Python。
+- **§4 发布流程脚本化**：新增 `tools/release.ps1`：`-Version 0.1.5.26` 一条命令完成门禁检查 →（可选）测试 → NSIS 安装包 → 源码 zip → git 提交/推送（重试）→ GitHub Release（已存在则复用）→ 上传资产 → 打印 SHA256。凭据优先 `$env:GITHUB_TOKEN`，否则读 Git Credential Manager。
+- **§2/§4 Python-free 门禁起步**：新增 `freehand-gates` crate（`cargo test -p freehand-gates --test gates repository_static_checks_pass`）：裸 NUL 字节、README 测试函数数、web MANIFEST 哈希、登记补丁可重放且逐字节一致；CI `check` job 已接入。`tools/selfcheck.py` 的 13 项检查已全部移植进 `freehand-gates` 静态门禁（`crates/freehand-gates/src/selfcheck.rs`）；`tools/acceptance.py` 与 `tools/acceptance/*.py`（18 个检查器、119 条判据，约 2900 行）也已移植为 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（`crates/freehand-gates/src/acceptance.rs`）：`--strict` 通过，汇总 69 auto-pass / 0 auto-fail / 47 manual / 3 unknown（原 Python 版 70/0/46/3，差的 1 条是 `A-M0-02` 需要 Python 跑 `gen_fixtures.py --check`）。`parity*.py`、`gen_fixtures.py`、`contract_extract.py` 仍需上游 Python 作参照，保留 Python。
 
 尚未实施（后续迭代）：§1.2 transcript 增量日志、§1.3 会话索引（先量后改：`docs/benchmarks.md` 长会话 2026-12-18 结论为暂不实施）、§1.4 前端构建/去 patch、§2 归档 `vendor/`/`parity/` 与 `jsonpy` 清理、§3 的 i18n key-based 等（Web 端 ChatGPT 登录已完成）、§4 的 cargo-nextest/rust-cache/文档治理。§5 安全项已按 2026-12-18（R2–R7）与 2026-12-21 全量审查修复落地。
 

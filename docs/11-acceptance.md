@@ -67,7 +67,7 @@
 
 | 编号 | 验证方法 | 判定标准 | 证据 |
 |---|---|---|---|
-| `P0-BE-01` | 执行 `freehand web --background` | 退出码 0，stdout 首行是 JSON，含 `url`（带 token）/`version`；`web.json` 含 `token`/`build` | 保存 stdout（`cargo xtask acceptance` 的 `web_boot` 自动检查，需 freehand 二进制） |
+| `P0-BE-01` | 执行 `freehand web --background` | 退出码 0，stdout 首行是 JSON，含 `url`（带 token）/`version`；`web.json` 含 `token`/`build` | 保存 stdout（`cargo test -p freehand-gates --test gates acceptance_gate_passes` 的 `web_boot` 自动检查，需 freehand 二进制） |
 | `P0-BE-02` | 解析 URL 后 `GET /?token=…` | 200，且页面 `<title>` 以 `Freehand` 开头（现为 `FreeHand-rs`） | 保存响应头与标题（`web_boot` 自动检查） |
 | `P0-BE-03` | 带 `Authorization: Bearer` `GET /api/ping` | 200，JSON 含 `build`/`version`/`busy`/`pid` | 保存响应体（`web_boot` 自动检查） |
 | `P0-BE-04` | 不带 Bearer/ticket `GET /api/ping` | **403**（不是 401、不是 500） | 保存状态码 |
@@ -143,8 +143,8 @@
 
 | 编号 | 验证方法 | 判定标准 | 证据 |
 |---|---|---|---|
-| `A-M0-01` | `cargo xtask acceptance --strict`（原 `python tools/gen_fixtures.py` 已归档，`docs/18` L-87） | 夹具文件齐全（`tests/fixtures/*`） | 文件清单 |
-| `A-M0-02` | `cargo xtask acceptance --strict`（`UPSTREAM.lock` 与 `vendor/` 指纹比对；原 `gen_fixtures.py --check` 已归档） | 指纹不一致即 auto-fail（`strict: FAIL`） | 输出 |
+| `A-M0-01` | `cargo test -p freehand-gates --test gates acceptance_gate_passes`（原 `python tools/gen_fixtures.py` 已归档，`docs/18` L-87） | 夹具文件齐全（`tests/fixtures/*`） | 文件清单 |
+| `A-M0-02` | `cargo test -p freehand-gates --test gates acceptance_gate_passes`（`UPSTREAM.lock` 与 `vendor/` 指纹比对；原 `gen_fixtures.py --check` 已归档） | 指纹不一致即 auto-fail（`strict: FAIL`） | 输出 |
 | `A-M0-03` | `cargo test` | 编译通过，骨架测试运行 | 测试输出 |
 
 ### 5.2 M1 core（J1/J2）
@@ -274,7 +274,7 @@
 | `A-M9-05` | 剪贴板/取图 | 文本与图片各一条链路 |
 | `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（0.1.6 报告已满足：124/124，A-M9-06 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
 
-**门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `cargo xtask acceptance`（`xtask/src/acceptance.rs`）机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
+**门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（`crates/freehand-gates/src/acceptance.rs`）机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
 
 ---
 
@@ -334,9 +334,9 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-22 实跑，xtask）**：`cargo xtask acceptance --strict` 为 **119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M4-07`、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `xtask/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src-tauri` 与 `freehand-desktop-core` 单测、`verify-phase0.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
+**自动化进展（2026-12-22 实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M4-07`、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src-tauri` 与 `freehand-desktop-core` 单测、`verify-phase0.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
-其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`xtask/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
+其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`crates/freehand-gates/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 
 | 编号 | 判据 | 方式 |
 |---|---|---|

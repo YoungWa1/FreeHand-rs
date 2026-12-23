@@ -25,7 +25,7 @@
 
 ## 验收判定
 
-- `A-M9-06` 读取 `parity/reports/parity-0.1.6-2026-12-21.json`：来源字段匹配 `UPSTREAM.lock`（0.1.6 / tree `eb75c2b3…`）、四套件齐全、`fail=0 / baseline_drift=0` → **auto-pass**（`cargo xtask acceptance --strict` 汇总 76 auto-pass / 0 auto-fail / 43 manual / 0 unknown）。
+- `A-M9-06` 读取 `parity/reports/parity-0.1.6-2026-12-21.json`：来源字段匹配 `UPSTREAM.lock`（0.1.6 / tree `eb75c2b3…`）、四套件齐全、`fail=0 / baseline_drift=0` → **auto-pass**（`cargo test -p freehand-gates --test gates acceptance_gate_passes` 汇总 76 auto-pass / 0 auto-fail / 43 manual / 0 unknown）。
 - 限度不变：parity 全绿只表示在 `UPSTREAM.lock` 锁定上游、上述登记补丁/归一化与 `parity/cases` 登记输入上的可观测结果一致，不是“全部上游行为等价”；完整限度见 `docs/17-parity-strategy.md` §5/§6。手工验收 43 条仍需真人完成。
 
 ## 历史口径（0.1.3 时期，保留备查）

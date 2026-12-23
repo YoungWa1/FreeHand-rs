@@ -350,6 +350,9 @@ impl Hub {
             .entry(sid.to_string())
             .or_insert(controller)
             .clone();
+        // First open in this process: a session whose title is missing (or came from the old build's failed naming
+        // call, which left no mark) is named now, without waiting for another turn.
+        controller.try_auto_title_on_open();
         Ok(controller)
     }
 

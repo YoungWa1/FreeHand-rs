@@ -234,7 +234,9 @@ pub fn auto_title(dir: &Path, home: &Path, client_factory: &Arc<ClientFactory>) 
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(Value::Null);
-    if truthy(body.get("title")) {
+    // A name the person chose stays; a fork's "(branch)" title is a name too. An automatic title the old build
+    // wrote carries no user mark and is replaced: it was generated from a message the model never saw.
+    if user_named(dir) || freehand_session::store::auto_named(dir) || branch_title(&body) {
         return None;
     }
     let entries = timeline(dir);
@@ -287,7 +289,9 @@ pub fn auto_title(dir: &Path, home: &Path, client_factory: &Arc<ClientFactory>) 
             .enable_all()
             .build()
             .ok()?;
-        runtime.block_on(agent.run(client));
+        // Name an already submitted exchange: the headless run() would replace it with task.md ("No task given.")
+        // and the model would answer about a conversation it never saw ("No task given yet").
+        runtime.block_on(agent.run_interactive(client));
         let reply = agent.last_summary.clone();
         Some(clean_title(&reply))
     })();
@@ -298,11 +302,74 @@ pub fn auto_title(dir: &Path, home: &Path, client_factory: &Arc<ClientFactory>) 
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or(Value::Null);
-    if truthy(body.get("title")) {
+    // A name the person chose stays; a fork's "(branch)" title is a name too. An automatic title the old build
+    // wrote carries no user mark and is replaced: it was generated from a message the model never saw.
+    if user_named(dir) || freehand_session::store::auto_named(dir) || branch_title(&body) {
         return None;
     }
     freehand_session::store::set_title(dir, &title).ok()?;
+    let _ = freehand_session::store::mark_auto_title(dir);
     Some(title)
+}
+
+/// Whether opening this session should try an automatic title once more: it already carries a non-empty title that
+/// neither the person nor this build wrote (the old build's naming call wrote such titles from "No task given."),
+/// it is not a fork's "(branch)" copy, and the person has said something to name it after. A session with no title
+/// yet is named when its first turn ends, as before.
+pub fn auto_title_ready(dir: &Path) -> bool {
+    let body: Value = fs::read(dir.join("session.json"))
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
+        .unwrap_or(Value::Null);
+    let title = body.get("title").and_then(Value::as_str).unwrap_or("").trim();
+    if title.is_empty() || user_named(dir) || freehand_session::store::auto_named(dir) || branch_title(&body) {
+        return false;
+    }
+    timeline(dir)
+        .iter()
+        .any(|entry| matches!(entry, TimelineEntry::User { text, queued, .. } if !queued && !text.trim().is_empty()))
+}
+
+impl Controller {
+    /// `control.Controller.turn`: a replied or done turn starts one auto-title try in the background, once per opened
+    /// session. It is an extra model call of its own; the turn itself is finished by now.
+    pub fn try_auto_title(self: &Arc<Self>) {
+        if !self.on_disk || !auto_titles(self.settings_path.as_deref()) || self.titling.swap(true, Ordering::SeqCst) {
+            return;
+        }
+        let dir = self.dir.clone();
+        let home = self.home.clone();
+        let client_factory = Arc::clone(&self.client_factory);
+        let controller = Arc::clone(self);
+        std::thread::spawn(move || {
+            if let Some(title) = auto_title(&dir, &home, &client_factory) {
+                // `control.Controller.name`: the new title is pushed to every open page (`{"type": "title"}`);
+                // without it the sidebar and the tab keep the first message until their next overview poll.
+                controller.emit(json!({ "type": "title", "title": title }));
+            }
+        });
+    }
+
+    /// The first time this process opens the session: name it now when it has an exchange but no title from this
+    /// build or the person yet (a title the old build's naming call wrote from "No task given." is such a case).
+    pub fn try_auto_title_on_open(self: &Arc<Self>) {
+        if auto_title_ready(&self.dir) {
+            self.try_auto_title();
+        }
+    }
+}
+
+/// A name the person set by hand (the page, the TUI or an action) is recorded beside the session, so an automatic
+/// title never replaces it.
+fn user_named(dir: &Path) -> bool {
+    freehand_session::store::user_named(dir)
+}
+
+/// A fork's "(branch)" title is a name, not an automatic title to replace.
+fn branch_title(body: &Value) -> bool {
+    body.get("title")
+        .and_then(Value::as_str)
+        .is_some_and(|title| title.trim_end().ends_with("(branch)"))
 }
 
 /// `session.clean_title`: one line, the Markdown dressing and a `Title:` label removed, no

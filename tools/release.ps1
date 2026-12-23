@@ -40,9 +40,9 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
 }
 
 # 1. 静态门禁 + 测试（可跳过）
-Invoke-Checked 'cargo xtask check' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask check }
-Invoke-Checked 'cargo xtask acceptance --strict' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask acceptance --strict }
-Invoke-Checked 'cargo xtask guard --strict' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') xtask guard --strict }
+Invoke-Checked 'cargo test -p freehand-gates --test gates repository_static_checks_pass' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates repository_static_checks_pass }
+Invoke-Checked 'cargo test -p freehand-gates --test gates acceptance_gate_passes' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates acceptance_gate_passes }
+Invoke-Checked 'cargo test -p freehand-gates --test gates parity_guard_passes' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates parity_guard_passes }
 $installer = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
 $sourceZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
 if ($SkipBuild) {

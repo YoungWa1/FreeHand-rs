@@ -62,9 +62,9 @@ pwsh -File build.ps1 test        # cargo test (workspace); short flags pass thro
 # 环境、构建、测试、打包与依赖的完整手册见 docs/25-build-test-release.md
 cargo fmt --all --check
 cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings
-cargo xtask check                # Python-free gates: structure + upstream checks, NUL bytes, README test count, web manifest + patch replay
-cargo xtask acceptance --strict  # Python-free acceptance: docs/11-acceptance.md 119 criteria
-cargo xtask guard --strict        # corpus guard: recorded hashes, held-out isolation, anti-cheat (no Python)
+cargo test -p freehand-gates --test gates repository_static_checks_pass                # Python-free gates: structure + upstream checks, NUL bytes, README test count, web manifest + patch replay
+cargo test -p freehand-gates --test gates acceptance_gate_passes  # Python-free acceptance: docs/11-acceptance.md 119 criteria
+cargo test -p freehand-gates --test gates parity_guard_passes        # corpus guard: recorded hashes, held-out isolation, anti-cheat (no Python)
 ```
 
 The desktop shell and installer:
@@ -86,7 +86,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.3
 | `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70、L-86） |
 | `desktop/` | Tauri v2 shell + NSIS installer |
 | `docs/` | architecture, per-module specs, acceptance, audit reports |
-| `tools/` | benchmarks, packaging/release scripts and the front-end tests (`tools/web-tests`); the static/acceptance/parity gates live in `cargo xtask` |
+| `tools/` | benchmarks, packaging/release scripts and the front-end tests (`tools/web-tests`); the static/acceptance/parity gates live in `cargo run -p freehand-gates --` |
 | `vendor/freehand-0.1.6/` | the upstream baseline itself (MIT), so a clone can verify equivalence without a machine-local checkout |
 
 Start with [`docs/README.md`](docs/README.md) (document map), [`docs/00-overview.md`](docs/00-overview.md)
@@ -95,13 +95,13 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1969 个（`cargo xtask check` 校验）；2026-12-22 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast`：**1,976 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `xtask check` / `acceptance --strict` 通过。
+- Tests: 树内 `#[test]` 函数 1969 个（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-22 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast`：**1,976 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁与验收门禁通过。
   （静态 `#[test]` 属性计数为 1969，实跑 1,963：差额来自被多个集成测试 crate 共享的 `tests/common` 模块与参数化测试属性的展开；桌面 `--bins` 17 单独计，不含在上面的 1,963 内；`desktop-core --lib` 15 已含在 130 个目标里。）
 - Equivalence evidence status (2026-12-22): `parity/reports/parity-0.1.6-2026-12-21.json` records the re-recorded **0.1.6** differential run on Windows: **124/124 pass, 0 fail, 0 baseline drift** (cli 39 / http 40 / session 5 / fuzz 40), with provenance fields matching `UPSTREAM.lock` (`upstream.version=0.1.6`, `tree_sha256`, `generated_at`, `source_digest`); all 124 `parity/baselines` records are `source.lock.version=0.1.6`. `A-M9-06` is therefore `auto-pass`. The re-record used a temporary reconstruction of the archived parity harness from git history, a temporary copy of upstream 0.1.6 carrying the documented `docs/13` Windows/opencode-go patches, and the registered comparison normalisations (downstream build label 0.1.6.x, product-name rename in `index.html`, local `context_prompt` extension) — see `parity/reports/README.md`. Limits: parity covers the registered inputs, not every upstream behaviour.
 - Upstream 0.1.6 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in
   [`docs/27-upstream-symbol-map.md`](docs/27-upstream-symbol-map.md) and the checker in
-  `cargo xtask check`. The equivalence audit, the control-flow matrix
+  `cargo test -p freehand-gates --test gates repository_static_checks_pass`. The equivalence audit, the control-flow matrix
   ([`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)) and the known gaps are in
   [`docs/audit/Q-upstream-equivalence-2026-12-13.md`](docs/audit/Q-upstream-equivalence-2026-12-13.md) and the
   independent review in [`docs/audit/P-independent-review-2026-12-13.md`](docs/audit/P-independent-review-2026-12-13.md).

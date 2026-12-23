@@ -1,4 +1,4 @@
-//! Python-free repository checks: `cargo xtask check` (`docs/28` §2/§4).
+//! Static repository checks, run by `cargo test -p freehand-gates` (and `cargo run -p freehand-gates -- check`).
 //!
 //! These are the static gates that used to live only in `tools/selfcheck.py`, which needs a Python interpreter the
 //! build hosts do not have. They read the same files and enforce the same contracts; since 2026-12-18 the Python
@@ -7,19 +7,7 @@
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-mod acceptance;
-mod guard;
-mod selfcheck;
-mod util;
-
 use crate::util::sha256_hex;
-
-fn root() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .expect("workspace root")
-        .to_path_buf()
-}
 
 fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -38,7 +26,7 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn source_files(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for rel in ["crates", "desktop/src-tauri/src", "xtask/src"] {
+    for rel in ["crates", "desktop/src-tauri/src"] {
         rs_files(&root.join(rel), &mut out);
     }
     out.sort();
@@ -108,6 +96,9 @@ fn check_readme_test_count(root: &Path) -> Vec<String> {
     let mut counted = Vec::new();
     rs_files(&root.join("crates"), &mut counted);
     rs_files(&root.join("desktop/src-tauri/src"), &mut counted);
+    // The gates crate is developer tooling (where `xtask` used to live), not shipped tests: like the old
+    // workspace scan it is outside the README count.
+    counted.retain(|path| !path.iter().any(|part| part == "freehand-gates"));
     counted.sort();
     // Same counting rule as `selfcheck::test_attributes` (F99): comment lines are dropped, parameterised
     // `#[tokio::test(...)]` attributes count.
@@ -229,7 +220,7 @@ fn check_web(root: &Path) -> Vec<String> {
         .get("patch")
         .and_then(|v| v.as_str())
         .unwrap_or("patches/web-ui.patch");
-    let tmp = std::env::temp_dir().join(format!("freehand-xtask-web-{}", std::process::id()));
+    let tmp = std::env::temp_dir().join(format!("freehand-gates-web-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&tmp);
     if std::fs::create_dir_all(&tmp).is_err() {
         problems.push("could not create a temporary directory for the web patch check".to_string());
@@ -294,43 +285,22 @@ fn check_web(root: &Path) -> Vec<String> {
     let _ = std::fs::remove_dir_all(&tmp);
     problems
 }
-fn main() {
-    let args: Vec<String> = std::env::args().collect();
-    let action = args.get(1).cloned().unwrap_or_else(|| "check".to_string());
-    let root = root();
-    if action == "acceptance" {
-        let code = acceptance::run(&root, &args[2..]);
-        std::process::exit(code);
-    }
-    if action == "guard" {
-        let code = guard::run(&root, &args[2..]);
-        std::process::exit(code);
-    }
-    if action != "check" {
-        eprintln!("usage: cargo xtask <check|acceptance|guard> [--strict] [--json] [--out FILE]");
-        std::process::exit(2);
-    }
+/// The result of the static repository checks.
+#[derive(Debug, Default)]
+pub struct Outcome {
+    pub notes: Vec<String>,
+    pub problems: Vec<String>,
+}
+
+/// Run every static check (structure, upstream baseline, NUL bytes, Markdown controls, README test count, web
+/// manifest + patch replay) and return the notes and problems.
+pub fn run(root: &Path) -> Outcome {
     let mut problems = Vec::new();
     let mut notes = Vec::new();
-    problems.extend(check_no_nul(&root));
-    problems.extend(check_markdown_controls(&root));
-    problems.extend(check_readme_test_count(&root));
-    problems.extend(check_web(&root));
-    selfcheck::run(&root, &mut notes, &mut problems);
-    if !notes.is_empty() {
-        println!("notes:");
-        for note in &notes {
-            println!("  {note}");
-        }
-    }
-    if problems.is_empty() {
-        println!("\nxtask check: ok (structure + upstream checks, NUL bytes, Markdown controls, README test count, web manifest + patch replay)");
-    } else {
-        println!("\nproblems:");
-        for problem in &problems {
-            println!("  {problem}");
-        }
-        eprintln!("\n{} problem(s)", problems.len());
-        std::process::exit(1);
-    }
+    problems.extend(check_no_nul(root));
+    problems.extend(check_markdown_controls(root));
+    problems.extend(check_readme_test_count(root));
+    problems.extend(check_web(root));
+    crate::selfcheck::run(root, &mut notes, &mut problems);
+    Outcome { notes, problems }
 }

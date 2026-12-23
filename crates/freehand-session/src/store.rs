@@ -808,6 +808,33 @@ pub fn set_title(dir: &Path, title: &str) -> io::Result<()> {
     update_body(dir, "title", title)
 }
 
+/// Mark the session as named by hand, so an automatic title never replaces it (`.state/title.user`). A name the
+/// old build wrote automatically carries no mark, which is how the next naming pass tells a stale auto-title to
+/// replace.
+pub fn mark_user_title(dir: &Path) -> io::Result<()> {
+    let state = dir.join(".state");
+    fs::create_dir_all(&state)?;
+    fs::write(state.join("title.user"), b"")
+}
+
+/// Whether the session was named by hand (see [`mark_user_title`]).
+pub fn user_named(dir: &Path) -> bool {
+    dir.join(".state").join("title.user").is_file()
+}
+
+/// Mark the title as this build's automatic one (`.state/title.auto`), so reopening the session does not name it
+/// again.
+pub fn mark_auto_title(dir: &Path) -> io::Result<()> {
+    let state = dir.join(".state");
+    fs::create_dir_all(&state)?;
+    fs::write(state.join("title.auto"), b"")
+}
+
+/// Whether the automatic naming call already named this session (see [`mark_auto_title`]).
+pub fn auto_named(dir: &Path) -> bool {
+    dir.join(".state").join("title.auto").is_file()
+}
+
 /// Store the first line of the first message, so later lists need no transcript. `preview` is this port's field (see
 /// the module docs); it is written through the same atomic writer as the title.
 pub fn set_preview(dir: &Path, preview: &str) -> io::Result<()> {

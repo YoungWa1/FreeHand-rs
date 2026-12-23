@@ -79,6 +79,7 @@ impl Drop for OpenGate {
 struct Scripted {
     script: Mutex<VecDeque<Result<ModelReply, ModelFailure>>>,
     gate: Option<Arc<Gate>>,
+    seen: Mutex<Vec<Vec<Value>>>,
 }
 
 impl Scripted {
@@ -86,6 +87,7 @@ impl Scripted {
         Arc::new(Self {
             script: Mutex::new(script.into()),
             gate: None,
+            seen: Mutex::new(Vec::new()),
         })
     }
 
@@ -93,16 +95,28 @@ impl Scripted {
         Arc::new(Self {
             script: Mutex::new(script.into()),
             gate: Some(gate),
+            seen: Mutex::new(Vec::new()),
         })
+    }
+
+    fn seen(&self) -> Vec<Vec<Value>> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
     }
 }
 
 impl ModelClient for Scripted {
     fn call<'a>(
         &'a self,
-        _items: &'a [Value],
+        items: &'a [Value],
         _cfg: &'a Value,
     ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.seen
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .push(items.to_vec());
         if let Some(gate) = &self.gate {
             gate.wait();
         }
@@ -1815,14 +1829,15 @@ fn base64_decode(text: &str) -> Vec<u8> {
 
 #[tokio::test]
 async fn test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it() {
-    let fixture = Fixture::with_client(
-        PORT,
-        Scripted::new(vec![
-            text_reply("Use a bisect."),
-            text_reply("“Finding a slow commit.”"),
-            text_reply("Again."),
-        ]),
-    );
+    let client = Scripted::new(vec![
+        text_reply("Use a bisect."),
+        text_reply("“Finding a slow commit.”"),
+        text_reply("Again."),
+        text_reply("Hello."),
+        text_reply("Legacy answer."),
+        text_reply("“A fresh title.”"),
+    ]);
+    let fixture = Fixture::with_client(PORT, Arc::clone(&client));
     fs::write(
         &fixture.settings,
         br#"{"web_theme":"dark","session_titles":"auto","provider":"openai-responses","model":"gpt-6.1-sol","reasoning_effort":"high","auth":"none"}"#,
@@ -1853,6 +1868,19 @@ async fn test_a_session_is_named_after_its_first_exchange_unless_the_person_name
         assert!(Instant::now() < deadline, "auto title did not arrive: {opened}");
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
+
+    // The naming call is given the submitted exchange itself, not the headless task.md fallback
+    // ("No task given.") that would make the model name a conversation it never saw.
+    let seen = client.seen();
+    let naming = serde_json::to_string(seen.get(1).expect("the naming call")).expect("json");
+    assert!(
+        naming.contains("how do I find which commit made the tests slow?"),
+        "the naming call is shown the person message: {naming}"
+    );
+    assert!(
+        !naming.contains("No task given."),
+        "no task.md fallback reaches the model: {naming}"
+    );
 
     // `control.Controller.name`: the auto title is also pushed to the pages already open on the session.
     // The write and the push are two steps, so poll the stream rather than racing the persistence.
@@ -1908,6 +1936,37 @@ async fn test_a_session_is_named_after_its_first_exchange_unless_the_person_name
     fixture.idle_for(&named).await;
     let opened = json_of(send(&app, signed(&fixture, Method::GET, &format!("/api/sessions/{named}"))).await).await;
     assert_eq!(opened["state"]["title"], "Mine");
+
+    // A title the old build's naming call wrote (no person mark) is replaced once the exchange is seen: it had been
+    // generated from "No task given.".
+    let legacy = json_of(send(&app, signed_post(&fixture, "/api/sessions", &json!({}))).await).await["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    freehand_session::store::set_title(&fixture.hub.sessions_root().join(&legacy), "No task given")
+        .expect("legacy title");
+    send(
+        &app,
+        signed_post(
+            &fixture,
+            &format!("/api/sessions/{legacy}/message"),
+            &json!({ "text": "who are you?" }),
+        ),
+    )
+    .await;
+    fixture.idle_for(&legacy).await;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        let opened = json_of(send(&app, signed(&fixture, Method::GET, &format!("/api/sessions/{legacy}"))).await).await;
+        if opened["state"]["title"] == "A fresh title" {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "an old automatic title should be replaced: {opened}"
+        );
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
 }
 
 // ---- test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it ---------------------------

@@ -855,22 +855,8 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
 
         // `control.Controller.turn`: a replied or done turn starts one auto-title try in the background, once per opened
         // session. It is an extra model call of its own; the turn itself is finished by now.
-        if matches!(status, "replied" | "done")
-            && this.on_disk
-            && auto_titles(this.settings_path.as_deref())
-            && !this.titling.swap(true, Ordering::SeqCst)
-        {
-            let dir = this.dir.clone();
-            let home = this.home.clone();
-            let client_factory = Arc::clone(&this.client_factory);
-            let controller = Arc::clone(&this);
-            std::thread::spawn(move || {
-                if let Some(title) = auto_title(&dir, &home, &client_factory) {
-                    // `control.Controller.name`: the new title is pushed to every open page (`{"type": "title"}`);
-                    // without it the sidebar and the tab keep the first message until their next overview poll.
-                    controller.emit(json!({ "type": "title", "title": title }));
-                }
-            });
+        if matches!(status, "replied" | "done") {
+            this.try_auto_title();
         }
 
         // `control.Controller.turn`: a steer the live socket did not take starts the next turn before a deferred `queue`

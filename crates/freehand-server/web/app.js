@@ -91,7 +91,7 @@ const view = {
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null, latestSettle: 0,
+  assetTimer: null, latestSettle: 0, sendMode: "steer",
 };
 // What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
 const recall = (key, fallback) => {
@@ -2806,6 +2806,25 @@ function initPanelResize() {
 }
 
 // ---- state: the header, the composer's bar ------------------------------------------------------------------------
+// What a message written while the model works does: insert into the running reply (steer), or wait for this turn
+// to finish (queue). A visible choice beside the model chip instead of a confirmation dialog; it sticks for the page.
+const sendMode = () => (view.sendMode === "queue" ? "queue" : "steer");
+function drawInsertMode() {
+  const busy = Boolean(view.state && view.state.busy);
+  const mode = sendMode();
+  const button = $("insert-mode");
+  button.hidden = !busy;
+  button.dataset.mode = mode;
+  const label = mode === "queue" ? "Queue" : "Insert";
+  if (button.dataset.label !== label) {
+    button.dataset.label = label;
+    button.replaceChildren(el("span", "", label), icon("down"));
+  }
+  button.title = mode === "queue"
+    ? "Enter queues this message for after this session. Click to insert it after this turn"
+    : "Enter inserts this message after this turn. Click to queue it for after this session";
+  button.setAttribute("aria-label", label);
+}
 // One button: send; while the model works and the input is empty, stop. With something typed it sends that to the
 // model as it works (steering it where the service can, else for its next step).
 function drawSendButton() {
@@ -2823,10 +2842,11 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
-    : busy ? "Steer (Enter)"
+    : busy ? (sendMode() === "queue" ? "Queue (Enter)" : "Insert (Enter)")
       : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
         : "Send (Enter)";
   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
+  drawInsertMode();
 }
 function drawStopping() {
   // State refreshes must use the same label path as tool events, not overwrite a model-provided description.
@@ -3052,8 +3072,9 @@ function hint() {
   const busy = view.state && view.state.busy;
   const stopping = busy && view.state && view.state.stopping;
   const left = stopping ? "Stopping…"
-    : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
-      : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
+    : busy ? (sendMode() === "queue"
+      ? `Enter queues after this session · ${MOD}Enter inserts · Esc stops`
+      : `Enter inserts after this turn · ${MOD}Enter queues · Esc stops`)
     : view.state && view.state.elsewhere ? "Working in another FreeHand-rs window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   $("hint").replaceChildren(el("span", "", left));
@@ -3815,7 +3836,7 @@ function waitingNode(entry) {
   node.dataset.mode = entry.mode || "";
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
-  const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
+  const how = entry.mode === "queue" ? "Queued for after this session" : "Waiting to be sent";
   const message = splitMessageFiles(entry.text);
   const preview = message.text.split("\n")[0]
     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
@@ -5712,11 +5733,17 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event) => Boolean(event.isComposing || event.keyCode === 229);
 
-// A message sent while the model is working goes straight in as steer (Enter; Ctrl/Cmd+Enter queues for the
-// next turn), with no confirmation dialog.
+// A message sent while the model is working follows the visible insert-mode choice beside the model chip (insert
+// into the running reply, or queue for after this turn); Ctrl/Cmd+Enter always queues, with no confirmation dialog.
 $("composer").addEventListener("submit", (event) => {
   event.preventDefault();
-  send("steer");
+  send(view.state && view.state.busy ? sendMode() : "steer");
+});
+$("insert-mode").addEventListener("click", () => {
+  view.sendMode = sendMode() === "queue" ? "steer" : "queue";
+  drawSendButton();
+  hint();
+  input.focus();
 });
 input.addEventListener("input", (event) => {
   if (view.settingInput) return;
@@ -5754,7 +5781,7 @@ input.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
     const mod = event.metaKey || event.ctrlKey;
-    send(mod ? "queue" : "steer");
+    send(mod ? "queue" : view.state && view.state.busy ? sendMode() : "steer");
   } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
     const next = continueList(input.value, input.selectionStart);
     if (!next) return;

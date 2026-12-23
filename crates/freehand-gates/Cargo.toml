@@ -1,9 +1,9 @@
 [package]
-name = "xtask"
+name = "freehand-gates"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-description = "Repository checks that do not need Python (docs/28 §2)"
+description = "Repository gates run by cargo test (static checks, acceptance matrix, parity guard)"
 
 [dependencies]
 serde_json.workspace = true

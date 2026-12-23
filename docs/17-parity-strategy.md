@@ -149,7 +149,7 @@ WebSocket 那一路是**真实帧**：Rust 侧在回环上起一个 tokio-tungst
 
 | 何时跑 | 跑什么 |
 |---|---|
-| 每次 push / PR | `check`（fmt、clippy、`cargo xtask check`、全量测试） + `gates`（`cargo xtask check`、构建 CLI、`cargo xtask acceptance --strict`、`cargo xtask guard --strict`） + `js`（`node --test tools/web-tests/*.test.mjs`） + `windows` + `deny` + `desktop` |
+| 每次 push / PR | `check`（fmt、clippy、`cargo test -p freehand-gates --test gates repository_static_checks_pass`、全量测试） + `gates`（`cargo test -p freehand-gates --test gates repository_static_checks_pass`、构建 CLI、`cargo test -p freehand-gates --test gates acceptance_gate_passes`、`cargo test -p freehand-gates --test gates parity_guard_passes`） + `js`（`node --test tools/web-tests/*.test.mjs`） + `windows` + `deny` + `desktop` |
 | 发布前 / 手动 | 上游差分（`parity` 台架，124 条）与模型调用差分（`parity_modelcalls.py`，44/45）——台架已归档（`docs/18` L-87），复跑方式见 `parity/reports/README.md`；原 CI `parity` job 已随 Python 工具归档移除 |
 
 理由：等价期把 conformance 放在每次 push 上是对的——那时每次改动都可能改变字节。B 方案下日常门禁是

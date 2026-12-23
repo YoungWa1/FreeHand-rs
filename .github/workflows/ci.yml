@@ -22,9 +22,9 @@ jobs:
         run: cargo fmt --all --check
       - name: clippy
         run: cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
-      - name: xtask check
+      - name: repository static checks
         # Python-free static gates (docs/28 §2): NUL bytes, README test count, web manifest + patch replay.
-        run: cargo xtask check
+        run: cargo test -p freehand-gates --test gates repository_static_checks_pass
       - name: test
         # Headless Linux has no clipboard, no desktop and no upstream checkout: those optional-dependency tests skip
         # (F97). They fail under FREEHAND_REQUIRE_DEPS=1, which is kept for a machine that has them; the Copilot tests
@@ -32,26 +32,26 @@ jobs:
         run: cargo test --workspace --exclude freehand-desktop --no-fail-fast
 
   gates:
-    # The project's own document/acceptance/guard gates, single-sourced in `cargo xtask` (docs/28 §2; X audit R6):
+    # The project's own document/acceptance/guard gates, carried by Cargo in `crates/freehand-gates` (docs/28 §2; X audit R6):
     # `check`, `acceptance` and `guard` are all Rust now — the Python tools were archived outside the repository on
     # 2026-12-18 (docs/18 L-87). `guard` hashes the recorded corpus and needs neither upstream nor a Rust build. The
-    # upstream checkout is not in this repository, so xtask's upstream-baseline criterion is manual here (docs/16 §6.3).
+    # upstream checkout is not in this repository, so the upstream-baseline criterion is manual here (docs/16 §6.3).
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100.1"
-      - name: xtask check
-        run: cargo xtask check
+      - name: repository static checks
+        run: cargo test -p freehand-gates --test gates repository_static_checks_pass
       - name: build the CLI
         # The P0-BE-01/02/03/07 `web_boot` checks run the real `freehand web --background` (R7 2026-12-18).
         run: cargo build -p freehand-cli
-      - name: xtask acceptance
-        run: cargo xtask acceptance --strict
+      - name: acceptance gate
+        run: cargo test -p freehand-gates --test gates acceptance_gate_passes
       - name: parity guard
         # Recorded corpus hashes, held-out isolation and the anti-cheat static checks (no upstream / Rust build).
-        run: cargo xtask guard --strict
+        run: cargo test -p freehand-gates --test gates parity_guard_passes
 
   js:
     # Front-end logic tests (R4 / docs/audit/Z 2026-12-18): i18n.js runs in a Node `vm` with a minimal DOM stub
@@ -144,4 +144,4 @@ jobs:
 
   # The upstream differential bench (`tools/parity.py`, `parity_modelcalls.py`, `parity_guard.py` and the fixture
   # generators) runs the upstream Python checkout; on 2026-12-18 those tools were archived outside this repository
-  # (`docs/18` L-87). The recorded corpus itself stays guarded on every push by `cargo xtask guard --strict` above.
+  # (`docs/18` L-87). The recorded corpus itself stays guarded on every push by `cargo test -p freehand-gates --test gates parity_guard_passes` above.
