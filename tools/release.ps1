@@ -51,11 +51,12 @@ if ($SkipBuild) {
     Write-Host '==> 跳过测试与打包，复用已有产物' -ForegroundColor Yellow
 } else {
     if (-not $SkipTests) {
-        # The same gates CI runs (F108): formatting, clippy, the workspace suite and the desktop crates.
+        # The same gates CI runs (F108): formatting, clippy, the workspace suite, the Electron+TS desktop tests and frontend tests.
         Invoke-Checked 'cargo fmt --all --check' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') fmt --all --check }
-        Invoke-Checked 'cargo clippy（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks }
-        Invoke-Checked 'cargo test（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test --workspace --exclude freehand-desktop --no-fail-fast }
-        Invoke-Checked 'cargo test（desktop-core + desktop）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-desktop-core -p freehand-desktop }
+        Invoke-Checked 'cargo clippy（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks }
+        Invoke-Checked 'cargo test（workspace）' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test --workspace --no-fail-fast }
+        Invoke-Checked 'desktop Electron+TypeScript tests' { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\build-desktop.ps1') -TestOnly }
+        Invoke-Checked 'web frontend tests' { node --test (Join-Path $root 'tools\web-tests\dom.test.mjs'), (Join-Path $root 'tools\web-tests\frontend-state.test.mjs'), (Join-Path $root 'tools\web-tests\i18n.test.mjs'), (Join-Path $root 'tools\web-tests\i18n-coverage.test.mjs'), (Join-Path $root 'tools\web-tests\turn-fold.test.mjs') }
     }
     # 2. 安装包与源码包
     Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }

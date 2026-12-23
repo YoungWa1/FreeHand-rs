@@ -1,10 +1,10 @@
 {
   "name": "freehand-web-types",
   "private": true,
-  "description": "TypeScript toolchain for crates/freehand-server/web-src (type checking + emit to web/)",
+  "description": "TypeScript toolchain for crates/freehand-server/web-src (type checking + emit to web/ + MANIFEST.json hashes)",
   "scripts": {
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "build": "node --disable-warning=ExperimentalWarning build.mjs",
+    "build": "node --disable-warning=ExperimentalWarning build.mjs --manifest",
     "build:check": "node --disable-warning=ExperimentalWarning build.mjs --check"
   },
   "devDependencies": {

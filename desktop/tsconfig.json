@@ -1,0 +1,25 @@
+{
+  // Electron side: main, preload, notice, recovery and update code (CommonJS, Node built-ins available).
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "CommonJS",
+    "moduleResolution": "Node",
+    "esModuleInterop": true,
+    "lib": [
+      "ES2022",
+      "DOM",
+      "DOM.Iterable"
+    ],
+    "types": [
+      "node"
+    ]
+  },
+  "include": [
+    "src/**/*.ts"
+  ],
+  "exclude": [
+    "src/notice-page.ts",
+    "src/notice-sound.ts"
+  ]
+}

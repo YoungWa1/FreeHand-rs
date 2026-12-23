@@ -189,8 +189,8 @@ pub(crate) fn run_suggestion(
         return Err(SuggestionError::Cancelled);
     }
     // `Agent(root)` + `start()` in the source: a client of its own, with no `Agent` of this session involved.
-    let client =
-        (this.client_factory)(cfg, &freehand_agent::agent::session_id()).map_err(|_| SuggestionError::Failed)?;
+    let client = (this.client_factory)(cfg, &freehand_agent::agent::session_id(), Some(&this.shared))
+        .map_err(|_| SuggestionError::Failed)?;
     // `agent.provider.user([{"type": "input_text", "text": text}])`: the client's own person-message shape.
     let items = vec![client.user(text)];
     let runner = tokio::runtime::Builder::new_current_thread()
@@ -227,7 +227,12 @@ pub fn auto_titles(settings_path: Option<&Path>) -> bool {
 /// `session.auto_title`: one small call to the session's own model names it after the first
 /// exchange, in a throwaway home so the session's transcript, cost and turn count never see it. Any failure leaves
 /// the session as it was; a title the person set meanwhile wins.
-pub fn auto_title(dir: &Path, home: &Path, client_factory: &Arc<ClientFactory>) -> Option<String> {
+pub fn auto_title(
+    dir: &Path,
+    home: &Path,
+    client_factory: &Arc<ClientFactory>,
+    shared: Option<&Arc<freehand_agent::send_client::SessionShared>>,
+) -> Option<String> {
     let _ = home;
     let session_path = dir.join("session.json");
     let body: Value = fs::read(&session_path)
@@ -276,7 +281,7 @@ pub fn auto_title(dir: &Path, home: &Path, client_factory: &Arc<ClientFactory>) 
     let result = (|| {
         let mut agent = Agent::open(&title_home, Value::Object(config)).ok()?;
         freehand_agent::agent::load_prompt(&title_home, &mut agent.cfg);
-        let client = client_factory(&agent.cfg, &freehand_agent::agent::session_id()).ok()?;
+        let client = client_factory(&agent.cfg, &freehand_agent::agent::session_id(), shared).ok()?;
         let mut text = format!("The person wrote:\n{}", asked.chars().take(2000).collect::<String>());
         if !said.is_empty() {
             text.push_str(&format!(
@@ -340,9 +345,10 @@ impl Controller {
         let dir = self.dir.clone();
         let home = self.home.clone();
         let client_factory = Arc::clone(&self.client_factory);
+        let shared = Arc::clone(&self.shared);
         let controller = Arc::clone(self);
         std::thread::spawn(move || {
-            if let Some(title) = auto_title(&dir, &home, &client_factory) {
+            if let Some(title) = auto_title(&dir, &home, &client_factory, Some(&shared)) {
                 // `control.Controller.name`: the new title is pushed to every open page (`{"type": "title"}`);
                 // without it the sidebar and the tab keep the first message until their next overview poll.
                 controller.emit(json!({ "type": "title", "title": title }));

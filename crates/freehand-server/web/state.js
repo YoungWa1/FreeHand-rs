@@ -89,7 +89,7 @@
     }
   } catch { /* memory + the server also work when browser storage is disabled */ }
   Storage.prototype.getItem = function(key) {
-    if (this === localStorage && known(String(key)) && key in values) return values[key];
+    if (this === localStorage && known(String(key)) && key in values) return values[key]          ;
     return nativeGet.call(this, key);
   };
   Storage.prototype.setItem = function(key, value) {

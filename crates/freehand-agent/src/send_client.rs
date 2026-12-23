@@ -25,6 +25,157 @@ use tokio_util::sync::CancellationToken;
 
 use crate::turn::{self, digest_with, Digest, ModelClient, ModelFailure, ModelReply};
 
+/// The transport resources a session owns for as long as the session itself lives.
+///
+/// Upstream (`agent.Agent`) constructs one provider object per session and keeps it across turns. The Rust port
+/// builds a [`SendClient`] per turn (the server's `client_factory`), so anything expensive or exclusive has to live
+/// here, on a handle owned by the session (`Agent::open` creates one) and merely borrowed by each client:
+///
+/// * the call trace holds `calltrace.lock` for its whole lifetime; a second `Trace::new` on the same directory waits
+///   3 seconds and then fails (previously swallowed with `.ok()`), silently dropping every trace from turn 2 on;
+/// * the WebSocket transport state (`_ws_off`, fallback counters), the Copilot child process and the Anthropic
+///   prompt-cache breakpoints are session state upstream, not per-call state;
+/// * the reqwest HTTP carrier is one handle for the session's timeout config.
+///
+/// A trace that cannot be opened is logged to the session's `log/harness.log` and journaled once as `trace_error`
+/// instead of disappearing behind `.ok()`; [`SessionShared::trace_failure`] exposes the reason for diagnostics.
+pub struct SessionShared {
+    /// The session folder the shared resources belong to. `None` for a session-less client (`build_client`).
+    root: Option<PathBuf>,
+    /// `agent._trace`: opened at most once per session.
+    trace: Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>,
+    /// Serialises the one opening attempt (a second client built while it waits uses the same result).
+    trace_init: Mutex<()>,
+    trace_attempted: std::sync::atomic::AtomicBool,
+    trace_error: Mutex<Option<String>>,
+    /// The session's HTTP carrier, created from the first config it is built with.
+    http: Mutex<Option<Arc<ReqwestHttp>>>,
+    /// The sticky WebSocket state (`_ws_off`, the fallback counters) across the session's calls.
+    ws: Arc<tokio::sync::Mutex<freehand_providers::ws::TransportState>>,
+    /// A Copilot session's one adapter: the child is started once and reused by every turn.
+    copilot: Arc<Mutex<Option<Copilot>>>,
+    /// Text typed while a call is in flight, drained into the socket between frames.
+    steers: freehand_providers::ws::SteerQueue,
+    /// Text the socket reported as steered, for [`ModelClient::take_steered`].
+    delivered: Arc<Mutex<Vec<String>>>,
+    /// `agent.request_ends` (`agent.Agent`): the Anthropic prompt-cache history shared with the Controller.
+    request_ends: Arc<Mutex<Arc<Mutex<Vec<usize>>>>>,
+    /// The last call went over the WebSocket and did not switch yet (F11).
+    last_ws: Arc<std::sync::atomic::AtomicBool>,
+    /// Set by `fallback_http`; the next request applies `TransportState::fallback` under the WS lock.
+    pending_fallback: Arc<std::sync::atomic::AtomicBool>,
+    /// The exact Anthropic wire body of the last request (0.1.6 cache keep-alive), while a tool call runs.
+    last_wire: Arc<Mutex<Option<Value>>>,
+    /// A service that refused a keep-alive (400/404/422) is not asked again this session.
+    keepalive_off: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl Default for SessionShared {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl SessionShared {
+    /// Shared handles with no session folder yet (a session-less `build_client` or a detached test controller).
+    pub fn new() -> Self {
+        Self {
+            root: None,
+            trace: Arc::new(Mutex::new(None)),
+            trace_init: Mutex::new(()),
+            trace_attempted: std::sync::atomic::AtomicBool::new(false),
+            trace_error: Mutex::new(None),
+            http: Mutex::new(None),
+            ws: Arc::new(tokio::sync::Mutex::new(freehand_providers::ws::TransportState::new())),
+            copilot: Arc::new(Mutex::new(None)),
+            steers: freehand_providers::ws::SteerQueue::new(),
+            delivered: Arc::new(Mutex::new(Vec::new())),
+            request_ends: Arc::new(Mutex::new(Arc::new(Mutex::new(Vec::new())))),
+            last_ws: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            pending_fallback: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            last_wire: Arc::new(Mutex::new(None)),
+            keepalive_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        }
+    }
+
+    /// Shared handles for the session rooted at `dir` (called by [`crate::agent::Agent::open`]).
+    pub fn for_session(dir: &Path) -> Self {
+        let mut shared = Self::new();
+        shared.root = Some(dir.to_path_buf());
+        shared
+    }
+
+    /// Open the session's trace once; a failure is recorded, logged and journaled rather than dropped.
+    fn ensure_trace(&self, session_id: &str) {
+        if session_id.is_empty() {
+            return;
+        }
+        let Some(root) = self.root.as_deref() else { return };
+        let _init = self.trace_init.lock().unwrap_or_else(|error| error.into_inner());
+        if self.trace_attempted.swap(true, std::sync::atomic::Ordering::SeqCst) {
+            return;
+        }
+        let dir = freehand_providers::calltrace::trace_dir(root);
+        match freehand_providers::calltrace::Trace::new(&dir) {
+            Ok(trace) => {
+                *self.trace.lock().unwrap_or_else(|error| error.into_inner()) = Some(trace);
+            }
+            Err(error) => {
+                let message = format!(
+                    "the session's call trace at {} could not be opened: {error}",
+                    dir.display()
+                );
+                *self.trace_error.lock().unwrap_or_else(|error| error.into_inner()) = Some(message.clone());
+                crate::agent::log_line(root, &message);
+                let _ = crate::journal::journal_event(
+                    root,
+                    "trace_error",
+                    json!({"error": error, "dir": dir.display().to_string()}),
+                );
+            }
+        }
+    }
+
+    fn http_for(&self, cfg: &Value) -> Arc<ReqwestHttp> {
+        let mut slot = self.http.lock().unwrap_or_else(|error| error.into_inner());
+        Arc::clone(slot.get_or_insert_with(|| Arc::new(ReqwestHttp::new(cfg.clone()))))
+    }
+
+    /// Why the session's trace could not be opened, when it failed; `None` means it opened or was never attempted.
+    pub fn trace_failure(&self) -> Option<String> {
+        self.trace_error
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .clone()
+    }
+}
+
+/// The one shared-handle set per session folder, for as long as any client or agent holds it.
+///
+/// `build_client_for_session` only receives the session's folder: two builds for the same folder (two turns of a
+/// caller that does not go through the server, a test, a retry path) must still land on the one call trace. A fresh
+/// [`SessionShared`] each time would open a second `Trace` for the same directory, which waits 3 s on the exclusive
+/// `calltrace.lock` and then fails. The map holds a weak reference, so the handles — and the trace lock — are
+/// released when the last holder drops and a later open after that starts a new trace.
+fn shared_sessions() -> &'static Mutex<std::collections::HashMap<PathBuf, std::sync::Weak<SessionShared>>> {
+    static SHARED: std::sync::OnceLock<Mutex<std::collections::HashMap<PathBuf, std::sync::Weak<SessionShared>>>> =
+        std::sync::OnceLock::new();
+    SHARED.get_or_init(|| Mutex::new(std::collections::HashMap::new()))
+}
+
+/// The shared handles of the session rooted at `dir`, reused while something still holds them.
+pub fn shared_for_session(dir: &Path) -> Arc<SessionShared> {
+    let key = std::fs::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+    let mut sessions = shared_sessions().lock().unwrap_or_else(|error| error.into_inner());
+    sessions.retain(|_, weak| weak.strong_count() > 0);
+    if let Some(existing) = sessions.get(&key).and_then(std::sync::Weak::upgrade) {
+        return existing;
+    }
+    let shared = Arc::new(SessionShared::for_session(dir));
+    sessions.insert(key, Arc::downgrade(&shared));
+    shared
+}
+
 /// One session's provider call, exactly as `Agent.call_model` would make it in Python.
 ///
 /// The trait's default `digest`/`user`/`note`/`tool_result` are the Responses shapes; Chat and Anthropic override
@@ -43,7 +194,7 @@ pub struct SendClient {
     /// The bash schema without the `description` argument, used by headless runs (0.1.6 #795).
     tools_headless: Vec<Value>,
     interactive: std::sync::atomic::AtomicBool,
-    http: ReqwestHttp,
+    http: Arc<ReqwestHttp>,
     /// `auth.json`'s `api_keys[api_key_env]`, read when the client is built. Upstream's order is explicit token,
     /// then the environment, then this (`providers.Anthropic.api_key_env`); leaving it out meant a key saved by `login` was
     /// never used and the gateway answered 401 "requires an API key".
@@ -82,6 +233,9 @@ pub struct SendClient {
     last_wire: Arc<Mutex<Option<Value>>>,
     /// A service that refused a keep-alive (400/404/422) is not asked again this session.
     keepalive_off: Arc<std::sync::atomic::AtomicBool>,
+    /// Keeps the session's shared handle set (and its trace lock) alive for as long as this client lives, so a
+    /// second client built for the same folder from [`build_client_for_session`] finds the one trace.
+    _shared: Arc<SessionShared>,
 }
 
 impl ModelClient for SendClient {
@@ -358,7 +512,7 @@ impl SendClient {
         } else {
             self.tools_headless.clone()
         };
-        let http_config = self.http.config.clone();
+        let http = Arc::clone(&self.http);
         let overrides = self.overrides.clone();
         let stored_key = self.stored_key.clone();
         let plan = self.plan;
@@ -422,7 +576,6 @@ impl SendClient {
                         *slot = Some(wire);
                     }
                 }
-                let http = ReqwestHttp::new(http_config);
                 let runtime = request_runtime();
                 // `agent._on_stream` (`agent.Agent._on_stream`) wraps the provider's event in the one observer kind the
                 // interface knows: `("stream", {"event": kind, "data": data})`.
@@ -473,7 +626,7 @@ impl SendClient {
                         let Some(auth_json) = auth_json.as_deref() else {
                             return Err(ModelFailure::new("not signed in with ChatGPT; run `freehand login`"));
                         };
-                        match freehand_providers::chatgpt::access_token(&http, auth_json, false).await {
+                        match freehand_providers::chatgpt::access_token(http.as_ref(), auth_json, false).await {
                             Ok(token) => send_cfg.api_key = Some(token),
                             Err(error) => return Err(ModelFailure::from_model_error(error.into_model_error())),
                         }
@@ -505,7 +658,7 @@ impl SendClient {
                         &items,
                         &send_cfg,
                         &tools,
-                        &http,
+                        http.as_ref(),
                         stream,
                         &mut ws_state,
                         &steers,
@@ -516,13 +669,15 @@ impl SendClient {
                     // can be revoked server-side while its expiry still looks valid.
                     if plan && matches!(&result, Err(error) if error.status() == 401) {
                         if let Some(auth_json) = auth_json.as_deref() {
-                            if let Ok(token) = freehand_providers::chatgpt::access_token(&http, auth_json, true).await {
+                            if let Ok(token) =
+                                freehand_providers::chatgpt::access_token(http.as_ref(), auth_json, true).await
+                            {
                                 send_cfg.api_key = Some(token);
                                 result = send::send_with_steer(
                                     &items,
                                     &send_cfg,
                                     &tools,
-                                    &http,
+                                    http.as_ref(),
                                     retry_stream,
                                     &mut ws_state,
                                     &steers,
@@ -618,7 +773,7 @@ fn data_url(url: &str) -> Option<(&str, &str)> {
 /// A session's client from its `config.json`: the provider names the API, and the tool description is the command
 /// a server is reached with (`agent.DEFAULT_CONFIG`).
 pub fn build_client(cfg: &Value, session_id: &str) -> Result<Arc<dyn ModelClient>, String> {
-    build_client_full(cfg, session_id, None, None, None)
+    build_client_full(cfg, session_id, None, None, None, Arc::new(SessionShared::new()))
 }
 
 /// A session's client with its call trace directed exactly like `calltrace.trace_dir(root)`.
@@ -632,7 +787,24 @@ pub fn build_client_for_session(
     session_dir: &Path,
     auth_json: Option<&Path>,
 ) -> Result<Arc<dyn ModelClient>, String> {
-    build_client_full(cfg, session_id, Some(session_dir), auth_json, None)
+    let shared = shared_for_session(session_dir);
+    build_client_full(cfg, session_id, Some(session_dir), auth_json, None, shared)
+}
+
+/// [`build_client_for_session`] that borrows the session's shared transport handles instead of creating them.
+///
+/// This is what a session-scoped caller (the controller's turn engine, a test driving two turns in a row) uses:
+/// the [`SessionShared`] is created once — [`crate::agent::Agent::open`] makes one per session — and every client
+/// built from it shares the one call trace (the exclusive `calltrace.lock` is taken once, not per turn), the
+/// WebSocket transport state, the Copilot adapter and the HTTP carrier.
+pub fn build_client_for_session_shared(
+    cfg: &Value,
+    session_id: &str,
+    session_dir: &Path,
+    auth_json: Option<&Path>,
+    shared: Arc<SessionShared>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    build_client_full(cfg, session_id, Some(session_dir), auth_json, None, shared)
 }
 
 /// [`build_client`] with the `auth.json` to read a saved key from.
@@ -655,7 +827,14 @@ pub fn build_client_with_copilot_home(
     auth_json: Option<&Path>,
     copilot_home: Option<PathBuf>,
 ) -> Result<Arc<dyn ModelClient>, String> {
-    build_client_full(cfg, session_id, None, auth_json, copilot_home)
+    build_client_full(
+        cfg,
+        session_id,
+        None,
+        auth_json,
+        copilot_home,
+        Arc::new(SessionShared::new()),
+    )
 }
 
 /// Merge a routing-pool route's endpoint/model/key-variable choices into the call-time session config.
@@ -686,7 +865,7 @@ fn build_single_client_with_overrides(
     auth_json: Option<&Path>,
     copilot_home: Option<PathBuf>,
     overrides: Option<Value>,
-    shared_trace: Option<Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>>,
+    shared: &Arc<SessionShared>,
 ) -> Result<Arc<dyn ModelClient>, String> {
     let name = cfg
         .get("provider")
@@ -706,18 +885,10 @@ fn build_single_client_with_overrides(
     }
     let copilot_home = copilot_home.unwrap_or_else(|| resolve_copilot_home(auth_json));
     let plan = plan_signs(cfg, auth_json);
-    // The trace lives beside the session (`calltrace.trace_dir`, `$FREEHAND_HOME/trace/<session folder>`); a caller
-    // with no session root (a fixture) gets none, and a trace that cannot be created is simply not written.
-    // The trace lives beside the session; a failover build passes the one already opened, because a second
-    // Trace::new on the same directory waits on the exclusive calltrace.lock for 3 s and then silently drops the
-    // trace (F16).
-    let trace = shared_trace.unwrap_or_else(|| {
-        let opened = session_dir
-            .filter(|_root| !session_id.is_empty())
-            .map(freehand_providers::calltrace::trace_dir)
-            .and_then(|dir| freehand_providers::calltrace::Trace::new(dir).ok());
-        Arc::new(Mutex::new(opened))
-    });
+    // Every transport resource comes from the session's shared handles: the trace (opened once by `ensure_trace`,
+    // because a second `Trace::new` on the same directory waits on the exclusive `calltrace.lock` for 3 s and then
+    // fails — F16 / H1), the WebSocket state, the Copilot adapter, the steer queues and the HTTP carrier.
+    shared.ensure_trace(session_id);
     Ok(Arc::new(SendClient {
         provider,
         api,
@@ -727,22 +898,23 @@ fn build_single_client_with_overrides(
         tools,
         tools_headless,
         interactive: std::sync::atomic::AtomicBool::new(true),
-        http: ReqwestHttp::new(cfg.clone()),
+        http: shared.http_for(cfg),
         stored_key: stored_key(cfg, provider, auth_json),
         plan,
         auth_json: auth_json.map(|path| path.to_path_buf()),
-        copilot: Arc::new(Mutex::new(None)),
+        copilot: Arc::clone(&shared.copilot),
         copilot_home,
-        ws: Arc::new(tokio::sync::Mutex::new(freehand_providers::ws::TransportState::new())),
-        steers: freehand_providers::ws::SteerQueue::new(),
-        delivered: Arc::new(Mutex::new(Vec::new())),
-        trace,
-        request_ends: Arc::new(Mutex::new(Arc::new(Mutex::new(Vec::new())))),
+        ws: Arc::clone(&shared.ws),
+        steers: shared.steers.clone(),
+        delivered: Arc::clone(&shared.delivered),
+        trace: Arc::clone(&shared.trace),
+        request_ends: Arc::clone(&shared.request_ends),
         turn: Arc::new(std::sync::atomic::AtomicI64::new(0)),
-        last_ws: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        pending_fallback: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        last_wire: Arc::new(Mutex::new(None)),
-        keepalive_off: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        last_ws: Arc::clone(&shared.last_ws),
+        pending_fallback: Arc::clone(&shared.pending_fallback),
+        last_wire: Arc::clone(&shared.last_wire),
+        keepalive_off: Arc::clone(&shared.keepalive_off),
+        _shared: Arc::clone(shared),
     }))
 }
 
@@ -755,15 +927,12 @@ fn build_client_full(
     session_dir: Option<&Path>,
     auth_json: Option<&Path>,
     copilot_home: Option<PathBuf>,
+    shared: Arc<SessionShared>,
 ) -> Result<Arc<dyn ModelClient>, String> {
     // Open the session's trace once and share it with every route client: in failover mode the old code created
     // the base client (taking calltrace.lock) and then one more Trace per route, each blocking 3 s and ending up
-    // with no trace at all (F16).
-    let trace: Option<Arc<Mutex<Option<freehand_providers::calltrace::Trace>>>> = session_dir
-        .filter(|_root| !session_id.is_empty())
-        .map(freehand_providers::calltrace::trace_dir)
-        .and_then(|dir| freehand_providers::calltrace::Trace::new(dir).ok())
-        .map(|trace| Arc::new(Mutex::new(Some(trace))));
+    // with no trace at all (F16). A trace that cannot be opened is logged and journaled, never dropped silently.
+    shared.ensure_trace(session_id);
     let make = |route_cfg: &Value| {
         build_single_client_with_overrides(
             route_cfg,
@@ -772,13 +941,13 @@ fn build_client_full(
             auth_json,
             copilot_home.clone(),
             Some(route_cfg.clone()),
-            trace.clone(),
+            &shared,
         )
     };
     if let Some(client) = crate::failover::wrap_from_env(cfg, make)? {
         return Ok(client);
     }
-    build_single_client_with_overrides(cfg, session_id, session_dir, auth_json, copilot_home, None, trace)
+    build_single_client_with_overrides(cfg, session_id, session_dir, auth_json, copilot_home, None, &shared)
 }
 
 /// The home whose `copilot-status.json` keys the adapter identity: an explicit value, `$FREEHAND_HOME`, the directory

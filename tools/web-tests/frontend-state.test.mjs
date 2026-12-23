@@ -18,19 +18,24 @@ function arrowLine(name) {
   return line;
 }
 
-test("the first event stream carries the snapshot sequence and keeps the asset ticket", () => {
+test("the first event stream carries the snapshot sequence and authenticates with the page's Bearer header", () => {
   const sandbox = {};
   vm.runInNewContext(
-    `${arrowLine("withTicket")}\n${arrowLine("eventsPath")}\nresult = [eventsPath("s-1", 42, "t/+"), eventsPath("s-1", null, "t"), eventsPath("s-1", undefined, "t")];`,
+    `${arrowLine("eventsPath")}\nresult = [eventsPath("s-1", 42), eventsPath("s-1", null), eventsPath("s-1", undefined)];`,
     sandbox,
   );
-  assert.equal(sandbox.result[0], "/api/sessions/s-1/events?after=42&ticket=t%2F%2B");
-  assert.equal(sandbox.result[1], "/api/sessions/s-1/events?ticket=t");
-  assert.equal(sandbox.result[2], "/api/sessions/s-1/events?ticket=t");
+  assert.equal(sandbox.result[0], "/api/sessions/s-1/events?after=42");
+  assert.equal(sandbox.result[1], "/api/sessions/s-1/events");
+  assert.equal(sandbox.result[2], "/api/sessions/s-1/events");
   assert.ok(
-    source.includes("new EventSource(eventsPath(id, data.seq, view.assetTicket))"),
+    source.includes("const stream = openEventStream(eventsPath(id, data.seq))"),
     "openSession uses the cursor-bearing event path",
   );
+  assert.ok(
+    source.includes("headers: window.freehandAuthHeaders()"),
+    "the event stream sends the page's Authorization header",
+  );
+  assert.ok(!source.includes("new EventSource("), "a ticket-bearing EventSource URL is not used for the event stream");
   assert.ok(source.includes("ev.type === \"hello\" && (greeted || hadCursor)"), "an expired initial cursor reloads history");
 });
 
@@ -83,6 +88,20 @@ test("toast capitalisation tolerates a missing message and the update check fall
   assert.ok(
     handler.includes('tr("Could not check for updates.", "无法检查更新。")'),
     "a response without a message has a localized fallback",
+  );
+});
+
+test("the About page can turn automatic update checks off", () => {
+  assert.ok(workbench.includes('recall("freehand.autoCheckUpdates", true)'), "auto update checks default on");
+  assert.ok(workbench.includes("keep(\"freehand.autoCheckUpdates\", on)"), "the switch persists its value");
+  assert.ok(workbench.includes('tr("Check for updates automatically", "自动检查更新")'), "the switch is localized");
+  assert.ok(
+    workbench.includes('tr("Check once shortly after startup and download signed updates in the background.",'),
+    "the switch explains what the shell does",
+  );
+  assert.ok(
+    workbench.includes('tr("Automatic update checks are off.", "已关闭自动检查更新。")'),
+    "turning it off confirms in both languages",
   );
 });
 

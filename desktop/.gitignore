@@ -1,4 +1,6 @@
 # Build output and per-machine state: none of it belongs in a commit.
+dist/
+dist-app/
 target/
 src-tauri/target/
 

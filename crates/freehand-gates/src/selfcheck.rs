@@ -508,8 +508,7 @@ const CONSOLE_MARKERS: &[&str] = &[
 ];
 
 fn check_console_windows(root: &Path, problems: &mut Vec<String>) {
-    let mut files = crate_src_files(root);
-    walk(&root.join("desktop/src-tauri/src"), "rs", &mut files);
+    let files = crate_src_files(root);
     let re = Regex::new(r"\bCommand::new\(").unwrap();
     for path in files {
         if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
@@ -644,8 +643,7 @@ fn check_no_upstream_line_refs(root: &Path, notes: &mut Vec<String>, problems: &
         return;
     }
     let ref_re = Regex::new(r"([A-Za-z0-9_\-]+\.py):(\d+)").unwrap();
-    let mut files_to_scan = crate_src_files(root);
-    walk(&root.join("desktop/src-tauri/src"), "rs", &mut files_to_scan);
+    let files_to_scan = crate_src_files(root);
     let mut offenders = Vec::new();
     for path in files_to_scan {
         let text = read_text(&path);

@@ -148,7 +148,11 @@ impl ModelClient for Scripted {
 }
 
 fn client_factory(client: Arc<Scripted>) -> Arc<ClientFactory> {
-    Arc::new(move |_cfg: &Value, _sid: &str| Ok(Arc::clone(&client) as Arc<dyn ModelClient>))
+    Arc::new(
+        move |_cfg: &Value, _sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+            Ok(Arc::clone(&client) as Arc<dyn ModelClient>)
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

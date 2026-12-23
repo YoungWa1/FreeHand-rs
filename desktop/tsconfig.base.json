@@ -1,0 +1,13 @@
+{
+  // Options the two projects of the desktop shell share: the Electron side (tsconfig.json: main, preload,
+  // recovery, updates, notice) and the plain notice-page scripts (tsconfig.renderer.json). Each config only adds
+  // what differs: module, target, lib, types and the file list. Paths here are resolved next to this file (desktop/).
+  "compilerOptions": {
+    "strict": true,
+    "skipLibCheck": true,
+    "forceConsistentCasingInFileNames": true,
+    "noEmitOnError": true,
+    "outDir": "dist",
+    "rootDir": "src"
+  }
+}

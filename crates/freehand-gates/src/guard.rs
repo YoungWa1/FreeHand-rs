@@ -239,7 +239,7 @@ fn record(root: &Path) -> i32 {
     0
 }
 
-/// Production `.rs` files (`crates/*/src` and `desktop/src-tauri/src`), `#[cfg(test)] mod tests` cut off.
+/// Production `.rs` files (`crates/*/src`), `#[cfg(test)] mod tests` cut off.
 fn production_sources(root: &Path) -> Vec<(String, String)> {
     fn walk(dir: &Path, root: &Path, out: &mut Vec<(String, String)>) {
         let Ok(entries) = std::fs::read_dir(dir) else { return };
@@ -281,7 +281,6 @@ fn production_sources(root: &Path) -> Vec<(String, String)> {
             walk(&krate.join("src"), root, &mut out);
         }
     }
-    walk(&root.join("desktop/src-tauri/src"), root, &mut out);
     out
 }
 

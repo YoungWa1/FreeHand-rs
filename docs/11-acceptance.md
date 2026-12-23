@@ -75,11 +75,11 @@
 | `P0-BE-06` | 启动带子进程的命令并超时 | 超时后**无残留子进程**（`tasklist` 检查） | 保存前后进程列表（`bash_boot` 自动检查：Windows `taskkill /F /T`、Unix 进程组 kill） |
 | `P0-BE-07` | 再次 `GET /api/ping`（带 token） | 200，pid 不变 | 保存前后 pid（`web_boot` 自动检查） |
 
-### 4.2 Tauri 壳
+### 4.2 Electron + TypeScript 壳
 
 | 编号 | 验证方法 | 判定标准 | 证据 |
 |---|---|---|---|
-| `P0-SH-01` | 启动应用 | 出现窗口，标题 `FreeHand`，URL 为 `http://127.0.0.1:<port>/?token=…` | 窗口标题 + 页面 URL |
+| `P0-SH-01` | 启动应用 | 出现窗口，标题包含 `FreeHand-rs`，加载 `http://127.0.0.1:<port>/?token=…` | 窗口标题 + 页面 URL |
 | `P0-SH-02` | 页面内 `fetch("/api/ping")` | 200，返回真实后端数据（不是占位） | 页面回报内容 |
 | `P0-SH-03` | 关闭窗口 | 后端进程仍存活，`/api/ping` 仍 200 | 进程列表 + 响应 |
 | `P0-SH-04` | 连续启动两次 | 第二次唤起已有窗口，**不产生第二个应用实例** | 进程数与窗口数 |
@@ -88,7 +88,7 @@
 
 ### 4.3 IPC（13 项，逐项）
 
-对每一项都要验：**从远程页面调用 → 返回值形状正确 → 权限已声明**。
+对每一项都要验：**从页面经 `window.freehandDesktop` 调用 → IPC 通道由主进程处理 → `contextIsolation`/`trusted()` 校验生效**。
 
 | 编号 | IPC | 判定标准 |
 |---|---|---|
@@ -107,7 +107,7 @@
 | `P0-IPC-13` | `pathFor` / `thumbnailFor` / `onCommand` | 见 `P0-DR-*`；`onCommand` 能收到 `(name, value)` |
 | `P0-IPC-14` | `set_language(lang)`（壳层 i18n 通道） | 页面语言为中文时，壳的状态文件出现 `lang: zh`；把页面切到英文后该值变为 `en`；菜单标签随之为中文/英文 |
 
-**统一附加判据**：任意一项在**未声明权限**时必须失败（证明 ACL 生效），**声明后**必须成功。两个方向都要测。
+**统一附加判据**：任意一项来自非本页 origin 的调用都必须被拒绝（Electron 主进程的 `trusted()` 校验），页面内调用成功。
 
 ### 4.4 拖拽与附件
 
@@ -115,7 +115,7 @@
 |---|---|---|
 | `P0-DR-01` | 拖入单个文件 | 附件带正确绝对路径 |
 | `P0-DR-02` | 拖入多个文件 | 每个都带路径，顺序与拖入顺序一致 |
-| `P0-DR-03` | 拖入文件夹 | 目录项以 `dir: true`、`content: null` 上报为附件，不递归读取内容（`desktop/src-tauri/src/drag.rs` 的 `collect` 测试断言） |
+| `P0-DR-03` | 拖入文件夹 | 目录项以路径形式进入附件列表，不递归读取内容（Electron preload 只用 `webUtils.getPathForFile` 取路径） |
 | `P0-DR-04` | 通过 `#attach` 选择二进制文件 | 附件带路径（**不得**掉进无路径错误分支） |
 | `P0-DR-05` | 粘贴图片 | 图片进入附件，缩略图正常 |
 
@@ -126,7 +126,7 @@
 | `P0-PK-01` | 产出安装包并安装 | 可启动，可卸载，无残留进程 |
 | `P0-PK-02` | 旧版本 + 本地更新 feed | 检测到新版本 → 下载 → 签名校验 → 安装 → 重启成功 |
 | `P0-PK-03` | 篡改产物后更新 | **拒绝**安装，并给出可见错误 |
-| `P0-PK-04` | 开发态启动 | 跳过更新检查，不弹窗、不阻塞 |
+| `P0-PK-04` | 安装态启动（自动检查开启） | 约 15s 后静默检查：仅当 feed 有更新版本且带签名清单时提示并可后台下载；无签名/离线/旧版本安静；关闭自动检查后不发请求 |
 
 ### 4.6 前端零改动（2026-12-16 起：登记补丁除外）
 
@@ -334,14 +334,14 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-22 实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M4-07`、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src-tauri` 与 `freehand-desktop-core` 单测、`verify-phase0.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
+**自动化进展（2026-12-22 实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M4-07`、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`crates/freehand-gates/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 
 | 编号 | 判据 | 方式 |
 |---|---|---|
-| P0-SH-04 | 二次启动交棒给已有实例：进程数不增、服务 pid 不变 | `verify-phase0.ps1` 自动判 |
-| P0-SH-05 | 不同 build 必须替换服务（用 `FREEHAND_WEB_BUILD` 覆盖；`ensure()` 比较的是运行中服务回报的 build，不是 `web.json` 字段） | `verify-phase0.ps1` 自动判 |
+| P0-SH-04 | 二次启动交棒给已有实例：进程数不增、服务 pid 不变 | `desktop/test/shell.test.mjs` 静态契约 + 真机冒烟 |
+| P0-SH-05 | 不同 build 必须替换服务（用 `FREEHAND_WEB_BUILD` 覆盖；`ensure()` 比较的是运行中服务回报的 build，不是 `web.json` 字段） | `web_command` / `four_entry_smoke` 自动判 |
 
 ---
 

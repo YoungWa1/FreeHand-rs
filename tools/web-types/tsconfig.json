@@ -1,16 +1,17 @@
 {
   "compilerOptions": {
     "target": "ES2022",
-    "module": "ES2022",
-    "moduleResolution": "bundler",
+    // The sources are classic scripts loaded by web/index.html, not modules, and `noEmit` means tsc never writes
+    // files (build.mjs emits). `module: "none"` matches that runtime: no import.meta, classic resolution. tsc on its
+    // own still accepts a relative `import`/`export` here, so the guard is build.mjs, which refuses to emit a file
+    // with a top-level import/export (CI runs it through `npm run build:check`).
+    "module": "none",
     "lib": ["ES2022", "DOM", "DOM.Iterable"],
     "rootDir": "../../crates/freehand-server/web-src",
-    "outDir": "../../crates/freehand-server/web",
     "strict": true,
     "noImplicitAny": true,
     "removeComments": false,
     "sourceMap": false,
-    "newLine": "lf",
     "skipLibCheck": true,
     "forceConsistentCasingInFileNames": true,
     "noEmit": true

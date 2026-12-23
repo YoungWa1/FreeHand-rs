@@ -1,0 +1,54 @@
+{
+  "name": "freehand-rs-desktop",
+  "productName": "FreeHand-rs",
+  "version": "0.1.6",
+  "freehandProductVersion": "0.1.6.12",
+  "description": "FreeHand-rs desktop shell (Electron) around the local FreeHand-rs runtime.",
+  "homepage": "https://github.com/YoungWa1/FreeHand-rs",
+  "license": "MIT",
+  "author": "FreeHand-rs contributors",
+  "private": true,
+  "main": "dist/main.js",
+  "scripts": {
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "prebuild": "npm run clean",
+    "build": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p tsconfig.renderer.json --noEmit",
+    "test": "npm run build && node --test test/*.test.mjs",
+    "start": "npm run build && electron ."
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "electron": "45.3.4",
+    "electron-builder": "^26.0.0",
+    "typescript": "5.9.3"
+  },
+  "build": {
+    "appId": "com.freehand.rs",
+    "productName": "FreeHand-rs",
+    "npmRebuild": false,
+    "directories": {
+      "output": "dist-app"
+    },
+    "files": [
+      "dist/**/*.js",
+      "notice.html",
+      "build/icon.png",
+      "build/icon-mac.png",
+      "package.json"
+    ],
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
+    "win": {
+      "target": ["dir"],
+      "icon": "build/icon.ico",
+      "executableName": "freehand-desktop"
+    }
+  }
+}

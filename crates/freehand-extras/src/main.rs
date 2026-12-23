@@ -132,8 +132,23 @@ fn here() -> PathBuf {
 /// runtime the installer ships — there is no separate `freehand.exe` beside `freehand-rs.exe` any more.
 fn freehand_override() -> Option<PathBuf> {
     let explicit = std::env::var_os("FREEHAND_BIN")?;
-    let path = PathBuf::from(explicit);
-    path.is_file().then_some(path)
+    core_override_target(Path::new(&explicit), std::env::current_exe().ok().as_deref())
+}
+
+/// The explicit core executable `FREEHAND_BIN` names, unless it is this very `freehand-rs.exe`.
+fn core_override_target(path: &Path, current: Option<&Path>) -> Option<PathBuf> {
+    if !path.is_file() {
+        return None;
+    }
+    // The desktop shell and tests point FREEHAND_BIN at freehand-rs.exe itself, and the runtime child inherits
+    // that variable. Spawning it as the core executable would make freehand-rs relaunch `freehand-rs <same args>`
+    // forever (a fork bomb: `freehand-rs web --background` re-spawning `freehand-rs web --background`). An
+    // override that resolves to this very executable means the embedded core, never another process.
+    let is_self = match (path.canonicalize(), current.and_then(|me| me.canonicalize().ok())) {
+        (Ok(target), Some(me)) => target == me,
+        _ => false,
+    };
+    (!is_self).then(|| path.to_path_buf())
 }
 
 /// Environment marker set on a subtask child (`freehand-agent::subtask`): the child already inherits the parent's

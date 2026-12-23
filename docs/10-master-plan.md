@@ -469,7 +469,7 @@ Phase 1（Rust 重构）
 | 阶段 | 状态 | 证据 |
 |---|---|---|
 | M0 骨架与夹具 | **过门** | `tools/gen_fixtures.py` 从 Python 原版生成 12 份夹具；`--check` 二次运行退出 0 |
-| M3 运行面 | **过门（A 清单 + R-M3 补齐）** | `A-M3-01..12` 逐条对上：端到端 `transcript.json` 与 Python 原版**逐字节相等**（01）、`transcript_sha` 对字节（02）、`result.md` 逐字节（03）、journal 键集合与值**差异 0**（04）、23 个计数字段（05）、状态行（06）、编辑采纳与 400 回滚（07/08）、bash 取消（09）、headless 取消走 crash（10）、三层预算（11）、harbor 定价（12）。`cargo test -p freehand-agent`：**244 测试**（2026-12-14 按树内 `#[test]` 实测；`A-M0-03` 以本数为准）。R-M3 的三处缺口已补齐（`runtime_features.rs` 8 条判据）：`compaction` 接入 `run_turn`（阈值/溢出两条路径、摘要请求、归档、失败不污染上下文计数）、`progress` 提醒（旧 `progress.py` 的计数/静默秒数/上限与 `[harness]` 原文）、inbox 在每轮 `turn += 1` 之前按顺序消费（含图片 part 与 `delivered` 事件），另含 observer 流事件与 `ContextFull` 摘要 |
+| M3 运行面 | **过门（A 清单 + R-M3 补齐）** | `A-M3-01..12` 逐条对上：端到端 `transcript.json` 与 Python 原版**逐字节相等**（01）、`transcript_sha` 对字节（02）、`result.md` 逐字节（03）、journal 键集合与值**差异 0**（04）、23 个计数字段（05）、状态行（06）、编辑采纳与 400 回滚（07/08）、bash 取消（09）、headless 取消走 crash（10）、三层预算（11）、harbor 定价（12）。`cargo test -p freehand-agent`：**248 测试**（2026-12-23 按树内 `#[test]` 实测；`A-M0-03` 以本数为准）。R-M3 的三处缺口已补齐（`runtime_features.rs` 8 条判据）：`compaction` 接入 `run_turn`（阈值/溢出两条路径、摘要请求、归档、失败不污染上下文计数）、`progress` 提醒（旧 `progress.py` 的计数/静默秒数/上限与 `[harness]` 原文）、inbox 在每轮 `turn += 1` 之前按顺序消费（含图片 part 与 `delivered` 事件），另含 observer 流事件与 `ContextFull` 摘要 |
 | M2 providers | **过门** | `A-M2-01..12` 逐条对上（详见台账第 90 条）。`cargo test -p freehand-providers`：**309 实跑**。含 JSON 双拼写、SSE、三家请求体与流语义、格式转换、错误分类、传输与两层重试、`calltrace`、`send()` 与注册表、清理层与调用配对、Anthropic `cache_points`/`relay`、真实 WebSocket（含回退与 steer 状态机）。**已知差距**：代理 CONNECT、WS 帧字节级对账、steer 不自动插 user item |
 
 **Phase 0 收尾（2026-12-03）**

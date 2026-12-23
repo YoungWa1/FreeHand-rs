@@ -5,6 +5,27 @@ fn args(list: &[&str]) -> Vec<String> {
 }
 
 #[test]
+fn freehand_bin_pointing_at_the_runtime_uses_the_embedded_core() {
+    let me = std::env::current_exe().expect("current exe");
+    assert!(
+        core_override_target(&me, Some(&me)).is_none(),
+        "FREEHAND_BIN=freehand-rs.exe must not spawn itself again (fork bomb)"
+    );
+    let explicit = std::env::temp_dir().join(format!("fh-other-core-{}-{}.txt", std::process::id(), 1));
+    std::fs::write(&explicit, b"x").expect("write other core file");
+    assert_eq!(
+        core_override_target(&explicit, Some(&me)),
+        Some(explicit.clone()),
+        "a different existing executable stays an override"
+    );
+    let _ = std::fs::remove_file(&explicit);
+    assert!(
+        core_override_target(&explicit, Some(&me)).is_none(),
+        "a missing FREEHAND_BIN path falls back to the embedded core"
+    );
+}
+
+#[test]
 fn freehand_arguments_pass_through_untouched_and_in_order() {
     let inv = parse_args(&args(&["-p", "fix it", "--json", "--provider", "openai-chat"])).unwrap();
     assert_eq!(inv.mode, None);

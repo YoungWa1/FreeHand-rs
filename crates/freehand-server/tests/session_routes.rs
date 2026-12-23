@@ -1185,7 +1185,7 @@ async fn session_state_issues_an_asset_ticket_scoped_to_get_assets() {
     let body = json_of(response).await;
     let ticket = body["asset_ticket"].as_str().expect("asset ticket").to_string();
     assert!(!ticket.is_empty());
-    assert_eq!(body["asset_ticket_expires_in"], 1800.0);
+    assert_eq!(body["asset_ticket_expires_in"], 600.0);
 
     // A ticket is good for the session's GET assets, not for the whole session.
     let image = Request::builder()
@@ -1233,5 +1233,18 @@ async fn session_state_issues_an_asset_ticket_scoped_to_get_assets() {
     .await;
     assert_eq!(good.status(), StatusCode::OK);
     let body = json_of(good).await;
-    assert_eq!(body["ticket"], ticket, "a held ticket is renewed, not replaced");
+    assert_ne!(body["ticket"], ticket, "a held ticket is never extended (H5)");
+    assert_eq!(body["expires_in"], 600.0);
+    // The event stream is not a ticket route: it carries model/tool output and needs the Bearer token.
+    let events = Request::builder()
+        .method(Method::GET)
+        .uri(format!("/api/sessions/{SID}/events?ticket={ticket}"))
+        .header(header::HOST, format!("127.0.0.1:{PORT}"))
+        .body(Body::empty())
+        .expect("request");
+    assert_eq!(
+        send(&app, events).await.status(),
+        StatusCode::FORBIDDEN,
+        "events is not a ticket route"
+    );
 }

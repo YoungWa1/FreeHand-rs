@@ -19,6 +19,9 @@ crates/freehand-agent/tests/fixtures/headless/record/*.sse -text
 # Hash- and byte-sensitive assets (UPSTREAM.lock fingerprints, web MANIFEST.json, patches/web-ui.patch replay and
 # the fixture corpus): keep their bytes exact on every checkout. With Windows' default core.autocrlf=true a fresh
 # clone used to convert LF to CRLF and fail `cargo xtask check` before anything was touched (F106/F66).
+# web-src is the source of the byte-pinned web/*.js (tools/web-types/build.mjs): it must be LF on every checkout,
+# or a CRLF working tree emits a CRLF script that the LF-checked-out Linux CI then reads as "differs from web-src".
+crates/freehand-server/web-src/** text eol=lf
 vendor/** -text
 crates/freehand-server/web/** -text
 patches/** -text

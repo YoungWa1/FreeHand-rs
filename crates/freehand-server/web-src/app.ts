@@ -83,8 +83,17 @@ const activityGlyph = () => {
   return svg;
 };
 const desktop = window.freehandDesktop || null;
+// Transcript decisions (transcript.js, loaded before this file): see transcript.ts for what lives there.
+const transcript = window.freehandApp.transcript;
+const atWork = transcript.atWork;
 const MOD = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl+";
-const view: any = {
+// What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
+const recall = (key: any, fallback: any) => {
+  try { return JSON.parse((localStorage as any).getItem(key)) ?? fallback; } catch { return fallback; }
+};
+const keep = (key: any, value: any) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
+// The display state of the open conversation; its shape is ViewState in transcript.ts (it used to be `any`).
+const view: ViewState = {
   cwd: undefined, overview: null, session: null, state: null, stream: null, text: null, tool: null,
   group: null, working: null, pendingRender: false, paced: new Set(), waiting: [], images: [], turnStart: 0,
   label: "", workDescription: "", filter: "",
@@ -92,30 +101,41 @@ const view: any = {
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], projectsShown: 0,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
   assetTimer: null, latestSettle: 0, sendMode: "steer",
+  replaying: false, clock: 0, relist: false, sentAt: 0, seq: 0, settingInput: false, unseenContent: false,
+  reconnecting: false,
+  folded: new Set(recall("folded", [])),
+  sectionsFolded: new Set(recall("sectionsFolded", [])),   // Pinned, Conversations or Projects, folded
+  unfolded: new Set(),                            // projects showing every session, not only the latest few
+  next: recall("next", null),                     // the model and effort picked before there is a session
 };
-// What only this browser needs to remember (which projects are folded): gone in a private window, and that is fine.
-const recall = (key: any, fallback: any) => {
-  try { return JSON.parse((localStorage as any).getItem(key)) ?? fallback; } catch { return fallback; }
-};
-const keep = (key: any, value: any) => { try { localStorage.setItem(key, JSON.stringify(value)); } catch { /* not kept */ } };
-view.folded = new Set(recall("folded", []));
-view.sectionsFolded = new Set(recall("sectionsFolded", []));   // Pinned, Conversations or Projects, folded
-view.unfolded = new Set();                            // projects showing every session, not only the latest few
-view.next = recall("next", null);                     // the model and effort picked before there is a session
 
 // One fetch's answer, as api() and the group fetches both read one: a 401/403 is the page outliving its server
 // (STALE), anything else not-ok raises the server's message. The group fetches share this so they cannot show
 // "The request failed." where api() would say the page is stale. Not named "answer": tests assign that global.
-const readResponse = async (response: any) => {
+const readResponse = async <T = any>(response: Response): Promise<T> => {
   const data = await response.json().catch(() => ({ error: `The server answered ${response.status}.` }));
   if (response.status === 401 || response.status === 403) throw Object.assign(new Error(STALE), { code: "stale" });
   if (!response.ok) {
-    throw Object.assign(new Error(data.error || "The request failed."), data, { httpStatus: response.status });
+    // A failure is only promised to carry an error message; anything else the server sent (null, a string) is not
+    // one the page can read fields off.
+    const error: ApiError = data && typeof data === "object" ? data : {};
+    throw Object.assign(new Error(error.error || "The request failed."), error, { httpStatus: response.status });
   }
-  return data;
+  return data as T;
 };
 
-async function api(path: string, body?: any): Promise<any> {
+// One message of the session stream (contracts.d.ts SseEvent): anything that is not a JSON object with a string
+// `type` is dropped here rather than reaching show() half-read. The shape of the payload still belongs to the server
+// (one flat object per event); this is the one check the boundary can make without copying the whole event table.
+function parseSseEvent(data: string): SseEvent | null {
+  let value: unknown;
+  try { value = JSON.parse(data); } catch { return null; }
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  if (typeof (value as { type?: unknown }).type !== "string") return null;
+  return value as SseEvent;
+}
+
+async function api<T = any>(path: string, body?: any): Promise<T> {
   const headers = { ...window.freehandAuthHeaders() };
   if (body !== undefined) headers["Content-Type"] = "application/json";
   const options = body === undefined ? { headers } : { method: "POST", headers, body: JSON.stringify(body) };
@@ -132,7 +152,7 @@ const STALE = "This page is from a server that has since restarted. Open the add
   + "(running it again prints it); what you typed is kept.";
 const at = (path: any) => `/api/sessions/${view.session}/${path}`;
 const withTicket = (path: any, ticket: any) => `${path}${path.includes("?") ? "&" : "?"}ticket=${encodeURIComponent(ticket)}`;
-const eventsPath = (id: any, seq: any, ticket: any) => { const after = seq != null && Number.isFinite(Number(seq)) ? `after=${encodeURIComponent(Number(seq))}` : ""; return withTicket(`/api/sessions/${id}/events${after ? `?${after}` : ""}`, ticket); };
+const eventsPath = (id: any, seq: any) => { const after = seq != null && Number.isFinite(Number(seq)) ? `after=${encodeURIComponent(Number(seq))}` : ""; return `/api/sessions/${id}/events${after ? `?${after}` : ""}`; };
 const authURL = (path: any) => {
   if (!view.assetTicket) throw new Error("This conversation has no asset ticket; reopen it.");
   return withTicket(path, view.assetTicket);
@@ -144,20 +164,92 @@ const scheduleAssetTicket = (id: any, expiresIn: any) => {
   view.assetTimer = setTimeout(() => { if (view.session === id) void refreshAssetTicket(id); },
                                Math.max(250, Number(expiresIn) * 500));
 };
-// The ticket the page holds is given more time, not replaced: the URLs already built with it (an image not loaded
-// yet, the event stream when it reconnects) carry it, and a new one would leave them refused once the old ran out.
+// The session stream is opened with `fetch` and the page's own Bearer header: EventSource cannot send an
+// Authorization header, and a ticket in its URL would be a bearer value that history, screenshots and logs leak
+// (2026-12-23 security review H5: `events` is no longer a ticket route). The returned object has the same
+// `close()` / `onmessage` / `onerror` shape the session code used from EventSource; a dropped stream reports as
+// CLOSED (readyState 2) and the existing watchServer recovery reloads the session with a fresh snapshot.
+const openEventStream = (path: string) => {
+  const controller = new AbortController();
+  const stream: any = {
+    readyState: 0,
+    onmessage: null,
+    onerror: null,
+    close() {
+      if (stream.readyState === 2) return;
+      stream.readyState = 2;
+      controller.abort();
+    },
+  };
+  const failed = () => {
+    if (stream.readyState === 2) return;
+    stream.readyState = 2;
+    if (typeof stream.onerror === "function") stream.onerror();
+  };
+  void (async () => {
+    try {
+      const response = await fetch(path, {
+        headers: window.freehandAuthHeaders(),
+        cache: "no-store",
+        signal: controller.signal,
+      });
+      if (!response.ok || !response.body) throw new Error(`event stream refused (${response.status})`);
+      if (stream.readyState === 2) return;
+      stream.readyState = 1;
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buffer = "";
+      let data: string[] = [];
+      const dispatch = () => {
+        if (!data.length) return;
+        const payload = data.join("\n");
+        data = [];
+        if (typeof stream.onmessage === "function") stream.onmessage({ data: payload });
+      };
+      const consume = (text: string) => {
+        buffer += text;
+        for (;;) {
+          const at = buffer.indexOf("\n");
+          if (at < 0) return;
+          let line = buffer.slice(0, at);
+          buffer = buffer.slice(at + 1);
+          if (line.endsWith("\r")) line = line.slice(0, -1);
+          if (line === "") { dispatch(); continue; }
+          if (line.startsWith(":")) continue;          // `: ping` keep-alive
+          const colon = line.indexOf(":");
+          const field = colon < 0 ? line : line.slice(0, colon);
+          let value = colon < 0 ? "" : line.slice(colon + 1);
+          if (value.startsWith(" ")) value = value.slice(1);
+          if (field === "data") data.push(value);
+        }
+      };
+      for (;;) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        if (stream.readyState === 2) return;
+        consume(decoder.decode(chunk.value, { stream: true }));
+      }
+      if (stream.readyState === 2) return;
+      consume(decoder.decode());
+      consume("\n");
+      failed();
+    } catch {
+      failed();
+    }
+  })();
+  return stream;
+};
 const refreshAssetTicket = async (id: any) => {
-  const held = view.assetTicket, load = sessionLoad;
+  const load = sessionLoad;
   const current = () => view.session === id && load === sessionLoad;
   try {
     const scope = encodeURIComponent(`/api/sessions/${id}/`);
-    const data = await api(`/api/ticket?scope=${scope}&held=${encodeURIComponent(held)}`);
+    // A fresh ticket each half-life; the one it replaces expires on its own (the server never extends it, H5), so
+    // an image URL copied from the page stops working within the ticket TTL.
+    const data = await api<TicketResponse>(`/api/ticket?scope=${scope}`);
     if (!current()) return;
     view.assetTicket = data.ticket;
     scheduleAssetTicket(id, data.expires_in);
-    // It had run out all the same (the computer slept past it): what the page built with it is refused now, so
-    // the session is loaded again, as it is after a lost connection.
-    if (data.ticket !== held) guard(openSession)(id);
   } catch {
     if (current()) view.assetTimer = setTimeout(() => { void refreshAssetTicket(id); }, 30000);
   }
@@ -810,9 +902,18 @@ function closePaced(p: any, now = false) {
   p.closed = true;
   if (now || view.replaying || calm()) {
     view.paced.delete(p);
+    markStreaming();
     p.shown = p.drawn = p.raw.length;
     p.end();
   } else pace();
+}
+
+// While any block is still being written in, the page says so on <html data-streaming="1">: the whole-page
+// re-translation (i18n.js) and the conversation timeline (timeline.js) hold off / slow down instead of walking the
+// page for every frame of the stream (docs/07, Web 前端审查 2).
+function markStreaming() {
+  if (view.paced.size) document.documentElement.setAttribute("data-streaming", "1");
+  else document.documentElement.removeAttribute("data-streaming");
 }
 
 function pace() {
@@ -849,6 +950,7 @@ function paceFrame(now: any) {
     if (p.shown !== p.drawn) { p.drawn = p.shown; p.draw(p.raw.slice(0, p.shown)); }
     more ||= p.shown < p.raw.length;
   }
+  markStreaming();
   if (stick) toBottom(); else syncLatest();
   if (more) pace(); else pacedAt = 0;
 }
@@ -1228,15 +1330,6 @@ function tick() {
 }
 setInterval(tick, 1000);
 const working = (label: any) => { view.label = label; tick(); };
-
-const ENDINGS = {
-  interrupted: "Stopped",
-  stopped_refusal: "The provider's safety classifier stopped this response; nothing from it was kept.",
-  context_full: "The conversation no longer fits the model's context window.",
-  stopped_usage_limit: "Usage limit reached.",
-  stopped_max_turns: "Stopped at the limit of model calls for one turn.",
-  stopped_max_cost: "Stopped at this session's cost limit.",
-};
 
 function filesChip(ev: any) {
   const added = ev.files.reduce((n: any, f: any) => n + (f.added || 0), 0);
@@ -1701,6 +1794,9 @@ function bindReplyImages(node: any) {
 }
 
 function fillSay(node: any, text: any) {
+  clearTimeout(node._streamTimer);                   // the final text is drawn whole, never by a trailing timer
+  node._streamTimer = 0;
+  node._streamRaw = null;
   renderMarkdown(node, text);
   node.dataset.raw = text;
   node.querySelector(":scope > .copy-all")?.remove();
@@ -1756,37 +1852,19 @@ function contextLine(what: any, note: any, cls = "") {
   return line;
 }
 
-// Whether the model works on this session: here, or in another FreeHand-rs process (the terminal, another window).
-const atWork = (state: any) => Boolean(state && (state.busy || state.elsewhere));
-
-const FOLDS_LIVE = new Set(["model_call", "tool_start", "tool_end", "context_edit"]);
-
-const CALL_THROUGH = new Set(["reasoning", "text", "tool_start", "assistant", "context_edit", "turn_end", "interrupt",
-  "retry_end", "transport_fallback"]);
-
-function show(ev: any) {
-  if (ev.type === "user") {
-    // History and a live echo can name the same message; identical text in another turn is still a new one.
-    const key = !ev.queued && Number.isSafeInteger(ev.n) ? `turn:${ev.n}`
-      : Number.isSafeInteger(ev.seq) ? `event:${ev.seq}` : null;
-    if (key !== null) {
-      if (view.userMessages.has(key)) return;
-      view.userMessages.add(key);
-    }
-  }
-  if (!view.replaying && !nearBottom() && (ev.delta || ev.text || ev.type.startsWith("tool_"))
-      && ["text", "assistant", "user", "tool_start", "tool_end", "tool_output", "reasoning"].includes(ev.type)) {
-    view.unseenContent = true;
-    syncLatest();
-  }
-  if (view.retry && CALL_THROUGH.has(ev.type)) { view.retry = null; drawRetry(); }
+function show(ev: SseEvent) {
+  const step = transcript.showStep(view, ev, nearBottom());
+  if (step.skip) return;
+  if (step.record !== null) view.userMessages.add(step.record);
+  if (step.unseen) { view.unseenContent = true; syncLatest(); }
+  if (step.clearRetry) { view.retry = null; drawRetry(); }
   showEvent(ev);
-  const busy = atWork(view.state);
-  if ((ev.type === "user" || ev.type === "model_call") && (busy || ev.type === "model_call")) ensureLive();
-  if (FOLDS_LIVE.has(ev.type) && busy) foldLive();
+  const after = transcript.afterEvent(view.state, ev);
+  if (after.ensureLive) ensureLive();
+  if (after.foldLive) foldLive();
 }
 
-function showEvent(ev: any) {
+function showEvent(ev: SseEvent) {
   if (view.editing && !["tool_output", "tool_end", "context_edit"].includes(ev.type)) {
     view.editing.remove();                            // the command did not edit the context after all
     view.editing = null;
@@ -1846,12 +1924,13 @@ function showEvent(ev: any) {
       break;
     case "returned": {
       if (view.replaying) break;
-      restoreUserMessage(ev.texts.join("\n\n"));
+      const returned = ev.texts || [];
+      restoreUserMessage(returned.join("\n\n"));
       view.images.push(...(ev.images || []).map((image: any) => ({
         ...image, url: image.url || `data:image/png;base64,${image.data}`,
       })));
       drawThumbs();
-      for (const text of ev.texts) {
+      for (const text of returned) {
         const i = view.waiting.findIndex((n: any) => n.dataset.text === text);
         if (i !== -1) view.waiting.splice(i, 1)[0].remove();
       }
@@ -1865,20 +1944,24 @@ function showEvent(ev: any) {
     case "unqueued":
       if (ev.state) setState(ev.state); else removeWaiting(ev);
       break;
-    case "shared":
+    case "shared": {
       closeBlocks();
       endGroup();
-      add(el("div", "note", "Shared with the model: " + (ev.text.split("\n")[1] || ev.text.split("\n")[0])));
+      const shared = ev.text || "";
+      add(el("div", "note", "Shared with the model: " + (shared.split("\n")[1] || shared.split("\n")[0])));
       break;
+    }
     case "title":                                     // named after its first exchange
       if (document.activeElement !== $("title")) setState({ ...view.state, title: ev.title });
       (loadOverview as any)().catch(() => {});
       break;
-    case "shell_start":
+    case "shell_start": {
       if (view.replaying) break;
-      view.shelling = ev.command;
-      notice(`Running ${ev.command.split("\n")[0].slice(0, 80)} in your shell · Esc stops it`);
+      const command = ev.command || "";
+      view.shelling = command;
+      notice(`Running ${command.split("\n")[0].slice(0, 80)} in your shell · Esc stops it`);
       break;
+    }
     case "shell": {
       if (view.shelling) { view.shelling = null; notice(""); }
       closeBlocks();
@@ -1912,7 +1995,7 @@ function showEvent(ev: any) {
       if (!view.text) {
         endGroup();
         const node = add(el("div", "say"));
-        view.text = paced(node, (raw: any) => renderMarkdown(node, raw), () => fillSay(node, node.dataset.raw));
+        view.text = paced(node, (raw: any) => streamDraw(node, raw), () => fillSay(node, node.dataset.raw));
         view.callNodes?.add(node);
         if (!view.replaying) freshly(node);           // it comes in softly, then grows as it is written
       }
@@ -2017,11 +2100,13 @@ function showEvent(ev: any) {
       if (ev.state) setState(ev.state);
       break;
     }
-    case "finish":
+    case "finish": {
       closeBlocks();
       endGroup();
-      if (ev.summary.trim()) add(sayNode(ev.summary, "say finish"));
+      const summary = ev.summary || "";
+      if (summary.trim()) add(sayNode(summary, "say finish"));
       break;
+    }
     case "changes":
       closeBlocks();
       endGroup();
@@ -2035,7 +2120,7 @@ function showEvent(ev: any) {
       setState(ev.state);
       if (!stick) { view.stuck = false; log.scrollTop = top; syncLatest(); }   // where the person was reading
       // "send it once that turn is done": it is done, and the note would stay to say otherwise
-      if (!ev.state.elsewhere && $("notice").textContent.includes("another FreeHand-rs window or terminal")) notice("");
+      if (!ev.state?.elsewhere && $("notice").textContent.includes("another FreeHand-rs window or terminal")) notice("");
       refreshChanged();
       (loadOverview as any)().catch(() => {});
       if (ev.done) {
@@ -2068,10 +2153,12 @@ function showEvent(ev: any) {
       working("thinking");
       break;
     case "turn_end": {
+      const outcome = transcript.turnOutcome(ev, view.replaying, Boolean(view.text));
+      const status = outcome.status;
       if (ev.state && !view.replaying) setState(ev.state);
-      if (["error", "stopped_usage_limit", "stopped_refusal", "context_full"].includes(ev.status)) rollbackCall();
+      if (outcome.rollback) rollbackCall();
       view.callNodes = new Set();
-      const cut = ev.status === "interrupted" && view.text && !view.replaying ? view.text.node : null;
+      const cut = outcome.cut && view.text ? view.text.node : null;
       closeBlocks(Boolean(cut));                      // stopped: what it had is there at once, not still flowing
       if (cut) {                                      // what it had written stays in the conversation, for it too
         cut.classList.add("cut");
@@ -2080,7 +2167,7 @@ function showEvent(ev: any) {
       }
       if (view.tool) { endTool(view.tool, { ok: false, status: "stopped", output: view.tool.live }); view.tool = null; }
       endGroup();
-      const good = ev.status === "replied" || ev.status === "done";
+      const good = outcome.good;
       if (!view.replaying && !Array.isArray(view.state?.queued_messages)) {
         view.waiting = view.waiting.filter((note: any) => {
           if (good && note.dataset.mode === "queue") return true;
@@ -2091,10 +2178,10 @@ function showEvent(ev: any) {
       if (!view.replaying) syncOutbox();
       settle(foldTurn);
       view.workDescription = "";
-      const text = good ? "" : ev.summary || (ENDINGS as any)[ev.status] || "The turn failed.";
+      const text = outcome.text;
       if (text) {
-        const receipt = add(withLinks(el("div", "receipt " + (ev.status === "interrupted" ? "" : "err")), text));
-        if (ev.status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
+        const receipt = add(withLinks(el("div", "receipt " + (status === "interrupted" ? "" : "err")), text));
+        if (status === "error" && view.asked) {      // as ChatGPT has it: the same message once more
           const again = el("button", "link again", "Try again");
           again.type = "button";
           again.title = "Rewind the conversation to before your last message and send it again";
@@ -2104,10 +2191,11 @@ function showEvent(ev: any) {
         }
       }
       if (ev.not_sent && ev.not_sent.length) {
-        const back = !view.replaying && ev.give_back && ev.give_back.length;
+        const giveBack = outcome.giveBack ? ev.give_back || [] : [];
+        const back = outcome.giveBack;
         add(el("div", "note", "Not sent: " + ev.not_sent.join(" / ") + (back ? " · back in the input" : "")));
         if (back) {
-          restoreUserMessage(ev.give_back.join("\n\n"));
+          restoreUserMessage(giveBack.join("\n\n"));
           view.images.push(...(ev.returned_images || []));
           drawThumbs();
         }
@@ -2266,6 +2354,34 @@ function drawHistory(history: any, busy = false, older = null, previews = []) {
   clearTimeout(view.arriving);
   view.arriving = setTimeout(() => log.classList.remove("arriving"), 260);
   findAgain();
+}
+
+/* A reply that is still being written re-renders its Markdown as it grows. Doing that on every animation frame
+   reparses the whole answer each frame (quadratic in its length, with code highlighting and math on every pass);
+   the streamed node is redrawn at most every STREAM_DRAW_MS, plus once more shortly after if the stream pauses,
+   and the final text is always drawn by fillSay when the block ends. The pacer keeps flowing characters in
+   between; the Markdown redraw trails it. */
+const STREAM_DRAW_MS = 120;
+const nowMs = () => (typeof performance !== "undefined" && performance.now ? performance.now() : Date.now());
+function streamDraw(node: any, raw: any) {
+  const now = nowMs(), last = node._streamAt || 0;
+  if (now - last < STREAM_DRAW_MS) {
+    node._streamRaw = raw;
+    if (!node._streamTimer) node._streamTimer = setTimeout(() => {
+      node._streamTimer = 0;
+      const text = node._streamRaw;
+      node._streamRaw = null;
+      if (!node.isConnected || text == null) return;
+      node._streamAt = nowMs();
+      renderMarkdown(node, text);
+    }, STREAM_DRAW_MS - (now - last));
+    return;
+  }
+  node._streamAt = now;
+  node._streamRaw = null;
+  clearTimeout(node._streamTimer);
+  node._streamTimer = 0;
+  renderMarkdown(node, raw);
 }
 
 // Toolbars and images have state of their own: keep focus, loaded pixels and pending requests as tokens arrive.
@@ -3233,7 +3349,7 @@ async function openSession(id: any, carry = false, onOpen: any) {
   const current = () => load === sessionLoad;
   let data;
   try {
-    data = await api(`/api/sessions/${id}?history=recent`);
+    data = await api<SessionLoad>(`/api/sessions/${id}?history=recent`);
   } catch (err) {
     if (!current()) return false;
     window.freehandSuggestions?.resume();
@@ -3281,7 +3397,7 @@ async function openSession(id: any, carry = false, onOpen: any) {
     // Start after the history snapshot's emit cursor. Anything emitted while the page was loading the overview or
     // connecting is replayed by the server instead of falling into the gap between GET and EventSource.
     const hadCursor = data.seq != null && Number.isFinite(Number(data.seq));
-    const stream = new EventSource(eventsPath(id, data.seq, view.assetTicket));
+    const stream = openEventStream(eventsPath(id, data.seq));
     view.stream = stream;
     const ready: any = () => {
       if (sessionReady === ready) sessionReady = null;
@@ -3289,13 +3405,14 @@ async function openSession(id: any, carry = false, onOpen: any) {
     };
     sessionReady = ready;
     let greeted = false;
-    stream.onmessage = (message) => {
+    stream.onmessage = (message: { data: string }) => {
       if (!current() || view.session !== id || view.stream !== stream) {
         stream.close();
         ready();
         return;
       }
-      const ev = JSON.parse(message.data);
+      const ev = parseSseEvent(message.data);
+      if (!ev) return;                                // not an event of ours: drop it and keep listening
       if (typeof notice === "function" && view.reconnecting) { view.reconnecting = false; notice(""); }
       if (ev.type === "hello" && (greeted || hadCursor)) {
         if (ev.snapshot) {
@@ -3335,7 +3452,7 @@ async function openSession(id: any, carry = false, onOpen: any) {
         // The browser gives up when the server refuses (it restarted with a new address) and keeps trying while it
         // is gone: either way, ask the server, and say what the person can do, or pick up again once it is back.
         // This also covers a first connection that closes before `hello`; it must not silently lose live updates.
-        if (stream.readyState === EventSource.CLOSED) {
+        if (stream.readyState === 2) {
           if (typeof notice === "function") {
             view.reconnecting = true;
             notice("Connection interrupted — reconnecting…");
@@ -3375,7 +3492,7 @@ async function createSession() {
     return id;
   };
   try {
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    return made((await api<SessionCreated>("/api/sessions", { ...locationBody(), ...extra })).id);
   } catch (err) {
     if ((err as any).code !== "needs_trust") throw err;
     // the folder on a line of its own, where it can be read, and what trusting it does and does not mean
@@ -3390,7 +3507,7 @@ async function createSession() {
       { value: false, label: "No", detail: "Its AGENTS.md and project skills are left out" }]);
     if (trusted === null) return null;
     await api("/api/trust", { cwd: view.cwd, trusted });
-    return made((await api("/api/sessions", { ...locationBody(), ...extra })).id);
+    return made((await api<SessionCreated>("/api/sessions", { ...locationBody(), ...extra })).id);
   }
 }
 
@@ -3720,9 +3837,10 @@ function attach(files: any, asPaths = false) {
         if (texts.some((f: any) => f.path === path)) continue;
         const attached = { name: file.name, size: file.size, path };
         texts.push(attached);
-        if (desktop?.thumbnailFor) {
+        const thumbnailFor = desktop?.thumbnailFor;
+        if (thumbnailFor) {
           // A slow/unavailable system preview must not block sending, move drafts, or resurrect a removed file.
-          const preview = Promise.resolve().then(() => desktop.thumbnailFor(file)).catch(() => "").then((url) => {
+          const preview = Promise.resolve().then(() => thumbnailFor(file)).catch(() => "").then((url) => {
             if (texts.includes(attached) && /^data:image\/png;base64,/.test(url || "")) {
               (attached as any).preview = url;
               saveDrafts();
@@ -3830,7 +3948,7 @@ function removeWaiting(ev: any) {
 }
 
 function waitingNode(entry: any) {
-  const sid = view.session;
+  const sid = view.session as string;              // only drawn for the open conversation
   const node = el("div", "note queued");
   node.dataset.text = entry.text;
   node.dataset.mode = entry.mode || "";
@@ -4086,7 +4204,7 @@ function runCommand(text: any) {
   if (found) { (found as any)[2](); return "ran"; }
   if (view.commands.some((c: any) => `/${c.name}` === name.toLowerCase())) return "message";
   if (name.slice(1).includes("/") || name === "/") return "message";
-  const near = [...COMMANDS.map((c) => c[0]), ...view.commands.map((c: any) => `/${c.name}`)]
+  const near: string | undefined = [...COMMANDS.map((c) => String(c[0])), ...view.commands.map((c: any) => `/${c.name}`)]
     .find((c) => c.slice(1, 3) === name.slice(1, 3));
   notice(`${name} is not a command here${near ? ` (${near}?)` : ""}. Type / to see them; `
     + "start with a space to send it to the model as it is.");
@@ -5430,7 +5548,8 @@ async function openSettings(tab: any = null, adding: any = null) {
           let shown = control, detail = words.detail;
           if (!supported) {
             detail = words.restart;
-            if (window.freehandDesktop?.restartService) {
+            const restartService = window.freehandDesktop?.restartService;
+            if (restartService) {
               shown = el("button", "btn", "Restart service…");
               shown.type = "button";
               shown.addEventListener("click", async () => {
@@ -5439,7 +5558,7 @@ async function openSettings(tab: any = null, adding: any = null) {
                 shown.disabled = true;
                 try {
                   keepDraft(); saveDrafts(); await window.freehandStorage.flush();
-                  await window.freehandDesktop.restartService();
+                  await restartService();
                 } catch (err) { toast((err as any).message); }
                 finally { shown.disabled = false; }
               });
@@ -6031,7 +6150,7 @@ const openFolder = guard(async (folder: any) => {
   const loading = view.opening = loadOverview(folder);
   try { await loading; } finally { if (view.opening === loading) view.opening = null; }
   if (load !== folderLoad) return;                    // another project was chosen since
-  if (desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd);   // where the app starts next time
+  if (desktop && desktop.rememberFolder) desktop.rememberFolder(view.cwd as string | null);   // where the app starts next time
   if (view.session || view.sending) return;           // a message sent meanwhile: its conversation is the page
   const typed = input.value !== shown ? input.value : null;
   clearSession(true);                                 // again: the welcome names the folder, its draft back
@@ -6043,7 +6162,7 @@ const newConversation = () => {
   return openFolder(null);
 };
 const addProject = guard(async (folder: any) => {
-  const picked = folder || (desktop ? await desktop.pickFolder()
+  const picked = folder || (desktop?.pickFolder ? await desktop.pickFolder()
     : await askText("Add a project", "A folder on this machine to work in, as a path.", view.cwd || "",
                     { action: "Add" }));
   if (!picked) return;

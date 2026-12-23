@@ -174,7 +174,11 @@ fn unknown_tool_reply() -> Result<ModelReply, ModelFailure> {
 }
 
 fn client_factory(client: Arc<Scripted>) -> Arc<ClientFactory> {
-    Arc::new(move |_cfg: &Value, _sid: &str| Ok(Arc::clone(&client) as Arc<dyn ModelClient>))
+    Arc::new(
+        move |_cfg: &Value, _sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+            Ok(Arc::clone(&client) as Arc<dyn ModelClient>)
+        },
+    )
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -371,10 +375,12 @@ async fn the_turn_gives_the_client_the_meta_session_id() {
     let seen: Arc<std::sync::Mutex<Vec<String>>> = Arc::new(std::sync::Mutex::new(Vec::new()));
     let recorder = Arc::clone(&seen);
     let client = Scripted::new(vec![text_reply("ok")]);
-    let factory: Arc<ClientFactory> = Arc::new(move |_cfg: &Value, sid: &str| {
-        recorder.lock().expect("recorded").push(sid.to_string());
-        Ok(Arc::clone(&client) as Arc<dyn ModelClient>)
-    });
+    let factory: Arc<ClientFactory> = Arc::new(
+        move |_cfg: &Value, sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+            recorder.lock().expect("recorded").push(sid.to_string());
+            Ok(Arc::clone(&client) as Arc<dyn ModelClient>)
+        },
+    );
 
     let fixture = Fixture::with_factory(factory);
     fixture.seed();
@@ -793,9 +799,11 @@ async fn a_failed_turn_marker_has_no_turn_id() {
 
 #[tokio::test]
 async fn a_broken_client_ends_the_turn_with_an_error_and_frees_the_session() {
-    let fixture = Fixture::with_factory(Arc::new(|_cfg: &Value, _sid: &str| {
-        Err("no client for this session".to_string())
-    }));
+    let fixture = Fixture::with_factory(Arc::new(
+        |_cfg: &Value, _sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+            Err("no client for this session".to_string())
+        },
+    ));
     fixture.seed();
     let app = fixture.app();
     let response = send(
@@ -896,7 +904,11 @@ async fn no_credentials_is_a_409_refused() {
     let controller = Arc::new(Controller::testing(
         fixture.session_dir(),
         &fixture.hub.cwd,
-        Arc::new(|_cfg: &Value, _sid: &str| Err("unused".to_string())),
+        Arc::new(
+            |_cfg: &Value, _sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+                Err("unused".to_string())
+            },
+        ),
         fixture.hub.auth_json.clone().expect("auth.json"),
     ));
     let error: RouteError = controller.send("hi", Vec::new(), "steer").expect_err("refused");
@@ -1024,8 +1036,11 @@ async fn the_turn_carries_the_system_prompt_as_a_string() {
         seen: std::sync::Mutex::new(None),
     });
     let for_factory = Arc::clone(&spy);
-    let factory: Arc<ClientFactory> =
-        Arc::new(move |_cfg: &Value, _sid: &str| Ok(Arc::clone(&for_factory) as Arc<dyn ModelClient>));
+    let factory: Arc<ClientFactory> = Arc::new(
+        move |_cfg: &Value, _sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+            Ok(Arc::clone(&for_factory) as Arc<dyn ModelClient>)
+        },
+    );
 
     let fixture = Fixture::with_factory(factory);
     fixture.seed();

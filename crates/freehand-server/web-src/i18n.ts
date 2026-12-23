@@ -277,12 +277,17 @@
     [/^exit (-?\d+) · ([\d.]+)s$/, "退出码 $1 · $2 秒"],
     [/^you ran this$/, "你运行的"], [/^you ran this · exit (-?\d+)$/, "你运行的 · 退出码 $1"],
   ];
+  /* The text is looked up trimmed (a node's text usually has no padding, a composed phrase sometimes does), then
+     the patterns get a second pass over the untrimmed text: a few spell out the whitespace around a phrase that is
+     concatenated into a bigger string ("3 files · ", " since “x”"), which a trimmed key can never match. */
   const translate = (source: any) => {
-    const key = source.trim();
+    const text = String(source);
+    const key = text.trim();
     if (zh[key]) return zh[key];
     const lower = zhLower.get(key.toLowerCase());
     if (lower) return lower;
-    for (const [re, to] of patterns) if ((re as any).test(key)) return key.replace(re, to);
+    for (const [re, to] of patterns as any[]) if ((re as any).test(key)) return key.replace(re, to);
+    for (const [re, to] of patterns as any[]) if ((re as any).test(text)) return text.replace(re, to);
     return null;
   };
   Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
@@ -786,8 +791,28 @@
     [/^Running: (d+)$/, "运行中：$1"], [/^Needs review: (d+)$/, "待查看：$1"],
   );
   const zhLower = new Map(Object.keys(zh).map((k) => [k.toLowerCase(), zh[k]]));
+  // Chinese → the English it translates, for text the page itself wrote in Chinese (`tr("…", "…")` in workbench.ts
+  // and panels.ts). Every node the page draws that way is remembered by its English source, so switching back to
+  // English puts the English back instead of leaving Chinese in the open dialog or drawer (Web 前端审查 4).
+  const zhReverse = new Map();
+  for (const [en, cn] of Object.entries(zh)) {
+    if (typeof cn === "string" && !zhReverse.has(cn)) zhReverse.set(cn, en);
+  }
+  const reverseSource = (value: any) => {
+    const key = String(value).trim();
+    if (!key) return null;
+    return zhReverse.get(key) || null;
+  };
   const originals = new WeakMap();
-  let language = "en", scheduled = false;
+  let language = "en", timer: any = 0;
+  // While a reply is being written in (app.ts sets <html data-streaming="1">), the observer only notes that
+  // something changed and looks again shortly; the whole page is walked once the stream has stopped, instead of
+  // once per streamed frame (Web 前端审查 2). A language switch still translates at once (freehandLanguage).
+  const streaming = () => {
+    const root = document.documentElement;
+    return typeof root.getAttribute === "function" && root.getAttribute("data-streaming") === "1";
+  };
+  const IDLE_MS = 140;
   // the conversation itself is never translated, only the chrome around it (the welcome page, the folded work's
   // summaries, the footers of replies)
   // Steps carry model-written titles and command text (`.cmd`), which are never translated; their `.status` is UI
@@ -801,14 +826,22 @@
     + "#log details.work > summary,#log .turn > summary,#log .retry-status,#log .transport-warning,"
     + "#log .foot,#log .ctx,#log .tag,#log .chip,#log .note,#log .step > summary > .status,#latest";
   function update() {
-    scheduled = false;
     for (const root of document.querySelectorAll(roots)) {
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
         if (node.parentElement?.closest(excluded)) continue;
-        let source = originals.get(node) || node.nodeValue;
-        if (node.nodeValue !== source && node.nodeValue !== translate(source)) source = node.nodeValue;
+        let source = originals.has(node) ? originals.get(node) : node.nodeValue;
+        if (!originals.has(node) && !translate(source)) {
+          // a Chinese string the page itself wrote (`tr("…", "…")`): its English source is what it is remembered by
+          const english = reverseSource(source);
+          if (english !== null) source = english;
+        }
+        const before = translate(source);
+        if (node.nodeValue !== source && node.nodeValue !== before) {
+          const english = reverseSource(node.nodeValue);
+          source = english !== null ? english : node.nodeValue;
+        }
         const translated = translate(source);
         if (!translated) continue;
         originals.set(node, source);
@@ -821,21 +854,34 @@
           const originalKey = "data-i18n-" + key;
           const now = node.getAttribute(key);
           let original = node.getAttribute(originalKey) || now;
+          if (original !== null && !translate(original)) {
+            const english = reverseSource(original);
+            if (english !== null) original = english;
+          }
           // set anew by the page since (a tooltip that says what is current): that is the original now
-          if (now !== null && now !== original && now !== translate(original)) original = now;
+          if (now !== null && now !== original && now !== translate(original)) {
+            const english = reverseSource(now);
+            original = english !== null ? english : now;
+          }
           // a tooltip with a key in it ("Hide the sidebar (⌘B)") is found by pattern, as text is
           const to = original === null ? null : translate(original);
           if (!to) { if (node.hasAttribute(originalKey)) node.removeAttribute(originalKey); continue; }
           if (node.getAttribute(originalKey) !== original) node.setAttribute(originalKey, original as any);
           const next = language === "zh" ? to : original;
-          if (node.getAttribute(key) !== next) node.setAttribute(key, next);
+          if (node.getAttribute(key) !== next) node.setAttribute(key, next as string);
         }
       }
     }
   }
-  const observer = new MutationObserver(() => {
-    if (!scheduled) { scheduled = true; requestAnimationFrame(update); }
-  });
+  // Mutations are collected and the page is walked after a short quiet period, not once per streamed frame.
+  const later = () => {
+    timer = setTimeout(() => {
+      timer = 0;
+      if (streaming()) { later(); return; }
+      update();
+    }, IDLE_MS);
+  };
+  const observer = new MutationObserver(() => { if (!timer) later(); });
   // Attribute changes too: when the page restores an English placeholder after a suggestion or a session
   // switch, the dictionary brings it back to the chosen language (F68).
   observer.observe(document.body, {

@@ -300,12 +300,21 @@ function codeRules(lang     ) {
   return rules;
 }
 
+/* A code block is highlighted again whenever its reply is drawn again (every streaming redraw, folding a turn, a
+   preview redrawn). The coloured HTML depends on the code and its language only, so the last results are kept:
+   small blocks, a fixed number of entries, so a long-lived page cannot grow by this cache. */
+const HIGHLIGHT_MEMO = new Map                ();
+const HIGHLIGHT_MEMO_CHARS = 8192, HIGHLIGHT_MEMO_ROWS = 96;
 function highlight(code     , lang     ) {
   lang = String(lang || "").toLowerCase();
   lang = Object.hasOwn(CODE_ALIASES, lang) ? (CODE_ALIASES       )[lang] : lang;
   if (code.length > 60000 || !(Object.hasOwn(CODE_WORDS, lang) || ["latex", "bibtex", "markup"].includes(lang))) {
     return esc(code);
   }
+  const cacheable = code.length <= HIGHLIGHT_MEMO_CHARS;
+  const memoKey = lang + "\u0000" + code;
+  const kept = cacheable ? HIGHLIGHT_MEMO.get(memoKey) : undefined;
+  if (kept !== undefined) return kept;
   const rules        = codeRules(lang), out = [];
   for (let at = 0; at < code.length;) {
     let found = false;
@@ -320,7 +329,12 @@ function highlight(code     , lang     ) {
     }
     if (!found) out.push(esc(code[at++]));
   }
-  return out.join("");
+  const html = out.join("");
+  if (cacheable) {
+    HIGHLIGHT_MEMO.set(memoKey, html);
+    if (HIGHLIGHT_MEMO.size > HIGHLIGHT_MEMO_ROWS) HIGHLIGHT_MEMO.delete(HIGHLIGHT_MEMO.keys().next().value          );
+  }
+  return html;
 }
 
 function codeBlock(code     , lang     ) {

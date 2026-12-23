@@ -40,7 +40,7 @@
     overlay.innerHTML = src;
     const svg = overlay.querySelector("svg"), mark = svg!.querySelector(".mark"), word = svg!.querySelector(".word");
     const markPaths = [...mark!.querySelectorAll("path")], wordPath = word!.querySelector("path");
-    const MARK_D = markPaths[0].getAttribute("d");
+    const MARK_D = markPaths[0].getAttribute("d") || "";
     // the name is uncovered from the left by a soft edge, as in the film
     const defs = svg!.querySelector("defs");
     defs!.insertAdjacentHTML("beforeend",
@@ -51,12 +51,12 @@
     const wipe = defs!.querySelector("#fh-splash-wipe");
     word!.setAttribute("mask", "url(#fh-splash-mask)");
 
-    const PEN = window.freehandPen(markPaths[0]);  // pen.js: the mark grows along its one pen stroke
+    const PEN = window.freehandPen?.(markPaths[0]);  // pen.js: the mark grows along its one pen stroke
     let penK = -1;
     function drawMark(k: any) {
       if (k === penK) return;
       penK = k;
-      const d = k < 1 ? PEN.at(k) : MARK_D;
+      const d = k < 1 && PEN ? PEN.at(k) : MARK_D;
       for (const p of markPaths) p.setAttribute("d", d);
     }
 

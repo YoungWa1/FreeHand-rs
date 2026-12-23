@@ -86,6 +86,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.3
 | `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70、L-86） |
 | `desktop/` | Tauri v2 shell + NSIS installer |
 | `docs/` | architecture, per-module specs, acceptance, audit reports |
+| `desktop/` | Electron + TypeScript 桌面壳（`src/*.ts` → `dist/*.js`，`notice.html`、`installer.nsi`、`scripts/package-exe.ps1`）；`npm test` 跑更新/壳契约测试 |
 | `tools/` | benchmarks, packaging/release scripts, the front-end tests (`tools/web-tests`) and the TypeScript toolchain for `crates/freehand-server/web-src` (`tools/web-types`); the static/acceptance/parity gates live in `cargo run -p freehand-gates --` |
 | `vendor/freehand-0.1.6/` | the upstream baseline itself (MIT), so a clone can verify equivalence without a machine-local checkout |
 
@@ -95,8 +96,8 @@ equivalent where Rust cannot copy Python literally).
 
 ## Status
 
-- Tests: 树内 `#[test]` 函数 1970 个（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-22 实跑 `cargo test --workspace --exclude freehand-desktop --no-fail-fast`：**1,976 passed / 0 failed / 0 ignored**（130 个测试目标）；`cargo test -p freehand-desktop --bins`：17 passed；`cargo test -p freehand-desktop-core --lib`：15 passed（均在 `env.ps1` 预期的 Medium 工具链下：`%LOCALAPPDATA%\rust-env` 与 `%LOCALAPPDATA%\fh-target`；Low 完整性目录里的产物无法启动 MSYS bash）；`fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁与验收门禁通过。
-  （静态 `#[test]` 属性计数为 1970，实跑 1,963：差额来自被多个集成测试 crate 共享的 `tests/common` 模块与参数化测试属性的展开；桌面 `--bins` 17 单独计，不含在上面的 1,963 内；`desktop-core --lib` 15 已含在 130 个目标里。）
+- Tests: 树内 `#[test]` 函数 1942 个（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；`cargo test --workspace --no-fail-fast` 全量实跑结果见下方“当前状态”；桌面壳已改为 **Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`，`npm test` 覆盖更新逻辑与 preload/IPC 契约，`npm run build` 为严格类型检查+tsc 构建）；`fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁与验收门禁通过。
+  （静态 `#[test]` 属性计数为 1942；2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate 后由 1970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与 `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试。）
 - Equivalence evidence status (2026-12-22): `parity/reports/parity-0.1.6-2026-12-21.json` records the re-recorded **0.1.6** differential run on Windows: **124/124 pass, 0 fail, 0 baseline drift** (cli 39 / http 40 / session 5 / fuzz 40), with provenance fields matching `UPSTREAM.lock` (`upstream.version=0.1.6`, `tree_sha256`, `generated_at`, `source_digest`); all 124 `parity/baselines` records are `source.lock.version=0.1.6`. `A-M9-06` is therefore `auto-pass`. The re-record used a temporary reconstruction of the archived parity harness from git history, a temporary copy of upstream 0.1.6 carrying the documented `docs/13` Windows/opencode-go patches, and the registered comparison normalisations (downstream build label 0.1.6.x, product-name rename in `index.html`, local `context_prompt` extension) — see `parity/reports/README.md`. Limits: parity covers the registered inputs, not every upstream behaviour.
 - Upstream 0.1.6 is vendored and verified by fingerprint; Rust comments name upstream symbols
   (`agent.Agent.run_turn`) rather than drifting line numbers, with the line map in

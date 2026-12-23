@@ -405,6 +405,10 @@ pub struct Agent {
     /// `providers.Copilot._ceiling` / `_applied` (0.1.6): the configured window ceiling and the last applied state.
     copilot_ceiling: Option<u64>,
     copilot_applied: Option<(String, Option<u64>)>,
+    /// The session's transport resources (H1): the call trace, the WebSocket state, the Copilot adapter, the HTTP
+    /// carrier. Created once here and borrowed by every [`crate::send_client::SendClient`] the session builds, so
+    /// the exclusive `calltrace.lock` is taken once per session instead of blocking 3 s on every later turn.
+    pub shared: Arc<crate::send_client::SessionShared>,
 }
 
 impl Agent {
@@ -454,6 +458,7 @@ impl Agent {
             hooks: None,
             copilot_ceiling: None,
             copilot_applied: None,
+            shared: crate::send_client::shared_for_session(dir),
         })
     }
 
@@ -1481,7 +1486,7 @@ pub(crate) fn capture_transcript_images(cfg: &Value, dir: &Path, items: &[Value]
 }
 
 /// `log()`'s file half (`agent.Agent.__init__`); the observer half belongs to the UI, which this crate does not carry.
-fn log_line(dir: &Path, message: &str) {
+pub(crate) fn log_line(dir: &Path, message: &str) {
     let log_dir = dir.join("log");
     let _ = std::fs::create_dir_all(&log_dir);
     if let Ok(mut file) = std::fs::OpenOptions::new()

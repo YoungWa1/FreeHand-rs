@@ -121,7 +121,7 @@ pub(crate) async fn g_session(
     }
     body.insert(
         "asset_ticket".to_string(),
-        json!(hub.issue_ticket(&format!("/api/sessions/{sid}/"), "")),
+        json!(hub.issue_ticket(&format!("/api/sessions/{sid}/"))),
     );
     body.insert("asset_ticket_expires_in".to_string(), json!(hub.config.ticket_ttl));
     Ok(reply::json(StatusCode::OK, Value::Object(body)))

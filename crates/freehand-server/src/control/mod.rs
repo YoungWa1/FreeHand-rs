@@ -136,8 +136,22 @@ impl IntoResponse for RouteError {
 
 /// Where a controller's [`ModelClient`] comes from. Production is [`freehand_agent::send_client::build_client`]; a
 /// test injects a scripted one so nothing here ever touches the network. The second argument is the session id (the
-/// provider headers carry it, `providers.Responses.strip_reasoning`).
-pub type ClientFactory = dyn Fn(&Value, &str) -> Result<Arc<dyn ModelClient>, String> + Send + Sync;
+/// provider headers carry it, `providers.Responses.strip_reasoning`); the third is the session's shared transport
+/// handles (H1), which the production factory borrows so every turn's client uses the one call trace and the same
+/// WebSocket/Copilot/HTTP state. A scripted factory ignores it.
+pub type ClientFactory = dyn Fn(&Value, &str, Option<&Arc<freehand_agent::send_client::SessionShared>>) -> Result<Arc<dyn ModelClient>, String>
+    + Send
+    + Sync;
+
+/// The factory a folder-less test controller gets: [`freehand_agent::send_client::build_client`] in the
+/// [`ClientFactory`] shape, ignoring the session-shared handles it has none of.
+fn detached_factory(
+    cfg: &Value,
+    session_id: &str,
+    _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>,
+) -> Result<Arc<dyn ModelClient>, String> {
+    freehand_agent::send_client::build_client(cfg, session_id)
+}
 
 // ----------------------------------------------------------------------------------------------------------------------
 // Suggestions (`suggestions.py`)
@@ -403,6 +417,13 @@ pub struct Controller {
     reply: Mutex<ReplyState>,
     /// Serialises `messages.json` read-modify-write across concurrent turns and snapshot callbacks.
     messages_lock: Mutex<()>,
+    /// The session's shared transport handles (H1), the same ones [`Agent::open`] created for this session: the
+    /// call trace (held for the session's lifetime), the WebSocket state, the Copilot adapter and the HTTP carrier.
+    /// The turn engine's client factory borrows them, so a second client never waits on `calltrace.lock`.
+    shared: Arc<freehand_agent::send_client::SessionShared>,
+    /// The turn engine's [`ModelClient`] (H1): built on the first turn and reused by the later ones, as long as the
+    /// config that shapes a client does not change (see [`Controller::turn_client`]).
+    turn_client: Mutex<Option<(String, Arc<dyn ModelClient>)>>,
 }
 
 #[derive(Debug, Default)]
@@ -439,9 +460,13 @@ impl Controller {
         Self::from_dir_with(
             dir,
             fallback_cwd,
-            Arc::new(move |cfg: &Value, session_id: &str| {
-                freehand_agent::send_client::build_client_with_auth(cfg, session_id, Some(auth_json.as_path()))
-            }),
+            Arc::new(
+                move |cfg: &Value,
+                      session_id: &str,
+                      _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+                    freehand_agent::send_client::build_client_with_auth(cfg, session_id, Some(auth_json.as_path()))
+                },
+            ),
         )
     }
 
@@ -467,6 +492,12 @@ impl Controller {
             .as_ref()
             .map(|agent| !agent.resumed || agent.store.items.is_empty())
             .unwrap_or(true);
+        // H1: the session's shared transport handles are the ones `Agent::open` just created; a controller whose
+        // agent failed to open still gets a session-rooted set so the factory signature stays uniform.
+        let shared = agent
+            .as_ref()
+            .map(|agent| Arc::clone(&agent.shared))
+            .unwrap_or_else(|| Arc::new(freehand_agent::send_client::SessionShared::for_session(&dir)));
         let controller = Self {
             dir,
             cwd,
@@ -479,6 +510,8 @@ impl Controller {
             }),
             cancel: Mutex::new(None),
             client_factory,
+            shared,
+            turn_client: Mutex::new(None),
             auth_json: freehand_session::paths::auth_json(),
             home: freehand_session::paths::home(),
             settings_path: Some(freehand_session::paths::settings_path()),
@@ -513,7 +546,9 @@ impl Controller {
             on_disk: false,
             runtime: Mutex::new(Runtime::default()),
             cancel: Mutex::new(None),
-            client_factory: Arc::new(freehand_agent::send_client::build_client),
+            client_factory: Arc::new(detached_factory),
+            shared: Arc::new(freehand_agent::send_client::SessionShared::new()),
+            turn_client: Mutex::new(None),
             auth_json: freehand_session::paths::auth_json(),
             home: freehand_session::paths::home(),
             settings_path: Some(freehand_session::paths::settings_path()),
@@ -545,7 +580,9 @@ impl Controller {
             on_disk: false,
             runtime: Mutex::new(Runtime::default()),
             cancel: Mutex::new(None),
-            client_factory: Arc::new(freehand_agent::send_client::build_client),
+            client_factory: Arc::new(detached_factory),
+            shared: Arc::new(freehand_agent::send_client::SessionShared::new()),
+            turn_client: Mutex::new(None),
             auth_json: freehand_session::paths::auth_json(),
             home: freehand_session::paths::home(),
             settings_path: Some(freehand_session::paths::settings_path()),

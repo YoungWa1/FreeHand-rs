@@ -80,6 +80,14 @@ impl HtmlPreviews {
         }
     }
 
+    /// The `http://127.0.0.1:<port>` origin the preview listener is (or becomes) reachable on. Starts the listener
+    /// like [`HtmlPreviews::url`]: the page CSP needs the exact port in its `frame-src` (2026-12-23 security review M3).
+    pub fn origin(&self) -> Option<String> {
+        self.ensure_listener()
+            .ok()
+            .map(|addr| format!("http://127.0.0.1:{}", addr.port()))
+    }
+
     /// `HTMLPreviews.url`: the address a document in *path*'s folder is served at, starting the listener on first use.
     ///
     /// Only the authenticated file routes mint a grant, and only after resolving the session's allowed roots.
@@ -386,7 +394,7 @@ fn respond(stream: &mut TcpStream, status: u16, body: &[u8], kind: &str, grant: 
     let headers = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
          Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n\
-         Access-Control-Allow-Origin: *\r\nContent-Security-Policy: sandbox allow-scripts; default-src 'none'; \
+         Content-Security-Policy: sandbox allow-scripts; default-src 'none'; \
          script-src 'unsafe-inline' {source}; style-src 'unsafe-inline' {source}; img-src data: blob: {source}; \
          font-src data: {source}; media-src {source}; connect-src {source}; base-uri 'none'; form-action 'none'; \
          object-src 'none'\r\nConnection: close\r\n\r\n",

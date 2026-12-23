@@ -197,7 +197,17 @@ function conversationTimeline(log     , beforeJump     , loadThrough     ) {
     }
     placePreview();
   }
-  function schedule() { if (!frame) frame = requestAnimationFrame(update); }
+  // While a reply is being written in (<html data-streaming="1">, app.ts) the observer on #log fires every frame:
+  // the rail is then refreshed a few times a second instead of re-measuring the transcript on each streamed frame.
+  const streaming = () => document.documentElement.getAttribute("data-streaming") === "1";
+  let slow = 0;
+  function schedule() {
+    if (streaming()) {
+      if (!slow) slow = setTimeout(() => { slow = 0; if (!frame) frame = requestAnimationFrame(update); }, 200);
+      return;
+    }
+    if (!frame) frame = requestAnimationFrame(update);
+  }
   rail.addEventListener("keydown", (event     ) => {
     const buttons = [...marks.children], index = buttons.indexOf(document.activeElement);
     let next;

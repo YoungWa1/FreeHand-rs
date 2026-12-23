@@ -292,17 +292,25 @@ async fn static_manifest_is_served_whole_and_nothing_else_is() {
     }
 
     // 24 addresses in 0.1.4: `index.html` is served at `/`, 23 files keep their names (auth.js is new);
-    // 25 since `sessions-panel.js` (the sidebar section split out of `app.js`) joined the page.
-    assert_eq!(expected.len(), 25);
-    assert_eq!(hub.static_files.len(), 25);
+    // 25 since `sessions-panel.js` (the sidebar section split out of `app.js`) joined the page;
+    // 26 since `transcript.js` (the typed view/event reducer split) joined as a local addition.
+    assert_eq!(expected.len(), 26);
+    assert_eq!(hub.static_files.len(), 26);
 
     for (address, path, ctype) in &expected {
         let response = send(&app, signed(Method::GET, address, &hub)).await;
         assert_eq!(response.status(), StatusCode::OK, "{address}");
         assert_eq!(response.headers()[header::CONTENT_TYPE], *ctype, "{address}");
+        // Only the page document names the HTML preview listener's exact origin in frame-src (M3); every other
+        // static asset carries the tightened base policy unchanged.
+        let expected_csp = if address == "/" {
+            page::csp(false, hub.html_previews.origin().as_deref())
+        } else {
+            page::CSP.to_string()
+        };
         assert_eq!(
             response.headers()[header::CONTENT_SECURITY_POLICY],
-            page::CSP,
+            expected_csp.as_str(),
             "{address}"
         );
         let body = bytes_of(response).await;
@@ -348,12 +356,20 @@ async fn static_manifest_is_served_whole_and_nothing_else_is() {
 
 #[test]
 fn themed_injects_once_and_leaves_system_alone() {
-    // The CSP is the upstream literal (server.Hub.create); comparing it to the constant would prove nothing.
+    // The base CSP is the upstream literal with frame-src tightened from every loopback port to the page's own
+    // origin list (M3: `page::csp` adds the exact HTML preview listener port for the page document only).
     assert_eq!(
         page::CSP,
         "default-src 'self'; img-src 'self' data: blob: https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; frame-ancestors 'none'"
+frame-src 'self' blob:; frame-ancestors 'none'"
     );
+    assert_eq!(
+        page::csp(false, Some("http://127.0.0.1:50538")),
+        "default-src 'self'; img-src 'self' data: blob: https://www.google.com https://*.gstatic.com; \
+frame-src 'self' blob: http://127.0.0.1:50538; frame-ancestors 'none'"
+    );
+    assert_eq!(page::csp(false, None), page::CSP);
+    assert_eq!(page::csp(true, None), page::CSP_DESKTOP);
     let raw = b"<html lang=\"en\"><body>page</body></html>";
     let light = page::themed(raw, Some("light"));
     assert_eq!(
@@ -382,25 +398,27 @@ frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; frame-ancestors 'n
 async fn the_desktop_marker_relaxes_only_the_main_page_csp_for_tauri_ipc() {
     let hub = test_hub();
     let app = router_shared(hub.clone());
+    let origin = hub.html_previews.origin().expect("the preview listener origin");
     let desktop = send(&app, signed(Method::GET, "/?desktop=1", &hub)).await;
     assert_eq!(desktop.status(), StatusCode::OK);
     assert_eq!(
         desktop.headers()[header::CONTENT_SECURITY_POLICY],
-        page::CSP_DESKTOP,
-        "the desktop main page allows fetch to Tauri's IPC protocol"
+        page::csp(true, Some(&origin)),
+        "the desktop main page allows fetch to Tauri's IPC protocol and names the exact preview origin"
     );
     assert!(page::CSP_DESKTOP.contains("connect-src 'self' ipc: http://ipc.localhost"));
+    assert!(!page::CSP.contains("ipc:"));
     let browser = send(&app, signed(Method::GET, "/", &hub)).await;
     assert_eq!(
         browser.headers()[header::CONTENT_SECURITY_POLICY],
-        page::CSP,
-        "a plain browser request keeps the upstream CSP byte for byte"
+        page::csp(false, Some(&origin)),
+        "a plain browser request carries the base CSP plus only that preview origin"
     );
     let script = send(&app, signed(Method::GET, "/app.js?desktop=1", &hub)).await;
     assert_eq!(
         script.headers()[header::CONTENT_SECURITY_POLICY],
         page::CSP,
-        "only GET / carries the desktop variant"
+        "only GET / carries the page CSP (desktop connect-src and preview origin)"
     );
 }
 

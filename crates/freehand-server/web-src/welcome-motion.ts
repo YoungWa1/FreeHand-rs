@@ -69,7 +69,7 @@
   function logo(svg: any, tag: any, logoMark: any) {
     const mark = svg.querySelector(".mark"), word = svg.querySelector(".word");
     const markPaths = [...mark.querySelectorAll("path")], wordPath = word.querySelector("path");
-    const pen = window.freehandPen(markPaths[0]);
+    const pen = window.freehandPen?.(markPaths[0]);
     const still = mark.cloneNode(true);
     for (const p of still.querySelectorAll("path")) p.setAttribute("d", logoMark);
     still.setAttribute("class", "mark-still");
@@ -86,7 +86,7 @@
       wordPath.setAttribute("fill", ink);
       wordPath.setAttribute("stroke", ink);
       const k = io3((seg as any)(t, ...T.draw));
-      if (k !== penK) {
+      if (pen && k !== penK) {
         penK = k;
         const d = pen.at(k);
         for (const p of markPaths) p.setAttribute("d", d);

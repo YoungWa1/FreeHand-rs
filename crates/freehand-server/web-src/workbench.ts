@@ -215,7 +215,7 @@
     await post("editor", { path, line, editor: recall("freehand.editor", "code") }, sid);
   }
   async function saveAs(path: any, sid: any) {
-    const name = String(path || "").split(/[\\/]/).pop();
+    const name = String(path || "").split(/[\\/]/).pop() || "";
     const destination = desktop?.saveAs ? await desktop.saveAs(name) : await askText("Save a copy",
       "Absolute destination path, including the new name. Existing files are never overwritten.");
     if (destination) { await post("save-as", { path, destination }, sid); toast("Copy saved"); }
@@ -2676,6 +2676,7 @@
         + "会保留。"), button(tr("Restart service…", "重启服务…"), async () => {
         if (await danger("Restart local service?", "Running agent tasks block restart. Local terminals will be "
           + "closed. Conversations and saved drafts are kept.", "Restart")) {
+          if (!desktop?.restartService) return;        // a click only runs when the shell still offers it
           keepDraft(); saveDrafts(); await window.freehandStorage.flush(); await desktop.restartService();
         }
       })));
@@ -2683,6 +2684,7 @@
         let pending: any = null;
         let installButton: any = null;
         const updates = card(tr("Updates", "更新"), "", button(tr("Check for updates", "检查更新"), async () => {
+          if (!desktop?.checkUpdates) return;          // the shell that drew the card is the one asked
           const result = await desktop.checkUpdates();
           if (!result || result.ok === false || typeof result.message !== "string" || !result.message) {
             pending = null;
@@ -2691,10 +2693,11 @@
             return;
           }
           toast(result.message);
-          pending = result.available && result.url && desktop.installUpdate ? result : null;
+          pending = result.available && result.url && desktop?.installUpdate ? result : null;
           if (installButton) { installButton.remove(); installButton = null; }
           if (!pending) return;
           installButton = button(tr("Install update", "安装更新"), async () => {
+            if (!desktop?.installUpdate || !pending) return;
             const label = installButton;
             label.textContent = tr("Downloading update…", "正在下载更新…");
             label.setAttribute("aria-busy", "true");
@@ -2719,6 +2722,15 @@
           });
           updates.append(installButton);
         }));
+        const autoLabel = tr("Check for updates automatically", "自动检查更新");
+        const autoToggle = toggle(recall("freehand.autoCheckUpdates", true) !== false, (on: any) => {
+          keep("freehand.autoCheckUpdates", on);
+          toast(on ? tr("Automatic update checks are on.", "已开启自动检查更新。")
+            : tr("Automatic update checks are off.", "已关闭自动检查更新。"));
+        }, autoLabel);
+        autoToggle.title = tr("Check once shortly after startup and download signed updates in the background.",
+          "启动后稍等片刻自动检查，并在后台下载带签名的更新。");
+        updates.append(autoToggle);
         help.push(updates);
       }
       const config = card(tr("Configuration", "配置"), data.config_ok ? "" : data.config_error,

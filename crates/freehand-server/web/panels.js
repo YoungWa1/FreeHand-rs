@@ -588,7 +588,7 @@
       }
       const sid = view.session;
       if (!live(version, sid)) return;
-      if (!view.session) {
+      if (!sid) {
         list = []; current = null; owner = ""; drawTermTabs(); screen.reset(); draw();
         status.textContent = tr("A terminal belongs to a conversation. Send a first message, or create one.",
           "终端属于某个会话。请先发送一条消息，或新建会话。");

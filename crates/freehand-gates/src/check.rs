@@ -26,9 +26,7 @@ fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
 
 fn source_files(root: &Path) -> Vec<PathBuf> {
     let mut out = Vec::new();
-    for rel in ["crates", "desktop/src-tauri/src"] {
-        rs_files(&root.join(rel), &mut out);
-    }
+    rs_files(&root.join("crates"), &mut out);
     out.sort();
     out
 }
@@ -95,7 +93,6 @@ fn check_readme_test_count(root: &Path) -> Vec<String> {
     let mut count = 0usize;
     let mut counted = Vec::new();
     rs_files(&root.join("crates"), &mut counted);
-    rs_files(&root.join("desktop/src-tauri/src"), &mut counted);
     // The gates crate is developer tooling (where `xtask` used to live), not shipped tests: like the old
     // workspace scan it is outside the README count.
     counted.retain(|path| !path.iter().any(|part| part == "freehand-gates"));

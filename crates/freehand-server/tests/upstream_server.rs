@@ -131,7 +131,11 @@ impl ModelClient for Scripted {
 }
 
 fn client_factory(client: Arc<Scripted>) -> Arc<ClientFactory> {
-    Arc::new(move |_cfg: &Value, _sid: &str| Ok(Arc::clone(&client) as Arc<dyn ModelClient>))
+    Arc::new(
+        move |_cfg: &Value, _sid: &str, _shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| {
+            Ok(Arc::clone(&client) as Arc<dyn ModelClient>)
+        },
+    )
 }
 
 struct Fixture {
@@ -958,6 +962,7 @@ async fn test_a_short_lived_ticket_authorizes_only_asset_routes() {
     assert!(bytes_of(asset).await.starts_with(b"\x89PNG"));
 
     for path in [
+        format!("/api/sessions/{SID}/events?ticket={ticket}"),
         format!("/api/sessions/{SID}/context?ticket={ticket}"),
         format!("/api/sessions/{SID}/export?ticket={ticket}"),
         format!("/api/state?ticket={ticket}"),
@@ -982,7 +987,7 @@ async fn test_a_short_lived_ticket_authorizes_only_asset_routes() {
 // ---- test_a_held_ticket_is_given_more_time_only_while_it_is_good -----------------------------------------
 
 #[tokio::test]
-async fn test_a_held_ticket_is_given_more_time_only_while_it_is_good() {
+async fn test_a_held_ticket_is_not_extended_and_stays_within_its_scope() {
     let fixture = Fixture::new(PORT);
     fixture.seed_session();
     fs::write(fixture.workspace.join("dot.png"), b"\x89PNG\r\n\x1a\n").expect("png");
@@ -1012,7 +1017,21 @@ async fn test_a_held_ticket_is_given_more_time_only_while_it_is_good() {
         .await,
     )
     .await;
-    assert_eq!(renewed["ticket"], ticket, "a held ticket is renewed, not replaced");
+    assert_ne!(renewed["ticket"], ticket, "a held ticket is not extended (H5)");
+    // The original ticket keeps working until its own expiry; the fresh one is independent.
+    assert_eq!(
+        send(
+            &app,
+            request(
+                &fixture,
+                Method::GET,
+                &format!("/api/sessions/{SID}/file?path=dot.png&ticket={ticket}")
+            ),
+        )
+        .await
+        .status(),
+        StatusCode::OK
+    );
 
     let other_ticket = json_of(
         send(

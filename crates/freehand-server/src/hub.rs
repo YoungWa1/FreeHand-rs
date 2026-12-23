@@ -19,10 +19,15 @@ use crate::r#static::StaticFiles;
 use crate::sse::Session;
 use freehand_core::py::truthy;
 
-/// `server.PING_S` (0.1.4): how long a GET ticket lasts.
-pub const TICKET_TTL_S: f64 = 1800.0;
+/// `server.PING_S` (0.1.4): how long a GET ticket lasts. Shortened in the 2026-12-23 security review: a ticket is
+/// no longer extended while the page stays open, so this bounds how long a URL that leaks (clipboard, screenshot,
+/// log) stays usable.
+pub const TICKET_TTL_S: f64 = 600.0;
 /// `server.PING_S`: the sub-paths a session ticket may read.
-pub const TICKET_ROUTES: [&str; 5] = ["images", "queued-images", "file", "pdf", "events"];
+///
+/// `events` is deliberately absent (2026-12-23 security review H5): the event stream carries assistant and tool
+/// output, so it must not be reachable with a URL ticket. The page opens it with `fetch` and its `Bearer` token.
+pub const TICKET_ROUTES: [&str; 4] = ["images", "queued-images", "file", "pdf"];
 
 /// Timing knobs. Module constants in Python; injectable here so a ping test does not wait fifteen seconds.
 #[derive(Debug, Clone)]
@@ -193,19 +198,16 @@ impl Hub {
         let _ = self.shutdown_tx.send(true);
     }
 
-    /// `Hub.issue_ticket` (`server.Hub.issue_ticket`, 0.1.4): a value for one GET scope.
+    /// A value for one GET scope.
     ///
-    /// A ticket the page already holds is given more time rather than replaced while it is still good, so URLs built
-    /// with it (an image not loaded yet, the event stream reconnecting) stay good for as long as the page asks.
-    pub fn issue_ticket(&self, scope: &str, held: &str) -> String {
+    /// Each call mints a fresh ticket with its own expiry; a `held` ticket is never extended (2026-12-23 security
+    /// review H5). Earlier tickets stay valid until their own expiry so URLs already built with them keep working,
+    /// but nothing can keep one alive indefinitely while the page stays open.
+    pub fn issue_ticket(&self, scope: &str) -> String {
         let now = now_secs();
         let mut tickets = self.tickets.lock().unwrap_or_else(PoisonError::into_inner);
         tickets.retain(|_, (_, expiry)| *expiry > now);
-        let ticket = if !held.is_empty() && tickets.get(held).is_some_and(|(ticket_scope, _)| ticket_scope == scope) {
-            held.to_string()
-        } else {
-            Self::token()
-        };
+        let ticket = Self::token();
         tickets.insert(ticket.clone(), (scope.to_string(), now + self.config.ticket_ttl));
         ticket
     }
@@ -227,8 +229,8 @@ impl Hub {
             return path == scope;
         }
         if scope.starts_with("/api/sessions/") && scope.ends_with('/') && path.starts_with(&scope) {
-            // A ticket that ends up in a copied image URL is limited to one of the five read-only GET categories of that session
-            // (images, queued-images, file, pdf, events), like upstream TICKET_ROUTES (F78).
+            // A ticket that ends up in a copied image URL is limited to the read-only image/file GET categories of
+            // that session (images, queued-images, file, pdf). `events` was removed in the 2026-12-23 security review (H5).
             return path[scope.len()..]
                 .split('/')
                 .next()
@@ -366,9 +368,27 @@ impl Hub {
         let auth = self.auth_json.clone();
         let session_root = dir.clone();
         let client_factory = self.client_factory.clone().unwrap_or_else(|| {
-            Arc::new(move |cfg: &serde_json::Value, session_id: &str| {
-                freehand_agent::send_client::build_client_for_session(cfg, session_id, &session_root, auth.as_deref())
-            })
+            Arc::new(
+                move |cfg: &serde_json::Value,
+                      session_id: &str,
+                      shared: Option<&Arc<freehand_agent::send_client::SessionShared>>| match shared {
+                    // H1: the controller's session handles — the one call trace, the WebSocket state, the Copilot
+                    // adapter and the HTTP carrier — are borrowed, never rebuilt per turn.
+                    Some(shared) => freehand_agent::send_client::build_client_for_session_shared(
+                        cfg,
+                        session_id,
+                        &session_root,
+                        auth.as_deref(),
+                        Arc::clone(shared),
+                    ),
+                    None => freehand_agent::send_client::build_client_for_session(
+                        cfg,
+                        session_id,
+                        &session_root,
+                        auth.as_deref(),
+                    ),
+                },
+            )
         });
         let mut controller = match self.auth_json.clone() {
             Some(auth_json) => crate::control::Controller::testing(dir, cwd, client_factory, auth_json),

@@ -139,15 +139,34 @@ fn bad_path() -> RouteError {
 
 // ---- path resolution: `linked_file` (`server.linked_file`) ------------------------------------------------------
 
-/// The four roots a session may read from, resolved: its working directory, its own folder, the temp directory
-/// and `/tmp`. `Path("/tmp").resolve()` on Windows is `\tmp`, which no real path starts with — the same as upstream.
+/// The roots a session may read from, resolved: its working directory and its own folder.
+///
+/// The OS temp directory is **not** a root as a whole (2026-12-23 security review M5): [`in_scoped_temp`] allows
+/// only entries named `freehand-*`/`fh-*` directly under it, which is where this project's tools put their scratch
+/// folders. A file dropped directly in `%TEMP%` by another program is out of bounds.
 fn roots(controller: &Controller, workdir: &Path) -> Vec<PathBuf> {
-    vec![
-        workdir.to_path_buf(),
-        control::resolve_path(controller.dir()),
-        control::resolve_path(&std::env::temp_dir()),
-        control::resolve_path(Path::new("/tmp")),
-    ]
+    vec![workdir.to_path_buf(), control::resolve_path(controller.dir())]
+}
+
+/// Whether *path* (already resolved) sits in a `freehand-*`/`fh-*` entry directly under the OS temp directory.
+///
+/// Both spellings `std::env::temp_dir()` and `/tmp` are checked like the old roots were; `/tmp` resolves to a path
+/// no real Windows path starts with, the same as upstream.
+fn in_scoped_temp(path: &Path) -> bool {
+    for base in [std::env::temp_dir(), PathBuf::from("/tmp")] {
+        let base = control::resolve_path(&base);
+        let Ok(relative) = path.strip_prefix(&base) else {
+            continue;
+        };
+        let Some(first) = relative.components().next() else {
+            continue;
+        };
+        let name = first.as_os_str().to_string_lossy().to_ascii_lowercase();
+        if name.starts_with("freehand-") || name.starts_with("fh-") {
+            return true;
+        }
+    }
+    false
 }
 
 /// `linked_file`: the one gate `file-info`, `file-preview`, `download` and (later) `pdf` share.
@@ -196,11 +215,19 @@ pub fn linked_file(controller: &Controller, raw: &str) -> Result<PathBuf, RouteE
     };
     // `Path.resolve()`: `..` and symlinks are gone by here, so the comparison below is between real paths.
     let path = control::resolve_path(&candidate);
+    let trusted_project = controller
+        .settings_path
+        .as_deref()
+        .and_then(|settings| control::read_settings(Some(settings)).ok())
+        .and_then(|settings| control::trust_for(&workdir, &settings))
+        == Some(true);
     let inside = allowed
         .iter()
         .any(|root| &path == root || path.starts_with(root))
-        // 0.1.4: a reply may also name a file in a sibling worktree of the same repository.
-        || freehand_workbench::workbench::flow::in_related_worktree(&workdir, &path);
+        || in_scoped_temp(&path)
+        // 0.1.4: a reply may also name a file in a sibling worktree of the same repository, but only when the person
+        // explicitly trusted that project (2026-12-23 security review M5): `.git/worktrees` is repository-controlled.
+        || (trusted_project && freehand_workbench::workbench::flow::in_related_worktree(&workdir, &path));
     if !inside {
         return Err(RouteError::api(StatusCode::NOT_FOUND, OUTSIDE));
     }
@@ -389,7 +416,8 @@ async fn image_file(controller: &Controller, raw: &str) -> Result<(Vec<u8>, &'st
     };
     let path = control::resolve_path(&candidate);
     let allowed = roots(controller, &workdir);
-    if !allowed.iter().any(|root| &path == root || path.starts_with(root)) || !path.is_file() {
+    if !(allowed.iter().any(|root| &path == root || path.starts_with(root)) || in_scoped_temp(&path)) || !path.is_file()
+    {
         return Err(RouteError::api(StatusCode::NOT_FOUND, "No such image here."));
     }
     // The stat and the read are one blocking job: the oversized refusal must still happen before the bytes are read.

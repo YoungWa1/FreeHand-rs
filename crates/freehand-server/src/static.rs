@@ -24,9 +24,12 @@ pub const TYPES: [(&str, &str); 4] = [
 ];
 
 /// `server.TYPES`, byte for byte (the source builds it from adjacent literals with no stray spaces).
+///
+/// 2026-12-23 security review M3: `frame-src` no longer allows every loopback port. The only frame origin a page
+/// needs is the HTML preview listener; [`csp`] adds that exact origin (see [`crate::html_preview::HtmlPreviews::origin`]).
 pub const CSP: &str = "default-src 'self'; img-src 'self' data: blob: \
 https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; \
+frame-src 'self' blob:; \
 frame-ancestors 'none'";
 
 /// The desktop shell's main page adds Tauri's IPC custom protocol to `connect-src`, so `fetch` to
@@ -38,8 +41,20 @@ frame-ancestors 'none'";
 pub const CSP_DESKTOP: &str = "default-src 'self'; img-src 'self' data: blob: \
 https://www.google.com https://*.gstatic.com; \
 connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; \
-frame-src 'self' blob: http://localhost:* http://127.0.0.1:*; \
+frame-src 'self' blob:; \
 frame-ancestors 'none'";
+
+/// The CSP a page response carries: the tightened base plus the one HTML preview origin when the hub knows it.
+///
+/// `preview_origin` is `http://127.0.0.1:<port>` (no path); CSP source expressions cannot name a path, so the exact
+/// port is what keeps any other local service out of `frame-src`.
+pub fn csp(desktop: bool, preview_origin: Option<&str>) -> String {
+    let base = if desktop { CSP_DESKTOP } else { CSP };
+    match preview_origin.filter(|origin| !origin.is_empty()) {
+        Some(origin) => base.replace("frame-src 'self' blob:;", &format!("frame-src 'self' blob: {origin};")),
+        None => base.to_string(),
+    }
+}
 
 /// The opening tag `themed()` rewrites; `index.html:2`, with no trailing space.
 const OPEN: &[u8] = b"<html lang=\"en\">";

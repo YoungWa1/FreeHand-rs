@@ -1,5 +1,5 @@
 {
-  "note": "上游 web/ 原样拷贝（0.1.6）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的 14 个上游补丁文件（app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js、md.js、terminal.js、timeline.js、panels.js、pen.js、splash.js、state.js、welcome-motion.js）外，其余文件与上游 SHA256 全等。本地新增会话侧栏脚本 sessions-panel.js（从 app.js 拆出，不在上游）由 web-src/sessions-panel.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
+  "note": "上游 web/ 原样拷贝（0.1.6）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的 14 个上游补丁文件（app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js、md.js、terminal.js、timeline.js、panels.js、pen.js、splash.js、state.js、welcome-motion.js）外，其余文件与上游 SHA256 全等。本地新增脚本 sessions-panel.js（会话侧栏，从 app.js 拆出）与 transcript.js（会话事件归约/展示状态 + window.freehandApp 命名空间，2026-12-23 Web 前端审查修复）都不是上游文件，由 web-src/*.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
   "files": [
     {
       "path": "app.css",
@@ -9,8 +9,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "535a2bec88c7b3af4f0b5733efaa0a958bb28e3307739391802c2a4f585f90d3",
-      "bytes": 301622,
+      "sha256": "7755f823bb70b3c2d3210108fcb178de5fe61b6a780d37a6df5442b69db0c694",
+      "bytes": 306478,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -40,14 +40,14 @@
     },
     {
       "path": "i18n.js",
-      "sha256": "b93c154cc80830e42d672eda45c0a8729b168b9a02dd56006fb2e482a5f0db7b",
-      "bytes": 73723,
+      "sha256": "fa6f977c79ecda56b5595524d92cc3cde71dc238664c994ae0714e67f9059aba",
+      "bytes": 76325,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "index.html",
-      "sha256": "ca53aea3e77b95d8d6a81e3c134d98fda02117aa4765d3e2c3ba179938709dd8",
-      "bytes": 6924,
+      "sha256": "5e5baa9b0f8c4473593e9f090efb620c4a00b95b1461cb07a2c1961c5f7119f1",
+      "bytes": 6963,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -62,8 +62,8 @@
     },
     {
       "path": "md.js",
-      "sha256": "7d70ed109f5ac81d19b8edce742db73d6fc0c6a0fc8a5a5d6e3130f9e0b73075",
-      "bytes": 62494
+      "sha256": "e62ffecb56c5dfd4240cb55ca4f4c978300e60d9c59d5602912b551963f8bc37",
+      "bytes": 63335
     },
     {
       "path": "panels.css",
@@ -72,8 +72,8 @@
     },
     {
       "path": "panels.js",
-      "sha256": "54a00537af9cb753dae63f033de51739947b87f52dd8312a9fe4586248c9e888",
-      "bytes": 40362
+      "sha256": "6e8b86b4811bb541f5461f7bd6d3af8cbc2ffb8783f9ebd760321995311a78a0",
+      "bytes": 40353
     },
     {
       "path": "pen.js",
@@ -82,8 +82,8 @@
     },
     {
       "path": "splash.js",
-      "sha256": "259aac9a91d8e12bc8d37f7bfd172ac2a377f7efdc77171bf1a1b42951ba7bc6",
-      "bytes": 7056
+      "sha256": "734a2f4660ea1fc7ab2788f231a0fd8ffe73c6c017b2d75a5584223eb2d15e8e",
+      "bytes": 7071
     },
     {
       "path": "splash.svg",
@@ -92,8 +92,8 @@
     },
     {
       "path": "state.js",
-      "sha256": "9bc3547bd436fd43706b2788a9b12a80c51882ba605c325b745b23fc25e94505",
-      "bytes": 5988
+      "sha256": "99f04c3b5fd8131649b513763acee309ec2fdb89eb1ea0b3ac460672b33c448c",
+      "bytes": 5998
     },
     {
       "path": "suggestions.js",
@@ -108,13 +108,13 @@
     },
     {
       "path": "timeline.js",
-      "sha256": "4df2523085c2f730e593849bf270a2c7beda41039341d234f333befb66dc4571",
-      "bytes": 11523
+      "sha256": "6b66592b218a45a019a99fc44774ab1d1b19de5cb721e76da496162cdda694fb",
+      "bytes": 12023
     },
     {
       "path": "welcome-motion.js",
-      "sha256": "c5f5acac3ff0a1a3049bfdf9fa01e750ec514a583d9766508df4a7810f442f09",
-      "bytes": 8522
+      "sha256": "e760070abcc754573677bcad0489ebab00dd342435f9b28a6e332b2ca1d211c9",
+      "bytes": 8531
     },
     {
       "path": "welcome-tagline.svg",
@@ -128,14 +128,19 @@
     },
     {
       "path": "workbench.js",
-      "sha256": "a3a98a4e826d091db4c87da546682616233b03eae5f34b33ba7be5fcc70eff71",
-      "bytes": 176064,
+      "sha256": "b291f625b400ec0c22f14ffd8bb094bcfb89d24a4c8788298fec621d9d37092c",
+      "bytes": 177025,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "sessions-panel.js",
       "sha256": "e5e8d7549791303e5e7bf2feb25c52e492616b2dc6612c89d373c8d52fcf628b",
       "bytes": 32567
+    },
+    {
+      "path": "transcript.js",
+      "sha256": "5db75696a200c080174c61aba1062f8193b78ac614dc265fb85dde813f7552dd",
+      "bytes": 8225
     }
   ]
 }

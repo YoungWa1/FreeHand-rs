@@ -786,20 +786,66 @@ fn desktop_exe() -> Result<PathBuf, String> {
         };
     }
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    // Prefer the Medium-tree copies (CARGO_TARGET_DIR); launching Electron from the Low-integrity checkout on
+    // this machine crashes with 0x80000003 before the window appears.
+    let mut candidates = Vec::new();
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        candidates.push(
+            PathBuf::from(dir)
+                .join("electron-app")
+                .join("win-unpacked")
+                .join("freehand-desktop.exe"),
+        );
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        candidates.push(
+            PathBuf::from(local)
+                .join("fh-target")
+                .join("electron-app")
+                .join("win-unpacked")
+                .join("freehand-desktop.exe"),
+        );
+    }
     for relative in [
-        "target/release/freehand-desktop.exe",
+        "desktop/dist-app/win-unpacked/freehand-desktop.exe",
         "dist/FreeHand-portable/freehand-desktop.exe",
     ] {
-        let path = root.join(relative);
+        candidates.push(root.join(relative));
+    }
+    for path in candidates {
         if path.is_file() {
             return Ok(path);
         }
     }
     Err(format!(
-        "no desktop artifact at {}; build one with `pwsh -File desktop/build.ps1 build --release` \
+        "no desktop artifact at {}; build one with `pwsh -File desktop/scripts/build-desktop.ps1` \
          (then `pwsh -File desktop/scripts/package-exe.ps1` for dist/)",
         root.display()
     ))
+}
+
+/// The Rust runtime for a development shell checked out from this repository (the shell also honours FREEHAND_BIN).
+fn desktop_runtime_exe() -> Result<PathBuf, String> {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..").join("..");
+    let mut roots = vec![root.join("target").join("release"), root.join("target").join("debug")];
+    if let Some(dir) = std::env::var_os("CARGO_TARGET_DIR") {
+        let dir = PathBuf::from(dir);
+        roots.push(dir.join("release"));
+        roots.push(dir.join("debug"));
+    }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        roots.push(PathBuf::from(&local).join("fh-target").join("release"));
+        roots.push(PathBuf::from(&local).join("fh-target").join("debug"));
+    }
+    for dir in roots {
+        for name in ["freehand-rs.exe", "freehand.exe"] {
+            let path = dir.join(name);
+            if path.is_file() {
+                return Ok(path);
+            }
+        }
+    }
+    Err("no freehand-rs runtime built".to_string())
 }
 
 /// Run PowerShell and return whether it succeeded plus trimmed stdout.
@@ -862,15 +908,18 @@ fn entry_desktop_window_opens_and_the_backend_outlives_it() {
             return;
         }
         let sandbox = Sandbox::new("desktop");
-        let child = Command::new(&exe)
+        let mut command = Command::new(&exe);
+        command
             .env("FREEHAND_HOME", &sandbox.home)
             .current_dir(&sandbox.work)
             .env_remove("FREEHAND_WEB_BUILD")
             .stdin(Stdio::null())
             .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .expect("the desktop shell starts");
+            .stderr(Stdio::null());
+        if let Ok(runtime) = desktop_runtime_exe() {
+            command.env("FREEHAND_BIN", runtime);
+        }
+        let child = command.spawn().expect("the desktop shell starts");
         let mut _guard = ChildGuard(child);
         let pid = _guard.0.id();
 

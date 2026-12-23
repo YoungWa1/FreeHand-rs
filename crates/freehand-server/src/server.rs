@@ -277,10 +277,10 @@ async fn ticket(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Respons
             json!({ "error": "That scope cannot receive a ticket.", "code": "error" }),
         );
     }
-    let held = query.get("held").cloned().unwrap_or_default();
+    // A `held` parameter from older pages is ignored: tickets are no longer extended (H5).
     reply::json(
         StatusCode::OK,
-        json!({ "ticket": hub.issue_ticket(&scope, &held), "expires_in": hub.config.ticket_ttl }),
+        json!({ "ticket": hub.issue_ticket(&scope), "expires_in": hub.config.ticket_ttl }),
     )
 }
 
@@ -341,7 +341,14 @@ async fn fallback(State(hub): State<Arc<Hub>>, request: Request) -> Response {
                 entry.body.clone()
             };
             let desktop_page = original == "/" && query_first(&uri).get("desktop").is_some_and(|value| value == "1");
-            let csp = if desktop_page { page::CSP_DESKTOP } else { page::CSP };
+            // Only the page document needs a frame origin: the exact port of the separate HTML preview listener
+            // (M3). Starting it here also means the iframe URL minted later uses the same port this CSP names.
+            let preview_origin = if original == "/" {
+                hub.html_previews.origin()
+            } else {
+                None
+            };
+            let csp = page::csp(desktop_page, preview_origin.as_deref());
             return reply::reply(
                 StatusCode::OK,
                 body,

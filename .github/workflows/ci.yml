@@ -1,14 +1,12 @@
 name: ci
-
 on:
   push:
   pull_request:
   workflow_dispatch:
-
 jobs:
   check:
-    # The desktop shell is a Tauri app and needs WebKitGTK on Linux; it is built and tested by the `desktop` job
-    # below. Everything else is platform-neutral and runs here.
+    # Everything here is platform-neutral; the Electron + TypeScript desktop shell is built and tested by the
+    # `desktop` job below.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -21,7 +19,7 @@ jobs:
       - name: format
         run: cargo fmt --all --check
       - name: clippy
-        run: cargo clippy --workspace --exclude freehand-desktop --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+        run: cargo clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
       - name: repository static checks
         # Python-free static gates (docs/28 §2): NUL bytes, README test count, web manifest + patch replay.
         run: cargo test -p freehand-gates --test gates repository_static_checks_pass
@@ -29,8 +27,7 @@ jobs:
         # Headless Linux has no clipboard, no desktop and no upstream checkout: those optional-dependency tests skip
         # (F97). They fail under FREEHAND_REQUIRE_DEPS=1, which is kept for a machine that has them; the Copilot tests
         # use the Rust fake adapter and need no Python interpreter.
-        run: cargo test --workspace --exclude freehand-desktop --no-fail-fast
-
+        run: cargo test --workspace --no-fail-fast
   gates:
     # The project's own document/acceptance/guard gates, carried by Cargo in `crates/freehand-gates` (docs/28 §2; X audit R6):
     # `check`, `acceptance` and `guard` are all Rust now — the Python tools were archived outside the repository on
@@ -52,7 +49,6 @@ jobs:
       - name: parity guard
         # Recorded corpus hashes, held-out isolation and the anti-cheat static checks (no upstream / Rust build).
         run: cargo test -p freehand-gates --test gates parity_guard_passes
-
   js:
     # Front-end: web-src/*.ts is type-checked with tsc and emitted to web/*.js by Node's type stripping (tools/web-types);
     # the logic tests (tools/web-tests) run the served scripts in Node with jsdom. No browser.
@@ -74,7 +70,6 @@ jobs:
       - name: front-end logic tests
         # Every front-end test file (F67), not only i18n.
         run: node --test tools/web-tests/*.test.mjs
-
   windows:
     # The product is a Windows app, and the Windows-only paths (paths::normalize_cwd, process trees, taskkill) can
     # regress while Linux stays green (F67).
@@ -86,8 +81,7 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: workspace tests
-        run: cargo test --workspace --exclude freehand-desktop --no-fail-fast
-
+        run: cargo test --workspace --no-fail-fast
   coverage:
     # Coverage ratchet: the pure logic crates carry the port's contract, so a line-coverage floor keeps new branches
     # from landing untested. 55% is the low first step on a code base with many platform-gated and fixture-replay
@@ -104,8 +98,7 @@ jobs:
         with:
           tool: cargo-llvm-cov
       - name: line coverage floor
-        run: cargo llvm-cov --workspace --exclude freehand-desktop --summary-only --fail-under-lines 55
-
+        run: cargo llvm-cov --workspace --summary-only --fail-under-lines 55
   flaky:
     # Timing-sensitive suites (real subprocess trees, hooks with deadlines) are repeated: a single green run on a
     # loaded runner is weak evidence, and gate_hook has flaked before.
@@ -131,22 +124,26 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: EmbarkStudios/cargo-deny-action@v2
-
   desktop:
-    # The shell is a Windows product; test and clippy it on the platform it ships to. It needs WebView2 and the
-    # Tauri build dependencies, which the windows-latest image already has.
+    # Electron + TypeScript desktop shell: strict typecheck, Node tests (update logic + preload/IPC contracts),
+    # and an unpacked Windows build by electron-builder.
     runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
     steps:
       - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@master
+      - uses: actions/setup-node@v4
         with:
-          toolchain: "1.100.1"
-          components: clippy
-      - name: desktop clippy
-        run: cargo clippy -p freehand-desktop --all-targets -- -D warnings
-      - name: desktop tests
-        run: cargo test -p freehand-desktop
-
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: install dependencies
+        run: npm ci --no-audit --no-fund
+      - name: typecheck + unit tests
+        run: npm test
+      - name: build unpacked Electron app
+        run: npx electron-builder --win dir --x64
 
   # The upstream differential bench (`tools/parity.py`, `parity_modelcalls.py`, `parity_guard.py` and the fixture
   # generators) runs the upstream Python checkout; on 2026-12-18 those tools were archived outside this repository

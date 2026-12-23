@@ -1,11 +1,12 @@
 #requires -Version 7.1
 <#
 .SYNOPSIS
-    打 Windows 便携 zip：freehand-rs.exe（统一运行时，内嵌核心 CLI）+ web/ + README/LICENSE，解压即用，无需安装与管理员权限。
+    打 Windows 便携 zip：freehand-desktop.exe（Electron + TypeScript 壳）+ freehand-rs.exe（统一运行时）+ web/ + README/LICENSE，解压即用，无需安装与管理员权限。
 
 .DESCRIPTION
     与 NSIS 安装包不同，便携包不写注册表/开始菜单，不解压到 Program Files；数据仍在 `%LOCALAPPDATA%\FreeHand-rs`。
-    默认复用已构建的 release 产物（`$env:CARGO_TARGET_DIR\release` 或仓库 `target\release`）。
+    复用已构建的 release 运行时（`$env:CARGO_TARGET_DIR\release` 或仓库 `target\release`）与 Electron 解包产物
+    （`desktop\dist-app\win-unpacked`）。
 
 .EXAMPLE
     pwsh -File tools\package-portable.ps1 -Version 0.1.5.32
@@ -33,11 +34,16 @@ foreach ($name in $exes) {
     }
 }
 $web = Join-Path $root 'crates\freehand-server\web'
+$electron = Join-Path $root 'desktop\dist-app\win-unpacked'
+if (-not (Test-Path -LiteralPath (Join-Path $electron 'freehand-desktop.exe'))) {
+    throw "缺少 Electron 解包产物：$electron\freehand-desktop.exe；先 `pwsh -File desktop\scripts\build-desktop.ps1`"
+}
 $stageRoot = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-portable-" + [guid]::NewGuid().ToString('N'))
 $folder = "freehand-rs-$Version-win-x64"
 $stage = Join-Path $stageRoot $folder
 New-Item -ItemType Directory -Path $stage -Force | Out-Null
 try {
+    Copy-Item -Path (Join-Path $electron '*') -Destination $stage -Recurse -Force
     foreach ($name in $exes) { Copy-Item -LiteralPath (Join-Path $release $name) -Destination (Join-Path $stage $name) -Force }
     Copy-Item -LiteralPath $web -Destination (Join-Path $stage 'web') -Recurse -Force
     Copy-Item -LiteralPath (Join-Path $root 'README.md') -Destination $stage -Force

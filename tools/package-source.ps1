@@ -17,7 +17,7 @@ $directories = @(
     '.freehand-home', '.webview-data', '.tmp-test', 'build', 'dist',
     # Work-tree and tool caches that are git-ignored but were still copied (F109/C6).
     '.scratch', '.agents', '.tmp-build', '__pycache__',
-    (Join-Path $repo 'tools\desktop\out')
+    'dist-app', '.electron'
 )
 # Ignored build by-products copied by robocopy in the past (F109/C6).
 $files = @('*.pyc', 'drag-report.json')
@@ -30,10 +30,6 @@ $robocopyArgs = @($repo, $tree, '/E', '/NFL', '/NDL', '/NJH', '/NP', '/XD') + $d
 & robocopy @robocopyArgs | Out-Null
 # robocopy: 0-7 是成功（有差异），>=8 才是失败。
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }
-
-# 预编译产物（desktop/src-tauri/binaries 下的 sidecar exe）属于环境，不属于源码。
-$binaries = Join-Path $tree 'desktop\src-tauri\binaries'
-if (Test-Path -LiteralPath $binaries) { Remove-Item -LiteralPath $binaries -Recurse -Force }
 
 New-Item -ItemType Directory -Path (Split-Path $Out -Parent) -Force | Out-Null
 if (Test-Path -LiteralPath $Out) { Remove-Item -LiteralPath $Out -Force }

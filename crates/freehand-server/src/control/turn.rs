@@ -677,6 +677,49 @@ pub fn snapshot_label(text: &str) -> String {
 
 /// `control.Controller.turn`: the turn, and the queue behind it, until nothing is left to start.
 ///
+impl Controller {
+    /// The turn engine's [`ModelClient`] (H1): built on the first turn and reused by the later turns.
+    ///
+    /// Building one per turn meant a fresh call trace on the same session directory every time: `Trace::new` takes
+    /// the exclusive `calltrace.lock`, so a client built while the previous one was still alive waited 3 s and then
+    /// got no trace at all (swallowed by `.ok()`, F16). The client now borrows the session's shared handles
+    /// ([`Controller::shared`]) and is cached; the cache is dropped when something a client is built from changes —
+    /// the provider/model/endpoint/credential settings in the config, the session id, or `auth.json` itself, so a
+    /// sign-in or a saved key written while the session is open still reaches the next turn.
+    fn turn_client(&self, cfg: &Value, session_id: &str) -> Result<Arc<dyn ModelClient>, String> {
+        let key = turn_client_key(cfg, session_id, &self.auth_json);
+        let mut slot = self.turn_client.lock().unwrap_or_else(|error| error.into_inner());
+        if let Some((cached_key, client)) = slot.as_ref() {
+            if *cached_key == key {
+                return Ok(Arc::clone(client));
+            }
+        }
+        let client = (self.client_factory)(cfg, session_id, Some(&self.shared))?;
+        *slot = Some((key, Arc::clone(&client)));
+        Ok(client)
+    }
+}
+
+/// What a [`SendClient`](freehand_agent::send_client::SendClient) bakes in when it is built, as one comparable
+/// string: the config keys that pick the provider, the endpoint and the credential, the session id, and the
+/// `auth.json` modification time (a `login` during the session changes it).
+fn turn_client_key(cfg: &Value, session_id: &str, auth_json: &Path) -> String {
+    let mut key = json!({
+        "provider": cfg.get("provider"),
+        "model": cfg.get("model"),
+        "api_base": cfg.get("api_base"),
+        "api_key_env": cfg.get("api_key_env"),
+        "auth": cfg.get("auth"),
+        "session_id": session_id,
+    })
+    .to_string();
+    if let Ok(modified) = std::fs::metadata(auth_json).and_then(|meta| meta.modified()) {
+        key.push('|');
+        key.push_str(&format!("{modified:?}"));
+    }
+    key
+}
+
 /// Runs on `spawn_blocking`: `Agent::submit` and the model call are blocking, and `Agent::run` is `async` only
 /// because the loop's `call_model` is. A current-thread runtime of its own is what lets one blocking thread drive it
 /// (`docs/06-impl-server.md` §4.2).
@@ -745,7 +788,7 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
                 id
             }
         };
-        let client = match (this.client_factory)(&cfg, &session_id) {
+        let client = match this.turn_client(&cfg, &session_id) {
             Ok(client) => client,
             Err(error) => {
                 this.emit(json!({ "type": "turn_end", "status": "error", "summary": error }));
