@@ -22,6 +22,7 @@
 | [28-optimization-opportunities.md](28-optimization-opportunities.md) | **脱离上游约束后的优化机会清单（建议稿）**：性能热点、parity 包袱清理、产品缺口、工程/CI、安全加固、落地迭代顺序与风险 | 规划下一步优化时 |
 | [29-iteration-2026-12-22.md](29-iteration-2026-12-22.md) | **2026-12-22 迭代文档**：上一轮迭代项与完成状态 | 查历史迭代时 |
 | [30-iteration-2026-12-24.md](30-iteration-2026-12-24.md) | **2026-12-24 迭代文档**：6 份并行审查汇总出的 IT-1～IT-13、决策项与本轮完成状态 | 查当前迭代时 |
+| [SuperAgent 接入 FreeHand-rs 设计方案.md](SuperAgent%20接入%20FreeHand-rs%20设计方案.md) | **SuperAgent 接入 FreeHand-rs 设计方案（设计稿，未实现；仓库当前无 superagent 代码）**：只读调研 + 方案——新增 `freehand-superagent` crate、`freehand-rs superagent` 常驻守护、SQLite 状态（`~/.freehand-superagent/superagent.sqlite3`）、每 Ticket 一个 `freehand-rs -p --json` Worker 子进程；分期 M0–M5，10 条待用户拍板（§10）；不动上游等价核 | 评审/规划 SuperAgent 时 |
 | [upstream-0.1.6-review.md](upstream-0.1.6-review.md) | **0.1.6 上游审查长文**（约 123 KB）：逐模块行为复核 | 复核 0.1.6 行为时 |
 | [audit/Z-review-and-next-iteration-2026-12-18.md](audit/Z-review-and-next-iteration-2026-12-18.md) | **审查测评与下一轮迭代需求（0.1.5.43 之后，2026-12-18）**：实测基线、上轮清单闭合核对、本轮发现 Z1–Z9（含 3 例偶发测试的根因）、R1–R7 迭代需求与执行顺序 | **下一轮开工前 / 接手第一周** |
 | [audit/upstream-update-0.1.6.md](audit/upstream-update-0.1.6.md) | **0.1.6 升级差异总览（2026-12-21）**：新增/变更模块、常量与模块落点 | 看 0.1.6 迁移时 |
