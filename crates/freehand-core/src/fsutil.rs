@@ -100,6 +100,98 @@ fn sync_parent(path: &Path) {
     }
 }
 
+/// Make `path` readable by its owner only.
+///
+/// Unix: `0600` for a file, `0700` for a directory. Windows: no mode bits exist, so the ACL is replaced with a
+/// full-control entry for the current user; the profile directory's inheritable ACL already keeps `%USERPROFILE%`
+/// private, so a failure here is not fatal.
+///
+/// Directories grant `(OI)(CI)` to the user **and** to SYSTEM and Administrators. Without the inheritance flags the
+/// directory's later children got the creating process's *default* DACL instead: when the app was started elevated
+/// (the admin installer's Finish page does that), that DACL named only Administrators/SYSTEM, so WebView2's data
+/// directory could not be created (`无法创建数据目录`, 2026-12-15). `docs/18` L-65.
+///
+/// Shared by the CLI (`auth.rs`/`web.rs`) and the server's OAuth routes so all entry points put the same ACL on the
+/// FreeHand home, `auth.json`, `web.json` and `host_id` (`docs/30` IT-10).
+pub fn restrict_owner(path: &Path, directory: bool) {
+    // A failure here leaves credentials or the bearer token readable by other accounts, so it must not be
+    // swallowed: report it on stderr (the callers also keep their own behaviour when the ACLs stay inherited).
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let mode = if directory { 0o700 } else { 0o600 };
+        if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
+            eprintln!(
+                "freehand: could not restrict permissions on {} ({error}); it keeps its current mode",
+                path.display()
+            );
+        }
+    }
+    #[cfg(windows)]
+    {
+        if std::env::var_os("FREEHAND_SKIP_ACL").is_some() {
+            return;
+        }
+        let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
+            (Ok(domain), Ok(name)) if !domain.is_empty() && !name.is_empty() => format!("{domain}\\{name}"),
+            (_, Ok(name)) if !name.is_empty() => name,
+            _ => {
+                eprintln!(
+                    "freehand: cannot restrict {} (neither USERDOMAIN nor USERNAME is set); it keeps its inherited ACLs",
+                    path.display()
+                );
+                return;
+            }
+        };
+        let mut icacls = std::process::Command::new("icacls");
+        // `icacls` is a console program: a GUI-hosted backend would otherwise flash a console window for it.
+        crate::win::hide_console(&mut icacls);
+        icacls.arg(path).arg("/inheritance:r");
+        if directory {
+            icacls
+                .arg("/grant:r")
+                .arg(format!("{user}:(OI)(CI)F"))
+                .arg("/grant:r")
+                .arg("*S-1-5-18:(OI)(CI)F")
+                .arg("/grant:r")
+                .arg("*S-1-5-32-544:(OI)(CI)F");
+        } else {
+            icacls.arg("/grant:r").arg(format!("{user}:F"));
+        }
+        match icacls
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::piped())
+            .output()
+        {
+            Ok(output) if output.status.success() => {}
+            Ok(output) => {
+                let detail = String::from_utf8_lossy(&output.stderr);
+                let detail = detail.trim();
+                eprintln!(
+                    "freehand: icacls could not restrict {} ({}{}); it keeps its inherited ACLs",
+                    path.display(),
+                    output.status,
+                    if detail.is_empty() {
+                        String::new()
+                    } else {
+                        format!(": {detail}")
+                    }
+                );
+            }
+            Err(error) => {
+                eprintln!(
+                    "freehand: could not run icacls to restrict {} ({error}); it keeps its inherited ACLs",
+                    path.display()
+                );
+            }
+        }
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        let _ = (path, directory);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

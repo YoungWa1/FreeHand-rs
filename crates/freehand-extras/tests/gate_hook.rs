@@ -175,7 +175,6 @@ fn yolo_bypasses_an_enabled_gate_for_this_run() {
 }
 
 #[test]
-#[test]
 fn a_force_push_cannot_hide_behind_a_comment_mentioning_force_with_lease() {
     let exe = env!("CARGO_BIN_EXE_freehand-rs");
     let home = work_home("lease", r#"{"approval":{"enabled":true,"mode":"deny"}}"#);

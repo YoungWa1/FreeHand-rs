@@ -1022,16 +1022,15 @@ impl ServerAuthStore {
     }
 }
 
-/// `0600` on Unix; on Windows the profile directory's ACL is already user-private.
+/// Owner-only ACL/permissions for credentials and the home directory: Unix `0600`, Windows `icacls` to the
+/// current user (plus SYSTEM/Administrators with `(OI)(CI)` on the parent). The CLI uses the same helper
+/// (`freehand_core::fsutil::restrict_owner`, `docs/30` IT-10).
 fn private_permissions(path: &Path) {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600));
-    }
-    #[cfg(not(unix))]
-    {
-        let _ = path;
+    freehand_core::fsutil::restrict_owner(path, false);
+    if let Some(parent) = path.parent() {
+        if parent.is_dir() {
+            freehand_core::fsutil::restrict_owner(parent, true);
+        }
     }
 }
 
@@ -2590,12 +2589,8 @@ impl AuthStore {
                 format!("{} cannot be written ({error}).", self.path.display()),
             )
         })?;
-        // `auth.Store._write_private`: only this user reads the credential file (F75).
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            let _ = std::fs::set_permissions(&self.path, std::fs::Permissions::from_mode(0o600));
-        }
+        // `auth.Store._write_private`: only this user reads the credential file (F75); same ACL as the CLI (IT-10).
+        private_permissions(&self.path);
         Ok(())
     }
 }

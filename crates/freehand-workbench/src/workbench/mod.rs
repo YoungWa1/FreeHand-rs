@@ -228,7 +228,6 @@ pub const GIT_PREFIX: &[&str] = &[
     "credential.interactive=false",
 ];
 
-
 mod gitenv;
 use gitenv::*;
 
