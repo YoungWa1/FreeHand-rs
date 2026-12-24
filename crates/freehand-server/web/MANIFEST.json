@@ -1,5 +1,5 @@
 {
-  "note": "上游 web/ 原样拷贝（0.1.6）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的 14 个上游补丁文件（app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js、md.js、terminal.js、timeline.js、panels.js、pen.js、splash.js、state.js、welcome-motion.js）外，其余文件与上游 SHA256 全等。本地新增脚本 sessions-panel.js（会话侧栏，从 app.js 拆出）与 transcript.js（会话事件归约/展示状态 + window.freehandApp 命名空间，2026-12-23 Web 前端审查修复）都不是上游文件，由 web-src/*.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
+  "note": "上游 web/ 原样拷贝（0.1.6）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的 15 个上游补丁文件（auth.js、app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js、md.js、terminal.js、timeline.js、panels.js、pen.js、splash.js、state.js、welcome-motion.js）外，其余文件与上游 SHA256 全等。本地新增脚本 sessions-panel.js（会话侧栏，从 app.js 拆出）与 transcript.js（会话事件归约/展示状态 + window.freehandApp 命名空间，2026-12-23 Web 前端审查修复）都不是上游文件，由 web-src/*.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
   "files": [
     {
       "path": "app.css",
@@ -15,8 +15,8 @@
     },
     {
       "path": "auth.js",
-      "sha256": "e29c1ced1939176020e0fa2f29869fdfa05d9c4669d85d4d9a50ab403538a669",
-      "bytes": 1967
+      "sha256": "641646213bab51b4affd9322bfd4cdfd07bc60478abdacd011298f8be85f4ae2",
+      "bytes": 1969
     },
     {
       "path": "favicon.svg",

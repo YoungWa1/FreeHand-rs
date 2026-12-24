@@ -116,7 +116,7 @@ freehand-cli  freehand-tui  freehand-server  freehand-workbench
 | `cli.py` | 60KB | `freehand-cli` | 15 个顶层命令 + mcp 6 个二级动作 |
 | `tui.py` + `ui.py` + `style.py` + `terminal*.py` | ~260KB | `freehand-tui` | 自绘 ANSI 界面 |
 | `server.py` + `control.py` | 125KB | `freehand-server`: `http.rs` `control.rs` `static.rs` `sse.rs` | 浏览器后端（SSE，非 WS） |
-| `web/*` (JS/CSS) | 700KB | **复用并局部修补**，不重写 | 现行源码为 `web-src/*.ts` → `web/*.js`（15 个脚本），上游 14 个文件有登记补丁（`docs/18` L-68/L-101），由 `freehand-server` 静态服务 |
+| `web/*` (JS/CSS) | 700KB | **复用并局部修补**，不重写 | 现行源码为 `web-src/*.ts` → `web/*.js`（15 个脚本），上游 15 个文件有登记补丁（`docs/18` L-68/L-101），由 `freehand-server` 静态服务 |
 | `workbench.py` + `workbench_state.py` | 40KB | `freehand-workbench`: `workbench.rs` | 工作台 |
 | `snapshots.py` | 18KB | `freehand-workbench`: `snapshots.rs` | 快照/回滚 |
 | `export.py` | 19KB | `freehand-workbench`: `export.rs` | 导出 |

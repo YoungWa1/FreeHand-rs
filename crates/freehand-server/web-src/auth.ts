@@ -1,17 +1,17 @@
-// The one-time address token, kept for this origin only. Cookies are host-scoped, not port-scoped, so another
-// service on this machine would receive one; the token must never become ambient. The page strips it from the
-// address and sends it in an Authorization header. URLs a browser loads itself (images, PDFs, EventSource, the UI
-// bootstrap) get a short-lived path-scoped ticket, never the session token.
+// The one-time address token, kept for this tab session only (sessionStorage, nothing persistent, so it does not
+// outlive the tab or stay at rest for a later service on this origin). Cookies are host-scoped, not port-scoped,
+// so another service on this machine would receive one; the token must never become ambient. The page strips it
+// from the address and sends it in an Authorization header. URLs a browser loads itself (images, PDFs,
+// EventSource, the UI bootstrap) get a short-lived path-scoped ticket, never the session token.
 (() => {
   "use strict";
   const KEY = "freehandAuthToken";
   const params = new URLSearchParams(location.search);
   const given = params.get("token");
   const stored = () => {
-    try { return localStorage.getItem(KEY) || sessionStorage.getItem(KEY) || ""; } catch { return ""; }
+    try { return sessionStorage.getItem(KEY) || ""; } catch { return ""; }
   };
   if (given) {
-    try { localStorage.setItem(KEY, given); } catch { /* storage refused: keep it in memory */ }
     try { sessionStorage.setItem(KEY, given); } catch { /* storage refused: keep it in memory */ }
     params.delete("token");
     const query = params.toString();
