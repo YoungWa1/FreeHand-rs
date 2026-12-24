@@ -59,7 +59,7 @@
 | 批次（README 口径） | 主题 | 关键落地 | 测试总数 |
 |---|---|---|---|
 | 首评修复与模型差分 | 按独立源码测评修 P0/P1/P2 | WS 帧、取消、Retry-After、流尾 flush、模型发现地址闸门；新增 `tools/parity_modelcalls.py`（44/45 + 1 BOM 登记） | 1,749 |
-| 第二批 | L3 契约与错误模型 | `ModelError` tagged enum、`Layer`/`RetryPolicy`、`classify_recovery` 纯函数、`tools/contract_extract.py` + `docs/contract.draft.md`（L1 173 / L2 334 / L3 409 / L4 115） | 1,750 |
+| 第二批 | L3 契约与错误模型 | `ModelError` tagged enum、`Layer`/`RetryPolicy`、`classify_recovery` 纯函数、`tools/contract_extract.py` + `docs/archive/contract.draft.md`（L1 173 / L2 334 / L3 409 / L4 115） | 1,750 |
 | 第三批 | transcript/SSE/conformance | `py_dumps_items` 借切片去掉整份克隆；`last_good` 改 hard_link；SSE 分帧 4→1 的 `sse::Decoder` + 任意切分点属性测试；CI 分级 | 1,753 |
 | 第四批 | Responses 单遍装配 | 三次解析合并为一次遍历 `responses_stream::Assembler`；终止事件后不再转发（对齐上游 `return`）；删 `responses_final_response` | 1,756 |
 | 第五批 | 写盘收敛 | `fsutil::write_atomic` / `write_atomic_unique` 收 7 处写盘；更正"全缺 fsync"说法 | 1,758 |
@@ -242,5 +242,5 @@ python tools\reanchor.py --check --show 400   # 锚点体检（report only）
 | 上游升级五步、拍板记录、锚点体检 | `docs/16` §7.22–§7.29、§7.25、§7.27 |
 | 评审项逐条结论、剩余项 | 复评报告 §17–§24；`docs/README`「当前执行路线」 |
 | 已归档的逐行转录件 | `docs/archive/README.md`（15 件） |
-| 契约草案（L1–L4 分层） | `docs/contract.draft.md`（`tools/contract_extract.py --write` 生成） |
+| 契约草案（L1–L4 分层） | `docs/archive/contract.draft.md`（`tools/contract_extract.py --write` 生成） |
 | 验收判据与证据 | `docs/11-acceptance.md`、`tools/acceptance.py` |

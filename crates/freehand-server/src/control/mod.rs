@@ -198,94 +198,19 @@ fn py_str_of_value(value: &Value) -> String {
     }
 }
 
-/// `json.dumps(value, ensure_ascii=True)` with the default `", "` / `": "` separators and keys in their own order.
+/// `json.dumps(value, ensure_ascii=True)`：复用 `freehand_core::jsonpy`（IT-13，消除第二套 Python JSON 拼写）。
 fn py_json_ascii(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_string(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => py_json_ascii_string(text),
-        Value::Array(items) => format!("[{}]", items.iter().map(py_json_ascii).collect::<Vec<_>>().join(", ")),
-        Value::Object(map) => format!(
-            "{{{}}}",
-            map.iter()
-                .map(|(key, value)| format!("{}: {}", py_json_ascii_string(key), py_json_ascii(value)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
+    freehand_core::jsonpy::dumps_ascii(value)
 }
 
-/// `json.dumps(value, sort_keys=True)`: Python's default `ensure_ascii=True`, and every object's keys sorted, at
-/// every depth. This is the text `ui.models_key` hashes for a gateway route.
+/// `json.dumps(value, sort_keys=True, ensure_ascii=True)`（复用 `freehand_core::jsonpy`）。
 fn py_json_ascii_sorted(value: &Value) -> String {
-    match value {
-        Value::Object(map) => {
-            let mut keys: Vec<&String> = map.keys().collect();
-            keys.sort();
-            format!(
-                "{{{}}}",
-                keys.iter()
-                    .map(|key| format!("{}: {}", py_json_ascii_string(key), py_json_ascii_sorted(&map[*key])))
-                    .collect::<Vec<_>>()
-                    .join(", ")
-            )
-        }
-        Value::Array(items) => format!(
-            "[{}]",
-            items.iter().map(py_json_ascii_sorted).collect::<Vec<_>>().join(", ")
-        ),
-        other => py_json_ascii(other),
-    }
+    freehand_core::jsonpy::dumps_sorted(value, true, true)
 }
 
-/// `json.dumps(text)` for one string with `ensure_ascii=True`: control characters and quotes escape as Python does,
-/// and every non-ASCII character becomes `\uXXXX` (or a surrogate pair).
-fn py_json_ascii_string(text: &str) -> String {
-    let mut out = String::with_capacity(text.len() + 2);
-    out.push('"');
-    for ch in text.chars() {
-        match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{8}' => out.push_str("\\b"),
-            '\u{c}' => out.push_str("\\f"),
-            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
-            ch if (ch as u32) < 0x7f => out.push(ch),
-            ch if (ch as u32) <= 0xffff => out.push_str(&format!("\\u{:04x}", ch as u32)),
-            ch => {
-                let code = ch as u32 - 0x1_0000;
-                let high = 0xd800 + (code >> 10);
-                let low = 0xdc00 + (code & 0x3ff);
-                out.push_str(&format!("\\u{high:04x}\\u{low:04x}"));
-            }
-        }
-    }
-    out.push('"');
-    out
-}
-
-/// `json.dumps(value, ensure_ascii=False)` with the default `", "` / `": "` separators. The context view sizes
-/// transcript items by the *character count of that text*, so compact serde output is three characters short for
-/// every two-key item.
+/// `json.dumps(value, ensure_ascii=False)`：上下文视图按该文本的字符数计长度，复用 `freehand_core::jsonpy`。
 fn py_json_dump(value: &Value) -> String {
-    match value {
-        Value::Null => "null".to_string(),
-        Value::Bool(flag) => flag.to_string(),
-        Value::Number(number) => number.to_string(),
-        Value::String(text) => py_json_string(text),
-        Value::Array(items) => format!("[{}]", items.iter().map(py_json_dump).collect::<Vec<_>>().join(", ")),
-        Value::Object(map) => format!(
-            "{{{}}}",
-            map.iter()
-                .map(|(key, value)| format!("{}: {}", py_json_string(key), py_json_dump(value)))
-                .collect::<Vec<_>>()
-                .join(", ")
-        ),
-    }
+    freehand_core::jsonpy::dumps(value)
 }
 
 /// `Mutex::lock` that survives a panicking holder: every one of these locks guards plain data, so a poisoned lock

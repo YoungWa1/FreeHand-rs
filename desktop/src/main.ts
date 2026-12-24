@@ -250,7 +250,7 @@ function startServer(bin: string): Promise<ServerInfo> {
     let err = "";
     const child = spawn(bin, ["web", "--background"], {
       cwd: lastFolder(),
-      env: { ...process.env, FREEHAND_HOME: serviceHome() },
+      env: { ...process.env, FREEHAND_HOME: serviceHome(), FREEHAND_ENCRYPT_AUTH: process.env.FREEHAND_ENCRYPT_AUTH ?? "1" },
       stdio: ["ignore", "pipe", "pipe"],
       windowsHide: true,
     });

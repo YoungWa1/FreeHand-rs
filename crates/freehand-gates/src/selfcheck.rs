@@ -573,7 +573,11 @@ fn check_new_config_delegation(root: &Path, problems: &mut Vec<String>) {
 // ----------------------------------------------------------------------------------------------------------------------
 // 12. 参考项目只读：不得把 freehand-rs-main 的代码移植进来
 
-const REFERENCE: &str = r"E:\Agent\freehand-rs-main\src";
+fn reference_dir() -> PathBuf {
+    std::env::var_os("FREEHAND_REFERENCE_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"E:Agentreehand-rs-mainsrc"))
+}
 
 fn long_logic_lines(root: &Path) -> BTreeMap<String, Vec<String>> {
     let mut out: BTreeMap<String, Vec<String>> = BTreeMap::new();
@@ -606,14 +610,15 @@ fn long_logic_lines(root: &Path) -> BTreeMap<String, Vec<String>> {
 }
 
 fn check_reference_copy(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
-    let reference_dir = Path::new(REFERENCE);
+    let reference_dir = reference_dir();
     if !reference_dir.is_dir() {
         notes.push(format!(
-            "[reference-copy] 未执行：本机没有参考项目 {REFERENCE}（该检查只看本机副本，不代表已确认无移植）"
+            "[reference-copy] 未执行（未验证，不等于通过）：本机没有参考项目 {}；设置 FREEHAND_REFERENCE_DIR 指向参考项目源码目录后重跑（该检查只看本机副本）",
+            reference_dir.display()
         ));
         return;
     }
-    let reference = long_logic_lines(reference_dir);
+    let reference = long_logic_lines(&reference_dir);
     let ours = long_logic_lines(&root.join("crates"));
     let copied: Vec<(&String, &Vec<String>, &Vec<String>)> = ours
         .iter()
@@ -665,6 +670,60 @@ fn check_no_upstream_line_refs(root: &Path, notes: &mut Vec<String>, problems: &
     }
 }
 
+fn check_docs18_consistency(root: &Path, problems: &mut Vec<String>) {
+    // IT-7（2026-12-24）：docs/18 不再允许已删除的 Tauri 路径，引用的 L 编号必须有定义。
+    let path = root.join("docs/18-implementation-differences.md");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    if text.contains("src-tauri") {
+        problems
+            .push("[docs-consistency] docs/18-implementation-differences.md 仍包含已删除路径 `src-tauri`".to_string());
+    }
+    let def_re = Regex::new(r"(?m)^\|\s*\*{0,2}(L-\d+[a-z]?)\*{0,2}\s*\|").expect("L definition regex");
+    let ref_re = Regex::new(r"L-\d+[a-z]?").expect("L reference regex");
+    let mut defined: BTreeSet<String> = BTreeSet::new();
+    for cap in def_re.captures_iter(&text) {
+        defined.insert(cap[1].to_string());
+    }
+    let mut missing: BTreeSet<String> = BTreeSet::new();
+    for m in ref_re.find_iter(&text) {
+        if !defined.contains(m.as_str()) {
+            missing.insert(m.as_str().to_string());
+        }
+    }
+    if !missing.is_empty() {
+        let list: Vec<String> = missing.into_iter().take(8).collect();
+        problems.push(format!(
+            "[docs-consistency] docs/18 引用了未定义的 L 编号：{}",
+            list.join(", ")
+        ));
+    }
+}
+
+fn check_ledger_numbers(root: &Path, problems: &mut Vec<String>) {
+    // IT-7（2026-12-24）：台账编号唯一（重复会让按编号检索/引用出错）。
+    let path = root.join("docs/07-reconciliation.md");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return;
+    };
+    let re = Regex::new(r"(?m)^\|\s*(\d+)\s*\|").expect("ledger number regex");
+    let mut seen: BTreeSet<String> = BTreeSet::new();
+    let mut duplicate: BTreeSet<String> = BTreeSet::new();
+    for cap in re.captures_iter(&text) {
+        if !seen.insert(cap[1].to_string()) {
+            duplicate.insert(cap[1].to_string());
+        }
+    }
+    if !duplicate.is_empty() {
+        let list: Vec<String> = duplicate.into_iter().collect();
+        problems.push(format!(
+            "[ledger] docs/07-reconciliation.md 台账编号重复：{}",
+            list.join(", ")
+        ));
+    }
+}
+
 /// Run every check that used to live in `tools/selfcheck.py` except the ones `main.rs` already owns
 /// (README test count, raw NUL bytes, web manifest + patch replay).
 pub fn run(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
@@ -686,6 +745,8 @@ pub fn run(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
     check_reference_copy(root, notes, problems);
     check_no_upstream_line_refs(root, notes, problems);
     check_unused_deps(root, problems);
+    check_docs18_consistency(root, problems);
+    check_ledger_numbers(root, problems);
 }
 
 /// Dependencies declared in a crate's manifest that its source and tests never mention. A stale dependency slows

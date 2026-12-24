@@ -1,3 +1,5 @@
+> 已归档（2026-12-24）：本文件是 2026-12-14 的 L1–L4 契约草案，现行契约见 `docs/23-equivalence-state-machines.md` 与 `docs/18-implementation-differences.md`；以下内容保留历史，不再维护。
+
 # 行为契约（草案）
 
 > **历史草稿（2026-12-04 前后）**：`tools/contract_extract.py` 已随去 Python 化归档（`docs/18` L-87）；现行行为契约以 `docs/18`、`docs/23`、`docs/11` 为准。

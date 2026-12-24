@@ -16,9 +16,7 @@
 - **hooks 由你配置，不从仓库加载。** 生命周期钩子（`on_session_start`、`pre_bash`、`post_bash`、`post_turn`）
   只来自 `~/.freehand/config.json`；仓库不能添加或修改钩子。`pre_bash` 非零退出可以拒绝一条命令。钩子与其它
   命令同权限，配置钩子等于信任它的代码。
-- **环境变量会被传给命令。** 默认继承你的环境（包括 API key）。在 `config.json` 里设置
-  `shell_environment_policy: {"ignore_default_excludes": false}` 会启用默认排除规则（丢弃 `*KEY*`、`*SECRET*`、
-  `*TOKEN*` 变量），也可用 `inherit` / `exclude` / `include` 精确控制。工具自己会注入 `FREEHAND_SESSION`，不受策略影响。
+- **环境变量默认剔除密钥类变量（2026-12-24，IT-10）**：bash 工具默认丢弃名称匹配 `*KEY*`、`*SECRET*`、`*TOKEN*` 的环境变量（`freehand-agent/src/bash.rs::filter_env`；`docs/18` L-108）；需要完整继承时在 `config.json` 的 `shell_environment_policy` 显式设 `"ignore_default_excludes": true`。也可用 `inherit` / `exclude` / `include_only` 精确控制。工具自己会注入 `FREEHAND_SESSION`，不受策略影响。
 - **仓库内容是不可信输入。**
   - `AGENTS.md`（以及项目 skills、项目自定义命令）**只在已信任的文件夹里**加载进首条消息。第一次在某文件夹
     开始会话会询问是否信任（web 侧为 `needs_trust` 的 409 + 显式 `/api/trust`；headless/`doctor` 这类未信任场景
@@ -49,7 +47,7 @@
 
 - **保存位置**：`~/.freehand/auth.json`（ChatGPT 登录状态与保存的 API key）。会话、日志、trace 在 `~/.freehand/`
   下，均为**明文**，包含模型看到的一切（包括命令打印出的任何密钥）；它们的安全性靠目录/文件权限，不靠加密。
-- **凭据加密（2026-12-18，R3，默认关闭）**：`FREEHAND_ENCRYPT_AUTH=1` 时，Windows 上 `auth.json` 的密钥字段（`api_keys` 的值，账号的 `access_token`/`refresh_token`/`id_token`）在**保存时**用 **DPAPI**（当前用户范围）密封为 `dpapi:v1:<base64>`；读取**始终**同时接受密封值与旧明文（旧文件照常可用，开启后下次保存即迁移）；非 Windows 平台原样（0600 权限）。**默认关闭**是为了保持 `auth.json` 与上游/Python 运行时的字节契约（`docs/18` L-79）；开启后 Python 端读不了密封值，跨运行时共享同一 `auth.json` 时应保持关闭。**所有保存入口统一接入**（CLI `Store`、ChatGPT token 刷新、Web `AuthStore`、工作台 `set_api_key`）：设置 `FREEHAND_ENCRYPT_AUTH=1` 或目标文件已是封套时，新写入的凭据都密封；后续进程即使没带环境变量也不会把已密封文件降级成明文。DPAPI 失败会拒绝写入，而不是静默退回明文；无法解封的封套不会被当作 token/key 发送。实现：`freehand_core::secrets`。
+- **凭据加密（2026-12-18，R3；CLI 默认关闭，桌面打包版默认开启（2026-12-24，IT-10，`docs/18` L-109））**：`FREEHAND_ENCRYPT_AUTH=1` 时，Windows 上 `auth.json` 的密钥字段（`api_keys` 的值，账号的 `access_token`/`refresh_token`/`id_token`）在**保存时**用 **DPAPI**（当前用户范围）密封为 `dpapi:v1:<base64>`；读取**始终**同时接受密封值与旧明文（旧文件照常可用，开启后下次保存即迁移）；非 Windows 平台原样（0600 权限）。**CLI 默认关闭**是为了保持 `auth.json` 与上游/Python 运行时的字节契约（`docs/18` L-79）；**桌面打包版启动本地服务时默认设 `FREEHAND_ENCRYPT_AUTH=1`**（`desktop/src/main.ts`，显式设 `0` 可关闭）；开启后 Python 端读不了密封值，跨运行时共享同一 `auth.json` 时应关闭。**所有保存入口统一接入**（CLI `Store`、ChatGPT token 刷新、Web `AuthStore`、工作台 `set_api_key`）：设置 `FREEHAND_ENCRYPT_AUTH=1` 或目标文件已是封套时，新写入的凭据都密封；后续进程即使没带环境变量也不会把已密封文件降级成明文。DPAPI 失败会拒绝写入，而不是静默退回明文；无法解封的封套不会被当作 token/key 发送。实现：`freehand_core::secrets`。
 - **调用追踪保留期（2026-12-18，R6）**：`$FREEHAND_HOME/trace/<session>` 默认保留 14 天、总大小上限 512 MiB，每次打开新 trace 时自动清理（`FREEHAND_TRACE_KEEP_DAYS` / `FREEHAND_TRACE_KEEP_BYTES` 可调，`0` 关闭对应限制）；`freehand-rs --clear-trace` 一键清空 `$FREEHAND_HOME/trace`。清理在取得目标锁之后进行，永不删除当前 trace；仍持有 `calltrace.lock` 的活跃 trace 不参与淘汰。追踪内容仍是明文（含完整请求/响应），这两项只限制留存，不加密。
 - **文件权限**：
   - Unix：`auth.json` 所在目录 0700、文件 0600，写入走临时文件 → `fsync` → `rename`；

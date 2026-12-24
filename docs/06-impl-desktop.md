@@ -7,4 +7,4 @@
 现行 Electron + TypeScript 桌面壳：源码 `desktop/src/*.ts`（`main.ts`/`preload.ts`/`updates.ts`/`notice.ts`/`recovery.ts`/`development.ts`），构建/测试与打包见 `docs/25` §6，安全边界见 `docs/26` §5。
 
 实现方法/差异见 `docs/18-implementation-differences.md` 与 `docs/23-equivalence-state-machines.md`；
-验收见 `docs/11-acceptance.md`；契约见 `docs/contract.draft.md`。
+验收见 `docs/11-acceptance.md`；契约见 `docs/archive/contract.draft.md`。

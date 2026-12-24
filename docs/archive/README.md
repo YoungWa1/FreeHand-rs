@@ -2,7 +2,7 @@
 
 > **归档 ≠ 删除，原件可查。** 本目录存放历史性、可追溯但已不再作为现行依据的文档：它们多为等价期对上游 Python 源码的逐行转录、接口对照或实现对照材料，行号锚点已随上游版本（现为 0.1.5）漂移，因此只整体移动、正文不改，需要核对时请以 `vendor/freehand-0.1.5` 的源码原件为准。原位置保留同标题存根，指向此处。
 
-**现行入口**：行为等价与实现差异以 `docs/18-implementation-differences.md` 为准；控制流/状态机以 `docs/23-equivalence-state-machines.md` 为准；验收以 `docs/11-acceptance.md` 为准；接口契约以 `docs/contract.draft.md` 为准（由 `tools/contract_extract.py` 从测试提取）。
+**现行入口**：行为等价与实现差异以 `docs/18-implementation-differences.md` 为准；控制流/状态机以 `docs/23-equivalence-state-machines.md` 为准；验收以 `docs/11-acceptance.md` 为准；接口契约以 `docs/archive/contract.draft.md` 为准（由 `tools/contract_extract.py` 从测试提取）。
 
 本索引共 **15** 份归档件 = 上一轮（评审 #40 第一批）2 份 `02-runtime-*` + 本轮（2026-12-15 用户拍板“全面归档 03-* + 06-impl-*”，评审 #40 第二批）13 份 `03-interfaces-*` / `06-impl-*`。`02-runtime-agent-loop.md` 未在归档范围，仍是现行规格；`06-impl-providers.md` 保留主 agent 更正过的“原样吐回”表述（见 `docs/18` L-57）。
 
@@ -17,10 +17,10 @@
 
 | 文件 | 是什么 | 为什么归档 |
 | --- | --- | --- |
-| [03-interfaces-cli.md](03-interfaces-cli.md) | CLI 接口对照：15 个顶层命令 + mcp 6 个二级动作、headless、环境变量清单、退出码与错误输出格式 | 等价期接口逐行对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/contract.draft.md` 为准，行为等价以 `docs/18`、状态机以 `docs/23` 为准 |
-| [03-interfaces-desktop-tauri.md](03-interfaces-desktop-tauri.md) | 桌面端接口对照：Electron 壳 → Tauri v2 的启动后端契约、窗口/菜单/单实例、IPC channel 表、更新/通知/恢复与跨平台坑 | 同上：等价期接口对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/contract.draft.md` 为准 |
-| [03-interfaces-server.md](03-interfaces-server.md) | Web 后端接口对照：57 条路由（30 GET + 27 POST）、SSE 事件流、静态资源服务、Bearer/ticket 鉴权、会话绑定与并发 | 同上：等价期接口对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/contract.draft.md` 为准 |
-| [03-interfaces-tui.md](03-interfaces-tui.md) | TUI 接口对照：界面布局与刷新、键位绑定、斜杠命令与 `!` 前缀、渲染细节、流式渲染、非 TTY 降级与 Windows 差异 | 同上：等价期接口对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/contract.draft.md` 为准 |
+| [03-interfaces-cli.md](03-interfaces-cli.md) | CLI 接口对照：15 个顶层命令 + mcp 6 个二级动作、headless、环境变量清单、退出码与错误输出格式 | 等价期接口逐行对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/archive/contract.draft.md` 为准，行为等价以 `docs/18`、状态机以 `docs/23` 为准 |
+| [03-interfaces-desktop-tauri.md](03-interfaces-desktop-tauri.md) | 桌面端接口对照：Electron 壳 → Tauri v2 的启动后端契约、窗口/菜单/单实例、IPC channel 表、更新/通知/恢复与跨平台坑 | 同上：等价期接口对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/archive/contract.draft.md` 为准 |
+| [03-interfaces-server.md](03-interfaces-server.md) | Web 后端接口对照：57 条路由（30 GET + 27 POST）、SSE 事件流、静态资源服务、Bearer/ticket 鉴权、会话绑定与并发 | 同上：等价期接口对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/archive/contract.draft.md` 为准 |
+| [03-interfaces-tui.md](03-interfaces-tui.md) | TUI 接口对照：界面布局与刷新、键位绑定、斜杠命令与 `!` 前缀、渲染细节、流式渲染、非 TTY 降级与 Windows 差异 | 同上：等价期接口对照材料，行号锚点已随上游版本漂移；现行契约以 `docs/archive/contract.draft.md` 为准 |
 
 ## 06-impl-*（9 份，本轮归档）
 

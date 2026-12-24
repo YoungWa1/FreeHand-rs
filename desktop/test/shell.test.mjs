@@ -47,6 +47,7 @@ test("runtime discovery prefers FREEHAND_BIN and the unified freehand-rs binary"
   assert.ok(source.includes("FREEHAND_BIN"));
   assert.ok(source.includes("freehand-rs.exe"));
   assert.ok(source.includes("FREEHAND_HOME"));
+  assert.ok(source.includes("FREEHAND_ENCRYPT_AUTH"), "the packaged shell enables the DPAPI envelope by default");
   assert.ok(source.includes("LOCALAPPDATA"));
   assert.ok(source.includes(".freehand-home"));
 });

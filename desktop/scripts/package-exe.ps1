@@ -38,6 +38,7 @@ $ErrorActionPreference = 'Stop'
 
 $Desktop = Split-Path -Parent $PSScriptRoot
 $Root = Split-Path -Parent $Desktop
+$AgentRoot = Split-Path -Parent $Root
 $repoEnv = Join-Path $Root 'env.ps1'
 if (Test-Path -LiteralPath $repoEnv) { . $repoEnv -Quiet }
 if (-not $OutputDir) { $OutputDir = Join-Path $Root 'dist\installer' }
@@ -167,7 +168,7 @@ if (-not $SkipBackendBuild) {
     $vsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $vsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$vsDevCmd" 2 }
     $mediumHome = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
-    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } elseif (Test-Path -LiteralPath (Join-Path $mediumHome 'bin\cargo.exe')) { $mediumHome } else { 'E:\Agent\.cargo-home' }
+    $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } elseif (Test-Path -LiteralPath (Join-Path $mediumHome 'bin\cargo.exe')) { $mediumHome } else { Join-Path $AgentRoot '.cargo-home' }
     $line = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release --locked -p freehand-extras' -f $vsDevCmd, $cargoHome, $Root
     cmd /c $line
     if ($LASTEXITCODE -ne 0) { Stop-Package "统一运行时编译失败（exit $LASTEXITCODE）" 2 }
@@ -243,7 +244,7 @@ Write-Step "打包（makensis，$Bundle）"
 function Resolve-Makensis {
     foreach ($candidate in @(
             $(if ($env:NSIS_PATH) { Join-Path $env:NSIS_PATH 'makensis.exe' }),
-            'E:\Agent\.tmp-build\nsis\nsis-3.13\makensis.exe',
+            (Join-Path $AgentRoot '.tmp-build\nsis\nsis-3.13\makensis.exe'),
             (Join-Path $env:LOCALAPPDATA 'runtime-medium\nsis-3.13\makensis.exe'),
             (Join-Path $env:LOCALAPPDATA 'tauri\NSIS-3.13\makensis.exe'),
             (Join-Path $env:LOCALAPPDATA 'tauri\NSIS\makensis.exe'))) {

@@ -15,6 +15,7 @@
 - 提交前跑 `cargo test -p freehand-gates --test gates repository_static_checks_pass`（+ `cargo test -p freehand-gates --test gates parity_guard_passes`）与相关 crate 的 `cargo test`（经 `build.ps1`），不得凭"看起来对"就提交。
 - 不为了"让测试过"修改上游基准 `E:\Agent\FreeHand`（见 `docs/16` §6.3）。
 - **语言实现差异必须登记**：同一行为在 Rust 与 Python 中写法不同的点（例如 `Command::creation_flags` 是赋值而 Python 的 `creationflags` 是位或），同一次提交里写进 `docs/18-implementation-differences.md`，并给出"上游升级时怎么复核"。追上游升级前先逐条复核该表。
+- **结构约定（IT-13）**：新代码不新增超过 1,000 行的生产文件；改动巨型文件只减不增；纯重构一次只做一类、行为不变并补测试；公共错误类型与事件常量优先复用（如 `freehand_core::jsonpy`、`freehand_core::gate`）。
 
 ## 参考项目：只读，绝对不移植
 

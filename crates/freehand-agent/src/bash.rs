@@ -358,7 +358,7 @@ const CORE_ENV: &[&str] = &[
     "FREEHAND_SESSION",
 ];
 
-/// `DEFAULT_ENV_EXCLUDES` of `shellenv.DEFAULT_ENV_EXCLUDES`: dropped only when `ignore_default_excludes` is explicitly false.
+/// `DEFAULT_ENV_EXCLUDES` of `shellenv.DEFAULT_ENV_EXCLUDES`: dropped by default (IT-10, `docs/18` L-108); only an explicit `ignore_default_excludes: true` keeps them.
 const DEFAULT_ENV_EXCLUDES: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*"];
 
 /// The environment the child gets: `filter_env` output plus `FREEHAND_SESSION` (`agent.Agent.compact_context`).
@@ -381,11 +381,24 @@ fn shell_env(options: &BashOptions<'_>) -> Vec<(OsString, OsString)> {
 }
 
 /// `filter_env` (`shellenv.filter_env`): `inherit` (all/core/none), `ignore_default_excludes`, `exclude`,
-/// `include_only`, then `set`. No policy — or an empty one — keeps everything, which is the default that lets
-/// existing workflows run (`shellenv.filter_env`). This is not a sandbox: upstream says so too.
+/// `include_only`, then `set`. No policy — or an empty one — still drops the default secret-name excludes (IT-10,
+/// `docs/18` L-108); every other inherited variable is kept, which is the default that lets
+/// existing workflows run (`shellenv.filter_env`, except for the documented secret-name excludes). This is not a sandbox.
+/// 剔除默认密钥类环境变量（IT-10，`docs/18` L-108）。
+fn drop_default_excludes(env: Vec<(OsString, OsString)>) -> Vec<(OsString, OsString)> {
+    let patterns: Vec<String> = DEFAULT_ENV_EXCLUDES.iter().map(|pattern| pattern.to_string()).collect();
+    env.into_iter()
+        .filter(|(key, _)| {
+            let key = key.to_string_lossy().to_uppercase();
+            !patterns.iter().any(|pattern| glob_match(pattern, &key))
+        })
+        .collect()
+}
+
 fn filter_env(env: Vec<(OsString, OsString)>, policy: Option<&Value>) -> Vec<(OsString, OsString)> {
     let Some(policy) = policy.and_then(Value::as_object).filter(|map| !map.is_empty()) else {
-        return env;
+        // IT-10（docs/18 L-108）：默认也剔除 *KEY*/*SECRET*/*TOKEN*；上游默认继承全部。
+        return drop_default_excludes(env);
     };
 
     let inherit = policy
@@ -402,11 +415,11 @@ fn filter_env(env: Vec<(OsString, OsString)>, policy: Option<&Value>) -> Vec<(Os
         _ => env,
     };
 
-    // `ignore_defaults = env_policy.get("ignore_default_excludes", True)`; only an explicit `false` adds them.
-    let mut excludes: Vec<String> = if policy.get("ignore_default_excludes") == Some(&Value::Bool(false)) {
-        DEFAULT_ENV_EXCLUDES.iter().map(|pattern| pattern.to_string()).collect()
-    } else {
+    // IT-10（docs/18 L-108）：默认剔除密钥类环境变量；只有显式 `ignore_default_excludes: true` 才保留它们。
+    let mut excludes: Vec<String> = if policy.get("ignore_default_excludes") == Some(&Value::Bool(true)) {
         Vec::new()
+    } else {
+        DEFAULT_ENV_EXCLUDES.iter().map(|pattern| pattern.to_string()).collect()
     };
     if let Some(list) = policy.get("exclude").and_then(Value::as_array) {
         excludes.extend(list.iter().filter_map(Value::as_str).map(str::to_string));
@@ -785,5 +798,27 @@ mod tests {
         assert_eq!(py_str(&json!({"a": 1})), "{'a': 1}");
         assert_eq!(py_str(&json!(1e20)), "1e+20");
         assert_eq!(py_str(&json!(1e-5)), "1e-05");
+    }
+
+    #[test]
+    fn default_policy_drops_secret_names_and_keeps_other_variables() {
+        let env: Vec<(String, String)> = filter_env(vars(), None)
+            .into_iter()
+            .map(|(key, value)| (key.to_string_lossy().into_owned(), value.to_string_lossy().into_owned()))
+            .collect();
+        assert_eq!(get(&env, "API_KEY"), None, "IT-10: *KEY* is dropped by default");
+        assert_eq!(get(&env, "PLAIN"), Some("value"));
+        assert_eq!(get(&env, "PATH"), Some("/bin"));
+    }
+
+    #[test]
+    fn ignore_default_excludes_true_keeps_secret_names() {
+        let env = env_of(json!({"ignore_default_excludes": true}));
+        assert_eq!(
+            get(&env, "API_KEY"),
+            Some("secret"),
+            "explicit opt-out keeps the legacy inheritance"
+        );
+        assert_eq!(get(&env, "PLAIN"), Some("value"));
     }
 }

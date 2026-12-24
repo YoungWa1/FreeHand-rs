@@ -25,6 +25,9 @@ $ErrorActionPreference = 'Stop'
 
 $problems = [System.Collections.Generic.List[string]]::new()
 
+# 仓库位于 <Agent 根>/FreeHand-rs 时，上一级是本机工具链/共享临时目录所在的 Agent 根（不再写死盘符路径）。
+$agentRoot = Split-Path -Parent $PSScriptRoot
+
 # ---- Rust 工具链 ----------------------------------------------------------------------------------------------------
 # 本机有两份工具链，内容相同、**完整性标签不同**：
 #   * `E:\Agent\.cargo-home` / `.rustup` 在带 `Low Mandatory Level` 的目录树里 → 它们启动的进程是 Low IL，
@@ -34,11 +37,11 @@ $problems = [System.Collections.Generic.List[string]]::new()
 $mediumRust = Join-Path $env:LOCALAPPDATA 'rust-env'
 $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME }
     elseif (Test-Path -LiteralPath (Join-Path $mediumRust 'cargo-home\bin\cargo.exe')) { Join-Path $mediumRust 'cargo-home' }
-    elseif (Test-Path -LiteralPath 'E:\Agent\.cargo-home\bin\cargo.exe') { 'E:\Agent\.cargo-home' }
+    elseif (Test-Path -LiteralPath (Join-Path $agentRoot '.cargo-home\bin\cargo.exe')) { Join-Path $agentRoot '.cargo-home' }
     else { $null }
 $rustupHome = if ($env:RUSTUP_HOME) { $env:RUSTUP_HOME }
     elseif (Test-Path -LiteralPath (Join-Path $mediumRust 'rustup\toolchains')) { Join-Path $mediumRust 'rustup' }
-    elseif (Test-Path -LiteralPath 'E:\Agent\.rustup\toolchains') { 'E:\Agent\.rustup' }
+    elseif (Test-Path -LiteralPath (Join-Path $agentRoot '.rustup\toolchains')) { Join-Path $agentRoot '.rustup' }
     else { $null }
 if (-not $cargoHome -or -not (Test-Path -LiteralPath (Join-Path $cargoHome 'bin\cargo.exe'))) {
     $problems.Add('Rust：cargo 不在默认位置。设 CARGO_HOME 指向含 bin\cargo.exe 的目录（本机优先：%LOCALAPPDATA%\rust-env\cargo-home）。')
@@ -98,8 +101,8 @@ function Test-InsideGit([string]$Path) {
     return $false
 }
 
-$sharedTmp = 'E:\Agent\.tmp-build'
-if ((Test-Path -LiteralPath 'E:\Agent') -and -not (Test-Path -LiteralPath $sharedTmp)) {
+$sharedTmp = Join-Path $agentRoot '.tmp-build'
+if ((Test-Path -LiteralPath $agentRoot) -and -not (Test-Path -LiteralPath $sharedTmp)) {
     New-Item -ItemType Directory -Force -Path $sharedTmp | Out-Null
 }
 $localTmp = Join-Path $env:LOCALAPPDATA 'fh-tmp'
@@ -124,7 +127,7 @@ if ($tempChoice) {
 $nsisCandidates = @(
     (Join-Path $env:LOCALAPPDATA 'runtime-medium\nsis-3.13'),
     $env:NSIS_PATH,
-    'E:\Agent\.tmp-build\nsis\nsis-3.13'
+    (Join-Path $agentRoot '.tmp-build\nsis\nsis-3.13')
 ) | Where-Object { $_ }
 $nsis = $null
 foreach ($candidate in $nsisCandidates) {
@@ -148,9 +151,9 @@ $pythonCandidates = @(
     $env:FREEHAND_PYTHON,
     (Join-Path $env:LOCALAPPDATA 'runtime-medium\py-embed\python.exe'),
     (Join-Path $env:LOCALAPPDATA 'runtime-medium\py-embed-parity\python.exe'),
-    'E:\Agent\.py-embed\python.exe',
-    'E:\Agent\fh-audit-parity\pyembed\python.exe',
-    'E:\Agent\FreeHand\.venv\Scripts\python.exe'
+    (Join-Path $agentRoot '.py-embed\python.exe'),
+    (Join-Path $agentRoot 'fh-audit-parity\pyembed\python.exe'),
+    (Join-Path $agentRoot 'FreeHand\.venv\Scripts\python.exe')
 ) | Where-Object { $_ }
 $python = $null
 foreach ($candidate in $pythonCandidates) {

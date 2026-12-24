@@ -30,9 +30,20 @@ mkdir -p "$tmp/stage"
 tar -xzf "$tmp/$ASSET" -C "$tmp/stage" --strip-components=1 || { echo "install.sh: 解压失败，保留现有安装" >&2; exit 1; }
 [ -x "$tmp/stage/freehand-rs" ] || { echo "install.sh: 安装包里没有 freehand-rs，保留现有安装" >&2; exit 1; }
 mkdir -p "$BINDIR"
-rm -rf "$PREFIX"
-mkdir -p "$PREFIX"
-cp -a "$tmp/stage/." "$PREFIX/"
+parent="$(dirname "$PREFIX")"
+mkdir -p "$parent"
+new="$PREFIX.new.$$"
+old="$PREFIX.old.$$"
+rm -rf "$new" "$old"
+cp -a "$tmp/stage" "$new"
+if [ -e "$PREFIX" ]; then mv "$PREFIX" "$old"; fi
+if mv "$new" "$PREFIX"; then
+  rm -rf "$old"
+else
+  if [ -e "$old" ]; then mv "$old" "$PREFIX"; fi
+  echo "install.sh: 替换安装目录失败，已恢复原安装" >&2
+  exit 1
+fi
 ln -sf "$PREFIX/freehand-rs" "$BINDIR/freehand-rs"
 echo "已安装到 $PREFIX（软链接在 $BINDIR）"
 echo "加入 PATH 后即可使用： export PATH=\"$BINDIR:\$PATH\""

@@ -1,0 +1,19 @@
+{
+  "label": "0.1.6.13 windows release",
+  "generated_at": "2026-12-24T02:34:23.583Z",
+  "binary": "C:/Users/Admin/AppData/Local/fh-target/release/freehand-rs.exe",
+  "messages": 2000,
+  "transcript_bytes": 419908,
+  "journal_bytes": 413890,
+  "response_bytes": 462999,
+  "status": 200,
+  "cold_ms": 116.71,
+  "warm_median_ms": 13.11,
+  "speedup_cold_to_warm": 8.9,
+  "samples_ms": [
+    116.71,
+    13.31,
+    12.84,
+    13.11
+  ]
+}
