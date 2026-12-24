@@ -324,25 +324,41 @@ pub fn count() -> usize {
 }
 
 /// `workbench.Workbench._post`: open the shell, name it, optionally type one command line into it, return `read()`.
+/// L-3（2026-12-24）：`Terminal::spawn` 不持终端表锁；用原子占位保证上限。
+static STARTING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+struct StartingGuard;
+impl Drop for StartingGuard {
+    fn drop(&mut self) {
+        STARTING.fetch_sub(1, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub fn start(cwd: &Path, owner: &str, command: Option<&str>, name: &str) -> Result<Value, PtyError> {
     let rows = 30u16;
     let cols = 100u16;
     // `term.name = str(name)[:60]` happens before the command is typed (`workbench.Workbench._post`).
     let name: String = name.chars().take(60).collect();
     // Check the limit and insert under one lock (X D10): a count-then-insert gap let concurrent starts exceed 12.
-    let mut terminals = lock_table();
-    if terminals.len() >= MAX_TERMINALS {
-        return Err(PtyError::conflict(
-            "Close a terminal before opening another (maximum 12).",
-        ));
+    {
+        let terminals = lock_table();
+        if terminals.len() + STARTING.load(std::sync::atomic::Ordering::SeqCst) >= MAX_TERMINALS {
+            return Err(PtyError::conflict(
+                "Close a terminal before opening another (maximum 12).",
+            ));
+        }
+        STARTING.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
     }
+    let starting = StartingGuard;
     let terminal = Terminal::spawn(cwd, owner, &name, rows, cols).map_err(|error| {
         PtyError::bad(format!(
             "Integrated terminals could not be started on this computer: {error}"
         ))
     })?;
-    terminals.push(Arc::clone(&terminal));
-    drop(terminals);
+    {
+        let mut terminals = lock_table();
+        terminals.push(Arc::clone(&terminal));
+    }
+    drop(starting);
     if let Some(command) = command {
         // The script is typed as a line, with a carriage return as Enter.
         let line = format!("{}\r", command.trim());

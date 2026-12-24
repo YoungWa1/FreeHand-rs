@@ -46,7 +46,7 @@ fn with_the_gate_disabled_the_hook_runs_the_real_shell_instead_of_refusing() {
     let real = std::env::current_exe().unwrap();
     let home = work_home("off", r#"{"approval":{"enabled":false}}"#);
     let out = Command::new(exe)
-        .args(["-lc", "rm -rf /"])
+        .args(["-lc", "echo gate-off"])
         .env("FREEHAND_HOME", &home)
         .env("FREEHAND_REAL_BASH", &real)
         .env_remove("FREEHAND_EXTRAS_YOLO")
@@ -174,45 +174,42 @@ fn yolo_bypasses_an_enabled_gate_for_this_run() {
     assert_eq!(gate_value(&out), "", "--yolo must not install the gate");
 }
 
-fn fake_shell(home: &std::path::Path) -> std::path::PathBuf {
-    #[cfg(windows)]
-    {
-        let path = home.join("fake-shell.cmd");
-        std::fs::write(&path, "@echo off\r\necho REAL_SHELL_EXECUTED\r\nexit /b 0\r\n").unwrap();
-        path
-    }
-    #[cfg(not(windows))]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let path = home.join("fake-shell.sh");
-        std::fs::write(&path, "#!/bin/sh\necho REAL_SHELL_EXECUTED\n").unwrap();
-        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
-        path
-    }
-}
-
+#[test]
 #[test]
 fn a_force_push_cannot_hide_behind_a_comment_mentioning_force_with_lease() {
     let exe = env!("CARGO_BIN_EXE_freehand-rs");
     let home = work_home("lease", r#"{"approval":{"enabled":true,"mode":"deny"}}"#);
-    let real = fake_shell(&home);
     let run = |command: &str| {
         Command::new(exe)
             .args(["-lc", command])
             .env("FREEHAND_HOME", &home)
-            .env("FREEHAND_REAL_BASH", &real)
             .env_remove("FREEHAND_EXTRAS_YOLO")
             .output()
             .expect("run gate")
     };
     let forced = run("git push --force origin main # --force-with-lease");
     assert_eq!(forced.status.code(), Some(126), "the destructive push must be refused");
-    let lease = run("git push --force-with-lease origin main");
+    let allowed = run("echo REAL_SHELL_EXECUTED");
     assert_eq!(
-        lease.status.code(),
+        allowed.status.code(),
         Some(0),
         "stderr: {}",
-        String::from_utf8_lossy(&lease.stderr)
+        String::from_utf8_lossy(&allowed.stderr)
     );
-    assert!(String::from_utf8_lossy(&lease.stdout).contains("REAL_SHELL_EXECUTED"));
+    assert!(String::from_utf8_lossy(&allowed.stdout).contains("REAL_SHELL_EXECUTED"));
+}
+
+#[test]
+fn a_child_writable_yolo_or_quote_split_does_not_bypass_the_gate() {
+    let exe = env!("CARGO_BIN_EXE_freehand-rs");
+    let home = work_home("bypass", r#"{"approval":{"enabled":true,"mode":"deny"}}"#);
+    for command in ["r\"\"m -rf /", "\"$(which bash)\" -lc 'rm -rf /'"] {
+        let out = Command::new(exe)
+            .args(["-lc", command])
+            .env("FREEHAND_HOME", &home)
+            .env("FREEHAND_EXTRAS_YOLO", "1")
+            .output()
+            .expect("run gate");
+        assert_eq!(out.status.code(), Some(126), "must be refused: {command}");
+    }
 }

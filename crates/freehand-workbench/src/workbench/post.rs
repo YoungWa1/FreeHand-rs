@@ -909,6 +909,124 @@ fn save_scripts(home: &Path, project: &str, items: Option<&Value>) -> Result<Vec
 // ---------------------------------------------------------------------------------------------------------------
 // P12 `terminal` (`workbench.save_scripts`).
 
+// H-1（2026-12-24）：终端动作的门统一放在 workbench 动作层（覆盖 `/api/workbench/terminal` 与
+// `/api/workbench/%74erminal` 等所有路由形态），而不只在路由层。
+
+fn approval_for<H: PostHost + ?Sized>(host: &H) -> Result<(bool, String, Vec<String>), ActionError> {
+    let path = host.home().join("extras.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((false, "deny".to_string(), Vec::new()))
+        }
+        Err(error) => {
+            return Err(ActionError {
+                status: 409,
+                message: format!("extras.json cannot be read ({error})"),
+                code: "workbench",
+            })
+        }
+    };
+    let value: Value = serde_json::from_str(&text).map_err(|error| ActionError {
+        status: 409,
+        message: format!("extras.json is not valid JSON ({error})"),
+        code: "workbench",
+    })?;
+    let approval = value.get("approval");
+    let enabled = approval
+        .and_then(|item| item.get("enabled"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
+    let mode = approval
+        .and_then(|item| item.get("mode"))
+        .and_then(Value::as_str)
+        .unwrap_or("deny")
+        .to_string();
+    if enabled && !matches!(mode.as_str(), "deny" | "ask" | "yolo" | "off") {
+        return Err(ActionError {
+            status: 409,
+            message: format!(
+                "extras.json has an unknown approval.mode `{mode}`; refusing to run commands without a known gate mode"
+            ),
+            code: "workbench",
+        });
+    }
+    let extra_patterns = approval
+        .and_then(|item| item.get("extra_patterns"))
+        .and_then(Value::as_array)
+        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        .unwrap_or_default();
+    Ok((enabled, mode, extra_patterns))
+}
+
+fn gate_refusal<H: PostHost + ?Sized>(host: &H, command: &str) -> Result<Option<String>, ActionError> {
+    let (enabled, mode, extra_patterns) = approval_for(host)?;
+    let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
+        .map(|value| value == "1")
+        .unwrap_or(false);
+    Ok(freehand_core::gate::refusal_without_confirm(
+        enabled,
+        &mode,
+        &extra_patterns,
+        command,
+        yolo,
+    ))
+}
+
+fn terminal_pending() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
+    static PENDING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
+        std::sync::OnceLock::new();
+    PENDING.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
+}
+
+fn fold_terminal_input(pending: &str, text: &str) -> (String, Vec<String>) {
+    let mut current: Vec<char> = pending.chars().collect();
+    let mut done = Vec::new();
+    for ch in text.chars() {
+        match ch {
+            '\r' | '\n' => {
+                done.push(current.iter().collect::<String>());
+                current.clear();
+            }
+            '\u{7f}' | '\u{8}' => {
+                current.pop();
+            }
+            '\u{3}' | '\u{15}' => current.clear(),
+            ch if ch.is_control() => current.clear(),
+            ch => current.push(ch),
+        }
+    }
+    (current.into_iter().collect(), done)
+}
+
+fn check_terminal_input<H: PostHost + ?Sized>(host: &H, id: &str, text: &str) -> Result<(), ActionError> {
+    let mut pending = terminal_pending().lock().unwrap_or_else(|error| error.into_inner());
+    let previous = pending.remove(id).unwrap_or_default();
+    let (rest, lines) = fold_terminal_input(&previous, text);
+    let mut refusal = None;
+    for line in &lines {
+        let line = line.trim();
+        if line.is_empty() {
+            continue;
+        }
+        if let Some(reason) = gate_refusal(host, line)? {
+            refusal = Some(reason);
+            break;
+        }
+    }
+    if refusal.is_none() && !rest.is_empty() {
+        pending.insert(id.to_string(), rest);
+    }
+    if let Some(reason) = refusal {
+        return Err(ActionError {
+            status: 403,
+            message: format!("The approval gate refused this command ({reason}); it was not sent to the terminal."),
+            code: "workbench",
+        });
+    }
+    Ok(())
+}
+
 fn terminal<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, ActionError> {
     let ctx = context(host, params)?;
     let operation = params.body.get("action").and_then(Value::as_str).unwrap_or_default();
@@ -923,6 +1041,15 @@ fn terminal<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Ac
             Some(Value::String(text)) if text.chars().count() <= 4000 => Some(text.as_str()),
             _ => return Err(py_bad("A script is one command line of up to 4000 characters.")),
         };
+        if let Some(cmd) = command {
+            if let Some(reason) = gate_refusal(host, cmd)? {
+                return Err(ActionError {
+                    status: 403,
+                    message: format!("The approval gate refused this command ({reason}); rerun with `freehand-rs --yolo ...` if it is intended."),
+                    code: "workbench",
+                });
+            }
+        }
         let name = match params.body.get("name") {
             Some(Value::String(text)) => text.chars().take(60).collect::<String>(),
             _ => String::new(),
@@ -950,6 +1077,11 @@ fn terminal<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Ac
         .file_name()
         .map(|name| name.to_string_lossy().into_owned())
         .unwrap_or_default();
+    if operation == "input" {
+        if let Some(text) = params.body.get("text").and_then(Value::as_str) {
+            check_terminal_input(host, &id, text)?;
+        }
+    }
     if host.terminal_owner(&id).as_deref() != Some(owner.as_str()) {
         return Err(ActionError::not_found("No such terminal in this session."));
     }

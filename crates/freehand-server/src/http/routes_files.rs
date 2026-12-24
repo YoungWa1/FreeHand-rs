@@ -748,6 +748,9 @@ fn csv_row(chars: &[char], index: &mut usize, delimiter: char, field_limit: usiz
 /// than render them at this origin. The name is sent twice — an ASCII `download` for old clients, and the real
 /// name percent-encoded in `filename*` (`RFC 5987`) — and `Content-Security-Policy: sandbox` keeps a saved HTML
 /// file from doing anything if it is opened from here anyway.
+/// L-4（2026-12-24）：最多 100 MB 的整份缓冲下载并发上限 2。
+static DOWNLOAD_SLOTS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);
+
 pub(crate) async fn g_download(
     _: AllowedGet,
     AxumPath(sid): AxumPath<String>,
@@ -755,6 +758,10 @@ pub(crate) async fn g_download(
     uri: Uri,
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
+    let _download_slot = DOWNLOAD_SLOTS
+        .acquire()
+        .await
+        .map_err(|_| RouteError::api(StatusCode::SERVICE_UNAVAILABLE, "Too many downloads in progress."))?;
     let raw = path_query(&uri);
     let path = linked_file(&controller, &raw)?;
     let read_path = path.clone();

@@ -268,6 +268,17 @@ pub fn write_settings(path: &Path, data: &Map<String, Value>) -> Result<(), Rout
 
 /// `session.save_setting`: read, set one key, write. A file that cannot be read is an error
 /// rather than something to overwrite.
+/// M-2（2026-12-24）：在同一把 settings_lock 内完成读-改-写，避免并发保存静默丢更新。
+pub fn edit_settings<F>(path: &Path, edit: F) -> Result<(), RouteError>
+where
+    F: FnOnce(&mut Map<String, Value>),
+{
+    let _guard = settings_lock(path)?;
+    let mut data = read_settings(Some(path))?;
+    edit(&mut data);
+    write_settings_unlocked(path, &data)
+}
+
 pub fn save_setting(path: &Path, key: &str, value: Value) -> Result<(), RouteError> {
     let _guard = settings_lock(path)?;
     let mut data = read_settings(Some(path))?;

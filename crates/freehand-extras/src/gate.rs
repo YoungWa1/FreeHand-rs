@@ -117,12 +117,8 @@ Allow this command? [y/N] (60 s without an answer = no): ",
 
 /// Locate the real shell while ignoring our own executable (the gate must never exec itself).
 pub fn resolve_real_bash() -> Option<PathBuf> {
-    if let Some(explicit) = std::env::var_os("FREEHAND_REAL_BASH") {
-        let path = PathBuf::from(explicit);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
+    // B-1（2026-12-24）：不再从可被子进程写入的 FREEHAND_REAL_BASH 环境变量取真实 shell。
+
     let me = std::env::current_exe().ok().and_then(|path| path.canonicalize().ok());
     let skip = |path: &Path| {
         me.as_ref()
@@ -173,9 +169,8 @@ pub fn run(args: &[String]) -> i32 {
             return 126;
         }
     };
-    let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
-        .map(|value| value == "1")
-        .unwrap_or(false);
+    // B-1（2026-12-24）：子进程可写的 FREEHAND_EXTRAS_YOLO 不得作为授权开关（--yolo 由启动器决定不装门）。
+    let yolo = false;
     let mut asked = false;
     let blocked = refusal_with(
         &extras.approval,

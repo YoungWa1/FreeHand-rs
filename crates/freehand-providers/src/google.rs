@@ -27,7 +27,7 @@
 //! but does not parse answers [`LOGIN`], which is the sentence upstream shows when `google.auth.default()` raises
 //! `DefaultCredentialsError` for that file.
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::{Mutex, OnceLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -46,7 +46,7 @@ use crate::send::HttpOnce;
 pub const INSTALL: &str = "Vertex AI needs Google's sign-in library: pip install 'freehand-ai[vertex]'";
 
 /// `auth.GOOGLE_LOGIN`.
-pub const LOGIN: &str = "Not signed in to Google Cloud. Run `gcloud auth application-default login`.";
+pub use freehand_core::google_auth::LOGIN;
 
 /// `auth.GOOGLE_SCOPES`: the one scope `google.auth.default(scopes=...)` asks for.
 pub const SCOPES: &str = "https://www.googleapis.com/auth/cloud-platform";
@@ -131,62 +131,7 @@ impl std::error::Error for GoogleError {}
 
 /// `Path(os.environ.get("GOOGLE_APPLICATION_CREDENTIALS")).expanduser()`-compatible, cheaply: a leading `~` is the
 /// person's home. Python's `expanduser` leaves an unknown `~user` alone, which is what this does too.
-fn expand_user(text: &str) -> PathBuf {
-    let rest = text.strip_prefix('~');
-    match rest {
-        Some("") => home_dir().unwrap_or_else(|| PathBuf::from(text)),
-        Some(rest) if rest.starts_with('/') || rest.starts_with('\\') => match home_dir() {
-            Some(home) => home.join(rest.trim_start_matches(['/', '\\'])),
-            None => PathBuf::from(text),
-        },
-        _ => PathBuf::from(text),
-    }
-}
-
-/// `Path.home()`: `HOME` on Unix and `USERPROFILE`/`HOMEDRIVE`+`HOMEPATH` on Windows, like Python's `ntpath`.
-fn home_dir() -> Option<PathBuf> {
-    let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
-    if cfg!(windows) {
-        if let Some(profile) = nonempty("USERPROFILE") {
-            return Some(PathBuf::from(profile));
-        }
-        match (nonempty("HOMEDRIVE"), nonempty("HOMEPATH")) {
-            (Some(drive), Some(path)) => {
-                let mut home = drive;
-                home.push(path);
-                Some(PathBuf::from(home))
-            }
-            _ => None,
-        }
-    } else {
-        nonempty("HOME").map(PathBuf::from)
-    }
-}
-
-/// `auth.google_credentials_file()` (`auth.google_credentials_file`).
-///
-/// `GOOGLE_APPLICATION_CREDENTIALS` wins wherever it is set (the path is returned even when it does not exist, so
-/// [`problem`] can name it). Otherwise Windows reads `%APPDATA%\gcloud\application_default_credentials.json` and every
-/// other platform `$CLOUDSDK_CONFIG` or `~/.config/gcloud/...`; the file is returned only when it is a file, which is
-/// `found if found.is_file() else None` upstream.
-pub fn credentials_file() -> Option<PathBuf> {
-    if let Some(named) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|value| !value.is_empty()) {
-        return Some(expand_user(&named.to_string_lossy()));
-    }
-    let root = if cfg!(windows) {
-        match std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
-            Some(appdata) => PathBuf::from(appdata).join("gcloud"),
-            None => home_dir()?.join("AppData").join("Roaming").join("gcloud"),
-        }
-    } else {
-        match std::env::var_os("CLOUDSDK_CONFIG").filter(|value| !value.is_empty()) {
-            Some(config) => PathBuf::from(config),
-            None => home_dir()?.join(".config").join("gcloud"),
-        }
-    };
-    let found = root.join("application_default_credentials.json");
-    found.is_file().then_some(found)
-}
+pub use freehand_core::google_auth::credentials_file;
 
 /// `auth.google_installed()` as this build can answer it (spec §7.1): the credential file exists **and parses**.
 ///
@@ -202,26 +147,12 @@ pub fn installed() -> bool {
 /// Returns the sentence to show, or `None` when a credential file is there and parses. Reads files only: whether the
 /// sign-in still works is learned when a token is asked for, exactly as upstream says.
 pub fn problem() -> Option<String> {
-    if let Some(named) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|value| !value.is_empty()) {
-        let path = expand_user(&named.to_string_lossy());
-        if !path.is_file() {
-            return Some(format!(
-                "GOOGLE_APPLICATION_CREDENTIALS names {}, which does not exist.",
-                path.display()
-            ));
-        }
-    }
-    match credentials_file() {
-        Some(path) if read_credentials(&path).is_ok() => None,
-        // Upstream's `google_token` turns a `DefaultCredentialsError` from a present-but-unreadable file into the
-        // login sentence; the same sentence is the honest answer here.
-        Some(_) | None => Some(LOGIN.to_string()),
-    }
+    freehand_core::google_auth::problem()
 }
 
 /// [`problem`] is `None`: the state the credentials rows and `login` print as signed in.
 pub fn ready() -> bool {
-    problem().is_none()
+    freehand_core::google_auth::ready()
 }
 
 /// Read and parse one ADC file. The error is a diagnostic for the report/tests, never shown as-is: [`problem`] maps

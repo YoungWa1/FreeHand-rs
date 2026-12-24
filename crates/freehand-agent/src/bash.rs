@@ -218,6 +218,8 @@ pub async fn run(
         text.push('\n');
     }
     text.push_str(&tail);
+    // IT-10（docs/18 L-110）：模型可见的 bash 结果脱敏当前进程的密钥类环境变量值。
+    let text = redact_env_secrets(&text);
     Ok(BashOutcome {
         text,
         rc,
@@ -362,21 +364,45 @@ const CORE_ENV: &[&str] = &[
 const DEFAULT_ENV_EXCLUDES: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*"];
 
 /// The environment the child gets: `filter_env` output plus `FREEHAND_SESSION` (`agent.Agent.compact_context`).
+/// IT-10（2026-12-24，docs/18 L-110）：把当前进程名称匹配 DEFAULT_ENV_EXCLUDES 且长度 >= 8 的变量值从
+/// 模型可见输出中替换为 `[redacted]`，防止命令打印环境/日志时把本机 API key、token 留给模型与 transcript。
+fn redact_env_secrets(text: &str) -> String {
+    let secrets: Vec<String> = std::env::vars()
+        .filter(|(key, _)| {
+            let key = key.to_ascii_uppercase();
+            DEFAULT_ENV_EXCLUDES.iter().any(|pattern| glob_match(pattern, &key))
+        })
+        .map(|(_, value)| value)
+        .filter(|value| value.chars().count() >= 8)
+        .collect();
+    redact_secrets_with(text, &secrets)
+}
+
+fn redact_secrets_with(text: &str, secrets: &[String]) -> String {
+    let mut out = text.to_string();
+    for secret in secrets {
+        if secret.chars().count() >= 8 {
+            out = out.replace(secret.as_str(), "[redacted]");
+        }
+    }
+    out
+}
+
 fn shell_env(options: &BashOptions<'_>) -> Vec<(OsString, OsString)> {
     let mut env = filter_env(std::env::vars_os().collect(), options.env_policy);
+    // B-1（2026-12-24）：门的内部变量与真实 shell 路径绝不进入模型子进程环境（否则
+    // FREEHAND_EXTRAS_YOLO=1 或 $FREEHAND_REAL_BASH 可被命令自设/展开绕过门）。
+    // `locate_bash` 在父进程读自己的环境，不依赖这里。
+    env.retain(|(name, _)| {
+        !matches!(
+            name.to_str(),
+            Some("FREEHAND_BASH" | "FREEHAND_REAL_BASH" | "FREEHAND_EXTRAS_YOLO")
+        )
+    });
     env.push((
         OsString::from("FREEHAND_SESSION"),
         options.session.as_os_str().to_os_string(),
     ));
-    // The approval gate lives in these two variables (F74): a shell_environment_policy that drops them would
-    // silently replace the gate wrapper with raw bash, so they survive filtering like FREEHAND_SESSION.
-    for key in ["FREEHAND_BASH", "FREEHAND_REAL_BASH"] {
-        if let Some(value) = std::env::var_os(key) {
-            if !env.iter().any(|(name, _)| name == key) {
-                env.push((OsString::from(key), value));
-            }
-        }
-    }
     env
 }
 
@@ -820,5 +846,12 @@ mod tests {
             "explicit opt-out keeps the legacy inheritance"
         );
         assert_eq!(get(&env, "PLAIN"), Some("value"));
+    }
+
+    #[test]
+    fn tool_output_redacts_secret_environment_values() {
+        let out = redact_secrets_with("token is sk-abcdef123456 ok", &["sk-abcdef123456".to_string()]);
+        assert_eq!(out, "token is [redacted] ok");
+        assert_eq!(redact_secrets_with("keep short x", &["x".to_string()]), "keep short x");
     }
 }

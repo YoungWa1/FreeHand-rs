@@ -216,9 +216,8 @@ pub(crate) async fn p_settings(
     // Writing takes config.lock (up to a 10 s wait) and reads/writes JSON on disk: keep it off the async worker.
     let body = blocking::run(move || {
         let written = if value.is_null() {
-            control::read_settings(Some(&path)).and_then(|mut kept| {
+            control::edit_settings(&path, |kept| {
                 kept.remove(&key);
-                control::write_settings(&path, &kept)
             })
         } else {
             control::save_setting(&path, &key, value)
@@ -1195,7 +1194,6 @@ fn set_default_provider(hub: &Hub, name: &str, extra: &Map<String, Value>) -> Re
     let Some(path) = hub.settings_path.clone() else {
         return Ok(());
     };
-    let data = control::read_settings(Some(&path))?;
     let mut config = Map::new();
     config.insert("provider".into(), json!(name));
     for (key, value) in extra {
@@ -1203,8 +1201,10 @@ fn set_default_provider(hub: &Hub, name: &str, extra: &Map<String, Value>) -> Re
             config.insert(key.clone(), value.clone());
         }
     }
-    let updated = switch_provider(data, &config);
-    control::write_settings(&path, &updated)
+    control::edit_settings(&path, |data| {
+        let previous = std::mem::take(data);
+        *data = switch_provider(previous, &config);
+    })
 }
 
 /// `connections.switch_provider`: reuse the profile with the same identity, else add one, then activate it.

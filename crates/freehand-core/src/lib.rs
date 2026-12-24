@@ -10,6 +10,7 @@ pub mod config;
 pub mod copilot;
 pub mod fsutil;
 pub mod gate;
+pub mod google_auth;
 pub mod hash;
 pub mod imagefiles;
 pub mod jsonnum;

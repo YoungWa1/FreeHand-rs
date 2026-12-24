@@ -172,20 +172,24 @@ pub const SUGGESTION_PROMPT: &str = concat!(
 
 /// `json.dumps(items, ensure_ascii=False)` for the fixed `[{"role", "text"}]` shape: default separators, non-ASCII
 /// kept as it is. A character count decides how much is dropped, so the spelling matters.
+/// `json.dumps(items, ensure_ascii=False)` 的 `[{"role", "text"}]` 固定形状：复用 `freehand_core::jsonpy`（IT-13）。
 fn py_json_dumps(items: &[Value]) -> String {
-    let parts: Vec<String> = items
+    let values: Vec<Value> = items
         .iter()
         .map(|item| {
-            let role = py_json_string(item.get("role").and_then(Value::as_str).unwrap_or(""));
-            let text = py_json_string(item.get("text").and_then(Value::as_str).unwrap_or(""));
-            format!("{{\"role\": {role}, \"text\": {text}}}")
+            let mut map = serde_json::Map::new();
+            map.insert(
+                "role".to_string(),
+                Value::String(item.get("role").and_then(Value::as_str).unwrap_or("").to_string()),
+            );
+            map.insert(
+                "text".to_string(),
+                Value::String(item.get("text").and_then(Value::as_str).unwrap_or("").to_string()),
+            );
+            Value::Object(map)
         })
         .collect();
-    format!("[{}]", parts.join(", "))
-}
-
-fn py_json_string(text: &str) -> String {
-    serde_json::to_string(&Value::String(text.to_string())).unwrap_or_else(|_| "\"\"".to_string())
+    freehand_core::jsonpy::dumps(&Value::Array(values))
 }
 
 fn py_str_of_value(value: &Value) -> String {
@@ -692,43 +696,52 @@ impl Controller {
     /// (`control.Controller.__init__`). That marker is written first and its failure is swallowed: an optional file must not
     /// make an otherwise completed turn fail.
     pub fn emit(&self, event: Value) -> u64 {
-        // Same lock as `snapshot_cursor_and_history`: a page loading history observes a cut between whole events.
-        let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
-        match event.get("type").and_then(Value::as_str) {
-            Some("text") => {
-                if let Some(delta) = event.get("delta").and_then(Value::as_str) {
-                    lock_or_recover(&self.reply).said.push_str(delta);
+        let kind = event.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+        let incremental = matches!(kind.as_str(), "text" | "reasoning" | "stream" | "tool_output");
+        let seq;
+        {
+            // Same lock as `snapshot_cursor_and_history`: a page loading history observes a cut between whole events.
+            let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
+            match kind.as_str() {
+                "text" => {
+                    if let Some(delta) = event.get("delta").and_then(Value::as_str) {
+                        lock_or_recover(&self.reply).said.push_str(delta);
+                    }
                 }
+                "turn_end" => {
+                    lock_or_recover(&self.reply).said.clear();
+                }
+                _ => {}
             }
-            Some("turn_end") => {
-                lock_or_recover(&self.reply).said.clear();
+            if kind == "turn_end" && self.on_disk {
+                let status = event.get("status").cloned().unwrap_or(Value::Null);
+                let replied = matches!(status.as_str(), Some("replied") | Some("done"));
+                // `control.Controller.turn`: a turn that replied or was done leaves a *new* turn id — that is what makes
+                // the suggestion for the previous turn stale — and any other end leaves none.
+                let turn_id = if replied { Some(random_hex()) } else { None };
+                *lock_or_recover(&self.suggestion_turn) = turn_id.clone();
+                let marker = json!({
+                    "outcome": status,
+                    "time": now_secs(),
+                    "turn_id": turn_id.map_or(Value::Null, Value::String),
+                    "summary": event
+                        .get("summary")
+                        .and_then(Value::as_str)
+                        .map(|text| text.chars().take(300).collect::<String>())
+                        .unwrap_or_default(),
+                });
+                // `session._atomic_write_json` (`control.Controller.emit`): a temp file then a rename, so a reader never sees
+                // half a marker.
+                let path = self.dir.join(".state").join("workbench.json");
+                let _ = write_json_atomic(&path, &marker);
             }
-            _ => {}
+            seq = self.log.emit(event);
         }
-        if event.get("type").and_then(Value::as_str) == Some("turn_end") && self.on_disk {
-            let status = event.get("status").cloned().unwrap_or(Value::Null);
-            let replied = matches!(status.as_str(), Some("replied") | Some("done"));
-            // `control.Controller.turn`: a turn that replied or was done leaves a *new* turn id — that is what makes the
-            // suggestion for the previous turn stale — and any other end leaves none.
-            let turn_id = if replied { Some(random_hex()) } else { None };
-            *lock_or_recover(&self.suggestion_turn) = turn_id.clone();
-            let marker = json!({
-                "outcome": status,
-                "time": now_secs(),
-                "turn_id": turn_id.map_or(Value::Null, Value::String),
-                "summary": event
-                    .get("summary")
-                    .and_then(Value::as_str)
-                    .map(|text| text.chars().take(300).collect::<String>())
-                    .unwrap_or_default(),
-            });
-            // `session._atomic_write_json` (`control.Controller.emit`): a temp file then a rename, so a reader never sees
-            // half a marker.
-            let path = self.dir.join(".state").join("workbench.json");
-            let _ = write_json_atomic(&path, &marker);
+        // H-2（2026-12-24）：`text`/`reasoning`/`stream`/`tool_output` 是增量事件，不改变 state() 的会话汇总；
+        // 跳过每个 delta 的全量 refresh_state 读盘（只在状态边界事件后刷新），并把文件 I/O 移出 snapshot_order 锁。
+        if !incremental {
+            self.refresh_state();
         }
-        let seq = self.log.emit(event);
-        self.refresh_state();
         seq
     }
 

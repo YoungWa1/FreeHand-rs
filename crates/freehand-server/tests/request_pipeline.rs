@@ -361,15 +361,15 @@ fn themed_injects_once_and_leaves_system_alone() {
     assert_eq!(
         page::CSP,
         "default-src 'self'; img-src 'self' data: blob: https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob:; frame-ancestors 'none'"
+frame-src 'self' blob: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'"
     );
     assert_eq!(
         page::csp(false, Some("http://127.0.0.1:50538")),
         "default-src 'self'; img-src 'self' data: blob: https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob: http://127.0.0.1:50538; frame-ancestors 'none'"
+frame-src 'self' blob: http://127.0.0.1:* http://localhost:* http://127.0.0.1:50538; frame-ancestors 'none'"
     );
     assert_eq!(page::csp(false, None), page::CSP);
-    assert_eq!(page::csp(true, None), page::CSP_DESKTOP);
+    assert_eq!(page::csp(true, None), page::CSP);
     let raw = b"<html lang=\"en\"><body>page</body></html>";
     let light = page::themed(raw, Some("light"));
     assert_eq!(
@@ -395,7 +395,7 @@ frame-src 'self' blob: http://127.0.0.1:50538; frame-ancestors 'none'"
 }
 
 #[tokio::test]
-async fn the_desktop_marker_relaxes_only_the_main_page_csp_for_tauri_ipc() {
+async fn desktop_query_no_longer_changes_the_page_csp() {
     let hub = test_hub();
     let app = router_shared(hub.clone());
     let origin = hub.html_previews.origin().expect("the preview listener origin");
@@ -403,23 +403,10 @@ async fn the_desktop_marker_relaxes_only_the_main_page_csp_for_tauri_ipc() {
     assert_eq!(desktop.status(), StatusCode::OK);
     assert_eq!(
         desktop.headers()[header::CONTENT_SECURITY_POLICY],
-        page::csp(true, Some(&origin)),
-        "the desktop main page allows fetch to Tauri's IPC protocol and names the exact preview origin"
-    );
-    assert!(page::CSP_DESKTOP.contains("connect-src 'self' ipc: http://ipc.localhost"));
-    assert!(!page::CSP.contains("ipc:"));
-    let browser = send(&app, signed(Method::GET, "/", &hub)).await;
-    assert_eq!(
-        browser.headers()[header::CONTENT_SECURITY_POLICY],
         page::csp(false, Some(&origin)),
-        "a plain browser request carries the base CSP plus only that preview origin"
+        "L-7: the Tauri desktop CSP variant is gone"
     );
-    let script = send(&app, signed(Method::GET, "/app.js?desktop=1", &hub)).await;
-    assert_eq!(
-        script.headers()[header::CONTENT_SECURITY_POLICY],
-        page::CSP,
-        "only GET / carries the page CSP (desktop connect-src and preview origin)"
-    );
+    assert!(!page::CSP.contains("ipc:"));
 }
 
 #[tokio::test]

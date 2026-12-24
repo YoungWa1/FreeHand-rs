@@ -757,9 +757,11 @@ fn rank(name: &str, needle: &str) -> (bool, bool, usize) {
 /// non-ASCII bytes, a quote, a backslash or a tab — the bytes are the filename. `None` means git is missing, failed,
 /// or timed out upstream; the caller walks instead.
 fn git_files(cwd: &Path) -> Option<Vec<String>> {
+    use std::io::Read;
+    // L-5（2026-12-24）：流式读到 FILES_MAX 条或 4 MiB 即终止子进程，不再整份 output() 进内存。
     let mut search_git = ProcessCommand::new("git");
     freehand_core::win::hide_console(&mut search_git);
-    let output = search_git
+    let mut child = search_git
         .args([
             "-c",
             "core.fsmonitor=false",
@@ -772,18 +774,51 @@ fn git_files(cwd: &Path) -> Option<Vec<String>> {
             "--exclude-standard",
         ])
         .current_dir(cwd)
-        .output()
+        .stdout(std::process::Stdio::piped())
+        .stderr(std::process::Stdio::null())
+        .spawn()
         .ok()?;
-    if !output.status.success() {
+    let mut stdout = child.stdout.take()?;
+    const BYTE_CAP: usize = 4 * 1024 * 1024;
+    let mut names: Vec<String> = Vec::new();
+    let mut item: Vec<u8> = Vec::new();
+    let mut chunk = [0u8; 8192];
+    let mut total = 0usize;
+    loop {
+        let read = stdout.read(&mut chunk).ok()?;
+        if read == 0 {
+            break;
+        }
+        total += read;
+        for &byte in &chunk[..read] {
+            if byte == 0 {
+                if !item.is_empty() {
+                    names.push(String::from_utf8_lossy(&item).into_owned());
+                    item.clear();
+                    if names.len() >= FILES_MAX {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Some(names);
+                    }
+                }
+            } else if item.len() < 4096 {
+                item.push(byte);
+            }
+        }
+        if total >= BYTE_CAP {
+            let _ = child.kill();
+            let _ = child.wait();
+            break;
+        }
+    }
+    if !item.is_empty() && names.len() < FILES_MAX {
+        names.push(String::from_utf8_lossy(&item).into_owned());
+    }
+    let status = child.wait().ok()?;
+    if !status.success() && names.is_empty() {
         return None;
     }
-    Some(
-        String::from_utf8_lossy(&output.stdout)
-            .split('\0')
-            .filter(|name| !name.is_empty())
-            .map(str::to_string)
-            .collect(),
-    )
+    Some(names)
 }
 
 /// `os.walk` fallback (`server.Hub.files`), streamed: it stops once *max* names are in hand, so a tree of a million

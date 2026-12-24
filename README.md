@@ -105,14 +105,14 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 
 ## 当前状态
 
-- 测试：树内 `#[test]` 函数 1,953 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
-  `cargo test --workspace --no-fail-fast` 实跑 **1,981 passed / 0 failed / 0 ignored**（132 个测试结果集，2026-12-24）；
+- 测试：树内 `#[test]` 函数 1,960 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
+  `cargo test --workspace --no-fail-fast` 实跑 **1,988 passed / 0 failed / 0 ignored**（132 个测试结果集，2026-12-24）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
   **34/34**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
   `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 条：25 条实判 auto-pass + 94 条 existence 证据档，0 auto-fail）与 parity guard 通过。
-  （静态 `#[test]` 计数 1,953：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  （静态 `#[test]` 计数 1,960：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
-  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试；2026-12-24 迭代新增 11 个：审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2（IT-10）、TUI 上下文压缩 slam 3（`slam_tests`）、`live` `transcript_edit` 转发 1（IT-7）。）
+  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试；2026-12-24 迭代新增 18 个（含 google_auth 2、bash 输出脱敏 1、审查修复回归 4）：审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2（IT-10）、TUI 上下文压缩 slam 3（`slam_tests`）、`live` `transcript_edit` 转发 1（IT-7）。）
 - 等价性证据（2026-12-22）：`parity/reports/parity-0.1.6-2026-12-21.json` 记录了在 Windows 上重录的 **0.1.6** 差分结果：
   **124/124 pass、0 fail、0 baseline drift**（cli 39 / http 40 / session 5 / fuzz 40），来源字段与 `UPSTREAM.lock`
   一致（`upstream.version=0.1.6`、`tree_sha256`、`generated_at`、`source_digest`）；124 条 `parity/baselines` 均为

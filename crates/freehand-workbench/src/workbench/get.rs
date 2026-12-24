@@ -226,7 +226,7 @@ fn service_preset(service: &freehand_session::presets::Service) -> Value {
     if service.auth == Some("google") {
         out.insert(
             "signin".into(),
-            Value::String(freehand_providers::google::problem().unwrap_or_default()),
+            Value::String(freehand_core::google_auth::problem().unwrap_or_default()),
         );
     }
     Value::Object(out)

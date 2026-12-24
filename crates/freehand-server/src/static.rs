@@ -29,29 +29,22 @@ pub const TYPES: [(&str, &str); 4] = [
 /// needs is the HTML preview listener; [`csp`] adds that exact origin (see [`crate::html_preview::HtmlPreviews::origin`]).
 pub const CSP: &str = "default-src 'self'; img-src 'self' data: blob: \
 https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob:; \
-frame-ancestors 'none'";
-
-/// The desktop shell's main page adds Tauri's IPC custom protocol to `connect-src`, so `fetch` to
-/// `http://ipc.localhost` succeeds and the browser attaches the real `Origin` header (`check_updates`, `focus`, …).
-/// Without it the page CSP (`default-src 'self'`) blocks that fetch, Tauri silently falls back to `postMessage` IPC
-/// (which has no `Origin` header), and every `TrustedOrigin`-guarded command refuses the main window itself.
-/// Only `GET /?desktop=1` — the URL the desktop shell opens — serves this variant; the browser page and all upstream
-/// CSP comparisons keep [`CSP`] byte for byte.
-pub const CSP_DESKTOP: &str = "default-src 'self'; img-src 'self' data: blob: \
-https://www.google.com https://*.gstatic.com; \
-connect-src 'self' ipc: http://ipc.localhost https://ipc.localhost; \
-frame-src 'self' blob:; \
+frame-src 'self' blob: http://127.0.0.1:* http://localhost:*; \
 frame-ancestors 'none'";
 
 /// The CSP a page response carries: the tightened base plus the one HTML preview origin when the hub knows it.
 ///
 /// `preview_origin` is `http://127.0.0.1:<port>` (no path); CSP source expressions cannot name a path, so the exact
 /// port is what keeps any other local service out of `frame-src`.
-pub fn csp(desktop: bool, preview_origin: Option<&str>) -> String {
-    let base = if desktop { CSP_DESKTOP } else { CSP };
+/// L-7（2026-12-24）：Electron 壳不再使用 Tauri 时期的 `?desktop=1`/IPC CSP 变体，统一返回基础 CSP；
+/// M-4：基础 CSP 的 `frame-src` 允许本机回环任意端口（工作台 dev 预览），页面侧仍校验只接受 127.0.0.1/localhost。
+pub fn csp(_desktop: bool, preview_origin: Option<&str>) -> String {
+    let base = CSP;
     match preview_origin.filter(|origin| !origin.is_empty()) {
-        Some(origin) => base.replace("frame-src 'self' blob:;", &format!("frame-src 'self' blob: {origin};")),
+        Some(origin) => base.replace(
+            "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*;",
+            &format!("frame-src 'self' blob: http://127.0.0.1:* http://localhost:* {origin};"),
+        ),
         None => base.to_string(),
     }
 }

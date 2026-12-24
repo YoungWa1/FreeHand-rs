@@ -294,7 +294,7 @@ pub(crate) async fn p_shell(
     let share = data.get("share") != Some(&Value::Bool(false));
     // Two servers may each own a session with the same directory name (a copied home); the folder disambiguates.
     let owner = controller.dir().to_string_lossy().into_owned();
-    let Some(_guard) = claim(&owner) else {
+    let Some(guard) = claim(&owner) else {
         return Err(RouteError::Settings {
             message: "A shell command is already running. Stop it before starting another.".to_string(),
         });
@@ -303,6 +303,7 @@ pub(crate) async fn p_shell(
     let asked = command.clone();
     let announced = Arc::clone(&controller);
     let (rc, output) = blocking::run(move || {
+        let _guard = guard;
         run_shell_for(&asked, &cwd, Some(&owner), Some(&announced))
             .map_err(|error| reply::unexpected_error(format!("Could not start the shell: {error}")))
     })
@@ -345,6 +346,11 @@ struct ShellGuard(String);
 impl Drop for ShellGuard {
     fn drop(&mut self) {
         shells().lock().unwrap_or_else(PoisonError::into_inner).remove(&self.0);
+        // L-1（2026-12-24）：guard 生命周期覆盖 shell 运行；结束时清除任何早到/残留的 stopped 标记。
+        shell_stopped()
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.0);
     }
 }
 

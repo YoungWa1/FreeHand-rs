@@ -640,7 +640,8 @@ function createWindow(url: string): void {
 function trusted(event: Electron.IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
   const source = event.senderFrame?.url || "";
   try {
-    return event.sender === win?.webContents && new URL(source).origin === allowedOrigin;
+    const contents = win?.webContents;
+    return Boolean(contents) && event.sender === contents && event.senderFrame === contents!.mainFrame && new URL(source).origin === allowedOrigin;
   } catch {
     return false;
   }
@@ -807,17 +808,17 @@ ipcMain.handle("restart-service", async (event) => {
   await restartService(true);
   return { ok: true };
 });
-ipcMain.handle("save-ui-state", (event, changes) => {
+ipcMain.handle("save-ui-state", async (event, changes) => {
   assertTrusted(event);
-  recovery.save(recoveryPath(), changes);
+  await recovery.save(recoveryPath(), changes);
   // The automatic update toggle is read by the shell before the page loads; mirror it into the shell state.
   if (changes && typeof changes === "object" && !Array.isArray(changes) && AUTO_CHECK_KEY in changes) {
     remember({ [AUTO_CHECK_KEY]: (changes as Record<string, unknown>)[AUTO_CHECK_KEY] });
   }
 });
-ipcMain.handle("ack-ui-state", (event, changes) => {
+ipcMain.handle("ack-ui-state", async (event, changes) => {
   assertTrusted(event);
-  recovery.ack(recoveryPath(), changes);
+  await recovery.ack(recoveryPath(), changes);
 });
 ipcMain.handle("check-updates", async (event) => {
   assertTrusted(event);
@@ -873,10 +874,16 @@ function callService(route: string, body?: unknown, url = address ?? ""): Promis
 }
 
 async function replayRecovery(): Promise<void> {
-  const changes = recovery.read(recoveryPath());
-  if (Object.keys(changes).length) {
+  const file = recoveryPath();
+  const changes = recovery.read(file);
+  if (!Object.keys(changes).length) return;
+  try {
     await callService("/api/workbench/state", { changes });
-    recovery.ack(recoveryPath(), changes);
+    await recovery.ack(file, changes);
+  } catch (error) {
+    const backup = `${file}.rejected-${Date.now()}`;
+    try { fs.renameSync(file, backup); } catch { /* keep the original */ }
+    shellLog(`recovery: draft replay failed (${error instanceof Error ? error.message : String(error)}); skipped and backed up to ${backup}`);
   }
 }
 

@@ -16,7 +16,7 @@
 - **hooks 由你配置，不从仓库加载。** 生命周期钩子（`on_session_start`、`pre_bash`、`post_bash`、`post_turn`）
   只来自 `~/.freehand/config.json`；仓库不能添加或修改钩子。`pre_bash` 非零退出可以拒绝一条命令。钩子与其它
   命令同权限，配置钩子等于信任它的代码。
-- **环境变量默认剔除密钥类变量（2026-12-24，IT-10）**：bash 工具默认丢弃名称匹配 `*KEY*`、`*SECRET*`、`*TOKEN*` 的环境变量（`freehand-agent/src/bash.rs::filter_env`；`docs/18` L-108）；需要完整继承时在 `config.json` 的 `shell_environment_policy` 显式设 `"ignore_default_excludes": true`。也可用 `inherit` / `exclude` / `include_only` 精确控制。工具自己会注入 `FREEHAND_SESSION`，不受策略影响。
+- **环境变量默认剔除密钥类变量（2026-12-24，IT-10）**：bash 工具默认丢弃名称匹配 `*KEY*`、`*SECRET*`、`*TOKEN*` 的环境变量（`freehand-agent/src/bash.rs::filter_env`；`docs/18` L-108）；需要完整继承时在 `config.json` 的 `shell_environment_policy` 显式设 `"ignore_default_excludes": true`。也可用 `inherit` / `exclude` / `include_only` 精确控制。工具自己会注入 `FREEHAND_SESSION`，不受策略影响。；此外 bash 工具结果中出现这些环境变量的值默认替换为 `[redacted]`（`docs/18` L-110）。
 - **仓库内容是不可信输入。**
   - `AGENTS.md`（以及项目 skills、项目自定义命令）**只在已信任的文件夹里**加载进首条消息。第一次在某文件夹
     开始会话会询问是否信任（web 侧为 `needs_trust` 的 409 + 显式 `/api/trust`；headless/`doctor` 这类未信任场景

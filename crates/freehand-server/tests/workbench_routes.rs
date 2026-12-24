@@ -400,3 +400,35 @@ async fn workbench_terminal_start_with_a_dangerous_command_is_refused_by_the_app
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn percent_encoded_terminal_input_is_refused_by_the_gate() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    fs::write(
+        fixture.home.join("extras.json"),
+        br#"{"approval":{"enabled":true,"mode":"deny","extra_patterns":[]}}"#,
+    )
+    .expect("extras");
+    let app = fixture.app();
+    let response = send(
+        &app,
+        signed_post(
+            "/api/workbench/%74erminal",
+            &fixture.hub,
+            &json!({ "action": "input", "session": SID, "id": "no-such-terminal", "text": "rm -rf /tmp/x
+" }),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = json_of(response).await;
+    assert_eq!(body["code"], json!("workbench"));
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("approval gate refused"),
+        "{body}"
+    );
+}

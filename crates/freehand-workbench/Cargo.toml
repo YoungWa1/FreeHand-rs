@@ -19,9 +19,6 @@ rusqlite = { version = "0.43", features = ["bundled"] }
 freehand-core = { path = "../freehand-core" }
 freehand-agent = { path = "../freehand-agent" }
 freehand-session = { path = "../freehand-session" }
-# The connections panel reports whether the Google Cloud sign-in Vertex AI needs is present (`google::problem`), which
-# is the one provider-layer question the workbench asks.
-freehand-providers = { path = "../freehand-providers" }
 
 [[test]]
 name = "fake_mcp_server"

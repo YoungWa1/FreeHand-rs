@@ -255,38 +255,35 @@ fn list_project(hub: &Hub, raw: Option<&Value>, listed: bool) -> Result<String, 
             "There is no settings file to remember this project in.",
         ));
     };
-    let settings = control::read_settings(Some(settings_path))?;
-    let saved = settings
-        .get("web_projects")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-    let without = |key: &str| -> Vec<String> {
-        saved
-            .get(key)
-            .and_then(Value::as_array)
-            .map(|items| {
-                items
-                    .iter()
-                    .filter_map(Value::as_str)
-                    .filter(|item| *item != path)
-                    .map(str::to_string)
-                    .collect()
-            })
-            .unwrap_or_default()
-    };
-    let mut added = without("added");
-    let mut hidden = without("hidden");
-    if listed {
-        added.push(path.clone());
-    } else {
-        hidden.push(path.clone());
-    }
-    control::save_setting(
-        settings_path,
-        "web_projects",
-        json!({ "added": added, "hidden": hidden }),
-    )?;
+    control::edit_settings(settings_path, |settings| {
+        let saved = settings
+            .get("web_projects")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let without = |key: &str| -> Vec<String> {
+            saved
+                .get(key)
+                .and_then(Value::as_array)
+                .map(|items| {
+                    items
+                        .iter()
+                        .filter_map(Value::as_str)
+                        .filter(|item| *item != path)
+                        .map(str::to_string)
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+        let mut added = without("added");
+        let mut hidden = without("hidden");
+        if listed {
+            added.push(path.clone());
+        } else {
+            hidden.push(path.clone());
+        }
+        settings.insert("web_projects".to_string(), json!({ "added": added, "hidden": hidden }));
+    })?;
     Ok(path)
 }
 

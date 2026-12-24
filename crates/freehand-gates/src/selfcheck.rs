@@ -576,7 +576,7 @@ fn check_new_config_delegation(root: &Path, problems: &mut Vec<String>) {
 fn reference_dir() -> PathBuf {
     std::env::var_os("FREEHAND_REFERENCE_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(r"E:Agentreehand-rs-mainsrc"))
+        .unwrap_or_else(|| PathBuf::from(r"E:\Agent\freehand-rs-main\src"))
 }
 
 fn long_logic_lines(root: &Path) -> BTreeMap<String, Vec<String>> {
@@ -610,31 +610,91 @@ fn long_logic_lines(root: &Path) -> BTreeMap<String, Vec<String>> {
 }
 
 fn check_reference_copy(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
-    let reference_dir = reference_dir();
-    if !reference_dir.is_dir() {
-        notes.push(format!(
-            "[reference-copy] 未执行（未验证，不等于通过）：本机没有参考项目 {}；设置 FREEHAND_REFERENCE_DIR 指向参考项目源码目录后重跑（该检查只看本机副本）",
-            reference_dir.display()
-        ));
+    // IT-7（2026-12-24）：参考语料冻结为哈希清单（crates/freehand-gates/reference-copy-manifest.json）；
+    // 没有本机参考副本也能检查“是否逐字移植参考项目的长逻辑行”，有副本时重算核对清单未过期。
+    let manifest_path = root.join("crates/freehand-gates/reference-copy-manifest.json");
+    let Ok(text) = std::fs::read_to_string(&manifest_path) else {
+        problems.push(format!("[reference-copy] 冻结清单缺失：{}", manifest_path.display()));
+        return;
+    };
+    let manifest: serde_json::Value = match serde_json::from_str(&text) {
+        Ok(value) => value,
+        Err(error) => {
+            problems.push(format!("[reference-copy] 冻结清单不是合法 JSON：{error}"));
+            return;
+        }
+    };
+    let hashes: BTreeSet<String> = manifest
+        .get("lines")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    let reviewed: BTreeSet<String> = manifest
+        .get("reviewed_common")
+        .and_then(serde_json::Value::as_array)
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default();
+    if hashes.is_empty() {
+        problems.push("[reference-copy] 冻结清单 lines 为空".to_string());
         return;
     }
-    let reference = long_logic_lines(&reference_dir);
+    if let Some(first) = reviewed.iter().find(|hash| !hashes.contains(*hash)) {
+        problems.push(format!("[reference-copy] reviewed_common 不在 lines 中：{first}"));
+    }
+    let reference = reference_dir();
+    if reference.is_dir() {
+        let counts = long_logic_lines(&reference);
+        let frozen: BTreeSet<String> = counts
+            .iter()
+            .filter(|(_, places)| places.len() <= 2)
+            .map(|(line, _)| sha256_hex(line.as_bytes()))
+            .collect();
+        let missing: Vec<&String> = frozen.iter().filter(|hash| !hashes.contains(*hash)).take(3).collect();
+        let extra: Vec<&String> = hashes.iter().filter(|hash| !frozen.contains(*hash)).take(3).collect();
+        if !missing.is_empty() || !extra.is_empty() {
+            problems.push(format!(
+                "[reference-copy] 冻结清单与参考副本不一致（missing {missing:?} extra {extra:?}）；用参考副本重生成清单"
+            ));
+        } else {
+            notes.push(format!(
+                "[reference-copy] 冻结清单与参考副本一致（{} 行）",
+                hashes.len()
+            ));
+        }
+    } else {
+        notes.push("[reference-copy] 无本机参考副本：按冻结清单检查".to_string());
+    }
     let ours = long_logic_lines(&root.join("crates"));
-    let copied: Vec<(&String, &Vec<String>, &Vec<String>)> = ours
+    let hits: Vec<(&String, &Vec<String>)> = ours
         .iter()
-        .filter(|(line, _)| reference.get(*line).map(|places| places.len() <= 2).unwrap_or(false))
-        .map(|(line, places)| (line, places, reference.get(line).unwrap()))
+        .filter(|(line, _)| {
+            let hash = sha256_hex(line.as_bytes());
+            hashes.contains(&hash) && !reviewed.contains(&hash)
+        })
         .collect();
-    if let Some((line, places, ref_places)) = copied.first() {
+    if let Some((line, places)) = hits.first() {
         problems.push(format!(
-            "[reference-copy] {} 行与本机参考项目逐字相同；参考项目只读、不得移植（见 AGENTS.md）。 例：{:?} ↔ {:?}: {:?}",
-            copied.len(),
+            "[reference-copy] {} 行与本机参考项目长逻辑行逐字相同且不在 reviewed_common 白名单；参考项目只读、不得移植（见 AGENTS.md）。例：{:?}: {:?}",
+            hits.len(),
             &places[..places.len().min(2)],
-            &ref_places[..ref_places.len().min(2)],
             line.chars().take(90).collect::<String>()
         ));
     } else {
-        notes.push("[reference-copy] 未发现与本机参考项目逐字相同的长逻辑行".to_string());
+        notes.push(format!(
+            "[reference-copy] 冻结清单检查通过（{} 行，命中均在 reviewed_common；reviewed {}）",
+            hashes.len(),
+            reviewed.len()
+        ));
     }
 }
 

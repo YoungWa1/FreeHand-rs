@@ -50,10 +50,11 @@ const TYPES: [(&str, &str); 22] = [
 const ASSET_MAX: usize = 30_000_000;
 /// `html_preview.HTMLPreviews.roots`: at most this many grants; the oldest is dropped (`if len(self.roots) >= 128`).
 const MAX_GRANTS: usize = 128;
+const GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 
 struct Inner {
     /// Insertion-ordered grants, as Python's `dict` keeps them: a grant is `(token, folder)`.
-    roots: Mutex<Vec<(String, PathBuf)>>,
+    roots: Mutex<Vec<(String, PathBuf, std::time::Instant)>>,
     addr: Mutex<Option<SocketAddr>>,
     stop: AtomicBool,
 }
@@ -97,15 +98,24 @@ impl HtmlPreviews {
         let addr = self.ensure_listener()?;
         let root = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
         let grant = {
+            let now = std::time::Instant::now();
             let mut roots = self.inner.roots.lock().unwrap_or_else(PoisonError::into_inner);
-            match roots.iter().find(|(_, folder)| *folder == root) {
-                Some((grant, _)) => grant.clone(),
+            roots.retain(|(_, _, at)| now.duration_since(*at) < GRANT_TTL);
+            match roots.iter().position(|(_, folder, _)| folder == &root) {
+                Some(index) => {
+                    roots[index].2 = now;
+                    roots[index].0.clone()
+                }
                 None => {
-                    let grant = token_urlsafe(24);
-                    if roots.len() >= MAX_GRANTS {
-                        roots.remove(0);
+                    while roots.len() >= MAX_GRANTS {
+                        if let Some((index, _)) = roots.iter().enumerate().min_by_key(|(_, (_, _, at))| *at) {
+                            roots.remove(index);
+                        } else {
+                            break;
+                        }
                     }
-                    roots.push((grant.clone(), root));
+                    let grant = token_urlsafe(24);
+                    roots.push((grant.clone(), root, now));
                     grant
                 }
             }
@@ -260,8 +270,8 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
         let roots = inner.roots.lock().unwrap_or_else(PoisonError::into_inner);
         roots
             .iter()
-            .find(|(token, _)| token == grant)
-            .map(|(_, folder)| folder.clone())
+            .find(|(token, _, _)| token == grant)
+            .map(|(_, folder, _)| folder.clone())
     };
     let bad = root.is_none()
         || relative.is_empty()
@@ -472,6 +482,6 @@ pub fn grants_for_test(previews: &HtmlPreviews) -> HashMap<String, PathBuf> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .cloned()
+        .map(|(grant, folder, _)| (grant.clone(), folder.clone()))
         .collect()
 }

@@ -53,6 +53,8 @@ pub fn iter_sse(text: &str) -> Vec<SseEvent> {
 /// because upstream's `if data:` after the loop still yields the last event even without its blank line.
 pub struct Decoder {
     buffer: Vec<u8>,
+    scanned: usize,
+    overflow: bool,
 }
 
 impl Default for Decoder {
@@ -63,29 +65,62 @@ impl Default for Decoder {
 
 impl Decoder {
     pub fn new() -> Self {
-        Self { buffer: Vec::new() }
+        Self {
+            buffer: Vec::new(),
+            scanned: 0,
+            overflow: false,
+        }
+    }
+
+    /// 单帧字节上限（M-3，2026-12-24）：超限后停止累积并置 overflow，由 `send.rs::post_streaming` 报错。
+    pub fn overflow(&self) -> bool {
+        self.overflow
     }
 
     /// Feed the bytes of one chunk and return the events it completed, in order.
     pub fn push(&mut self, chunk: &[u8]) -> Vec<SseEvent> {
+        if self.overflow {
+            return Vec::new();
+        }
         self.buffer.extend_from_slice(chunk);
         let mut events = Vec::new();
-        while let Some((end, separator)) = frame_end(&self.buffer) {
-            // Each line is decoded with U+FFFD replacements, like upstream raw.decode("utf-8", "replace") (F91):
-            // an invalid byte in one line no longer drops the whole event.
-            let text = String::from_utf8_lossy(&self.buffer[..end]);
-            events.extend(parse_lines(&text));
-            self.buffer.drain(..end + separator);
+        loop {
+            let (frame, resume) = scan_frame(&self.buffer, self.scanned);
+            match frame {
+                Some((end, separator)) => {
+                    if end > MAX_FRAME_BYTES {
+                        self.overflow = true;
+                        self.buffer.clear();
+                        self.scanned = 0;
+                        break;
+                    }
+                    // 每行都做 U+FFFD 替换（上游 raw.decode("utf-8", "replace") 行为）。
+                    let text = String::from_utf8_lossy(&self.buffer[..end]).into_owned();
+                    events.extend(parse_lines(&text));
+                    self.buffer.drain(..end + separator);
+                    self.scanned = 0;
+                }
+                None => {
+                    self.scanned = resume;
+                    if self.buffer.len() > MAX_FRAME_BYTES {
+                        self.overflow = true;
+                        self.buffer.clear();
+                        self.scanned = 0;
+                    }
+                    break;
+                }
+            }
         }
         events
     }
 
     /// The end of the stream: flush a final frame that arrived without its blank line.
     pub fn finish(&mut self) -> Vec<SseEvent> {
-        if self.buffer.is_empty() {
+        if self.buffer.is_empty() || self.overflow {
             return Vec::new();
         }
         let buffered = std::mem::take(&mut self.buffer);
+        self.scanned = 0;
         parse_lines(&String::from_utf8_lossy(&buffered))
     }
 
@@ -95,12 +130,12 @@ impl Decoder {
     }
 }
 
-/// Where a complete SSE frame ends in `buffer`: `(payload_len, separator_len)`, or `None` until the next frame lands.
-/// 一帧在 `buffer` 中的结束位置：`(payload_len, separator_len)`；空行（`\n` 或 `\r\n` 结尾且内容为空）结束一帧。
-/// 逐行扫描，兼容 `\n\n`、`\r\n\r\n`、`\r\n\n`、`\n\r\n` 四种空行写法（IT-7：此前只认前两种，混合换行会
-/// 拖到下一帧或 EOF 才解析）。
-fn frame_end(buffer: &[u8]) -> Option<(usize, usize)> {
-    let mut line_start = 0;
+/// 单帧上限（M-3）：超限置 overflow 并由 `send.rs::post_streaming` 转成 `ModelError`。
+pub const MAX_FRAME_BYTES: usize = 8 * 1024 * 1024;
+
+/// 从 `from`（某行首）扫描空行结束的帧：`(frame, resume)`；`resume` 是下次可续扫的行首（已扫过的完整非空行不再重扫）。
+fn scan_frame(buffer: &[u8], from: usize) -> (Option<(usize, usize)>, usize) {
+    let mut line_start = from.min(buffer.len());
     while let Some(offset) = buffer[line_start..].iter().position(|byte| *byte == b'\n') {
         let line_end = line_start + offset + 1;
         let line = &buffer[line_start..line_end];
@@ -110,12 +145,11 @@ fn frame_end(buffer: &[u8]) -> Option<(usize, usize)> {
             &line[..line.len() - 1]
         };
         if content.is_empty() {
-            // 空行从 line_start 开始，payload 是它之前的全部字节；开头就是空行时返回 (0, line_end) 由调用方丢弃。
-            return Some((line_start, line_end - line_start));
+            return (Some((line_start, line_end - line_start)), 0);
         }
         line_start = line_end;
     }
-    None
+    (None, line_start)
 }
 
 /// The line and joining rules, over one frame (or a whole body) of text.

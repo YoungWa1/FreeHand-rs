@@ -97,3 +97,9 @@ test("packaged builds enable Electron fuses and only declare the Windows target 
   assert.equal(manifest.build.mac, undefined);
   assert.equal(manifest.build.linux, undefined);
 });
+
+test("desktop IPC checks the main frame and isolates draft recovery rejects", () => {
+  const source = read("dist", "main.js");
+  assert.ok(source.includes(".mainFrame"));
+  assert.ok(source.includes(".rejected-"));
+});

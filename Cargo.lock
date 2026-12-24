@@ -743,7 +743,6 @@ version = "0.1.6"
 dependencies = [
  "freehand-agent",
  "freehand-core",
- "freehand-providers",
  "freehand-session",
  "reqwest",
  "rusqlite",

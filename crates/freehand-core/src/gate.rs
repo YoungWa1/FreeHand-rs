@@ -34,6 +34,11 @@ pub const RULES: &[(&str, &str)] = &[
     (">/dev/sd", "raw block device write"),
     ("of=/dev/sd", "raw disk write"),
     ("freehand_real_bash", "internal gate variable cannot be used as a shell"),
+    ("freehand_bash", "internal gate variable cannot be used as a shell"),
+    (
+        "freehand_extras_yolo",
+        "internal approval bypass variable cannot be used as a shell",
+    ),
     (":(){", "fork bomb"),
     ("git push --force", "force push (publishes history)"),
     ("git push -f", "force push (publishes history)"),
@@ -56,6 +61,13 @@ fn danger_at_depth(command: &str, extra: &[String], depth: u32) -> Option<String
     }
     let normalised = normalise_for_scan(command);
     let command = normalised.as_str();
+    // B-1（2026-12-24）：去掉引号后的变体也能识破 `r""m -rf /` 与 `"$(which bash)" -lc 'rm -rf /'`。
+    let dequoted = command.replace(['"', '\''], "");
+    if dequoted.as_str() != command {
+        if let Some(reason) = danger_at_depth(&dequoted, extra, depth + 1) {
+            return Some(reason);
+        }
+    }
     // Quote- and option-aware classification first (F49): catches flag orderings, bundled short flags and quoted
     // arguments that the literal substring table below cannot.
     if let Some(reason) = segment_danger(command, extra, depth) {
@@ -795,6 +807,23 @@ mod tests {
             !shown.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
             "no control character can reach the terminal: {shown}"
         );
+    }
+    #[test]
+    fn quote_stripped_variants_and_gate_variables_are_refused() {
+        let samples = [
+            r#"r""m -rf /"#,
+            r#""$(which bash)" -lc 'rm -rf /'"#,
+            r#""$(which bash)" -lc 'r""m -rf /'"#,
+            r#"FREEHAND_EXTRAS_YOLO=1 "$FREEHAND_BASH" -lc 'rm -rf /'"#,
+            r#"rm"" -rf /"#,
+            r#"freehand_real_bash -lc 'rm -rf /'"#,
+        ];
+        for command in samples {
+            assert!(danger(command, &[]).is_some(), "must be refused: {command}");
+        }
+        for command in ["echo hello", "echo \"hello\"", "cargo test", "printf '%s' hi"] {
+            assert!(danger(command, &[]).is_none(), "ordinary command flagged: {command}");
+        }
     }
     #[test]
     fn interpreter_chains_and_shell_spellings_cannot_bypass_the_gate() {

@@ -79,9 +79,8 @@ function Assert-StagedSafe {
     $staged = @(git diff --cached --name-only)
     if ($staged.Count -eq 0) { return }
     $bad = @($staged | Where-Object {
-        $_ -match '(^|/)\.keys(/|$)' -or $_ -match '(^|/)\.freehand-home(/|$)' -or
-        $_ -match '\.(pem|key|pfx|p12)$' -or $_ -match '(^|/)(auth|web)\.json$' -or
-        $_ -match '^dist/' -or $_ -match '^target/'
+        $_ -notmatch '^(crates|desktop|docs|tools|scripts|tests|parity|patches|vendor|benchmarks|.github)/' -and
+        $_ -notmatch '^(README.md|LICENSE|Cargo.toml|Cargo.lock|AGENTS.md|CONTRIBUTING.md|SECURITY.md|CHANGELOG.md|THIRD_PARTY_NOTICES.md|UPSTREAM.lock|deny.toml|clippy.toml|rustfmt.toml|rust-toolchain.toml|env.ps1|build.ps1|.gitignore|.gitattributes)$'
     })
     if ($bad.Count -gt 0) { throw ("staged diff contains forbidden paths: " + ($bad -join ', ')) }
     Write-Host ("  staged: " + ($staged -join ', ')) -ForegroundColor DarkGray
@@ -91,6 +90,7 @@ function Assert-StagedSafe {
 Assert-NoPrivateKeyInRepo
 
 if ($DryRun) {
+    Assert-VersionConsistency
     Write-Host '==> DRY RUN：不修改文件、不提交、不请求网络' -ForegroundColor Yellow
     Write-Host '  将改写（如版本不同）：crates/freehand-core/src/lib.rs (APP_VERSION)、desktop/package.json (freehandProductVersion)'
     Write-Host '  git 工作区当前改动：'

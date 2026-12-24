@@ -2045,7 +2045,17 @@ impl HttpOnce for ReqwestHttp {
                 }
                 all.extend_from_slice(&chunk);
                 // `providers.py` reads event by event: a complete frame is handed over before the next byte arrives.
-                for event in decoder.push(&chunk) {
+                let pushed = decoder.push(&chunk);
+                if decoder.overflow() {
+                    return Err(ModelError::new(
+                        200,
+                        format!(
+                            "the streamed reply exceeded the {} MiB event limit",
+                            crate::sse::MAX_FRAME_BYTES / (1024 * 1024)
+                        ),
+                    ));
+                }
+                for event in pushed {
                     if terminal {
                         break;
                     }

@@ -1,5 +1,6 @@
 use super::*;
 use crate::transport::Response;
+use std::path::PathBuf;
 use std::pin::Pin;
 use std::sync::Arc;
 
