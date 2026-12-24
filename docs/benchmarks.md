@@ -1,4 +1,4 @@
-# 性能与内存基准（`tools/bench.py`）
+# 性能与内存基准（现行：`tools/bench-long-session.mjs` / `tools/bench-compare.mjs`；旧 `tools/bench.py` 已归档）
 
 可复现的性能/内存测量：用**真实二进制** + 本机回环脚本化 provider（不访问任何真实 API），记录每项的
 墙钟时间与峰值 RSS（Windows 走 `K32GetProcessMemoryInfo` 的 `PeakWorkingSetSize`；Linux 走 `wait4` 的
@@ -75,7 +75,7 @@ node tools\bench-long-session.mjs --bin "$env:CARGO_TARGET_DIR\release\freehand.
 
 - cold 反映完整解析 journal/构建 history 的成本；warm 反映 `control::history` 的 mtime+len 缓存（输出字节与重算一致）与 OS 缓存。
 - 结果 JSON 字段：`cold_ms`、`warm_median_ms`、`samples_ms`、`response_bytes`、`transcript_bytes`、`journal_bytes`。
-- 成对比较任意两份 `tools/bench.py` 或本工具 JSON：
+- 成对比较任意两份既有结果 JSON（历史 `tools/bench.py` 或本工具）：
 
 ```powershell
 node tools\bench-compare.mjs benchmarks\results-old.json benchmarks\results-new.json --label-a old --label-b new

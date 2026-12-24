@@ -136,4 +136,4 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 
 ## 许可证
 
-MIT，见 [`LICENSE`](LICENSE)。
+MIT，见 [`LICENSE`](LICENSE)（含上游 microsoft/FreeHand 归属说明）。上游与第三方依赖声明见 [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md)；版本变更见 [`CHANGELOG.md`](CHANGELOG.md)；安全边界与漏洞报告见 [`SECURITY.md`](SECURITY.md)；参与开发见 [`CONTRIBUTING.md`](CONTRIBUTING.md)。

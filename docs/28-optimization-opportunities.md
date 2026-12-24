@@ -32,7 +32,7 @@
 | `web_start` | 121.8 ms |
 | `web_ping` | 11.0 ms |
 | 常驻内存（web daemon / headless 峰值） | 10.2 MiB / 26.8 MiB |
-| 二进制 | `freehand.exe` 22.0 MB；`freehand-desktop.exe` 12.2 MB；安装包 12.1 MB |
+| 二进制/安装包 | 2026-12-15 历史（0.1.5 时代）：`freehand.exe` 22.0 MB；`freehand-desktop.exe` 12.2 MB；安装包 12.1 MB。**2026-12-24 现状**：Electron + TypeScript 壳（`freehand-rs.exe` + Electron 运行时）；安装包 `FreeHand_0.1.6.13_x64-setup.exe` 168,780,338 B（约 161 MiB），0.1.6.11（Tauri 壳）为 13.7 MB。**体积预算**：安装包上限 200 MB（告警线），超出须在发布说明写明原因 |
 
 ### 1.1 模型调用的一次性开销：每次请求新建 runtime 与阻塞线程（P1，小改动）
 - **证据**：`crates/freehand-agent/src/send_client.rs:284` 每次 `request()` 在 `spawn_blocking` 里

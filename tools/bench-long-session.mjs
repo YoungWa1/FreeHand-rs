@@ -2,7 +2,7 @@
 // Long-session restore benchmark: a synthetic session of N messages is stored under a temporary FREEHAND_HOME, the
 // real `freehand web --background` serves it, and `GET /api/sessions/<sid>` is timed (cold first read + repeated
 // reads). Borrows the scenario from hubbyhh6523/freehand-rs RESULTS.md (docs/28 §1.2); Node is used because the
-// build host has no Python for tools/bench.py.
+// old tools/bench.py is archived (docs/18 L-87).
 //
 //   node tools/bench-long-session.mjs --bin target/release/freehand --messages 2000 --samples 3 \
 //        --json benchmarks/long-session-2026-12-16.json
@@ -29,7 +29,7 @@ function findBin() {
   if (process.env.CARGO_TARGET_DIR) roots.push(process.env.CARGO_TARGET_DIR);
   roots.push(path.join(import.meta.dirname, '..', 'target'));
   for (const root of roots) for (const profile of ['release', 'debug'])
-    for (const name of process.platform === 'win32' ? ['freehand.exe'] : ['freehand']) {
+    for (const name of process.platform === 'win32' ? ['freehand-rs.exe', 'freehand.exe'] : ['freehand-rs', 'freehand']) {
       const candidate = path.join(root, profile, name);
       if (fs.existsSync(candidate)) return candidate;
     }
