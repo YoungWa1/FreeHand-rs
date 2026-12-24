@@ -23,6 +23,7 @@ param(
     [switch]$SkipTests,
     [switch]$AllowUnsigned,
     [switch]$SkipBuild,
+    [switch]$DryRun,
     [switch]$NoPush,
     [string]$Repo = ''
 )
@@ -37,6 +38,79 @@ function Invoke-Checked([string]$what, [scriptblock]$block) {
     Write-Host "==> $what" -ForegroundColor Cyan
     & $block
     if ($LASTEXITCODE -ne 0) { throw "$what 失败（exit $LASTEXITCODE）" }
+}
+
+function Assert-NoPrivateKeyInRepo {
+    # IT-3: 仓库工作树内不得存放更新签名私钥或其他私钥文件；发现即拒绝发布（私钥只保存在仓库外的受限目录）。
+    $sep = [System.IO.Path]::DirectorySeparatorChar
+    $skip = @('.git', 'target', 'dist', 'node_modules', 'vendor') | ForEach-Object { (Join-Path $root $_) + $sep }
+    $found = @(Get-ChildItem -Path (Join-Path $root '*') -Recurse -File -Force -ErrorAction SilentlyContinue | Where-Object {
+        $ext = $_.Extension.ToLowerInvariant()
+        if ($ext -ne '.pem' -and $ext -ne '.key') { return $false }
+        $full = $_.FullName
+        -not ($skip | Where-Object { $full.StartsWith($_, [System.StringComparison]::OrdinalIgnoreCase) })
+    })
+    $keysDir = Join-Path $root '.keys'
+    if (Test-Path -LiteralPath $keysDir) { $found += @(Get-Item -LiteralPath $keysDir) }
+    if ($found.Count -gt 0) {
+        throw ("仓库工作树内发现私钥文件/目录（禁止发布；请移出仓库并只保存在仓库外受限目录）：`n  " + (($found | ForEach-Object { $_.FullName }) -join "`n  "))
+    }
+
+}
+
+function Assert-VersionConsistency {
+    # IT-6: 发布前校验版本号单源一致（Cargo.toml 三段、APP_VERSION/package.json 四段、README 提及）。
+    $major = ($Version -split '\.')[0..2] -join '.'
+    $cargo = Get-Content -LiteralPath (Join-Path $root 'Cargo.toml') -Raw
+    if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $cargoVersion = $Matches[1] } else { throw 'Cargo.toml 缺少 version' }
+    if ($cargoVersion -ne $major) { throw "Cargo.toml version=$cargoVersion 与发布版本 $major 不一致" }
+    $lib = Get-Content -LiteralPath (Join-Path $root 'crates\freehand-core\src\lib.rs') -Raw
+    if ($lib -match 'APP_VERSION\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] } else { throw 'crates/freehand-core/src/lib.rs 缺少 APP_VERSION' }
+    if ($appVersion -ne $Version) { throw "APP_VERSION=$appVersion 与发布版本 $Version 不一致" }
+    $pkg = Get-Content -LiteralPath (Join-Path $root 'desktop\package.json') -Raw | ConvertFrom-Json
+    if ($pkg.freehandProductVersion -ne $Version) { throw "desktop/package.json freehandProductVersion=$($pkg.freehandProductVersion) 与 $Version 不一致" }
+    $readme = Get-Content -LiteralPath (Join-Path $root 'README.md') -Raw
+    if ($readme -notmatch [regex]::Escape($Version)) { throw "README.md 未提及发布版本 $Version" }
+    Write-Host "  version consistency ok ($Version)" -ForegroundColor Green
+}
+
+function Assert-StagedSafe {
+    # IT-6: 提交前检查 staged diff 不含敏感路径（私钥/凭据/构建产物）。
+    $staged = @(git diff --cached --name-only)
+    if ($staged.Count -eq 0) { return }
+    $bad = @($staged | Where-Object {
+        $_ -match '(^|/)\.keys(/|$)' -or $_ -match '(^|/)\.freehand-home(/|$)' -or
+        $_ -match '\.(pem|key|pfx|p12)$' -or $_ -match '(^|/)(auth|web)\.json$' -or
+        $_ -match '^dist/' -or $_ -match '^target/'
+    })
+    if ($bad.Count -gt 0) { throw ("staged diff contains forbidden paths: " + ($bad -join ', ')) }
+    Write-Host ("  staged: " + ($staged -join ', ')) -ForegroundColor DarkGray
+}
+
+
+Assert-NoPrivateKeyInRepo
+
+if ($DryRun) {
+    Write-Host '==> DRY RUN：不修改文件、不提交、不请求网络' -ForegroundColor Yellow
+    Write-Host '  将改写（如版本不同）：crates/freehand-core/src/lib.rs (APP_VERSION)、desktop/package.json (freehandProductVersion)'
+    Write-Host '  git 工作区当前改动：'
+    git status --short
+    Write-Host '  已 staged 的 diff 摘要：'
+    git diff --cached --stat
+    $plannedInstaller = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
+    $plannedZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
+    $plannedAssets = @(@('installer', $plannedInstaller), @('source zip', $plannedZip))
+    if ($env:FREEHAND_UPDATE_SIGN_KEY) {
+        $plannedAssets += @('update-manifest.json', (Join-Path $root 'dist\update-manifest.json'))
+        $plannedAssets += @('update-manifest.json.sig', (Join-Path $root 'dist\update-manifest.json.sig'))
+    }
+    Write-Host '  将上传资产：'
+    foreach ($pair in $plannedAssets) {
+        $label, $path = $pair
+        $size = if (Test-Path -LiteralPath $path) { "($((Get-Item -LiteralPath $path).Length) B)" } else { '(尚未生成)' }
+        Write-Host "    $label  ->  $path  $size"
+    }
+    exit 0
 }
 
 # 1. 静态门禁 + 测试（可跳过）
@@ -64,6 +138,8 @@ if ($SkipBuild) {
     Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
 }
 
+Assert-VersionConsistency
+
 $shaOf = { param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
 $exeSha = & $shaOf $installer
 $zipSha = & $shaOf $sourceZip
@@ -75,6 +151,7 @@ Write-Host "  $zipName  $((Get-Item $sourceZip).Length) B  $zipSha"
 # 3. 提交与推送
 if (-not $NoPush) {
     Invoke-Checked 'git add' { git add -A }
+    Assert-StagedSafe
     $dirty = (git status --porcelain | Measure-Object -Line).Lines -gt 0
     if ($dirty) {
         $msg = if ($CommitMessage) { $CommitMessage } else { "release: v$Version" }
@@ -117,6 +194,13 @@ $manifestSigPath = Join-Path $tmp 'update-manifest.json.sig'
 $manifest = [ordered]@{ version = $Version; assets = @([ordered]@{ name = $exeName; sha256 = $exeSha }) }
 [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), $utf8)
 $signKey = if ($env:FREEHAND_UPDATE_SIGN_KEY) { $env:FREEHAND_UPDATE_SIGN_KEY } else { '' }
+if ($signKey -and (Test-Path -LiteralPath $signKey)) {
+    $signFull = [System.IO.Path]::GetFullPath($signKey)
+    $rootFull = [System.IO.Path]::GetFullPath($root) + [System.IO.Path]::DirectorySeparatorChar
+    if ($signFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "FREEHAND_UPDATE_SIGN_KEY 指向仓库工作树内的私钥路径（禁止）：$signFull；请把私钥移到仓库外的受限目录。"
+    }
+}
 $signed = $false
 if ($signKey -and (Test-Path -LiteralPath $signKey)) {
     # `node -e <script> <arg1> <arg2>` exposes the user arguments at argv[1]/argv[2] (argv[0] is the node binary;
@@ -132,18 +216,29 @@ if ($signKey -and (Test-Path -LiteralPath $signKey)) {
     if (-not $AllowUnsigned) {
         throw '未设置 FREEHAND_UPDATE_SIGN_KEY（ed25519 私钥 PKCS#8 PEM）：默认拒绝发布无签名清单；确需发布请显式加 -AllowUnsigned。'
     }
-    Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY：按 -AllowUnsigned 发布不带签名清单，桌面壳只提示、不会自动安装更新。' -ForegroundColor Yellow
+    Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY：按 -AllowUnsigned 发布不带签名清单：桌面壳不会自动下载/安装无签名更新，只在用户手动检查更新并确认“安装未签名更新”后，按 Release 资产 SHA-256 校验并安装（界面显著标注未签名）。' -ForegroundColor Yellow
 }
 
-function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '') {
-    $args = @('-s', '-X', $method, '-H', "@$headerFile", '-H', 'Accept: application/vnd.github+json')
+function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '', [switch]$AllowNotFound) {
+    $args = @('-sS', '-X', $method, '-H', "@$headerFile", '-H', 'Accept: application/vnd.github+json', '-w', "`n__FH_HTTP__%{http_code}")
     if ($uploadFile) {
         $args += @('-H', 'Content-Type: application/octet-stream', '--data-binary', "@$uploadFile")
     } elseif ($bodyFile) {
         $args += @('-H', 'Content-Type: application/json', '--data-binary', "@$bodyFile")
     }
-    $out = & curl.exe @args $url
-    return $out
+    $raw = (& curl.exe @args $url | Out-String)
+    $marker = '__FH_HTTP__'
+    $index = $raw.LastIndexOf($marker)
+    if ($index -lt 0) { throw "GitHub API 无响应状态码：$method $url" }
+    $statusText = $raw.Substring($index + $marker.Length).Trim()
+    $status = 0
+    if (-not [int]::TryParse($statusText, [ref]$status)) { throw "GitHub API 状态码无法解析：$statusText" }
+    $body = $raw.Substring(0, $index).TrimEnd("`r", "`n")
+    if ($status -lt 200 -or $status -ge 300) {
+        if ($AllowNotFound -and $status -eq 404) { return $body }
+        throw "GitHub API $method $url 失败：HTTP $status $body"
+    }
+    return $body
 }
 
 try {
@@ -170,7 +265,7 @@ $notes
     $jsonFile = Join-Path $tmp 'release.json'
     [System.IO.File]::WriteAllText($jsonFile, ($payload | ConvertTo-Json -Depth 5), $utf8)
 
-    $existing = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/tags/v$Version"
+    $existing = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/tags/v$Version" -AllowNotFound
     $release = $null
     try { $release = $existing | ConvertFrom-Json } catch { }
     if ($release -and $release.id) {
@@ -188,6 +283,14 @@ $notes
     }
     foreach ($pair in $uploads) {
         $name, $file = $pair
+        # IT-6: 同名资产先查询，存在则删除后重传（固定策略），避免 422 半发布状态。
+        $assetsText = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/$($release.id)/assets?per_page=100"
+        $parsedAssets = if ($assetsText.Trim()) { $assetsText | ConvertFrom-Json } else { $null }
+        $existingAssets = if ($parsedAssets) { @($parsedAssets) } else { @() }
+        foreach ($old in @($existingAssets | Where-Object { $_.name -eq $name })) {
+            Write-Host "  replacing existing asset $name (id $($old.id))" -ForegroundColor Yellow
+            $null = Invoke-Api 'DELETE' "https://api.github.com/repos/$Repo/releases/assets/$($old.id)"
+        }
         $uploaded = Invoke-Api 'POST' "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$name" '' $file
         $asset = $uploaded | ConvertFrom-Json
         if (-not $asset.id) { throw "上传失败 $name：$uploaded" }

@@ -126,3 +126,23 @@ TUI rewind/`!`、模型发现、主题/设置键）**、**P2 3 组（退出清�
 - 独立审查与等价性：`P`–`Z`（如 `P-independent-review-2026-12-13.md`、`Q-upstream-equivalence-2026-12-13.md`、`Z-review-and-next-iteration-2026-12-18.md` 等）。
 - 0.1.6 升级：`upstream-update-0.1.6.md`（差异总览与模块落点）、`0.1.6-file-by-file-refactor.md`（51 文件账本）。
 - 上游升级后的台账、差异登记与 parity 证据：`docs/07`（第 272 条）、`docs/18` L-93/L-97、`parity/reports/README.md`。
+
+## 自动补全索引（2026-12-24）
+
+以下审计文件原先未被本索引收录（`docs/README.md` 的“全部审计报告索引”现已覆盖 `docs/audit/` 全部文件）：
+
+- [H-doc-source-crosscheck-2026-12-10](H-doc-source-crosscheck-2026-12-10.md)
+- [I-source-audit-2026-12-10](I-source-audit-2026-12-10.md)
+- [J-upstream-0.1.5-line-audit](J-upstream-0.1.5-line-audit.md)
+- [K-rs-vs-0.1.5-full-source](K-rs-vs-0.1.5-full-source.md)
+- [L-upstream-0.1.5-residual-gaps](L-upstream-0.1.5-residual-gaps.md)
+- [R-external-scorecard-2026-12-13](R-external-scorecard-2026-12-13.md)
+- [S-scorecard-followup-2026-12-13](S-scorecard-followup-2026-12-13.md)
+- [T-independent-review-2026-12-15](T-independent-review-2026-12-15.md)
+- [U-external-ports-comparison-2026-12-15](U-external-ports-comparison-2026-12-15.md)
+- [V-ports-comparison-2026-12-16](V-ports-comparison-2026-12-16.md)
+- [W-live-acceptance-checklist-2026-12-16](W-live-acceptance-checklist-2026-12-16.md)
+- [X-line-audit-and-iteration-2026-12-16](X-line-audit-and-iteration-2026-12-16.md)
+- [Y-competitor-comparison-2026-12-17](Y-competitor-comparison-2026-12-17.md)
+- [upstream-anchor-drift-2026-12-14](upstream-anchor-drift-2026-12-14.md)
+- [upstream-server-test-map](upstream-server-test-map.md)

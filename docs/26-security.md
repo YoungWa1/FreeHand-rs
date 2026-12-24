@@ -141,11 +141,14 @@
      改回去。旧镜像在进程退出后 best-effort 删除（Windows 运行中的旧镜像删不掉，留给下次清理）。
 - **信任边界**：清单与资产本身的真实性取决于你从哪里拿到这个清单（HTTPS 或受控的本地文件）。这条
   `FREEHAND_UPDATE_MANIFEST` 原生路径**没有内建的签名验证**。
-- **桌面壳更新链的 ed25519 签名（2026-12-18，R2；2026-12-23 起签名清单为可选）**：发布物在安装器旁附
+- **桌面壳更新链的 ed25519 签名（2026-12-18，R2；2026-12-23 起签名清单为可选，2026-12-24 IT-2 收紧）**：发布物在安装器旁附
   `update-manifest.json`（版本 + 资产 SHA-256）与分离式签名 `update-manifest.json.sig`（hex）时，桌面壳用内嵌公钥
   （`update_pubkey`，`FREEHAND_UPDATE_PUBKEY` 可覆盖，仅测试/本地 feed）验签清单，并用清单里的 SHA-256 校验下载的安装器；
-  没有签名清单时回退到 Release feed 的 `sha256`（Release API 的资产 digest），**不再要求签名清单才自动安装**；两者都
-  没有也允许安装。清单/签名存在但验证失败仍拒绝安装；`FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 仍用于本地安装器与非 Release URL。
+  没有签名清单的更新**不会自动下载或自动安装**：只有用户在手动“检查更新”中显式确认“安装未签名更新”后，才按 Release feed 的
+  `sha256`（Release API 的资产 digest）校验并安装，且界面显著标注“未签名更新”；两者都没有（既无签名清单也无 SHA-256）则拒绝下载安装。
+  `FREEHAND_UPDATE_FEED` 与 `$FREEHAND_HOME/update-feed.json` 本地覆盖只在开发模式（devMode）生效，打包版始终走 GitHub 最新 release；
+  feed 的 `version` 必须与资产 URL 的 release tag 一致，低于或等于当前版本的更新被拒绝。清单/签名存在但验证失败仍拒绝安装；
+  `FREEHAND_ALLOW_UNSIGNED_UPDATE=1` 仍用于本地安装器与非 Release URL。
   `tools/release.ps1` 在设置了 `FREEHAND_UPDATE_SIGN_KEY`（ed25519 私钥 PKCS#8 PEM）时签名并上传清单，私钥不入库；
   未设置时用 `-AllowUnsigned` 发布不带清单的版本。
 - 该原生路径不新增 CLI 选项（避免改变与上游 `--help` 对照的选项集），只由环境变量启用。
@@ -189,11 +192,11 @@ pwsh -File build.ps1 test -p freehand-gates --test gates parity_guard_passes    
 ## 10. 可选产品化层（`freehand-rs`）
 
 - `freehand-rs` 是随安装包附带的**统一运行时**（`crates/freehand-extras`）：核心 CLI 在进程内链接（`freehand-cli` 库），安装器只发 `freehand-rs.exe`（不再附带单独的 `freehand.exe`）；`freehand` 二进制仍由源码构建产出，供开发/测试/验收使用。核心命令面、协议、落盘格式与本仓库等价测试均不受影响；没有 `$FREEHAND_HOME/extras.json` 时参数由内嵌核心原样解析。核心子命令（`web`、`sessions`、`login` 等，包括 `--json sessions` 这类全局选项前置写法）不进路由池；`FREEHAND_SUBTASK_CHILD=1` 的子任务也不再次参与路由池，也不继承 failover 计划（连接设置以 CLI flags 传入）。
-- **审批门**（`approval.enabled=true, mode="deny"`）：通过 `FREEHAND_BASH` 钩子把 bash 工具的每次 `-lc` 调用交给 `freehand-rs`，对内置子串规则（`rm -rf`、`mkfs`、`dd if=`、`git push --force`、`Remove-Item -Recurse`、`reg delete`、`shutdown` 等）与自定义 `extra_patterns` 命中时**拒绝执行**（退出 126，输出说明）；`--yolo`（或 `FREEHAND_EXTRAS_YOLO=1`、`mode:"yolo"/"off"`）对本次/配置放行。它**不提问**（bash 工具 stdin 为空）。这是“安全带”而非沙箱：可通过变量、编码、脚本绕过；处理不可信代码请用容器/虚拟机。
+- **审批门**（`approval.enabled=true, mode="deny"`）：通过 `FREEHAND_BASH` 钩子把 bash 工具的每次 `-lc` 调用交给 `freehand-rs`，对内置规则（`rm -rf`、`mkfs`、`dd if=`、`git push --force`、`Remove-Item -Recurse`、`reg delete`、`shutdown` 等）与自定义 `extra_patterns` 命中时**拒绝执行**（退出 126，输出说明）；`--yolo`（或 `FREEHAND_EXTRAS_YOLO=1`、`mode:"yolo"/"off"`）对本次/配置放行。规则会在判定前归一化常见 shell 写法（`$'rm'`、`$IFS`/`${IFS}`、无空格重定向 `>/dev/sd`、`dd of=`、`del/rd` 组合开关），并递归解析解释器链（`cmd /c`、`powershell -enc/-Command`、`bash -c`、`eval`、`xargs`）；真实 shell 路径**不会**再导出给模型子进程（`FREEHAND_REAL_BASH` 不再设置），由门进程自行解析。Web `!command`、终端输入、workbench 终端 `start` 的 `command` 与 TUI `!command` 都经过同一个门（无交互终端时 `ask` 等同拒绝）。它**不提问**（bash 工具 stdin 为空）。这是“安全带”而非沙箱：规则不可能穷尽所有绕过，处理不可信代码请用容器/虚拟机。
 - **路由池 + 请求级故障转移**（`routes[]`）：优先级 / 成功率降级（≥5 次且 <40%）/ 冷却 / 每日预算；`freehand-rs` 启动时设 `FREEHAND_EXTRAS_ROUTING` 让核心 `freehand-agent::failover` 按**每次模型请求**分类：401/402/403/404 与额度/认证码立即冷却并同一调用内换路由，429/5xx/连接交给 turn 重试且连续 2 次失败后冷却换路由，400/413/415/422 与上下文/内容码原样交回核心恢复分支（stream 层失败不换路）；每次尝试计日预算、状态只存 `extras-state.json`，不联网、不上报。只混用同一 transcript API 的路由，Copilot 不参与；显式 `--provider/--api-base/--api-key-env/--model` 时不用池；网络/路由失败可重放同一请求（在工具执行前的请求层），不会整任务重跑。子任务子进程带 `FREEHAND_SUBTASK_CHILD=1`，不再次 pick 路由池：它通过 CLI flags 携带父会话的连接设置，`FREEHAND_EXTRAS_ROUTING` 不传给子进程。
 - **密钥**：`--setup` 通过既有 `freehand login <service> --key-env <NAME>` 保存到 `auth.json`（沿用 0600/ACL）；`extras.json` 只存**环境变量名**，不存密钥。
 - **Python 边界**：Copilot 是唯一需要外部 Python 解释器的**可选** provider（`FREEHAND_COPILOT_PYTHON` 指向能 `import copilot, freehand.copilot_bridge` 的解释器，`uv tool install --python 3.12 "freehand-ai[copilot]"`）。不启用 Copilot 时，产品本身（安装包、CLI/TUI/Web/桌面、其余三个 provider）不需要 Python；仓库内不再有 Python 工具与假适配器，Copilot 的测试走真实适配器（`FREEHAND_COPILOT_PYTHON`；缺环境或未登录时 SKIP）。适配器默认自动发现本仓库的 **Rust 原生适配器 `freehand-copilot-bridge`**（stdio JSON-RPC 2.0 直连官方 Copilot CLI runtime，无需 Python；`FREEHAND_COPILOT_BIN` 可覆盖）；`FREEHAND_COPILOT_PYTHON` 仍可指向官方 Python SDK 适配器（`freehand-ai[copilot]`）。两者都要求本机有官方 Copilot CLI 运行时/凭据（`docs/18` L-87）。
-- **审批门模式**：默认 `deny`（直接拒绝，不提问）；`mode:"ask"` 与 `deny` 一样会安装门，命中规则时在真实控制终端**完整显示整条命令**并提示 y/N（60 秒无应答/没有终端一律拒绝；过长无法完整显示的脚本直接拒绝，不截断展示）。`yolo` 或 `--yolo`/`FREEHAND_EXTRAS_YOLO=1` 放行本次；未知 mode 或启用门却找不到真实 shell 时启动失败（fail closed）。`mode:"ask"` 的放行只认一次明确 `y`，不记忆、不批量授权。`--force-with-lease` 的豁免只对“本次 git push 仅带 lease 选项、没有 `--force`/`-f`”成立；注释或另一条命令里出现该字符串不会关闭保护。`--setup` 新增的免费渠道预设只写 `extras.json` 的路由/日预算与 `auth.json` 的密钥（经 `freehand login`），不保存明文密钥到 extras。`--report` 只读本地 `extras-state.json` 与 `sessions/*/.state/meta.json` 聚合，不联网、不上报。
+- **审批门模式**：默认 `deny`（直接拒绝，不提问）；**桌面打包版首次启动**在数据目录没有 `extras.json` 时写入默认配置（`approval.enabled=true`、`mode:"deny"`），已有配置不覆盖；升级后数据目录仍无 `extras.json` 的旧用户首次启动也会补上默认配置。CLI 或从源码运行且没有 `extras.json` 时保持核心原有行为（不装门），可用 `--setup` 或手写 `extras.json` 启用。`mode:"ask"` 与 `deny` 一样会安装门，命中规则时在真实控制终端**完整显示整条命令**并提示 y/N（60 秒无应答/没有终端一律拒绝；过长无法完整显示的脚本直接拒绝，不截断展示）。`yolo` 或 `--yolo`/`FREEHAND_EXTRAS_YOLO=1` 放行本次；未知 mode 或启用门却找不到真实 shell 时启动失败（fail closed）。`mode:"ask"` 的放行只认一次明确 `y`，不记忆、不批量授权。`--force-with-lease` 的豁免只对“本次 git push 仅带 lease 选项、没有 `--force`/`-f`”成立；注释或另一条命令里出现该字符串不会关闭保护。`--setup` 新增的免费渠道预设只写 `extras.json` 的路由/日预算与 `auth.json` 的密钥（经 `freehand login`），不保存明文密钥到 extras。`--report` 只读本地 `extras-state.json` 与 `sessions/*/.state/meta.json` 聚合，不联网、不上报。
 
 ### 10.1 `--serve` 只读状态页与 `subtask` 并行子任务（2026-12-16）
 

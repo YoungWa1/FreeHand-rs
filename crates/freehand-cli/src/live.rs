@@ -671,6 +671,15 @@ impl SessionView for LiveSession {
         if command.is_empty() {
             return Err("There is no command.".to_string());
         }
+        match approval_refusal_in(&paths::home(), command, live_yolo()) {
+            Ok(Some(reason)) => {
+                return Err(format!(
+                    "The approval gate refused this command ({reason}); rerun with `freehand-rs --yolo ...` if it is intended."
+                ));
+            }
+            Ok(None) => {}
+            Err(error) => return Err(error),
+        }
         let shared = self.shared();
         let cwd = shared.cwd.clone();
         let dir = shared.dir.clone();
@@ -3124,6 +3133,33 @@ fn set_trust(cwd: &Path, trusted: bool) {
         &path,
         store::py_dumps_indent_ascii(&Value::Object(settings)).as_bytes(),
     );
+}
+
+
+/// 交互式 `!command` 的审批策略：与模型 bash 工具、Web 终端共用同一套规则，读取
+/// `$FREEHAND_HOME/extras.json`。缺省文件不装门；损坏的文件或未知模式失败关闭。
+fn approval_refusal_in(home: &Path, command: &str, yolo: bool) -> Result<Option<String>, String> {
+    let extras = freehand_routing::config::load(home)?;
+    let approval = extras.approval;
+    if approval.enabled && !freehand_core::gate::mode_is_known(&approval.mode) {
+        return Err(format!(
+            "extras.json has an unknown approval.mode `{}`; refusing to run commands without a known gate mode",
+            approval.mode
+        ));
+    }
+    Ok(freehand_core::gate::refusal_without_confirm(
+        approval.enabled,
+        &approval.mode,
+        &approval.extra_patterns,
+        command,
+        yolo,
+    ))
+}
+
+fn live_yolo() -> bool {
+    std::env::var("FREEHAND_EXTRAS_YOLO")
+        .map(|value| value == "1")
+        .unwrap_or(false)
 }
 
 /// The provider a new session would name, for the prompt's image-part wording (`session.new_config`'s `name`).

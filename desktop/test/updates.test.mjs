@@ -223,7 +223,7 @@ test("an unsigned newer update is not offered or downloaded by the automatic che
   assert.ok(calls.logs.some((line) => line.includes("skipped (unsigned)")));
 });
 
-test("an unsigned newer update falls back to the release asset SHA-256 in the automatic check", async () => {
+test("an unsigned newer update with a release digest is still not downloaded automatically", async () => {
   const payload = Buffer.from("new-installer");
   const sha = crypto.createHash("sha256").update(payload).digest("hex");
   const { env, calls, state } = fakeEnv({
@@ -237,11 +237,10 @@ test("an unsigned newer update falls back to the release asset SHA-256 in the au
   });
   env.readState = () => state;
   await updates.autoCheckOnStartup(env);
-  assert.equal(calls.dialogs.length, 2, "the available prompt and the restart prompt are both shown");
-  assert.equal(calls.downloads.length, 1);
-  assert.equal(calls.saved.length, 1);
-  assert.equal(state.pendingUpdate.sha256, sha);
-  assert.ok(calls.logs.some((line) => line.includes("background download verified")));
+  assert.equal(calls.dialogs.length, 0, "no automatic prompt for an unsigned update");
+  assert.equal(calls.downloads.length, 0, "no automatic download for an unsigned update");
+  assert.equal(calls.saved.length, 0);
+  assert.ok(calls.logs.some((line) => line.includes("skipped (unsigned)")));
 });
 
 test("turning automatic checks off makes no request at all", async () => {
@@ -261,7 +260,7 @@ test("an older release is never offered", async () => {
       body: "",
       assets: [{
         name: "FreeHand-setup.exe",
-        browser_download_url: baseFeed().url,
+        browser_download_url: "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.1.6.10/FreeHand-setup.exe",
         digest: "sha256:aaaa",
         size: 1,
       }, { name: "update-manifest.json", browser_download_url: baseFeed().manifest_url },
@@ -388,6 +387,7 @@ test("an update with neither a signed manifest nor a feed SHA-256 is refused bef
 test("a mismatched digest is discarded together with its private temp directory", async () => {
   let downloaded = "";
   const { env, calls } = fakeEnv({
+    answers: [0],
     download: async (_url, file) => {
       downloaded = file;
       fs.writeFileSync(file, "tampered");
@@ -415,6 +415,7 @@ test("a verified download stops the service before launching the installer, clea
   const events = [];
   let installerFile = "";
   const { env } = fakeEnv({
+    answers: [0],
     download: async (_url, file) => {
       installerFile = file;
       fs.writeFileSync(file, payload);
@@ -496,4 +497,104 @@ test("cleanupTempDownloads removes private update download directories", () => {
   fs.writeFileSync(path.join(dir, "installer.exe"), "x");
   updates.cleanupTempDownloads();
   assert.equal(fs.existsSync(dir), false);
+});
+
+
+test("feed version must match the release tag and local feed overrides are ignored in packaged builds", async () => {
+  assert.equal(updates.feedMatchesVersion({ version: "0.1.6.20", url: baseFeed().url }), true);
+  assert.equal(
+    updates.feedMatchesVersion({
+      version: "9.9.9",
+      url: "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.1.6.11/FreeHand-setup.exe",
+    }),
+    false,
+  );
+  // 开发模式下，版本与 tag 不一致的本地 feed 被过滤（不会把旧安装包伪装成新版本）。
+  const { env: dev } = fakeEnv();
+  writeFeed(dev, {
+    ...baseFeed(),
+    version: "9.9.9",
+    url: "https://github.com/YoungWa1/FreeHand-rs/releases/download/v0.1.6.11/FreeHand-setup.exe",
+    sha256: "a".repeat(64),
+    manifest_url: undefined,
+    manifest_sig_url: undefined,
+  });
+  try {
+    const checked = await updates.checkedUpdates(dev);
+    assert.equal(checked.available, false);
+    assert.equal(checked.latest, "0.1.6.11");
+  } finally {
+    delete process.env.FREEHAND_UPDATE_FEED;
+  }
+  // 打包版（devMode=false）忽略 FREEHAND_UPDATE_FEED 与 $HOME/update-feed.json，只走 GitHub API。
+  const seenUrls = [];
+  const { env: packaged, calls } = fakeEnv({
+    devMode: false,
+    fetchJson: async (url) => {
+      seenUrls.push(url);
+      return {
+      tag_name: "v0.1.6.20",
+      body: "",
+      assets: [{ name: "FreeHand-setup.exe", browser_download_url: baseFeed().url, digest: "sha256:" + "b".repeat(64), size: 7 }],
+      };
+    },
+  });
+  fs.writeFileSync(path.join(packaged.home(), "update-feed.json"), JSON.stringify({ ...baseFeed(), version: "9.9.9" }));
+  writeFeed(packaged, { ...baseFeed(), version: "9.9.9" });
+  try {
+    const checked = await updates.checkedUpdates(packaged);
+    assert.equal(checked.latest, "0.1.6.20", "the GitHub release is used, not the local override");
+    assert.equal(checked.signed, false);
+    assert.match(checked.message, /unsigned/i);
+    assert.ok(seenUrls.some((url) => url.includes("api.github.com/repos/YoungWa1/FreeHand-rs/releases/latest")), JSON.stringify(seenUrls));
+  } finally {
+    delete process.env.FREEHAND_UPDATE_FEED;
+  }
+});
+
+test("an unsigned manual install requires an explicit confirmation and is labelled unsigned", async () => {
+  const payload = Buffer.from("new-installer");
+  const sha = crypto.createHash("sha256").update(payload).digest("hex");
+  const unsignedFeed = { ...baseFeed(), sha256: sha, manifest_url: undefined, manifest_sig_url: undefined };
+  // 1) 用户取消：不下载。
+  {
+    const { env, calls } = fakeEnv({ answers: [1] });
+    writeFeed(env, unsignedFeed);
+    try {
+      const checked = await updates.checkedUpdates(env);
+      assert.equal(checked.available, true);
+      assert.equal(checked.signed, false);
+      assert.match(checked.message, /unsigned/i);
+      const result = await updates.installUpdate(env);
+      assert.equal(result.ok, false);
+      assert.match(result.error, /declined/i);
+      assert.equal(calls.downloads.length, 0);
+      assert.equal(calls.dialogs.length, 1);
+      assert.match(calls.dialogs[0].title, /Unsigned update/);
+    } finally {
+      delete process.env.FREEHAND_UPDATE_FEED;
+    }
+  }
+  // 2) 用户确认“安装未签名更新”后才下载并安装。
+  {
+    const { env, calls } = fakeEnv({
+      answers: [0],
+      download: async (_url, file) => fs.writeFileSync(file, payload),
+    });
+    env.spawnInstaller = () => runningChild();
+    env.installerGraceMs = 10;
+    env.stopService = async () => {};
+    env.exit = () => {};
+    writeFeed(env, unsignedFeed);
+    try {
+      await updates.checkedUpdates(env);
+      const result = await updates.installUpdate(env);
+      assert.equal(result.ok, true);
+      assert.equal(calls.downloads.length, 1);
+      assert.match(calls.dialogs[0].title, /Unsigned update/);
+      assert.ok(calls.logs.some((line) => line.includes("installer downloaded")));
+    } finally {
+      delete process.env.FREEHAND_UPDATE_FEED;
+    }
+  }
 });

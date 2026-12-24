@@ -145,7 +145,7 @@ pub fn doctor(home: &Path, out: &mut dyn Write) -> bool {
                 );
             }
             None => {
-                let _ = writeln!(out, "  [x] 审批门已启用但找不到真实 shell（FREEHAND_REAL_BASH）");
+                let _ = writeln!(out, "  [x] 审批门已启用但找不到真实 shell");
                 ok = false;
             }
         }

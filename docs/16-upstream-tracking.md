@@ -798,6 +798,10 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 按 `FreeHand-rs-去Python化调研-2026-12-18.md` 的阶段 1–4 全量落地：`cargo run -p freehand-gates -- guard`（原 `tools/parity_guard.py`），语料 LF 固定（`.gitattributes`）并重记 `parity/guard/manifest.json`，固定用例快照 `parity/guard/corpus_cases.json`；删除假 Copilot 适配器，Copilot 测试改为对真实 Python 适配器（`FREEHAND_COPILOT_PYTHON`）的集成测试（缺环境/未登录 SKIP），纯逻辑与错误路径测试保留；`windows_process_tree.rs` 用 Windows PowerShell 中间层；全部 53 个 `.py` 与配套目录归档到仓库外 `E:\Agent\FreeHand-rs-python-archive\`；`freehand-gates acceptance` 改读 `tests/fixtures/GENERATORS.json` 并去掉 `gen_golden.py`/`build_fixtures.py` 检查；`ci.yml` 的 gates 用 `cargo test -p freehand-gates --test gates parity_guard_passes`、删除 `parity` 作业与 `setup-python`；`env.ps1` 删除 Python 探测；README/AGENTS/docs 同步。Copilot 是唯一需要外部运行时的**可选** provider：新增真正的 Rust 适配器 `freehand-copilot-bridge`（`crates/freehand-extras/src/bin/freehand_copilot_bridge.rs`），以 stdio JSON-RPC 2.0（`Content-Length` 帧）直连官方 Copilot CLI runtime（`copilot --headless --no-auto-update --stdio`），不再需要 Python SDK 适配器；未设置 `FREEHAND_COPILOT_PYTHON` 时 `freehand_core::copilot` 自动发现并启动 `freehand-copilot-bridge`（`FREEHAND_COPILOT_BIN` 可覆盖，`-c` 探测检查 `COPILOT_CLI_PATH` 或 PATH 上的 `copilot`）；设置时沿用解释器路径；`login` 设备码流程未实现，`call` 未做真实 runtime 端到端验证（运行时 112MB 下载超时）（`docs/18` L-87、`docs/26` §10）。
 - 台账 `docs/07` 267；实现差异 `docs/18` L-87。验证：fmt / clippy -D warnings / 全量 1915 passed / 桌面 15 passed / `xtask check` / `freehand-gates acceptance --strict`（76/0/40/3）/ `freehand-gates guard --strict` OK / JS 7/7；仓库内 `find . -name '*.py'`（排除 vendor/target）为空。
 
+### 7.37 2026-12-19：编号保留（无独立条目）
+
+- 编号 7.37 保留以避免既有引用错位；0.1.6 基准升级记录见 §7.38。
+
 ### 7.38 2026-12-21：基准升级到 0.1.6
 
 - **新基准**：`E:\Agent\FreeHand\FreeHand-0.1.6`（`__version__ = "0.1.6"`，2026-12-19）；`vendor/freehand-0.1.6` 已录入，`UPSTREAM.lock` 重钉为 **0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d…`**（`captured 2026-12-21`）；旧 `vendor/freehand-0.1.5` 删除（历史仍由本文件与 `docs/audit/` 保留）。
@@ -807,3 +811,8 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - **差异登记**：`docs/18` 新增 L-93（图片缩放无 Pillow 的 GIF/WebP 分支、TCP/pylaunch 平台等价、Copilot metadata RPC 容错、TUI 状态行/行内 skill 自绘实现）。
 - **验证**：全量门禁与测试结果见本轮提交/交付记录。**2026-12-22 更新**：已从 git 历史临时重建归档 parity 台架，在临时上游 0.1.6 副本（`docs/13` wincompat+opencode-go）上重录 124 条基线并生成 `parity/reports/parity-0.1.6-2026-12-21.json`（124/124，0 fail / 0 drift，含来源字段）；`A-M9-06` 转 **auto-pass**（acceptance 119/0/0/0）。详见 `parity/reports/README.md`、`docs/18` L-97。
 - **R4 收尾（2026-12-21）**：① OAuth 回调对空/超时请求静默断开，修复并行全量 `oauth_login` 偶发 404；② `upstream_root` 只认 `vendor/freehand-<UPSTREAM.lock.version>`；③ `foldRun` 常规分支返回 `outside`，新增 `tools/web-tests/turn-fold.test.mjs` 4 条 K-1 回归；④ acceptance 3 条 unknown 降级为带理由 manual（75/0/44/0）；⑤ Tauri `focus` 接入 `TrustedOrigin`；⑥ README 明确 parity 证据为 0.1.4/0.1.5 混合、无 0.1.6 报告。
+
+### 7.39 2026-12-24：0.1.6.13 迭代修复（docs/30 第一批）
+
+- 依据 `docs/30-iteration-2026-12-24.md` 与 6 份并行审查报告，落地 IT-1（审批门绕过加固、默认 deny、去 `FREEHAND_REAL_BASH` 导出、workbench/TUI 入口统一）、IT-2（无签名更新不自动安装、打包态忽略本地 feed、版本/tag 绑定）、IT-3（忽略规则与发布前私钥检查）、IT-4（`desktop/build` 入库）、IT-6（发布脚本 `-DryRun`/状态码/同名资产/版本一致性）、IT-7（SSE 空行分帧、`docs/18` L-104～L-107 与锚点修正）与 IT-8 文档同步。
+- 台账 `docs/07` 289；实现差异 `docs/18` L-104～L-107。验证（2026-12-24 实跑）：fmt 通过、clippy 0 warning、全量 `cargo test --workspace --no-fail-fast` 1974 passed / 0 failed / 0 ignored（132 个结果集）、gates 3/3、桌面 34/34、前端 25/25。

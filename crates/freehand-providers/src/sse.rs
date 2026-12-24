@@ -96,15 +96,26 @@ impl Decoder {
 }
 
 /// Where a complete SSE frame ends in `buffer`: `(payload_len, separator_len)`, or `None` until the next frame lands.
+/// 一帧在 `buffer` 中的结束位置：`(payload_len, separator_len)`；空行（`\n` 或 `\r\n` 结尾且内容为空）结束一帧。
+/// 逐行扫描，兼容 `\n\n`、`\r\n\r\n`、`\r\n\n`、`\n\r\n` 四种空行写法（IT-7：此前只认前两种，混合换行会
+/// 拖到下一帧或 EOF 才解析）。
 fn frame_end(buffer: &[u8]) -> Option<(usize, usize)> {
-    let lf = buffer.windows(2).position(|window| window == b"\n\n");
-    let crlf = buffer.windows(4).position(|window| window == b"\r\n\r\n");
-    match (lf, crlf) {
-        (Some(lf), Some(crlf)) if crlf < lf => Some((crlf, 4)),
-        (Some(lf), _) => Some((lf, 2)),
-        (None, Some(crlf)) => Some((crlf, 4)),
-        (None, None) => None,
+    let mut line_start = 0;
+    while let Some(offset) = buffer[line_start..].iter().position(|byte| *byte == b'\n') {
+        let line_end = line_start + offset + 1;
+        let line = &buffer[line_start..line_end];
+        let content = if line.ends_with(b"\r\n") {
+            &line[..line.len() - 2]
+        } else {
+            &line[..line.len() - 1]
+        };
+        if content.is_empty() {
+            // 空行从 line_start 开始，payload 是它之前的全部字节；开头就是空行时返回 (0, line_end) 由调用方丢弃。
+            return Some((line_start, line_end - line_start));
+        }
+        line_start = line_end;
     }
+    None
 }
 
 /// The line and joining rules, over one frame (or a whole body) of text.
@@ -293,5 +304,24 @@ mod tests {
                 assert_eq!(got, expected, "split at {split} of {body:?}");
             }
         }
+    }
+
+    #[test]
+    fn mixed_blank_line_endings_end_a_frame_without_waiting_for_the_next_frame() {
+        let mut decoder = Decoder::new();
+        let events = decoder.push(b"event: a\r\ndata: 1\r\n\n");
+        assert_eq!(events, vec![SseEvent::new(Some("a".to_string()), "1")]);
+        assert!(decoder.is_empty(), "the blank line is consumed with the frame");
+        let events = decoder.push(b"event: b\ndata: 2\n\r\n");
+        assert_eq!(events, vec![SseEvent::new(Some("b".to_string()), "2")]);
+        assert!(decoder.is_empty());
+        // 逐字节喂入也必须在空行到达时立即产出，而不是等 EOF。
+        let mut bytewise = Decoder::new();
+        let mut seen = Vec::new();
+        for byte in b"event: c\r\ndata: 3\r\n\n" {
+            seen.extend(bytewise.push(std::slice::from_ref(byte)));
+        }
+        assert_eq!(seen, vec![SseEvent::new(Some("c".to_string()), "3")]);
+        assert!(bytewise.is_empty());
     }
 }

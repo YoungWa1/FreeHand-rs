@@ -309,7 +309,7 @@ fn help(out: &mut dyn Write) {
          \x20 --report         本地统计：各路由调用/成功/失败/今日预算\n\
            --serve [PORT]   本地只读状态页（默认 http://127.0.0.1:8787/，不联网、不暴露密钥）
 \n         \x20 --route NAME     本次强制使用指定路由\n\
-         \x20 --yolo           本次跳过危险命令审批门\n\
+         \x20 --yolo           本次跳过危险命令审批门（安全护栏，不是沙箱）\n\
          \x20 --help / --version\n\
          \n\
          其余参数由内嵌的 freehand 核心原样解析（统一运行时，不再需要单独的 freehand.exe），例如：\n\
@@ -501,19 +501,21 @@ fn main() -> std::process::ExitCode {
     }
     if gate::enforces(&extras.approval) && !yolo {
         match gate::resolve_real_bash() {
-            Some(real) => {
+            Some(_real) => {
                 envs.push(("FREEHAND_BASH".to_string(), here().to_string_lossy().into_owned()));
-                envs.push(("FREEHAND_REAL_BASH".to_string(), real.to_string_lossy().into_owned()));
+                // The real shell path is resolved inside the gate process, never exported to the model (IT-1).
             }
             None => {
                 eprintln!(
-                    "freehand-rs: approval gate is enabled (mode {}) but no real shell was found (FREEHAND_REAL_BASH); refusing to run without the gate",
+                    "freehand-rs: approval gate is enabled (mode {}) but no real shell was found; refusing to run without the gate",
                     extras.approval.mode
                 );
                 return std::process::ExitCode::from(127);
             }
         }
     }
+    // The internal real-shell path is never part of the model child environment (IT-1).
+    std::env::remove_var("FREEHAND_REAL_BASH");
     let code: Option<i32> = if let Some(freehand) = freehand_override() {
         // Explicit override (`FREEHAND_BIN`): tests and comparisons spawn that core executable instead.
         let mut command = Command::new(&freehand);

@@ -163,12 +163,12 @@ if (-not $SkipGates) {
 
 # ---- 3. 编译统一运行时 ----------------------------------------------------------------------------------- //
 if (-not $SkipBackendBuild) {
-    Write-Step '编译统一运行时（cargo build --release -p freehand-extras）'
+    Write-Step '编译统一运行时（cargo build --release --locked -p freehand-extras）'
     $vsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $vsDevCmd)) { Stop-Package "找不到 VsDevCmd.bat：$vsDevCmd" 2 }
     $mediumHome = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
     $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } elseif (Test-Path -LiteralPath (Join-Path $mediumHome 'bin\cargo.exe')) { $mediumHome } else { 'E:\Agent\.cargo-home' }
-    $line = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-extras' -f $vsDevCmd, $cargoHome, $Root
+    $line = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release --locked -p freehand-extras' -f $vsDevCmd, $cargoHome, $Root
     cmd /c $line
     if ($LASTEXITCODE -ne 0) { Stop-Package "统一运行时编译失败（exit $LASTEXITCODE）" 2 }
 }
@@ -177,7 +177,7 @@ $targetRoot = if ($env:CARGO_TARGET_DIR) { $env:CARGO_TARGET_DIR } else { Join-P
 $releaseDir = Join-Path $targetRoot 'release'
 foreach ($file in @('freehand-rs.exe', 'freehand-copilot-bridge.exe')) {
     if (-not (Test-Path -LiteralPath (Join-Path $releaseDir $file))) {
-        Stop-Package "缺少打包输入：$releaseDir\$file（先 cargo build --release -p freehand-extras）" 6
+        Stop-Package "缺少打包输入：$releaseDir\$file（先 cargo build --release --locked -p freehand-extras）" 6
     }
 }
 

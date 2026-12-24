@@ -60,14 +60,29 @@ fn fake_core(home: &std::path::Path) -> std::path::PathBuf {
     #[cfg(windows)]
     {
         let path = home.join("fake-core.cmd");
-        std::fs::write(&path, "@echo off\r\necho GATE=%FREEHAND_BASH%\r\nexit /b 0\r\n").unwrap();
+        std::fs::write(
+            &path,
+            "@echo off
+echo GATE=%FREEHAND_BASH%
+echo GATE_REAL=%FREEHAND_REAL_BASH%
+exit /b 0
+",
+        )
+        .unwrap();
         path
     }
     #[cfg(not(windows))]
     {
         use std::os::unix::fs::PermissionsExt;
         let path = home.join("fake-core.sh");
-        std::fs::write(&path, "#!/bin/sh\nprintf 'GATE=%s\\n' \"${FREEHAND_BASH:-}\"\n").unwrap();
+        std::fs::write(
+            &path,
+            "#!/bin/sh
+printf 'GATE=%s\n' \"${FREEHAND_BASH:-}\"
+printf 'GATE_REAL=%s\n' \"${FREEHAND_REAL_BASH:-}\"
+",
+        )
+        .unwrap();
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
         path
     }
@@ -119,6 +134,14 @@ fn the_wrapper_installs_the_gate_for_both_deny_and_ask() {
         assert!(
             value.ends_with("freehand-rs.exe") || value.ends_with("freehand-rs"),
             "mode {mode} must point FREEHAND_BASH at the wrapper, got {value:?}"
+        );
+        let forwarded = String::from_utf8_lossy(&out.stdout)
+            .lines()
+            .find_map(|line| line.trim().strip_prefix("GATE_REAL=").map(str::to_string))
+            .expect("fake core must report GATE_REAL");
+        assert!(
+            forwarded.is_empty(),
+            "mode {mode} must not export the real shell path to the model: {forwarded:?}"
         );
     }
 }

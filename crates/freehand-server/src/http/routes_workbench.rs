@@ -30,6 +30,7 @@ use crate::http::auth::{AllowedGet, AllowedPost};
 use crate::http::blocking;
 use crate::http::body::JsonBody;
 use crate::http::reply;
+use crate::http::routes_terminal::{approval_policy, gate_refusal, page_yolo};
 use crate::hub::Hub;
 
 /// The workbench's view of the running app: the `GetHost`/`PostHost` port over [`Hub`].
@@ -350,6 +351,28 @@ pub(crate) async fn p_workbench(
     State(hub): State<Arc<Hub>>,
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
+    // The workbench terminal 'command' parameter starts a shell command directly; it must pass the same
+    // approval gate as the model's bash tool and the terminal's typed lines (IT-1). This is checked before
+    // the action's own validation so a dangerous command is never started.
+    if action == "terminal" && data.get("action").and_then(Value::as_str) == Some("start") {
+        if let Some(command) = data.get("command").and_then(Value::as_str) {
+            let approval = approval_policy(&hub.freehand_home()).map_err(|error| RouteError::Api {
+                status: StatusCode::CONFLICT,
+                payload: json!({ "error": error, "code": "workbench" }),
+            })?;
+            if let Some(reason) = gate_refusal(&approval, command, page_yolo()) {
+                return Err(RouteError::Api {
+                    status: StatusCode::FORBIDDEN,
+                    payload: json!({
+                        "error": format!(
+                            "The approval gate refused this command ({reason}); rerun with `freehand-rs --yolo ...` if it is intended."
+                        ),
+                        "code": "workbench",
+                    }),
+                });
+            }
+        }
+    }
     let params = Params {
         query: Vec::new(),
         body: Value::Object(data),

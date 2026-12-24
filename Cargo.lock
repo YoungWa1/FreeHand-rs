@@ -612,6 +612,7 @@ dependencies = [
  "freehand-agent",
  "freehand-core",
  "freehand-providers",
+ "freehand-routing",
  "freehand-server",
  "freehand-session",
  "freehand-tui",

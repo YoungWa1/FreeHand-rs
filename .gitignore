@@ -4,6 +4,9 @@ target/
 dist/
 dist/portable-home/
 build/
+# Desktop packaging assets live under desktop/build and must be tracked; only root-level build/ output is ignored.
+!/desktop/build/
+!/desktop/build/**
 
 # Generated Python caches and scratch fixtures (the harness sources are tracked).
 __pycache__/
@@ -31,3 +34,10 @@ desktop/probe/__pycache__/
 
 # Scratch logs from local review/test runs.
 .tmp-*.log
+
+# Local credentials / signing keys that must never be committed.
+.keys/
+*.pem
+*.key
+auth.json
+.freehand-home/

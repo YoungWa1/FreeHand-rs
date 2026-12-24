@@ -11,6 +11,7 @@ import * as os from "node:os";
 import * as path from "node:path";
 import * as recovery from "./recovery";
 import { install as installDevelopmentProtocol } from "./development";
+import { ensureExtrasConfig } from "./extras-config";
 import { createNotices, type NoticeNote } from "./notice";
 import {
   AUTO_CHECK_KEY,
@@ -385,10 +386,18 @@ async function checkUpdatesFromMenu(): Promise<void> {
     message:
       result.message +
       "\n\n" +
+      (result.signed
+        ? ""
+        : lang === "zh"
+          ? "⚠ 未签名更新：没有签名清单，只按发布资产 SHA-256 校验。\n\n"
+          : "⚠ Unsigned update: no signed manifest; verified only by the release asset SHA-256.\n\n") +
       (lang === "zh"
         ? `现在安装 ${result.latest} 吗？下载后会先按发布页的 SHA-256 校验，再运行安装器。`
         : `Install ${result.latest} now? The download is verified against the release's SHA-256 before it runs.`),
-    buttons: [lang === "zh" ? "安装更新" : "Install update", lang === "zh" ? "稍后" : "Later"],
+    buttons: [
+      lang === "zh" ? (result.signed ? "安装更新" : "安装未签名更新") : result.signed ? "Install update" : "Install unsigned update",
+      lang === "zh" ? "稍后" : "Later",
+    ],
     defaultId: 0,
     cancelId: 1,
   });
@@ -982,6 +991,10 @@ if (!app.requestSingleInstanceLock()) {
   app.on("window-all-closed", () => app.quit());
   void app.whenReady().then(async () => {
     if (!SMOKE) cleanupTempDownloads();
+    if (app.isPackaged) {
+      const extrasState = ensureExtrasConfig(serviceHome());
+      if (extrasState === "created") shellLog("approval gate: created default extras.json (mode deny)");
+    }
     if (app.dock && !app.isPackaged) app.dock.setIcon(DOCK_ICON);
     buildMenu();
     await launchWithRecovery();

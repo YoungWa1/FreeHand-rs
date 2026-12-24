@@ -16,6 +16,8 @@ clap = { version = "4", features = ["derive", "env"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros"] }
 base64.workspace = true
 freehand-core = { path = "../freehand-core" }
+# 交互式 `!command` 与模型 bash 工具共用同一审批门（IT-1）。
+freehand-routing = { path = "../freehand-routing" }
 freehand-providers = { path = "../freehand-providers" }
 freehand-agent = { path = "../freehand-agent" }
 freehand-session = { path = "../freehand-session" }

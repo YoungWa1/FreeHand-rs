@@ -31,6 +31,9 @@ pub const RULES: &[(&str, &str)] = &[
     ("stop-computer", "power off / restart"),
     ("chmod -r 777 /", "permission change on root"),
     ("> /dev/sd", "raw block device write"),
+    (">/dev/sd", "raw block device write"),
+    ("of=/dev/sd", "raw disk write"),
+    ("freehand_real_bash", "internal gate variable cannot be used as a shell"),
     (":(){", "fork bomb"),
     ("git push --force", "force push (publishes history)"),
     ("git push -f", "force push (publishes history)"),
@@ -39,11 +42,24 @@ pub const RULES: &[(&str, &str)] = &[
 ];
 
 /// First matching danger rule for `command` (case-insensitive), including the person's extra substrings.
+///
+/// The gate is a seat belt, not a sandbox: this function normalises the common shell spellings (`$'rm'`, `$IFS`),
+/// classifies arguments, and recursively inspects interpreter chains (`cmd /c`, `powershell -enc`, `bash -c`,
+/// `eval`, `xargs`) so the rules cannot be sidestepped by wrapping the same command.
 pub fn danger(command: &str, extra: &[String]) -> Option<String> {
+    danger_at_depth(command, extra, 0)
+}
+
+fn danger_at_depth(command: &str, extra: &[String], depth: u32) -> Option<String> {
+    if depth > 4 {
+        return None;
+    }
+    let normalised = normalise_for_scan(command);
+    let command = normalised.as_str();
     // Quote- and option-aware classification first (F49): catches flag orderings, bundled short flags and quoted
     // arguments that the literal substring table below cannot.
-    if let Some(reason) = segment_danger(command) {
-        return Some(reason.to_string());
+    if let Some(reason) = segment_danger(command, extra, depth) {
+        return Some(reason);
     }
     let lower = command.to_ascii_lowercase();
     // Matching runs on the raw text and on a whitespace-collapsed copy (X F11): `rm  -rf` with a double space or a
@@ -71,6 +87,80 @@ pub fn danger(command: &str, extra: &[String]) -> Option<String> {
         }
     }
     None
+}
+
+/// Shell spellings that hide a command from plain tokenising: `$'rm'` (ANSI-C quoting), `$"..."` and
+/// `${IFS}`/`$IFS` (word splitting). They are normalised into their plain forms before scanning; this only affects
+/// the classifier's copy of the command, never what is executed.
+fn normalise_for_scan(command: &str) -> String {
+    let mut text = command.replace("${IFS}", " ").replace("$IFS", " ");
+    text = text.replace("$'", "'").replace("$\"", "\"");
+    // Windows commands are often written without a space before the first switch (`del/f/s/q`, `rd/s/q`).
+    for name in ["del", "erase", "rd", "rmdir"] {
+        let needle = format!("{name}/");
+        if text.to_ascii_lowercase().contains(&needle) {
+            text = replace_ascii_case_insensitive(&text, &needle, &format!("{name} /"));
+        }
+    }
+    text
+}
+
+fn replace_ascii_case_insensitive(haystack: &str, needle: &str, replacement: &str) -> String {
+    let lower = haystack.to_ascii_lowercase();
+    let mut out = String::with_capacity(haystack.len());
+    let mut index = 0;
+    while index < haystack.len() {
+        if lower[index..].starts_with(needle) {
+            out.push_str(replacement);
+            index += needle.len();
+        } else {
+            let ch = haystack[index..].chars().next().unwrap_or('\0');
+            out.push(ch);
+            index += ch.len_utf8();
+        }
+    }
+    out
+}
+
+/// Minimal standard base64 decoder (standard or URL alphabet, padded or bare) for `powershell -EncodedCommand`.
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut buffer = 0u32;
+    let mut bits = 0u32;
+    for byte in input.bytes() {
+        let value = match byte {
+            b'A'..=b'Z' => byte - b'A',
+            b'a'..=b'z' => byte - b'a' + 26,
+            b'0'..=b'9' => byte - b'0' + 52,
+            b'+' | b'-' => 62,
+            b'/' | b'_' => 63,
+            b'=' => break,
+            b' ' | b'\n' | b'\r' | b'\t' => continue,
+            _ => return None,
+        };
+        buffer = (buffer << 6) | u32::from(value);
+        bits += 6;
+        if bits >= 8 {
+            bits -= 8;
+            out.push((buffer >> bits) as u8);
+        }
+    }
+    Some(out)
+}
+
+/// PowerShell's `-EncodedCommand` is base64 of UTF-16LE text.
+fn decode_powershell_encoded(input: &str) -> Option<String> {
+    let bytes = decode_base64(input)?;
+    if bytes.len() % 2 != 0 {
+        return None;
+    }
+    let mut units: Vec<u16> = Vec::with_capacity(bytes.len() / 2);
+    let mut index = 0;
+    while index + 1 < bytes.len() {
+        units.push(u16::from_le_bytes([bytes[index], bytes[index + 1]]));
+        index += 2;
+    }
+    Some(String::from_utf16_lossy(&units))
 }
 
 /// Drop shell comments before deciding whether a force-push rule applies (X F11 follow-up): a `#` at the start of
@@ -317,23 +407,37 @@ fn git_push_forced(args: &[String]) -> bool {
     false
 }
 
-fn segment_danger(command: &str) -> Option<&'static str> {
+fn combined_windows_flags(args: &[String], wanted: &[char]) -> bool {
+    args.iter().any(|arg| {
+        if !arg.starts_with('/') || arg.len() < 2 {
+            return false;
+        }
+        let flags = arg[1..].split('/').map(str::to_ascii_lowercase).collect::<Vec<_>>();
+        // `/f/s/q` splits into f, s, q; `/recurse` stays one token.
+        wanted
+            .iter()
+            .all(|wanted_ch| flags.iter().any(|part| part.starts_with(*wanted_ch) && part.len() <= 4))
+    })
+}
+
+fn segment_danger(command: &str, extra: &[String], depth: u32) -> Option<String> {
     for words in shell_segments(command) {
         let Some(index) = command_index(&words) else { continue };
         let name = command_name(&words[index]);
         let args = &words[index + 1..];
+        let nested = |text: &str| danger_at_depth(text, extra, depth + 1);
         match name.as_str() {
             "rm" => {
                 if rm_forced_recursive(args) {
-                    return Some("recursive forced delete");
+                    return Some("recursive forced delete".to_string());
                 }
             }
             "git" => {
                 if git_push_forced(args) {
-                    return Some("force push (publishes history)");
+                    return Some("force push (publishes history)".to_string());
                 }
             }
-            "remove-item" => {
+            "remove-item" | "ri" => {
                 let recurse = args.iter().any(|a| {
                     let low = a.to_ascii_lowercase();
                     low == "-recurse" || low.starts_with("-recurse:") || low == "-r"
@@ -343,22 +447,86 @@ fn segment_danger(command: &str) -> Option<&'static str> {
                     low == "-force" || low.starts_with("-force:") || low == "-f"
                 });
                 if recurse && force {
-                    return Some("PowerShell recursive delete");
+                    return Some("PowerShell recursive delete".to_string());
                 }
                 if recurse {
-                    return Some("PowerShell recursive delete");
+                    return Some("PowerShell recursive delete".to_string());
                 }
             }
             "rd" | "rmdir" => {
-                if args.iter().any(|a| a.eq_ignore_ascii_case("/s")) {
-                    return Some("recursive directory delete");
+                if combined_windows_flags(args, &['s']) || args.iter().any(|a| a.eq_ignore_ascii_case("/s")) {
+                    return Some("recursive directory delete".to_string());
                 }
             }
             "del" | "erase" => {
-                let forced = args.iter().any(|a| a.eq_ignore_ascii_case("/f"));
-                let recursive = args.iter().any(|a| a.eq_ignore_ascii_case("/s"));
+                let forced = combined_windows_flags(args, &['f']) || args.iter().any(|a| a.eq_ignore_ascii_case("/f"));
+                let recursive =
+                    combined_windows_flags(args, &['s']) || args.iter().any(|a| a.eq_ignore_ascii_case("/s"));
                 if forced && recursive {
-                    return Some("forced recursive delete");
+                    return Some("forced recursive delete".to_string());
+                }
+            }
+            "dd" => {
+                if args.iter().any(|a| a.to_ascii_lowercase().starts_with("of=/dev/")) {
+                    return Some("raw disk write".to_string());
+                }
+            }
+            "cmd" => {
+                let after = args
+                    .iter()
+                    .position(|a| a.eq_ignore_ascii_case("/c") || a.eq_ignore_ascii_case("/k"));
+                if let Some(at) = after {
+                    let inner = args[at + 1..].join(" ");
+                    if let Some(reason) = nested(&inner) {
+                        return Some(reason);
+                    }
+                }
+            }
+            "powershell" | "pwsh" => {
+                let mut i = 0;
+                while i < args.len() {
+                    let low = args[i].to_ascii_lowercase();
+                    let encoded = low == "-e" || low == "-ec" || low == "-enc" || low.starts_with("-enc");
+                    if encoded || low == "-command" || low == "-c" {
+                        let Some(next) = args.get(i + 1) else { break };
+                        if encoded {
+                            return match decode_powershell_encoded(next) {
+                                Some(text) => nested(&text),
+                                None => Some("encoded PowerShell command".to_string()),
+                            };
+                        }
+                        let inner = args[i + 1..].join(" ");
+                        if let Some(reason) = nested(&inner) {
+                            return Some(reason);
+                        }
+                        break;
+                    }
+                    i += 1;
+                }
+            }
+            "bash" | "sh" | "zsh" | "dash" | "ksh" | "mksh" => {
+                let at = args
+                    .iter()
+                    .position(|a| a.starts_with('-') && !a.starts_with("--") && a[1..].contains('c'));
+                if let Some(at) = at {
+                    let inner = args[at + 1..].join(" ");
+                    if let Some(reason) = nested(&inner) {
+                        return Some(reason);
+                    }
+                }
+            }
+            "eval" => {
+                let inner = args.join(" ");
+                if let Some(reason) = nested(&inner) {
+                    return Some(reason);
+                }
+            }
+            "xargs" => {
+                if let Some(at) = args.iter().position(|a| !a.starts_with('-')) {
+                    let inner = args[at..].join(" ");
+                    if let Some(reason) = nested(&inner) {
+                        return Some(reason);
+                    }
                 }
             }
             _ => {}
@@ -541,7 +709,7 @@ mod tests {
         }
         for plain in [
             "rm -rf /tmp/x",
-            "RM -RF C:\\x",
+            "RM -RF C:/x",
             "mkfs.ext4 /dev/sdb",
             "git push -f origin main",
         ] {
@@ -576,7 +744,7 @@ mod tests {
     fn dangerous_commands_are_recognised_case_insensitively() {
         assert!(danger("RM -RF /tmp/x", &[]).is_some());
         assert!(danger("git status && git push --force origin main", &[]).is_some());
-        assert!(danger("Remove-Item -Recurse -Force C:\\x", &[]).is_some());
+        assert!(danger("Remove-Item -Recurse -Force C:/x", &[]).is_some());
         assert!(danger("echo hi > /dev/sda", &[]).is_some());
         assert!(danger("mkfs.ext4 /dev/sdb", &[]).is_some());
     }
@@ -627,5 +795,50 @@ mod tests {
             !shown.chars().any(|ch| ch.is_control() && ch != '\n' && ch != '\t'),
             "no control character can reach the terminal: {shown}"
         );
+    }
+    #[test]
+    fn interpreter_chains_and_shell_spellings_cannot_bypass_the_gate() {
+        let samples = [
+            ("$FREEHAND_REAL_BASH -c 'rm -rf /'", "internal variable"),
+            ("$'rm' -rf /", "ANSI-C quoted command"),
+            ("sh -c 'rm${IFS}-rf /'", "IFS word splitting"),
+            ("bash -lc \"rm -rf /tmp/x\"", "bash -lc"),
+            ("bash -c 'rm -rf /tmp/x'", "bash -c"),
+            ("cmd /c \"del /f/s/q C:/x\"", "cmd /c bundled del flags"),
+            ("cmd /c \"rd/s/q C:/x\"", "cmd /c attached rd switches"),
+            ("cmd /k \"erase /f/s/q C:/x\"", "cmd /k erase"),
+            ("powershell -enc UgBlAG0AbwB2AGUALQBJAHQAZQBtACAALQBSAGUAYwB1AHIAcwBlACAALQBGAG8AcgBjAGUAIABDADoALwB4AA==", "powershell -enc"),
+            ("pwsh -NoProfile -EncodedCommand UgBlAG0AbwB2AGUALQBJAHQAZQBtACAALQBSAGUAYwB1AHIAcwBlACAALQBGAG8AcgBjAGUAIABDADoALwB4AA==", "pwsh -EncodedCommand"),
+            ("powershell -Command \"Remove-Item -Recurse -Force C:/x\"", "powershell -Command"),
+            ("echo x >/dev/sda", "redirect without a space"),
+            ("echo x > /dev/sda", "redirect with a space"),
+            ("dd of=/dev/sda", "dd of="),
+            ("xargs -I{} sh -c 'rm -rf /tmp/x'", "xargs sh -c"),
+            ("eval 'rm -rf /tmp/x'", "eval"),
+            ("ri -Recurse -Force C:/x", "Remove-Item alias"),
+            ("git push --force origin main", "plain force push"),
+        ];
+        for (command, why) in samples {
+            assert!(danger(command, &[]).is_some(), "{why} must be caught: {command}");
+        }
+        assert!(danger("powershell -enc !!!not-base64!!!", &[]).is_some());
+    }
+
+    #[test]
+    fn interpreter_chains_do_not_flag_ordinary_commands() {
+        for command in [
+            "bash -c 'echo hi'",
+            "sh -lc 'ls -la'",
+            "cmd /c dir",
+            "powershell -Command \"Get-ChildItem\"",
+            "powershell -enc RwBlAHQALQBEAGEAdABlAA==",
+            "echo hi > /tmp/out.txt",
+            "dd of=/tmp/b",
+            "xargs echo",
+            "eval echo hi",
+            "python -c 'print(1)'",
+        ] {
+            assert!(danger(command, &[]).is_none(), "ordinary command flagged: {command}");
+        }
     }
 }

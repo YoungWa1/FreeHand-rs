@@ -14,7 +14,7 @@ $ErrorActionPreference = 'Stop'
 $repo = Split-Path $PSScriptRoot -Parent
 $directories = @(
     'target', 'target-build', '.git', '.cargo-home', 'node_modules', 'freehand-rs',
-    '.freehand-home', '.webview-data', '.tmp-test', 'build', 'dist',
+    '.freehand-home', '.webview-data', '.tmp-test', 'dist',
     # Work-tree and tool caches that are git-ignored but were still copied (F109/C6).
     '.scratch', '.agents', '.tmp-build', '__pycache__',
     'dist-app', '.electron'
@@ -26,7 +26,10 @@ $staging = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-src-" + [guid]
 $tree = Join-Path $staging 'freehand-rs'
 New-Item -ItemType Directory -Path $tree -Force | Out-Null
 
-$robocopyArgs = @($repo, $tree, '/E', '/NFL', '/NDL', '/NJH', '/NP', '/XD') + $directories + @('/XF') + $files
+# Robocopy matches a bare directory name at any depth; use the absolute root path so only <repo>uild is excluded
+# (desktop/build holds tracked packaging assets and must stay in the source archive).
+$rootBuild = Join-Path $repo 'build'
+$robocopyArgs = @($repo, $tree, '/E', '/NFL', '/NDL', '/NJH', '/NP', '/XD') + $directories + @($rootBuild) + @('/XF') + $files
 & robocopy @robocopyArgs | Out-Null
 # robocopy: 0-7 是成功（有差异），>=8 才是失败。
 if ($LASTEXITCODE -ge 8) { throw "robocopy failed with exit code $LASTEXITCODE" }

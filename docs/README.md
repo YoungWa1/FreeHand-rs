@@ -4,10 +4,11 @@
 
 ## 当前状态（2026-12-23）
 
+- 2026-12-24 迭代（`docs/30` 第一批，完成状态见 `docs/30` §九、台账 `docs/07` 289）：审批门绕过加固与桌面首次启动默认 deny、更新通道收紧（无签名不自动安装、打包态忽略本地 feed）、私钥卫生与 `desktop/build` 入库、发布脚本 `-DryRun`、SSE 空行分帧与 `docs/18` 修正；静态测试 1,947、桌面 34/34。
 - 版本：`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.13`；桌面壳 `desktop/package.json` 的 `version = 0.1.6`、`freehandProductVersion = 0.1.6.13`。GitHub Release `v0.1.6.12` / `v0.1.6.13` 已发布（Electron + TypeScript 桌面壳、无签名清单）；`v0.1.6.13` 修复 Electron 自动更新在无签名清单时回退 Release 资产 SHA-256（安装包 168,780,338 B，SHA256 `04a176a7…d47e`，见 `docs/07` 286）。
 - 桌面壳：**Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`；electron-builder 解包 + `desktop/installer.nsi` NSIS 安装包；Rust 统一运行时 `freehand-rs.exe` 与 `web/` 随包分发）。原 **Tauri v2** 壳与 `freehand-desktop-core` crate 已于 2026-12-23 删除（`8d5c031`）；文档中仍写 Tauri 的 `05/08/09/10/12/archive/audit` 等章节为历史口径，**现行桌面说明以 `docs/25` §6、`docs/26` §5、`README` 为准**。
 - 上游基准：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（`vendor/freehand-0.1.6`）。
-- 门禁（2026-12-23）：`fmt`、`clippy -D warnings`、`cargo test -p freehand-gates --test gates repository_static_checks_pass`、`parity_guard_passes`、`acceptance_gate_passes`（**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**）；前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 `npm test --prefix desktop` **29/29**；Rust 全量 `cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**。
+- 门禁（2026-12-23）：`fmt`、`clippy -D warnings`、`cargo test -p freehand-gates --test gates repository_static_checks_pass`、`parity_guard_passes`、`acceptance_gate_passes`（**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**）；前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 `npm test --prefix desktop` **34/34**；Rust 全量 `cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**。
 - 差分证据：`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（0 fail / 0 drift），`A-M9-06` auto-pass。
 - 现行命令入口见 `docs/25` §1/§5；原 Python 工具（`tools/*.py`）已于 2026-12-18 归档（`docs/18` L-87）。本套文档中的历史章节保留当时口径，**以本块与各文档顶部/末尾的“当前”说明为准**。
 
@@ -19,11 +20,14 @@
 | [26-security.md](26-security.md) | **用户向安全模型**：能力边界（无沙箱）、信任文件夹、凭据与权限、web 鉴权/预览源、桌面导航守卫、更新与外部请求清单 | 部署/使用/评审安全时 |
 | [27-upstream-symbol-map.md](27-upstream-symbol-map.md) | **上游符号映射表**：Rust 注释里的 `agent.Agent.run_turn` 等符号 ↔ vendored 0.1.6（2026-12-22 重生成） 的 `file.py:行号`；由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 的 `upstream-line-refs` 检查防止注释退回漂移行号（旧 Python 工具已归档） | 追上游升级、定位移植落点时 |
 | [28-optimization-opportunities.md](28-optimization-opportunities.md) | **脱离上游约束后的优化机会清单（建议稿）**：性能热点、parity 包袱清理、产品缺口、工程/CI、安全加固、落地迭代顺序与风险 | 规划下一步优化时 |
+| [29-iteration-2026-12-22.md](29-iteration-2026-12-22.md) | **2026-12-22 迭代文档**：上一轮迭代项与完成状态 | 查历史迭代时 |
+| [30-iteration-2026-12-24.md](30-iteration-2026-12-24.md) | **2026-12-24 迭代文档**：6 份并行审查汇总出的 IT-1～IT-13、决策项与本轮完成状态 | 查当前迭代时 |
+| [upstream-0.1.6-review.md](upstream-0.1.6-review.md) | **0.1.6 上游审查长文**（约 123 KB）：逐模块行为复核 | 复核 0.1.6 行为时 |
 | [audit/Z-review-and-next-iteration-2026-12-18.md](audit/Z-review-and-next-iteration-2026-12-18.md) | **审查测评与下一轮迭代需求（0.1.5.43 之后，2026-12-18）**：实测基线、上轮清单闭合核对、本轮发现 Z1–Z9（含 3 例偶发测试的根因）、R1–R7 迭代需求与执行顺序 | **下一轮开工前 / 接手第一周** |
 | [audit/upstream-update-0.1.6.md](audit/upstream-update-0.1.6.md) | **0.1.6 升级差异总览（2026-12-21）**：新增/变更模块、常量与模块落点 | 看 0.1.6 迁移时 |
 | [audit/0.1.6-file-by-file-refactor.md](audit/0.1.6-file-by-file-refactor.md) | 0.1.6 逐文件账本（51 文件） | 升级复核时 |
 | [audit/README.md](audit/README.md) | 全部审计报告索引（含 `P`–`Z` 独立审查与 0.1.6 文档） | 找某次审计时 |
-| [benchmarks.md](benchmarks.md) | **性能/内存基准**：`tools/bench.py` 方法、2026-12-15 结果表与局限 | 判断性能回归时 |
+| [benchmarks.md](benchmarks.md) | **性能/内存基准**：现行脚本为 `tools/bench-long-session.mjs` 与 `tools/bench-compare.mjs`（旧 `tools/bench.py` 已归档，见 `docs/18` L-87）；2026-12-15 结果表与局限 | 判断性能回归时 |
 | [00-overview.md](00-overview.md) | 原项目架构解剖、crate 划分、文件映射、技术选型、不变量 | 开工前必读 |
 | [01-alignment.md](01-alignment.md) | 对齐与验收：差分测试体系、四级对齐、fixture 机制、验收命令 | 写第一行代码前 |
 | [02-runtime-providers.md](archive/02-runtime-providers.md)（已归档，原位存根） | SSE 解析、四类 provider、格式转换、重试、calltrace | 历史参考（现行门禁见 `docs/25` §5） |
@@ -172,7 +176,7 @@ FreeHand 是一个**极简 agent harness**：约 200 词系统提示、**唯一�
 - **浏览器场景**：前端可零改动——前提是后端 57 条路由、SSE、静态快照、Bearer/ticket 鉴权全部对齐。**2026-12-16 起的唯一例外**：`app.js`、`i18n.js`、`workbench.js`、`index.html` 有登记本地补丁（运行态分段+中文文案+关于页「安装更新」按钮；`patches/web-ui.patch`、`docs/18` L-68、台账第 241 条），这四份不再与上游 SHA256 全等，改由 A-M6-09 验“上游原文 + 补丁 == 本目录”；其余 21 个文件仍与上游逐一相等。
 - **桌面场景**：页面通过 Electron preload 的 `window.freehandDesktop`（`desktop/src/preload.ts`，与前端 `app.ts` 约定一致）访问宿主能力：`platform`、`pickFolder`、`setShortcuts`、`saveAs`、`restartService`、`checkUpdates`、`installUpdate`、`saveUIState`、`ackUIState`、`lastFolder`、`rememberFolder`、`attention`、`focus`、`notify`、`pathFor`、`thumbnailFor`、`onCommand`；语言经 `language` IPC 上报。浏览器场景仍可零改动运行（登记补丁除外）。
 
-前端不重写是本项目最重要的成本决策：`web/` 是约 1MB 的纯 JS/CSS（`app.js` 297KB、`workbench.js` 164KB、`app.css` 133KB 等），零依赖、零构建步骤，只要 Rust 侧把 HTTP/SSE 契约实现对了，前端一行都不用改。
+前端最初不重写（零依赖、零构建步骤）；2026-12-23 起前端源码已迁入 `crates/freehand-server/web-src/*.ts`，经 `tools/web-types` 的 tsc 类型检查与构建生成 `web/*.js`（见 `docs/07` 第 279 条、`docs/18` L-101）；运行时契约仍以 Rust HTTP/SSE 为准。
 
 ## 规模与工作量参考
 

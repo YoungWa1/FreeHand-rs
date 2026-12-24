@@ -369,3 +369,34 @@ async fn workbench_terminal_start_is_a_real_terminal_now() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn workbench_terminal_start_with_a_dangerous_command_is_refused_by_the_approval_gate() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    fs::write(
+        fixture.home.join("extras.json"),
+        br#"{"approval":{"enabled":true,"mode":"deny","extra_patterns":[]}}"#,
+    )
+    .expect("extras");
+    let app = fixture.app();
+    let response = send(
+        &app,
+        signed_post(
+            "/api/workbench/terminal",
+            &fixture.hub,
+            &json!({ "action": "start", "session": SID, "command": "rm -rf /tmp/x" }),
+        ),
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    let body = json_of(response).await;
+    assert_eq!(body["code"], json!("workbench"));
+    assert!(
+        body["error"]
+            .as_str()
+            .unwrap_or_default()
+            .contains("approval gate refused"),
+        "{body}"
+    );
+}

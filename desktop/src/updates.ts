@@ -196,6 +196,19 @@ export function isReleaseAssetUrl(url: string): boolean {
   });
 }
 
+/// feed.version 必须与下载 URL 的 release tag 一致（`v0.1.6.20` ↔ `0.1.6.20`），防止本地 feed 把
+/// “新版本号”配到旧 tag 的（摘要真实的）安装包上。
+export function feedMatchesVersion(feed: Pick<Feed, "version" | "url">): boolean {
+  const prefix = `https://github.com/${REPO}/releases/download/`;
+  if (!feed.url.startsWith(prefix)) return false;
+  const segments = feed.url.slice(prefix.length).split("/");
+  if (segments.length < 2) return false;
+  const tag = decodeUriSegment(segments[0]);
+  if (!tag) return false;
+  return tag.replace(/^v/, "") === feed.version;
+}
+
+
 export function safeAssetFileName(url: string): string {
   const name = url
     .split("?")[0]
@@ -293,8 +306,9 @@ export function autoUpdateDecision(
   if (!feed) return "up-to-date";
   if (!feed.version || !versionNewer(feed.version, current)) return "up-to-date";
   if (!feed.url) return "no-download";
+  if (!feedMatchesVersion(feed)) return "up-to-date";
   if (feed.manifest_url && feed.manifest_sig_url) return "ready";
-  if (isSha256Hex(feed.sha256)) return "ready";
+  // 无签名清单不自动下载/自动安装：只在用户手动检查更新并显式确认后安装（IT-2）。
   return "unsigned";
 }
 
@@ -418,12 +432,15 @@ export function lastCheckedUpdate(): CheckedUpdate | null {
   return checkedUpdate;
 }
 
+/// 本地 feed 覆盖（`FREEHAND_UPDATE_FEED` / `$FREEHAND_HOME/update-feed.json`）只在开发模式生效；
+/// 打包版（devMode=false）一律走 GitHub 最新 release，防止本机低权限进程把更新指向旧安装包（IT-2）。
 export async function updateFeed(
-  env: Pick<UpdateEnv, "home" | "fetchText" | "fetchJson">,
+  env: Pick<UpdateEnv, "home" | "fetchText" | "fetchJson" | "devMode">,
 ): Promise<Feed | null> {
   const fetchText = env.fetchText ?? defaultFetchText;
   const fetchJson = env.fetchJson ?? (async (url: string) => JSON.parse(await fetchText(url)));
-  const override = process.env.FREEHAND_UPDATE_FEED?.trim();
+  const allowLocal = env.devMode === true;
+  const override = allowLocal ? process.env.FREEHAND_UPDATE_FEED?.trim() : undefined;
   let raw: string | null = null;
   if (override) {
     if (/^https?:\/\//.test(override)) {
@@ -441,7 +458,7 @@ export async function updateFeed(
     }
   } else {
     const local = path.join(env.home(), "update-feed.json");
-    if (fs.existsSync(local)) {
+    if (allowLocal && fs.existsSync(local)) {
       try {
         raw = fs.readFileSync(local, "utf8");
       } catch {
@@ -449,18 +466,21 @@ export async function updateFeed(
       }
     } else {
       try {
-        return feedFromGithubRelease(await fetchJson(`https://api.github.com/repos/${REPO}/releases/latest`));
+        const feed = feedFromGithubRelease(await fetchJson(`https://api.github.com/repos/${REPO}/releases/latest`));
+        return feed && feedMatchesVersion(feed) ? feed : null;
       } catch {
         return null;
       }
     }
   }
   try {
-    return normalizeFeed(JSON.parse(raw));
+    const feed = normalizeFeed(JSON.parse(raw));
+    return feed && feedMatchesVersion(feed) ? feed : null;
   } catch {
     return null;
   }
 }
+
 
 export async function checkedUpdates(env: UpdateEnv): Promise<CheckResult> {
   const current = env.currentVersion();
@@ -481,7 +501,9 @@ export async function checkedUpdates(env: UpdateEnv): Promise<CheckResult> {
     notes: feed?.notes ?? "",
     sha256: feed?.sha256 ?? "",
     signed,
-    message: available ? `FreeHand-rs ${latest} is available.` : "You are on the latest version.",
+    message: available
+      ? `FreeHand-rs ${latest} is available.${signed ? "" : " This update is unsigned (no signed manifest); it will be installed only after your confirmation."}`
+      : "You are on the latest version.",
   };
 }
 
@@ -761,6 +783,33 @@ export async function installUpdate(env: UpdateEnv, url?: string | null): Promis
           "No verified SHA-256 is available for this update (neither a signed manifest nor the release feed digest); it was not downloaded or installed.",
       };
     }
+    if (feed && !feedMatchesVersion(feed)) {
+      env.log("update: feed version does not match its release tag; refusing to install");
+      return { ok: false, error: "The update feed version does not match its release tag; refusing to install." };
+    }
+    if (feed && !versionNewer(feed.version, env.currentVersion())) {
+      env.log("update: feed version is not newer than the installed version; refusing to install");
+      return { ok: false, error: "The update feed is not newer than the installed version; refusing to install." };
+    }
+    if (!signed) {
+      const lang = env.lang();
+      const version = feed?.version || checkedUpdate?.version || "";
+      const answer = await env.showMessage({
+        type: "warning",
+        title: lang === "zh" ? "未签名更新" : "Unsigned update",
+        message:
+          lang === "zh"
+            ? `FreeHand-rs ${version} 没有签名清单，只按发布资产 SHA-256 校验。\n\n仍要下载并安装这个未签名更新吗？`
+            : `FreeHand-rs ${version} has no signed manifest and is verified only by the release asset's SHA-256.\n\nDownload and install this unsigned update anyway?`,
+        buttons: [lang === "zh" ? "安装未签名更新" : "Install unsigned update", lang === "zh" ? "取消" : "Cancel"],
+        defaultId: 1,
+        cancelId: 1,
+      });
+      if (answer.response !== 0) {
+        env.log("update: unsigned update declined");
+        return { ok: false, error: "Unsigned update declined; the installer was not downloaded." };
+      }
+    }
     const dir = createUpdateTempDir();
     const file = path.join(dir, assetName);
     try {
@@ -845,6 +894,9 @@ export function updateReadyDialog(lang: "zh" | "en", version: string): { title: 
 }
 
 export async function backgroundDownload(env: UpdateEnv, feed: Feed): Promise<PendingUpdate> {
+  if (!(feed.manifest_url && feed.manifest_sig_url)) {
+    throw new Error("unsigned updates are never downloaded automatically; install them manually after confirmation");
+  }
   const assetName = safeAssetFileName(feed.url);
   // A signed manifest is preferred; without one, fall back to the GitHub release asset digest (docs/18 L-102).
   const signed = feed.manifest_url && feed.manifest_sig_url ? await verifiedUpdateDigest(env, feed, assetName) : null;

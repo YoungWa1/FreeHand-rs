@@ -47,12 +47,12 @@ if ($TestOnly) {
 }
 
 if (-not $SkipBackendBuild) {
-    Write-Step '编译 Rust 统一运行时（cargo build --release -p freehand-extras）'
+    Write-Step '编译 Rust 统一运行时（cargo build --release --locked -p freehand-extras）'
     $vsDevCmd = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
     if (-not (Test-Path -LiteralPath $vsDevCmd)) { Stop-Build "找不到 VsDevCmd.bat：$vsDevCmd" 2 }
     $mediumHome = Join-Path $env:LOCALAPPDATA 'rust-env\cargo-home'
     $cargoHome = if ($env:CARGO_HOME) { $env:CARGO_HOME } elseif (Test-Path -LiteralPath (Join-Path $mediumHome 'bin\cargo.exe')) { $mediumHome } else { 'E:\Agent\.cargo-home' }
-    $line = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release -p freehand-extras' -f $vsDevCmd, $cargoHome, $Root
+    $line = 'call "{0}" -arch=x64 -no_logo >nul 2>nul && set "CARGO_HOME={1}" && cd /d "{2}" && cargo build --release --locked -p freehand-extras' -f $vsDevCmd, $cargoHome, $Root
     cmd /c $line
     if ($LASTEXITCODE -ne 0) { Stop-Build "统一运行时编译失败（exit $LASTEXITCODE）" 2 }
 }
@@ -91,7 +91,7 @@ if (Test-Path -LiteralPath $sourceApp) {
             Copy-Item -LiteralPath $src -Destination (Join-Path $sourceApp $name) -Force
             Write-Host "  运行时 -> win-unpacked\\$name" -ForegroundColor DarkGray
         } elseif ($name -eq 'freehand-rs.exe' -and -not $SkipBackendBuild) {
-            Stop-Build "缺少统一运行时：$src（cargo build --release -p freehand-extras 失败？）" 6
+            Stop-Build "缺少统一运行时：$src（cargo build --release --locked -p freehand-extras 失败？）" 6
         }
     }
     $webSource = Join-Path $Root 'crates\freehand-server\web'

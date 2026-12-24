@@ -38,7 +38,7 @@ cargo test -p freehand-gates --test gates parity_guard_passes                 # 
 pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 ```
 
-2026-12-23 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；Rust 全量 **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；前端测试 **25/25**；桌面 Electron+TS 测试 **29/29**；
+2026-12-23 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；Rust 全量 **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；前端测试 **25/25**；桌面 Electron+TS 测试 **34/34**；
 `cargo test -p freehand-gates --test gates repository_static_checks_pass`、`cargo test -p freehand-gates --test gates acceptance_gate_passes`（119/0/0/0）、`cargo test -p freehand-gates --test gates parity_guard_passes` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
 
 ---
@@ -153,8 +153,8 @@ pwsh -File build.ps1 test -p freehand-agent --test bash_tool -- --nocapture     
 pwsh -File build.ps1 test -p freehand-core -- --list                             # 只列不跑
 ```
 
-2026-12-23 实测（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；桌面壳为 Electron + TypeScript：`npm test --prefix desktop` **29/29 通过**；前端 `node --test tools/web-tests/*.test.mjs` **25/25 通过**。
-静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）：**1,942**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
+2026-12-23 实测（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；桌面壳为 Electron + TypeScript：`npm test --prefix desktop` **34/34 通过**；前端 `node --test tools/web-tests/*.test.mjs` **25/25 通过**。
+静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）：**1,947**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 5 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1）。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）

@@ -6,12 +6,13 @@
 //! baseline key order, and the tests in `tests/derived.rs` compare the whole object *and* its key order against
 //! fixtures produced by the Python function.
 //!
-//! Two differences, both recorded in the report:
+//! One difference, recorded in `docs/18` L-107:
 //!
-//! * `load_settings` here does not validate `compaction` (upstream's `read_settings` does); see
-//!   [`crate::settings`].
 //! * A `model_options` value that is truthy but not an object crashes upstream (`model_changes` calls `.get` on a
 //!   list); this port falls back to the no-options branch rather than panicking.
+//!
+//! (`load_settings` here delegates to [`crate::settings`], which does validate `compaction` like upstream's
+//! `read_settings`; the earlier note about skipping that check was stale.)
 
 use std::path::Path;
 

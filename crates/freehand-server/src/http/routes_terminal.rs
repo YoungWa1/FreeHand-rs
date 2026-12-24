@@ -43,9 +43,8 @@ use freehand_routing::config::Approval;
 
 /// `$FREEHAND_HOME/extras.json`'s approval policy. A missing file is the disabled default; a broken file is a
 /// refusal (fail closed, like the gate itself), and an unknown mode is refused rather than silently ignored.
-fn approval_policy() -> Result<Approval, String> {
-    let home = freehand_session::paths::home();
-    let extras = freehand_routing::config::load(&home)?;
+pub(crate) fn approval_policy(home: &Path) -> Result<Approval, String> {
+    let extras = freehand_routing::config::load(home)?;
     let approval = extras.approval;
     if approval.enabled && !freehand_core::gate::mode_is_known(&approval.mode) {
         return Err(format!(
@@ -59,7 +58,7 @@ fn approval_policy() -> Result<Approval, String> {
 /// The gate decision for a command the page asks to run (`!command` and terminal lines): the same danger rules
 /// the model's bash tool gets, with no interactive terminal to ask on (`ask` therefore refuses, as in a headless
 /// run). `--yolo` (`FREEHAND_EXTRAS_YOLO=1`) is the same per-run override the wrapper sets.
-fn gate_refusal(approval: &Approval, command: &str, yolo: bool) -> Option<String> {
+pub(crate) fn gate_refusal(approval: &Approval, command: &str, yolo: bool) -> Option<String> {
     freehand_core::gate::refusal_without_confirm(
         approval.enabled,
         &approval.mode,
@@ -69,7 +68,7 @@ fn gate_refusal(approval: &Approval, command: &str, yolo: bool) -> Option<String
     )
 }
 
-fn page_yolo() -> bool {
+pub(crate) fn page_yolo() -> bool {
     std::env::var("FREEHAND_EXTRAS_YOLO")
         .map(|value| value == "1")
         .unwrap_or(false)
@@ -150,6 +149,27 @@ pub(crate) async fn p_terminal(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let action = data.get("action").and_then(Value::as_str).unwrap_or_default();
+    // Starting a terminal with a `command` runs it directly; it must pass the same approval gate as the model's
+    // bash tool and typed terminal lines (IT-1).
+    if action == "start" {
+        if let Some(command) = data.get("command").and_then(Value::as_str) {
+            let approval = approval_policy(&hub.freehand_home()).map_err(|error| RouteError::Api {
+                status: StatusCode::CONFLICT,
+                payload: json!({ "error": error, "code": "workbench" }),
+            })?;
+            if let Some(reason) = gate_refusal(&approval, command, page_yolo()) {
+                return Err(RouteError::Api {
+                    status: StatusCode::FORBIDDEN,
+                    payload: json!({
+                        "error": format!(
+                            "The approval gate refused this command ({reason}); rerun with `freehand-rs --yolo ...` if it is intended."
+                        ),
+                        "code": "workbench",
+                    }),
+                });
+            }
+        }
+    }
     if action == "resize" {
         for key in ["rows", "cols"] {
             if let Some(number) = data.get(key).and_then(Value::as_f64) {
@@ -191,7 +211,7 @@ pub(crate) async fn p_terminal(
             // and checked as whole lines with the same rules as the model's bash tool. A refused line is never
             // forwarded; Ctrl-C cancels what the shell already had on its prompt so a second Enter cannot run it.
             if let Some(text) = data.get("text").and_then(Value::as_str) {
-                let approval = approval_policy().map_err(|error| RouteError::Api {
+                let approval = approval_policy(&hub.freehand_home()).map_err(|error| RouteError::Api {
                     status: StatusCode::CONFLICT,
                     payload: json!({ "error": error, "code": "workbench" }),
                 })?;
@@ -260,7 +280,8 @@ pub(crate) async fn p_shell(
     }
     // The approval gate covers the page's own `!command`, not only the model's bash tool. There is no interactive
     // terminal here, so `ask` refuses like a headless gate run; `--yolo` is the same per-run override.
-    let approval = approval_policy().map_err(|error| RouteError::api(StatusCode::CONFLICT, error))?;
+    let approval =
+        approval_policy(&hub.freehand_home()).map_err(|error| RouteError::api(StatusCode::CONFLICT, error))?;
     if let Some(reason) = gate_refusal(&approval, &command, page_yolo()) {
         return Err(RouteError::api(
             StatusCode::FORBIDDEN,

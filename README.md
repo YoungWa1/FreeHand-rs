@@ -20,7 +20,7 @@ freehand-rs --routes                # 路由池 + 冷却/预算状态
 freehand-rs --report                # 本机按路由计数 + 会话统计（无遥测）
 freehand-rs --serve [PORT]          # 只读回环状态页（默认 http://127.0.0.1:8787/）
 freehand-rs -p "task"               # 经已配置路由池运行；其余参数透传给内嵌核心
-freehand-rs --yolo -p "task"        # 单次覆盖审批门（默认模式 "deny"；"ask" 在终端提示）
+freehand-rs --yolo -p "task"        # 单次覆盖审批门（审批门启用时默认模式 "deny"；"ask" 在终端提示）
 ```
 
 Copilot 是唯一需要外部运行时的可选 provider。原生 Rust 桥 `freehand-copilot-bridge`
@@ -36,6 +36,11 @@ Copilot CLI 运行时通信（`copilot --headless --no-auto-update --stdio`，�
 429/5xx/连接失败沿用 turn 循环的重试预算，连续两次失败后冷却路由；400/413/415/422 与上下文/内容类错误
 仍回到核心自身的恢复分支、不做改动；每次尝试都计入该路由的每日预算（非主路由必须有 `model`；只混用同一
 transcript API 的路由；Copilot 不参与故障转移）。见 `docs/18` L-71。
+
+**审批门是安全护栏，不是沙箱**：桌面打包版首次启动时若数据目录没有 `extras.json`，会写入默认配置
+（`approval.enabled=true`、`mode="deny"`），已有配置不会被覆盖；升级后首次启动同样会补上。
+CLI 或从源码运行且没有 `extras.json` 时保持核心原有行为（不装门），可用 `--setup` 或手写 `extras.json` 启用。
+命中规则时默认 `deny` 直接拒绝（不提问），`--yolo` 仅本次放行；它不承诺系统级隔离，处理不可信代码请使用容器/虚拟机。
 
 `--serve [PORT]`（默认 8787，也支持 `--serve=PORT` 或 `FREEHAND_RS_SERVE_PORT`）只绑定 `127.0.0.1`，提供
 只读 HTML 状态页（`/`）与 JSON（`/api/status`、`/healthz`）：路由计数/预算/冷却、审批模式、会话汇总。
@@ -98,14 +103,14 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 
 ## 当前状态
 
-- 测试：树内 `#[test]` 函数 1,942 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
+- 测试：树内 `#[test]` 函数 1,947 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
   `cargo test --workspace --no-fail-fast` 实跑 **1,969 passed / 0 failed / 0 ignored**（133 个测试结果集）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
-  **29/29**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
+  **34/34**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
   `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 auto-pass）与 parity guard 通过。
-  （静态 `#[test]` 计数 1,942：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  （静态 `#[test]` 计数 1,947：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
-  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试。）
+  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试；2026-12-24 迭代新增 5 个：审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1。）
 - 等价性证据（2026-12-22）：`parity/reports/parity-0.1.6-2026-12-21.json` 记录了在 Windows 上重录的 **0.1.6** 差分结果：
   **124/124 pass、0 fail、0 baseline drift**（cli 39 / http 40 / session 5 / fuzz 40），来源字段与 `UPSTREAM.lock`
   一致（`upstream.version=0.1.6`、`tree_sha256`、`generated_at`、`source_digest`）；124 条 `parity/baselines` 均为

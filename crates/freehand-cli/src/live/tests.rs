@@ -162,3 +162,39 @@ fn settings_are_written_with_pythons_layout() {
     assert!(text.starts_with(&prefix), "{text}");
     assert!(text.ends_with("}\n"), "{text}");
 }
+
+#[test]
+fn the_interactive_shell_command_goes_through_the_approval_gate() {
+    let dir = std::env::temp_dir().join(format!("fh-live-gate-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    // 没有 extras.json：保持核心命令行行为（不装门）。
+    assert!(approval_refusal_in(&dir, "rm -rf /tmp/x", false).unwrap().is_none());
+    std::fs::write(
+        dir.join("extras.json"),
+        r#"{"approval":{"enabled":true,"mode":"deny"}}"#,
+    )
+    .unwrap();
+    assert!(approval_refusal_in(&dir, "rm -rf /tmp/x", false).unwrap().is_some());
+    assert!(
+        approval_refusal_in(&dir, "rm -rf /tmp/x", true).unwrap().is_none(),
+        "--yolo allows"
+    );
+    assert!(approval_refusal_in(&dir, "cargo test", false).unwrap().is_none());
+    assert!(
+        approval_refusal_in(&dir, "cmd /c \"del /f/s/q C:/x\"", false)
+            .unwrap()
+            .is_some(),
+        "interpreter chains go through the same rules"
+    );
+    // 损坏的 extras.json 与未知模式：失败关闭。
+    std::fs::write(dir.join("extras.json"), "{not json").unwrap();
+    assert!(approval_refusal_in(&dir, "cargo test", false).is_err());
+    std::fs::write(
+        dir.join("extras.json"),
+        r#"{"approval":{"enabled":true,"mode":"weird"}}"#,
+    )
+    .unwrap();
+    assert!(approval_refusal_in(&dir, "cargo test", false).is_err());
+    let _ = std::fs::remove_dir_all(&dir);
+}
