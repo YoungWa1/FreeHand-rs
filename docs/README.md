@@ -4,7 +4,7 @@
 
 ## 当前状态（2026-12-23）
 
-- 2026-12-24 迭代（`docs/30` 第一至十批及补完，完成状态见 `docs/30` §九、台账 `docs/07` 289～304）：审批门绕过加固与桌面首次启动默认 deny、更新通道收紧（无签名不自动安装、打包态忽略本地 feed）、私钥卫生与 `desktop/build` 入库、发布脚本 `-DryRun`、SSE 空行分帧与 `docs/18` 修正；静态测试 1,959、桌面 34/34；第四批含 bash 默认剔除密钥环境变量、桌面默认 DPAPI、actions 固定 SHA、contract.draft 归档、0.1.6.13 基准与 server 复用 core::jsonpy；第五批 `freehand-server` 4 处共享 Tokio runtime（`crates/freehand-server/src/runtime.rs`）；第六批 `blocking::Client` 按超时复用（`workbench/src/http_client.rs`、`cli/auth.rs`）与 `live.rs` worker 共享 runtime；第七批 TUI 上下文压缩 slam 动画（`TranscriptEdit` 事件、`App::slam`、4 行 stage 与结果行入 log）；第八批 Electron 体积分析（`docs/28` §1.1.1）与 200 MB 打包告警；第九批 `electronLanguages` 仅打包 zh-CN/en-US、`Find-VsDevCmd` 优先 vswhere（`env.ps1`）并接入构建脚本、08/09/19/21 四个历史文档归档 `docs/archive/`。
+- 2026-12-24 迭代（`docs/30` 第一至十批及补完，完成状态见 `docs/30` §九、台账 `docs/07` 289～305）：审批门绕过加固与桌面首次启动默认 deny、更新通道收紧（无签名不自动安装、打包态忽略本地 feed）、私钥卫生与 `desktop/build` 入库、发布脚本 `-DryRun`、SSE 空行分帧与 `docs/18` 修正；静态测试 1,959、桌面 34/34；第四批含 bash 默认剔除密钥环境变量、桌面默认 DPAPI、actions 固定 SHA、contract.draft 归档、0.1.6.13 基准与 server 复用 core::jsonpy；第五批 `freehand-server` 4 处共享 Tokio runtime（`crates/freehand-server/src/runtime.rs`）；第六批 `blocking::Client` 按超时复用（`workbench/src/http_client.rs`、`cli/auth.rs`）与 `live.rs` worker 共享 runtime；第七批 TUI 上下文压缩 slam 动画（`TranscriptEdit` 事件、`App::slam`、4 行 stage 与结果行入 log）；第八批 Electron 体积分析（`docs/28` §1.1.1）与 200 MB 打包告警；第九批 `electronLanguages` 仅打包 zh-CN/en-US、`Find-VsDevCmd` 优先 vswhere（`env.ps1`）并接入构建脚本、08/09/19/21 四个历史文档归档 `docs/archive/`。
 - 版本：`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.13`；桌面壳 `desktop/package.json` 的 `version = 0.1.6`、`freehandProductVersion = 0.1.6.13`。GitHub Release `v0.1.6.12` / `v0.1.6.13` 已发布（Electron + TypeScript 桌面壳、无签名清单）；`v0.1.6.13` 修复 Electron 自动更新在无签名清单时回退 Release 资产 SHA-256（安装包 168,780,338 B，SHA256 `04a176a7…d47e`，见 `docs/07` 286）。
 - 桌面壳：**Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`；electron-builder 解包 + `desktop/installer.nsi` NSIS 安装包；Rust 统一运行时 `freehand-rs.exe` 与 `web/` 随包分发）。原 **Tauri v2** 壳与 `freehand-desktop-core` crate 已于 2026-12-23 删除（`8d5c031`）；文档中仍写 Tauri 的 `05/08/09/10/12/archive/audit` 等章节为历史口径，**现行桌面说明以 `docs/25` §6、`docs/26` §5、`README` 为准**。
 - 上游基准：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（`vendor/freehand-0.1.6`）。
@@ -146,6 +146,7 @@ Rust 侧预计 2.0–2.6 万行（不含测试），其中 runtime 约 8–9k �
 | 2 | **跟随上游：前端不偏离原项目** | `web/` 保持上游原样，不为 Tauri 改造。文件拖拽通过**独立 shim 层**桥接（新增文件，不修改 `app.js`）：shim 监听 Tauri 的 `onDragDropEvent`，把路径注入成原前端期望的 `File`/`DataTransfer` 形状。若上游自身改了拖拽实现，本实现跟随上游，删除 shim。 |
 | 3 | **workbench 计数以 0.1.3 为准：19 GET / 18 POST** | 0.1.3 新增 `limits`、`model-metadata`（GET）与 `limits-install`（POST），0.1.3 前端真实调用它们（`web/workbench.js`），所以分发表必须是 **19 GET / 18 POST**，回退成 17/17 会让这三个功能 404。旧口径"19 是全站 POST 总数"是 0.1.1 时代的算法（17 个 workbench + 2 条 Web 路由）；按同一算法，0.1.3 是 **18 + 2 = 20**。注意 `docs/03` 的 57 条路由编号（30 GET / 27 POST）是另一套全站计数，两者不要混用。 |
 | 4 | **不交付任何重构代码** | 本目录只交付文档。所有实现细节以**规格 + 伪代码 + 逐字字符串**表达；验收机制（夹具生成器）以设计说明形式给出，不提供可运行脚本。 |
+| 5 | **决策七（2026-12-24）：CLI/Web 凭据默认不加密，桌面默认加密** | 选 A：CLI/Web 的 `FREEHAND_ENCRYPT_AUTH` 默认关闭（显式 `=1` 才用 DPAPI 信封），维持 `auth.json` 与上游字节契约；桌面打包版启动本地服务默认 `FREEHAND_ENCRYPT_AUTH=1`（显式 `0` 可关），默认保护凭据。 |
 
 ## 文档状态
 
