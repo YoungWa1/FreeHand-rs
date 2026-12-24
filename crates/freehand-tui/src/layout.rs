@@ -26,6 +26,10 @@ const END: usize = 90;
 const HOLD: usize = 45;
 const FPS: f64 = 30.0;
 const PULSE: f64 = 1.2;
+/// The slam's clock rate in frames per second (`meter.FPS`).
+pub const SLAM_FPS: f64 = FPS;
+/// Total frames a slam runs (`meter.TOTAL = 2 * TRAVEL + WAIT + END + HOLD`).
+pub const SLAM_TOTAL: f64 = (2 * TRAVEL + WAIT + END + HOLD) as f64;
 
 /// `tui.SHORTCUTS`: the help screen's keys, filled down the columns so related keys stay together.
 pub const SHORTCUTS: [(&str, &str); 18] = [
@@ -215,6 +219,11 @@ pub struct Slam {
 }
 
 impl Slam {
+    /// Whether the animation has finished (`meter.Slam.done`).
+    pub fn done(&self, frame: f64) -> bool {
+        frame >= SLAM_TOTAL
+    }
+
     pub fn new(before: f64, after: f64, note: impl Into<String>) -> Self {
         Slam {
             before: before.clamp(0.0, 1.0),

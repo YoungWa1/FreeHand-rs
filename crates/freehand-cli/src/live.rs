@@ -2438,6 +2438,18 @@ fn observed_event(kind: &str, data: &Value) -> Option<Value> {
             }
             Some(event)
         }
+        EventKind::TranscriptEdit => {
+            // 只有带令牌估计的编辑才转给 TUI（触发上下文压缩动画，IT-7）；否则保持原有的丢弃行为。
+            if data.get("tokens_after_est").is_some_and(|value| !value.is_null()) {
+                let mut event = data.clone();
+                if let Value::Object(map) = &mut event {
+                    map.insert("type".into(), json!("transcript_edit"));
+                }
+                Some(event)
+            } else {
+                None
+            }
+        }
         _ => None,
     }
 }

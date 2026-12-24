@@ -2035,8 +2035,8 @@ fn request_models(url: &str, token: &str, provider: &str, timeout: f64) -> Resul
     if url.trim_end_matches('/') == "/models" {
         return Err(ListError::unknown(""));
     }
-    let client = cached_plain_http_client(std::time::Duration::from_secs_f64(timeout.max(0.001)))
-        .map_err(ListError::unknown)?;
+    let client =
+        cached_plain_http_client(std::time::Duration::from_secs_f64(timeout.max(0.001))).map_err(ListError::unknown)?;
     let mut request = client.get(url).header("Accept", "application/json");
     if provider == freehand_providers::ANTHROPIC {
         request = request

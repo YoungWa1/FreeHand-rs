@@ -198,3 +198,15 @@ fn the_interactive_shell_command_goes_through_the_approval_gate() {
     assert!(approval_refusal_in(&dir, "cargo test", false).is_err());
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn a_transcript_edit_with_a_token_estimate_reaches_the_interface() {
+    let event = observed_event(
+        "transcript_edit",
+        &json!({"tokens_before": 48_000, "tokens_after_est": 9_600, "when": "threshold", "viewed": []}),
+    )
+    .expect("a token-estimated edit is forwarded for the TUI slam");
+    assert_eq!(event["type"], json!("transcript_edit"));
+    assert_eq!(event["tokens_after_est"], json!(9_600));
+    assert!(observed_event("transcript_edit", &json!({"before": 1, "after": 2})).is_none());
+}

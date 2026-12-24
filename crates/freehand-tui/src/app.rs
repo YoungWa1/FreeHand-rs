@@ -32,7 +32,7 @@ use crate::ask::{Answer, Interaction, Question};
 use crate::commands::{self, Input, LoginUpdate, Session};
 use crate::event_kind::EventKind;
 use crate::input::{self, Action, Context, Finding, Mode};
-use crate::layout::{FooterState, Hint, Layout};
+use crate::layout::{FooterState, Hint, Layout, Slam, SLAM_FPS};
 use crate::log::LogState;
 use crate::render::{fit, Renderer};
 
@@ -156,6 +156,12 @@ pub struct EmptySession;
 impl Session for EmptySession {}
 
 /// One interactive session, as a value: the loop it is driven by lives in `freehand-cli`.
+/// 正在播放的上下文压缩动画（IT-7，2026-12-24）：`Slam` 状态机 + 开始时刻。
+pub struct ActiveSlam {
+    pub slam: Slam,
+    pub started: Instant,
+}
+
 pub struct App {
     /// The screen. Between events this is the authority; [`Renderer`] owns the same log while it renders.
     pub log: LogState,
@@ -244,6 +250,8 @@ pub struct App {
     menu_dismissed: bool,
     /// The last status-line output [`App::pump`] saw, so a background update marks the frame dirty.
     status_line: Option<String>,
+    /// 上下文压缩动画（`transcript_edit` 触发，播放完成把结果行推入 log）。
+    pub slam: Option<ActiveSlam>,
 }
 
 impl App {
@@ -322,6 +330,7 @@ impl App {
             busy_since: None,
             menu_dismissed: false,
             status_line: None,
+            slam: None,
         }
     }
 
@@ -1400,10 +1409,51 @@ impl App {
         changed
     }
 
+    /// `ui.Interactive.context_edited`：把 `transcript_edit` 事件变为上下文压缩动画（IT-7，2026-12-24）。
+    /// 差值 ≤0.005、无窗口/无令牌估计或 `viewed` 为真时不播放（与上游一致）。
+    fn apply_transcript_edit(&mut self, event: &Value) {
+        if event.get("viewed").is_some_and(|viewed| match viewed {
+            Value::Bool(flag) => *flag,
+            Value::Array(items) => !items.is_empty(),
+            _ => false,
+        }) {
+            return;
+        }
+        let status = self.session.status();
+        let Some(window) = status.context_window.filter(|window| *window > 0) else {
+            return;
+        };
+        let before = status.context_used as f64 / window as f64;
+        let Some(tokens_after) = event.get("tokens_after_est").and_then(Value::as_f64) else {
+            return;
+        };
+        let after = (tokens_after / window as f64).min(1.0);
+        if (after - before).abs() <= 0.005 {
+            return;
+        }
+        let by_model = event.get("when").and_then(Value::as_str).unwrap_or("") != "between turns";
+        let note = edit_note(event);
+        let slam = if by_model {
+            Slam::new(before, after, note)
+        } else {
+            Slam::by_user(before, after, note)
+        };
+        self.slam = Some(ActiveSlam {
+            slam,
+            started: Instant::now(),
+        });
+    }
+
+    /// 是否有动画正在播放（TUI 主循环据此提高重绘频率，IT-7）。
+    pub fn animating(&self) -> bool {
+        self.slam.is_some()
+    }
+
     fn apply_event(&mut self, event: &Value) {
         let kind = EventKind::from_str(event_kind(event));
         match kind {
             Some(EventKind::TurnEnd) | Some(EventKind::Interrupt) => self.finish_turn(event),
+            Some(EventKind::TranscriptEdit) => self.apply_transcript_edit(event),
             _ => {
                 // Keep the placeholder newest: take it away, let the event print, put it back.
                 if let Some(id) = self.running.take() {
@@ -1677,13 +1727,31 @@ impl App {
         } else {
             Vec::new()
         };
-        let chrome = 1 + menu.len() + help.len() + typed.len() + question.len() + status.len();
+        let mut footer_state = self.footer_state();
+        let mut stage_lines: Vec<String> = Vec::new();
+        let mut stage_done: Option<String> = None;
+        if let Some(active) = self.slam.as_ref() {
+            let clock = active.started.elapsed().as_secs_f64() * SLAM_FPS;
+            if active.slam.done(clock) {
+                stage_done = Some(active.slam.line());
+            } else {
+                let origin = self.layout.footer_origin(&footer_state);
+                stage_lines = self.layout.stage(&active.slam, clock, origin, footer_state.kind);
+            }
+        }
+        if let Some(line) = stage_done {
+            // 舞台关闭：结果行推入 scrollback（上游 `release(("transcript_edit", data))`），下一帧起不再占位。
+            self.slam = None;
+            let _ = self.log.push(vec![line]);
+        }
+        footer_state.staging = !stage_lines.is_empty();
+        let chrome = 1 + stage_lines.len() + menu.len() + help.len() + typed.len() + question.len() + status.len();
         let log_height = self.layout.height.saturating_sub(chrome);
         let view = self.log.view(log_height);
         let mut lines = self.painted_lines(view);
         if let Some((typed_row, col)) = input_cursor_at {
             // The input is drawn after the log, menu, help panel and before modal questions/footer.
-            let row = lines.len() + menu.len() + help.len() + typed_row;
+            let row = lines.len() + menu.len() + help.len() + stage_lines.len() + typed_row;
             if row < self.layout.height {
                 self.input_cursor = Some((row, col));
             }
@@ -1702,10 +1770,11 @@ impl App {
         }
         lines.extend(menu);
         lines.extend(help);
+        lines.extend(stage_lines);
         lines.extend(self.painted_lines(typed));
         lines.extend(question);
         lines.extend(status);
-        lines.push(self.footer());
+        lines.push(self.layout.footer(&footer_state));
         lines
     }
 
@@ -1724,7 +1793,8 @@ impl App {
         }
     }
 
-    fn footer(&self) -> String {
+    /// 构造 footer 的状态（`tui.InputArea._help`）；`staging` 在 slam 活动时让上下文条位置留空。
+    fn footer_state(&self) -> FooterState {
         let status = self.session.status();
         let model = if status.model.is_empty() {
             "freehand".to_string()
@@ -1756,7 +1826,8 @@ impl App {
             .filter(|window| *window > 0)
             .map(|window| status.context_used as f64 / window as f64);
         state.tail = status.cost;
-        self.layout.footer(&state)
+        state.staging = self.slam.is_some();
+        state
     }
 
     // ---- editing helpers ---------------------------------------------------------------------------------------- //
@@ -2105,6 +2176,46 @@ pub fn command_table() -> Vec<(&'static str, &'static str)> {
         }
     }
     out
+}
+
+/// `ui.kfmt`：令牌数缩写（K/M）。
+fn kfmt_tokens(value: f64) -> String {
+    if value >= 1_000_000.0 {
+        format!("{:.1}M", value / 1_000_000.0)
+    } else if value >= 1_000.0 {
+        format!("{:.1}K", value / 1_000.0)
+    } else {
+        format!("{}", value.trunc() as i64)
+    }
+}
+
+/// `ui.edit_note`：`"48.2K → ≈9.6K tokens (-80%)"`；无令牌数时用 items 数。
+fn edit_note(data: &Value) -> String {
+    let t0 = data.get("tokens_before").and_then(Value::as_f64).unwrap_or(0.0);
+    let t1 = data.get("tokens_after_est").and_then(Value::as_f64);
+    let mut note = match t1 {
+        Some(t1) if t0 != 0.0 => format!(
+            "{} → ≈{} tokens ({:+.0}%)",
+            kfmt_tokens(t0),
+            kfmt_tokens(t1),
+            100.0 * (t1 - t0) / t0
+        ),
+        _ => format!(
+            "{} → {} items",
+            data.get("before").and_then(Value::as_u64).unwrap_or(0),
+            data.get("after").and_then(Value::as_u64).unwrap_or(0)
+        ),
+    };
+    let images = data.get("images_after").and_then(Value::as_i64).unwrap_or(0)
+        - data.get("images_before").and_then(Value::as_i64).unwrap_or(0);
+    if images != 0 {
+        note.push_str(&format!(
+            " · {:+} image{}",
+            images,
+            if images.abs() != 1 { "s" } else { "" }
+        ));
+    }
+    note
 }
 
 fn event_kind(event: &Value) -> &str {
@@ -2567,5 +2678,97 @@ mod color_tests {
         assert!(!fence, "the closer flips it back");
         let text = painted_line(&DARK, "plain answer", &mut fence);
         assert!(text.starts_with(&sgr(role_hex("text"))), "{text:?}");
+    }
+}
+
+#[cfg(test)]
+mod slam_tests {
+    use super::*;
+    use crate::commands::{Session, Status};
+
+    struct SlamSession;
+    impl Session for SlamSession {
+        fn status(&self) -> Status {
+            Status {
+                context_used: 48_000,
+                context_window: Some(100_000),
+                ..Status::default()
+            }
+        }
+    }
+
+    fn app() -> App {
+        App::with_parts(
+            100,
+            24,
+            Mode::FullScreen,
+            Box::new(SlamSession),
+            Box::new(NotConnected::default()),
+        )
+    }
+
+    #[test]
+    fn edit_note_matches_upstream_tokens_and_images() {
+        assert_eq!(
+            edit_note(&json!({"tokens_before": 48_200, "tokens_after_est": 9_600})),
+            "48.2K → ≈9.6K tokens (-80%)"
+        );
+        assert_eq!(
+            edit_note(&json!({
+                "tokens_before": null, "tokens_after_est": null, "before": 10, "after": 12,
+                "images_before": 0, "images_after": 2
+            })),
+            "10 → 12 items · +2 images"
+        );
+    }
+
+    #[test]
+    fn a_transcript_edit_starts_the_slam_stage_and_finishes_into_the_log() {
+        let mut app = app();
+        app.apply_event(&json!({
+            "type": "transcript_edit",
+            "when": "threshold",
+            "tokens_before": 48_000,
+            "tokens_after_est": 9_600,
+            "viewed": [],
+            "images_before": 0,
+            "images_after": 0,
+            "before": 10,
+            "after": 10,
+        }));
+        assert!(app.animating(), "the slam must start");
+        let frame = app.frame();
+        assert_eq!(
+            frame
+                .iter()
+                .filter(|line| line.contains("The model is editing its own context"))
+                .count(),
+            1,
+            "{frame:?}"
+        );
+        // 时间推进到动画结束：stage 消失，结果行进 log。
+        app.slam.as_mut().unwrap().started = Instant::now() - Duration::from_secs(10);
+        let frame = app.frame();
+        assert!(!app.animating(), "the slam ends at SLAM_TOTAL frames");
+        assert!(
+            frame
+                .iter()
+                .any(|line| line.contains("The model edited its own context")),
+            "{frame:?}"
+        );
+    }
+
+    #[test]
+    fn viewed_or_tiny_edits_do_not_start_the_slam() {
+        let mut app = app();
+        app.apply_event(&json!({
+            "type": "transcript_edit", "tokens_before": 48_000, "tokens_after_est": 9_600,
+            "viewed": [{"w": 1, "h": 1}]
+        }));
+        assert!(!app.animating());
+        app.apply_event(&json!({
+            "type": "transcript_edit", "tokens_before": 48_000, "tokens_after_est": 47_900, "viewed": []
+        }));
+        assert!(!app.animating());
     }
 }

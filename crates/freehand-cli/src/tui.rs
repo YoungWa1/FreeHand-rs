@@ -216,11 +216,11 @@ fn run_full_screen_with(
                 dirty = true;
             }
         }
-        if dirty || app.is_busy() || login_pending {
+        if dirty || app.is_busy() || login_pending || app.animating() {
             draw(&mut app)?;
             dirty = false;
         }
-        let tick = if app.is_busy() || login_pending {
+        let tick = if app.is_busy() || login_pending || app.animating() {
             TICK_BUSY
         } else {
             TICK_IDLE
