@@ -58,6 +58,7 @@
   `last_good` 的复制改为 hardlink/写时复制（Windows 用 `ReplaceFile`/卷影语义），减少一份全量写入。
 - **收益**：长会话（数百轮、万级 items）写放大与延迟显著下降；对 SSD 寿命更好。
 - **代价/风险**：中。磁盘格式属于兼容面，需要迁移与回滚测试；建议先做 `last_good` 优化，再评估日志化。
+- **进展（2026-12-24，IT-11 评估）**：`save_transcript` 已有两项不改格式的减写——内容未变的保存跳过整份重写（`skipped_write_stats`），`transcript.last_good.json` 用硬链接/回退复制（`link_over`，`docs/02` §2.1）；按 `docs/benchmarks.md` 2026-12-18 长会话基准（0.1.5.44 冷恢复 `cold_ms` 已非瓶颈），**append-only 事件日志评估后暂不实施**：保持 `transcript.json` 与上游字节互操作与原子替换语义，避免迁移/回滚与双写复杂度；重启条件为出现 10 万消息级真实会话或冷恢复成为可感知瓶颈。
 
 ### 1.3 会话列表/搜索/文件遍历（P1→P2）
 - **证据**：`store::list` 逐 session 读 `session.json` 和 `.state/meta.json`（已避免解析 transcript，这是之前的优化）；
