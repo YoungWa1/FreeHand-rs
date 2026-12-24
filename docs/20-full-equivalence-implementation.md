@@ -1,6 +1,6 @@
 # 20 · 全量等价实现程序（FreeHand 0.1.4 → freehand-rs）
 
-> 目标：把 `docs/18-implementation-differences.md`、`docs/19-vs-upstream-0.1.1.md`、`docs/audit/G-upstream-0.1.4.md`
+> 目标：把 `docs/18-implementation-differences.md`、`docs/archive/19-vs-upstream-0.1.1.md`、`docs/audit/G-upstream-0.1.4.md`
 > 里登记的所有**行为差异**逐项消除，直到“全量等价”。每一项都是独立的 PR 级改动，必须带测试并复跑 parity。
 > 结论先写：**共 8 项差距 + 3 项平台 N/A + 1 项外部阻塞（签名私钥）**。下面按“影响 × 风险”给出执行顺序。
 

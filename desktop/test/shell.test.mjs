@@ -92,6 +92,7 @@ test("packaged builds enable Electron fuses and only declare the Windows target 
   assert.equal(fuses.enableNodeCliInspectArguments, false);
   assert.equal(fuses.onlyLoadAppFromAsar, true);
   assert.equal(fuses.enableEmbeddedAsarIntegrityValidation, true);
+  assert.deepEqual(manifest.build.electronLanguages, ["zh-CN", "en-US"], "only the shipped locales are bundled");
   // No mac/linux builder targets: the stage only packages the Windows runtime and NSIS installer.
   assert.equal(manifest.build.mac, undefined);
   assert.equal(manifest.build.linux, undefined);

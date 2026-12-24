@@ -823,3 +823,4 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 第六批（IT-11 blocking Client 复用与 worker runtime）：`freehand-workbench/src/http_client.rs` 按 (timeout, UA) 复用（`mcp.rs`/`catalog.rs`），`freehand-cli/src/auth.rs::request_models` 按超时缓存，`live.rs` worker 改用共享 runtime；`routes_settings.rs` discovery 客户端保持每次新建（DNS pin）。台账 `docs/07` 294。
 - 第七批（IT-7 TUI slam 动画）：`transcript_edit` 事件与 `App::slam` 状态、`footer_state` staging、4 行 stage 与结果行入 log、主循环动画 tick、`SLAM_FPS`/`SLAM_TOTAL`/`Slam::done` 接线；新增测试 4。验证：全量 1,981 passed / 0 failed / 0 ignored（132 结果集）、gates 4/4、静态 1,953。台账 `docs/07` 295。
 - 第八批（IT-11 体积分析）：`docs/28` §1.1.1 记录 Electron 解包 385 MB 构成与 168.8 MB 安装包；`package-exe.ps1` 超过 200 MB 打印警告。台账 `docs/07` 296。
+- 第九批（IT-8/9/11/12）：`electronLanguages` 限定 zh-CN/en-US；`env.ps1::Find-VsDevCmd`（vswhere 优先）接入 3 个构建脚本；`docs/08/09/19/21` 四个历史文档归档 `docs/archive/` 并更新引用与索引。台账 `docs/07` 297。

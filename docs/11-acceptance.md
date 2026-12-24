@@ -2,7 +2,7 @@
 
 本文回答：**每一项怎么验、判据是什么、要留下什么证据**。
 
-配套：判据体系来自 [01-alignment.md](01-alignment.md)，阶段划分来自 [05-plan.md](05-plan.md) 与 [09-phase0-plan.md](09-phase0-plan.md)，差异台账见 [07-reconciliation.md](07-reconciliation.md)。
+配套：判据体系来自 [01-alignment.md](01-alignment.md)，阶段划分来自 [05-plan.md](05-plan.md) 与 [09-phase0-plan.md](archive/09-phase0-plan.md)，差异台账见 [07-reconciliation.md](07-reconciliation.md)。
 
 ---
 

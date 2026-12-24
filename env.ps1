@@ -212,3 +212,26 @@ if (-not $Quiet -and $problems.Count -gt 0) {
 # dot-source 会把函数留在调用者作用域；这个助手只属于本文件。
 Remove-Item Function:\Test-DirWritable -ErrorAction SilentlyContinue
 Remove-Variable problems -Scope Local -ErrorAction SilentlyContinue
+
+# ---- Visual Studio 定位（IT-12，2026-12-24）------------------------------------------------------------- //
+# 优先 vswhere 查找已安装的 VS（不安装/不修改任何软件）；找不到再回退到本机已知的 BuildTools/Community 路径。
+function Find-VsDevCmd {
+    $vswhere = Join-Path ${env:ProgramFiles(x86)} 'Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        foreach ($root in @(& $vswhere -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath 2>$null)) {
+            if ($root) {
+                $candidate = Join-Path $root 'Common7\Tools\VsDevCmd.bat'
+                if (Test-Path -LiteralPath $candidate) { return $candidate }
+            }
+        }
+    }
+    foreach ($candidate in @(
+        'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat',
+        'C:\Program Files\Microsoft Visual Studio\2022\Community\Common7\Tools\VsDevCmd.bat',
+        'C:\Program Files\Microsoft Visual Studio\2022\Professional\Common7\Tools\VsDevCmd.bat',
+        'C:\Program Files\Microsoft Visual Studio\2022\Enterprise\Common7\Tools\VsDevCmd.bat'
+    )) {
+        if (Test-Path -LiteralPath $candidate) { return $candidate }
+    }
+    return $null
+}

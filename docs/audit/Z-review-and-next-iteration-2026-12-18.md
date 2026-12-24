@@ -158,7 +158,7 @@ an_unreachable:  GET http://127.0.0.1:P/api.json  → 打到 concurrent 的 Fake
 
 **给下一次会话**：
 - 先读：本文 `docs/audit/Z`、`docs/audit/X` §8、`docs/28` §9、`docs/18` L-68–L-78、`docs/README` 当前执行路线。
-- 本文取代 `docs/21-self-iteration-plan.md` 作为**当前轮**迭代清单（`docs/21` 保留 0.1.5 时期的历史计划，其 I1–I8 已不再反映现状）。
+- 本文取代 `docs/archive/21-self-iteration-plan.md` 作为**当前轮**迭代清单（`docs/21` 保留 0.1.5 时期的历史计划，其 I1–I8 已不再反映现状）。
 - 当前提交 `0d45571`；本轮只改文档，未改产品代码。
 - 不要重新引入已关闭项（见 `docs/21` §7 列表：steer、真流式、calltrace 开关、模型发现、Google JWT、桌面 updater、TUI 颜色/历史）。
 - 不要删除：`opencode-go`、`x-opencode-session`、Windows 路径。

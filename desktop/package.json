@@ -26,6 +26,7 @@
   "build": {
     "appId": "com.freehand.rs",
     "productName": "FreeHand-rs",
+    "electronLanguages": ["zh-CN", "en-US"],
     "npmRebuild": false,
     "directories": {
       "output": "dist-app"

@@ -23,8 +23,8 @@ $ErrorActionPreference = 'Stop'
 
 . (Join-Path $PSScriptRoot 'env.ps1') -Quiet
 
-$vs = 'C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat'
-if (-not (Test-Path -LiteralPath $vs)) {
+$vs = Find-VsDevCmd
+if (-not $vs -or -not (Test-Path -LiteralPath $vs)) {
     Write-Error ("找不到 VsDevCmd.bat：$vs`n" +
         'MSVC 的 link.exe 只能从这里取得；本机应装 VS 2022 BuildTools（未安装时不要在源码里找替代方案）。')
     exit 1

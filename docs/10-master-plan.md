@@ -37,8 +37,8 @@
 | 21 | 06-impl-desktop.md | 8 | 桌面端实现+验证 | R-P0-17~24、R-M7-07~12 | P0/M7 |
 | 22 | 06-impl-extras.md | 6 | 外围实现+验证 | R-M8-11~18 | M8 |
 | 23 | 07-reconciliation.md | 6 | 三方对照规程 + 200 条差异台账 | R-G-15~17 | 全程 |
-| 24 | 08-phase0-frontend-desktop.md | 6 | Phase 0 路线 | R-P0-01~09 | P0 |
-| 25 | 09-phase0-plan.md | 11 | Phase 0 详细方案与进度 | R-P0-25~33 | P0 |
+| 24 | archive/08-phase0-frontend-desktop.md | 6 | Phase 0 路线 | R-P0-01~09 | P0 |
+| 25 | archive/09-phase0-plan.md | 11 | Phase 0 详细方案与进度 | R-P0-25~33 | P0 |
 | 26 | 10-master-plan.md | 8 | 本文（总纲） | — | 全程 |
 | 27 | 11-acceptance.md | 9 | 验收判据与证据 | 全部验收ID | 全程 |
 | 28 | 12-manual-walkthrough.md | 5 | Phase 0 手工验收单 | P0 手工项 | P0 |
@@ -48,7 +48,7 @@
 | 32 | 16-upstream-tracking.md | 12 | 上游基准与升级流程 | 升级 | 全程 |
 | 33 | 17-parity-strategy.md | 6 | parity 策略与限度 | 验收 | 全程 |
 | 34 | 18-implementation-differences.md | 2 | Rust↔Python 方法差异 | 方法差异 | 全程 |
-| 35 | 19-vs-upstream-0.1.1.md | 6 | 0.1.1 快照还原度对照 | 复核 | 全程 |
+| 35 | archive/19-vs-upstream-0.1.1.md | 6 | 0.1.1 快照还原度对照 | 复核 | 全程 |
 
 **读法**：1→2→3→(4/5/6…按模块)→23→24→25。`10`/`11` 常备。
 

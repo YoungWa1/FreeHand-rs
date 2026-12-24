@@ -4,7 +4,7 @@
 
 ## 当前状态（2026-12-23）
 
-- 2026-12-24 迭代（`docs/30` 第一至八批，完成状态见 `docs/30` §九、台账 `docs/07` 289～296）：审批门绕过加固与桌面首次启动默认 deny、更新通道收紧（无签名不自动安装、打包态忽略本地 feed）、私钥卫生与 `desktop/build` 入库、发布脚本 `-DryRun`、SSE 空行分帧与 `docs/18` 修正；静态测试 1,953、桌面 34/34；第四批含 bash 默认剔除密钥环境变量、桌面默认 DPAPI、actions 固定 SHA、contract.draft 归档、0.1.6.13 基准与 server 复用 core::jsonpy；第五批 `freehand-server` 4 处共享 Tokio runtime（`crates/freehand-server/src/runtime.rs`）；第六批 `blocking::Client` 按超时复用（`workbench/src/http_client.rs`、`cli/auth.rs`）与 `live.rs` worker 共享 runtime；第七批 TUI 上下文压缩 slam 动画（`TranscriptEdit` 事件、`App::slam`、4 行 stage 与结果行入 log）；第八批 Electron 体积分析（`docs/28` §1.1.1）与 200 MB 打包告警。
+- 2026-12-24 迭代（`docs/30` 第一至九批，完成状态见 `docs/30` §九、台账 `docs/07` 289～297）：审批门绕过加固与桌面首次启动默认 deny、更新通道收紧（无签名不自动安装、打包态忽略本地 feed）、私钥卫生与 `desktop/build` 入库、发布脚本 `-DryRun`、SSE 空行分帧与 `docs/18` 修正；静态测试 1,953、桌面 34/34；第四批含 bash 默认剔除密钥环境变量、桌面默认 DPAPI、actions 固定 SHA、contract.draft 归档、0.1.6.13 基准与 server 复用 core::jsonpy；第五批 `freehand-server` 4 处共享 Tokio runtime（`crates/freehand-server/src/runtime.rs`）；第六批 `blocking::Client` 按超时复用（`workbench/src/http_client.rs`、`cli/auth.rs`）与 `live.rs` worker 共享 runtime；第七批 TUI 上下文压缩 slam 动画（`TranscriptEdit` 事件、`App::slam`、4 行 stage 与结果行入 log）；第八批 Electron 体积分析（`docs/28` §1.1.1）与 200 MB 打包告警；第九批 `electronLanguages` 仅打包 zh-CN/en-US、`Find-VsDevCmd` 优先 vswhere（`env.ps1`）并接入构建脚本、08/09/19/21 四个历史文档归档 `docs/archive/`。
 - 版本：`PRODUCT_VERSION = 0.1.6`，`APP_VERSION = 0.1.6.13`；桌面壳 `desktop/package.json` 的 `version = 0.1.6`、`freehandProductVersion = 0.1.6.13`。GitHub Release `v0.1.6.12` / `v0.1.6.13` 已发布（Electron + TypeScript 桌面壳、无签名清单）；`v0.1.6.13` 修复 Electron 自动更新在无签名清单时回退 Release 资产 SHA-256（安装包 168,780,338 B，SHA256 `04a176a7…d47e`，见 `docs/07` 286）。
 - 桌面壳：**Electron + TypeScript**（`desktop/src/*.ts` → `dist/*.js`；electron-builder 解包 + `desktop/installer.nsi` NSIS 安装包；Rust 统一运行时 `freehand-rs.exe` 与 `web/` 随包分发）。原 **Tauri v2** 壳与 `freehand-desktop-core` crate 已于 2026-12-23 删除（`8d5c031`）；文档中仍写 Tauri 的 `05/08/09/10/12/archive/audit` 等章节为历史口径，**现行桌面说明以 `docs/25` §6、`docs/26` §5、`README` 为准**。
 - 上游基准：`UPSTREAM.lock` = 0.1.6 / 51 文件 / 23,718 行 / tree `eb75c2b3fe7b1b5d7b19e89cbde07c4b10fa67a8d886dd083287d921d6e6a359`（`vendor/freehand-0.1.6`）。
@@ -42,16 +42,16 @@
 | [06-playbook.md](06-playbook.md) | 实现总纲：顺序、跨模块契约、验证流水线 | 动手前 |
 | `archive/06-impl-*.md`（已归档，共 9 份；索引见 [archive/README.md](archive/README.md)） | 逐模块实现手册（怎么原样实现、怎么验证） | 写某个模块时 |
 | [07-reconciliation.md](07-reconciliation.md) | 三方对照规程与已知差异台账 | 改文档/实现后 |
-| [08-phase0-frontend-desktop.md](08-phase0-frontend-desktop.md) | **历史（2026-12-23 起桌面壳已改为 Electron + TypeScript）**：阶段调整：先做前端与桌面端（当时为 Tauri），再启动 Rust 重构 | 历史参考 |
-| [09-phase0-plan.md](09-phase0-plan.md) | **历史（Tauri 时期）**：Phase 0 详细方案、IPC 契约、进度与实测结论；现行 Electron 壳见 `desktop/`、`docs/25` §6、`docs/26` §5 | 历史参考 |
+| [08-phase0-frontend-desktop.md](archive/08-phase0-frontend-desktop.md) | **历史（2026-12-23 起桌面壳已改为 Electron + TypeScript）**：阶段调整：先做前端与桌面端（当时为 Tauri），再启动 Rust 重构 | 历史参考 |
+| [09-phase0-plan.md](archive/09-phase0-plan.md) | **历史（Tauri 时期）**：Phase 0 详细方案、IPC 契约、进度与实测结论；现行 Electron 壳见 `desktop/`、`docs/25` §6、`docs/26` §5 | 历史参考 |
 | [10-master-plan.md](10-master-plan.md) | **总纲：一条主线、顺序、逐项要求** | **第二个读** |
 | [11-acceptance.md](11-acceptance.md) | **验收标准：每项怎么验、判据、证据** | **第三个读** |
 | [16-upstream-tracking.md](16-upstream-tracking.md) | 上游跟踪：基准锁、升级流程、未闭合项 | 升级上游时 |
 | [17-parity-strategy.md](17-parity-strategy.md) | parity 台架策略与"全绿"的限度 | 判断等价性时 |
 | [18-implementation-differences.md](18-implementation-differences.md) | **Rust ↔ Python 方法差异登记表（语言约束，不是缺陷）** | **写"看起来怪"的代码、或追上游升级前** |
-| [19-vs-upstream-0.1.1.md](19-vs-upstream-0.1.1.md) | **历史（2026-12-10）**：与 0.1.1 快照的逐域还原度对照、未还原点清单（2026-12-10 复核） | 判断"到底还原了多少"时 |
+| [19-vs-upstream-0.1.1.md](archive/19-vs-upstream-0.1.1.md) | **历史（2026-12-10）**：与 0.1.1 快照的逐域还原度对照、未还原点清单（2026-12-10 复核） | 判断"到底还原了多少"时 |
 | [20-full-equivalence-implementation.md](20-full-equivalence-implementation.md) | 全量等价实现程序与关闭记录 | 判断“还差什么”时 |
-| [21-self-iteration-plan.md](21-self-iteration-plan.md) | 0.1.5 时期的历史迭代计划（已被 audit/Z 取代） | 历史参考 |
+| [21-self-iteration-plan.md](archive/21-self-iteration-plan.md) | 0.1.5 时期的历史迭代计划（已被 audit/Z 取代） | 历史参考 |
 | [22-rust-idiom-equivalence.md](22-rust-idiom-equivalence.md) | **Rust 无法照搬时怎么等价实现**：判定四步、16 个案例、反模式、验证配方 | **动手前 / 判断"是否等价"时** |
 | [audit/P-independent-review-2026-12-13.md](audit/P-independent-review-2026-12-13.md) | 独立源码审查：实证缺陷、门禁现状、评分、修复记录 | 接手第一周 |
 | [audit/Q-upstream-equivalence-2026-12-13.md](audit/Q-upstream-equivalence-2026-12-13.md) | **对照上游 0.1.5 的等价性审查**：46 文件矩阵、已验证点、差异分类、parity 复跑路径 | **判断"是否完全等价"时** |
@@ -116,7 +116,7 @@
 **2026-12-13 独立源码审查与修复**：新增 [audit/P-independent-review-2026-12-13.md](audit/P-independent-review-2026-12-13.md)（约 520 行，含实证缺陷、门禁现状、评分、修复记录与两份对照审查）。当日已按报告修复：截断 GIF 头导致 `tokens::image_size` panic、`copilot_signin` 测试与 consent 行为漂移、TUI 命令分类正则因 look-around 无法编译（重定向被静默误判）、`last_good` 改为原子复制、桌面端启动失败改为对话框而非 panic、项目列表按路径身份去重（Windows 分隔符）、`cargo fmt`/`clippy -D warnings` 全绿、补 `rustfmt.toml`/`clippy.toml`/CI/release profile。门禁现状：`selfcheck --strict` no problems；`acceptance --strict` auto-pass 70 / auto-fail 0 / manual 46 / unknown 3（PASS）；全量测试 112 个二进制、1,734 项、0 failed、7 ignored（2026-12-13 实跑；不含桌面壳）。**上游 0.1.5 已在本机**（`E:\Agent\FreeHand-main\FreeHand-0.1.5`，`selfcheck` 校验 46 文件/tree 通过），但它是不带 Windows 补丁的干净版，在 `win32` 直接拒绝运行；`parity` 依赖的带补丁基线不在本机，因此仍只能引用历史报告——这是唯一未闭合的证据缺口，复跑路径见 `audit/Q` §6。
 
 
-需求方已调整优先级：**先在现有 Python 项目上把前端做好、用 Tauri 做出桌面端（Phase 0），再启动 Rust 重构（Phase 1）**。详见 [08-phase0-frontend-desktop.md](08-phase0-frontend-desktop.md)。
+需求方已调整优先级：**先在现有 Python 项目上把前端做好、用 Tauri 做出桌面端（Phase 0），再启动 Rust 重构（Phase 1）**。详见 [08-phase0-frontend-desktop.md](archive/08-phase0-frontend-desktop.md)。
 
 这套文档仍然是 Phase 1 的完整输入，只是不再是当前执行路径。
 

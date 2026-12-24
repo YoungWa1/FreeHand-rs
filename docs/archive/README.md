@@ -35,3 +35,10 @@
 | [06-impl-server.md](06-impl-server.md) | server.py / control.py → axum 实现手册：路由、静态资源、Bearer + ticket 鉴权、并发与 Agent 绑定、验证方案 | 同上：等价期逐行转录/实现对照材料，行号锚点已随上游版本漂移；实现方法/差异以 `docs/18`、状态机以 `docs/23` 为准 |
 | [06-impl-session.md](06-impl-session.md) | session / auth / compaction / inputs 实现手册：会话存储、设置合并、OAuth 登录（PKCE）、压缩、附件、并发锁 | 同上：等价期逐行转录/实现对照材料，行号锚点已随上游版本漂移；实现方法/差异以 `docs/18`、状态机以 `docs/23` 为准 |
 | [06-impl-tui.md](06-impl-tui.md) | TUI 实现手册：自绘 ANSI + 原生控制台的实现蓝图、输入时序、Windows 原生替换、验证方案 | 同上：等价期逐行转录/实现对照材料，行号锚点已随上游版本漂移；实现方法/差异以 `docs/18`、状态机以 `docs/23` 为准 |
+
+## 2026-12-24 归档（IT-9）
+
+- [08-phase0-frontend-desktop.md](08-phase0-frontend-desktop.md)：Tauri 时期 Phase 0 前端/桌面阶段总结（已被 Electron + TypeScript 壳取代，见 `docs/18` L-103）。
+- [09-phase0-plan.md](09-phase0-plan.md)：Tauri 时期 Phase 0 详细方案与进度。
+- [19-vs-upstream-0.1.1.md](19-vs-upstream-0.1.1.md)：与上游 0.1.1 快照的逐域还原度对照（现行对照见 `docs/18` / `docs/23`）。
+- [21-self-iteration-plan.md](21-self-iteration-plan.md)：0.1.5 时期迭代计划（已被 `docs/audit/Z-review-and-next-iteration-2026-12-18.md` 与本轮 `docs/30` 取代）。
