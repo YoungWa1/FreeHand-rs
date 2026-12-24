@@ -178,12 +178,15 @@ fn hit_path(redirect_uri: &str, path: &str, params: &[(&str, String)]) -> (u16, 
     stream.write_all(request.as_bytes()).unwrap();
     stream.flush().unwrap();
     let mut response = Vec::new();
-    // Windows reports `ConnectionReset` (10054) when the listener closes right after writing its answer; the bytes
-    // already read are the complete response. Treating that as fatal made this test flaky under load.
+    // Windows reports `ConnectionReset` (10054) or `ConnectionAborted` (10053) when the listener closes right
+    // after writing its answer; the bytes already read are the complete response. Treating either as fatal made
+    // this test flaky under load.
     if let Err(error) = stream.read_to_end(&mut response) {
-        assert_eq!(
-            error.kind(),
-            std::io::ErrorKind::ConnectionReset,
+        assert!(
+            matches!(
+                error.kind(),
+                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+            ),
             "read response: {error}"
         );
     }
