@@ -445,11 +445,12 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 
 ---
 
-## 10. 历史发布标签与安装包对应（2026-12-22 更新）
+## 10. 历史发布标签与安装包对应（2026-12-24 更新）
 
 - 已打标签：`v0.1.5.44 → 177e8b6`、`v0.1.5.45 → 7470ef1`、`v0.1.5.46 → 9d5b6a3`、`v0.1.6.0 → bbb852b`、`v0.1.6.1 → ba1b87e`、`v0.1.6.2 → 98e5359`、`v0.1.6.3 → 8725650`。
 - `v0.1.5.47`–`v0.1.5.51` 没有对应提交（当时改动未提交，见 R4 报告 §4.1），因此没有标签；其功能包含在 `0.1.6.0` 的提交历史中。
 - `0.1.6.0` 在 `APP_VERSION 0.1.6.0` 下有两个提交：初次迁移 `9d155f8`（15:36）与 R4 收尾 `bbb852b`（16:20）；标签 `v0.1.6.0` 指向最终提交 `bbb852b`。`dist/installer/` 只保留当前版本安装包，早期 0.1.6.0 产物已不在仓库内，不能用当前仓库复核其构建来源。
 - `0.1.6.2`：本地标签 `v0.1.6.2 → 98e5359`（18:12:41）；`dist/installer/FreeHand_0.1.6.2_x64-setup.exe` 构建于 18:27:19。
 - 当前 `0.1.6.3`：标签 `v0.1.6.3` 指向提交 `8725650`（parity/安全修复收尾）；`dist/installer/FreeHand_0.1.6.3_x64-setup.exe` 构建于 2026-12-22 08:42，13,732,619 字节，SHA256 `b19bb2db74f02ba6034ec65f5c859e0d4904dccb59345c5e92b1a1c3cb32c011`（与 `version.json` 一致）。
+- 当前 `0.1.6.14`：标签 `v0.1.6.14` 指向提交 `ef6fd5e`（`release: v0.1.6.14 (unsigned)`）；`dist/installer/FreeHand_0.1.6.14_x64-setup.exe` 156,537,420 字节，SHA256 `3197bdba4c14a84d2e24f402dc3acda468503f09a044c38daa938a8502acfdcc`；源码包 `dist/freehand-rs-src-0.1.6.14.zip` 8,175,020 字节，SHA256 `c373390355ea800501cc240a70796167e709327ffb98c73a4ceb79e9bada8299`；无签名清单发布（无 `update-manifest.json/.sig`）；Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.1.6.14`。
 - 出包时不自动打标签；发布后按本表人工补标，并保证 `dist/installer/version.json` 与标签对应。
