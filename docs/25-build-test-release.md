@@ -154,6 +154,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 ```
 
 2026-12-23 实测（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；桌面壳为 Electron + TypeScript：`npm test --prefix desktop` **34/34 通过**；前端 `node --test tools/web-tests/*.test.mjs` **25/25 通过**。
+2026-12-24 迭代实跑（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,975 passed / 0 failed / 0 ignored（132 个测试结果集）**；gates 三项 3/3；桌面壳 `npm test --prefix desktop` **34/34**；前端 **25/25**；静态 `#[test]` 计数 1,947。
 静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）：**1,947**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 5 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1）。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
@@ -217,7 +218,9 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 > 判定、汇总与退出码一致；`A-M0-02` 在 freehand-gates 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
 > 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo test -p freehand-gates --test gates repository_static_checks_pass` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
-119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-22 实跑：**119 auto-pass / 0 auto-fail / 0 manual / 0 unknown**（`A-M9-06` 因 0.1.6 parity 报告转 auto-pass），其中 existence 档只核对测试/夹具
+119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-24 实跑：**25 auto-pass（实判）/ 94 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（`A-M9-06` 因 0.1.6 parity 报告转 auto-pass）；2026-12-24 IT-5 起 existence 档只核对测试/夹具存在，**不再计入 auto-pass**，真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
+
+**可选依赖跳过（allow-list，2026-12-24）**：`skip_without_dependency` 只允许以下环境缺失项：桌面壳未打包产物（`four_entry_smoke` 的窗口/桌面项）、剪贴板/取图、Copilot 真机运行时（`FREEHAND_COPILOT_PYTHON`/官方 CLI 缺失）、上游 checkout 相关项（`A-M9-06` 的 parity 报告由已录报告承担）。CI 的 `test` 步骤输出 `SKIP count` 并写入 step summary；新增跳过项必须在台账说明。
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 
 ### 5.3 上游基线（只认仓库内 vendor）

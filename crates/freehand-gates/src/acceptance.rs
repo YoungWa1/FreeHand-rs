@@ -2557,8 +2557,15 @@ struct Row {
 }
 
 fn render_table(rows: &[Row]) -> String {
+    let status_label = |row: &Row| {
+        if row.status == PASS && row.strength == "existence" {
+            "existence"
+        } else {
+            row.status
+        }
+    };
     let id_width = rows.iter().map(|r| display_width(&r.id)).max().unwrap_or(0) + 2;
-    let status_width = rows.iter().map(|r| display_width(r.status)).max().unwrap_or(0) + 2;
+    let status_width = rows.iter().map(|r| display_width(status_label(r))).max().unwrap_or(0) + 2;
     let mut lines = vec![
         format!("{}{}证据", pad("编号", id_width), pad("状态", status_width)),
         format!(
@@ -2577,7 +2584,7 @@ fn render_table(rows: &[Row]) -> String {
         lines.push(format!(
             "{}{}{}",
             pad(&row.id, id_width),
-            pad(row.status, status_width),
+            pad(status_label(row), status_width),
             truncate(&detail, 118)
         ));
     }
@@ -2631,7 +2638,16 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         });
     }
     let count = |status: &str| rows.iter().filter(|r| r.status == status).count();
-    let (pass, fail, manual_n, unknown_n) = (count(PASS), count(FAIL), count(MANUAL), count(UNKNOWN));
+    // IT-5（2026-12-24）：existence 档只证明“测试/夹具存在”，不再计入 auto-pass；实判只统计 static/runtime。
+    let existence_n = rows
+        .iter()
+        .filter(|r| r.status == PASS && r.strength == "existence")
+        .count();
+    let pass = rows
+        .iter()
+        .filter(|r| r.status == PASS && r.strength != "existence")
+        .count();
+    let (fail, manual_n, unknown_n) = (count(FAIL), count(MANUAL), count(UNKNOWN));
     let auto_total = pass + fail;
     let mut warnings = Vec::new();
     if unknown_n > 0 {
@@ -2660,8 +2676,9 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             "generated_by": "cargo run -p freehand-gates -- acceptance (port of tools/acceptance.py)",
             "doc": "docs/11-acceptance.md",
             "criteria_count": rows.len(),
-            "summary": { PASS: pass, FAIL: fail, MANUAL: manual_n, UNKNOWN: unknown_n },
+            "summary": { PASS: pass, "existence": existence_n, FAIL: fail, MANUAL: manual_n, UNKNOWN: unknown_n },
             "auto_total": auto_total,
+            "existence_total": existence_n,
             "warnings": warnings,
             "criteria": criteria_json,
         });
@@ -2673,11 +2690,11 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             render_table(&rows),
             String::new(),
             format!(
-                "汇总：auto-pass {pass} · auto-fail {fail} · manual {manual_n} · unknown {unknown_n}（合计 {}）",
+                "汇总：auto-pass（实判）{pass} · existence 待人工 {existence_n} · auto-fail {fail} · manual {manual_n} · unknown {unknown_n}（合计 {}）",
                 rows.len()
             ),
-            format!("自动判据 {auto_total} 条（含 static / existence / runtime 三档证据强度，详见 --json 的 strength）。"),
-            "auto-pass 只表示本脚本能机械判定的部分成立：existence 档只核对测试/夹具存在与关键断言，未代替 cargo test；manual 的理由逐条写在上面。".to_string(),
+            format!("实判自动判据 {auto_total} 条（static / runtime 两档，详见 --json 的 strength）；existence 档 {existence_n} 条单独列出，不计入 auto-pass。"),
+            "auto-pass 只表示本脚本能机械判定的部分成立（static/runtime）；existence 档只核对测试/夹具存在与关键断言，不计入通过，也不代替 cargo test；manual 的理由逐条写在上面。".to_string(),
         ];
         for warning in &warnings {
             lines.push(format!("warning: {warning}"));

@@ -3135,7 +3135,6 @@ fn set_trust(cwd: &Path, trusted: bool) {
     );
 }
 
-
 /// 交互式 `!command` 的审批策略：与模型 bash 工具、Web 终端共用同一套规则，读取
 /// `$FREEHAND_HOME/extras.json`。缺省文件不装门；损坏的文件或未知模式失败关闭。
 fn approval_refusal_in(home: &Path, command: &str, yolo: bool) -> Result<Option<String>, String> {

@@ -91,6 +91,8 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 | `crates/freehand-providers` | SSE、四类 provider 传输、格式转换、重试、calltrace |
 | `crates/freehand-agent` | turn 循环、transcript、bash 工具、压缩、hooks、状态行 |
 | `crates/freehand-session` | 会话目录布局、设置合并、附件 |
+| `crates/freehand-routing` | 路由池配置、每日预算、冷却与失败分类（`--setup`/`--routes`/`--doctor` 的实现体） |
+| `crates/freehand-gates` | 仓库门禁：静态检查、验收矩阵、语料守卫（`cargo test -p freehand-gates`） |
 | `crates/freehand-cli` / `-tui` / `-server` / `-workbench` | 四个前端库 |
 | `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70、L-86） |
 | `desktop/` | Electron + TypeScript 桌面壳（`src/*.ts` → `dist/*.js`，`notice.html`、`installer.nsi`、`scripts/package-exe.ps1`）；`npm test` 跑更新/壳契约测试 |
@@ -104,10 +106,10 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 ## 当前状态
 
 - 测试：树内 `#[test]` 函数 1,947 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
-  `cargo test --workspace --no-fail-fast` 实跑 **1,969 passed / 0 failed / 0 ignored**（133 个测试结果集）；
+  `cargo test --workspace --no-fail-fast` 实跑 **1,975 passed / 0 failed / 0 ignored**（132 个测试结果集，2026-12-24）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
   **34/34**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
-  `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 auto-pass）与 parity guard 通过。
+  `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 条：25 条实判 auto-pass + 94 条 existence 证据档，0 auto-fail）与 parity guard 通过。
   （静态 `#[test]` 计数 1,947：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
   `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试；2026-12-24 迭代新增 5 个：审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1。）

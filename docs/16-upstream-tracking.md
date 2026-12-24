@@ -815,4 +815,5 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 ### 7.39 2026-12-24：0.1.6.13 迭代修复（docs/30 第一批）
 
 - 依据 `docs/30-iteration-2026-12-24.md` 与 6 份并行审查报告，落地 IT-1（审批门绕过加固、默认 deny、去 `FREEHAND_REAL_BASH` 导出、workbench/TUI 入口统一）、IT-2（无签名更新不自动安装、打包态忽略本地 feed、版本/tag 绑定）、IT-3（忽略规则与发布前私钥检查）、IT-4（`desktop/build` 入库）、IT-6（发布脚本 `-DryRun`/状态码/同名资产/版本一致性）、IT-7（SSE 空行分帧、`docs/18` L-104～L-107 与锚点修正）与 IT-8 文档同步。
-- 台账 `docs/07` 289；实现差异 `docs/18` L-104～L-107。验证（2026-12-24 实跑）：fmt 通过、clippy 0 warning、全量 `cargo test --workspace --no-fail-fast` 1974 passed / 0 failed / 0 ignored（132 个结果集）、gates 3/3、桌面 34/34、前端 25/25。
+- 台账 `docs/07` 289；实现差异 `docs/18` L-104～L-107。验证（2026-12-24 实跑）：fmt 通过、clippy 0 warning、全量 `cargo test --workspace --no-fail-fast` 1975 passed / 0 failed / 0 ignored（132 个结果集）、gates 3/3、桌面 34/34、前端 25/25。
+- 第二批（IT-5 验收口径 + IT-12 CI）：`existence` 档不再计入 auto-pass（119 = 25 实判 + 94 existence + 0 auto-fail）；门禁新增空树负例 `gates_fail_on_an_empty_tree`；CI 输出 `SKIP count`、新增 macOS `cargo check --workspace` job；`linux-release.yml` 增加 `gates` job 并让 `musl` 依赖它。验证：gates 4/4、全量 1,975 passed / 0 failed / 0 ignored（132 结果集）、桌面 34/34、前端 25/25。

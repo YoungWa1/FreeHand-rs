@@ -8,7 +8,21 @@ on:
     tags: ['v*']
 
 jobs:
+  gates:
+    # Acceptance/static/corpus gates must pass before a tagged Linux release uploads assets (docs/30 IT-12).
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - name: repository static checks
+        run: cargo test -p freehand-gates --test gates repository_static_checks_pass
+      - name: parity guard
+        run: cargo test -p freehand-gates --test gates parity_guard_passes
+
   musl:
+    needs: gates
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

@@ -26,8 +26,15 @@ jobs:
       - name: test
         # Headless Linux has no clipboard, no desktop and no upstream checkout: those optional-dependency tests skip
         # (F97). They fail under FREEHAND_REQUIRE_DEPS=1, which is kept for a machine that has them; the Copilot tests
-        # use the Rust fake adapter and need no Python interpreter.
-        run: cargo test --workspace --no-fail-fast
+        # use the Rust fake adapter and need no Python interpreter. The SKIP count is printed and written to the step
+        # summary so silent skip growth is visible (docs/30 IT-5; allow-list in docs/25 §5.2).
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --no-fail-fast 2>&1 | tee cargo-test-linux.log
+          skips=$(grep -c "SKIP" cargo-test-linux.log || true)
+          echo "SKIP count: $skips (optional-dependency skips; allow-list in docs/25 §5.2)"
+          echo "### SKIP count: $skips" >> "$GITHUB_STEP_SUMMARY"
   gates:
     # The project's own document/acceptance/guard gates, carried by Cargo in `crates/freehand-gates` (docs/28 §2; X audit R6):
     # `check`, `acceptance` and `guard` are all Rust now — the Python tools were archived outside the repository on
@@ -81,7 +88,26 @@ jobs:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@v2
       - name: workspace tests
-        run: cargo test --workspace --no-fail-fast
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --no-fail-fast 2>&1 | tee cargo-test-windows.log
+          skips=$(grep -c "SKIP" cargo-test-windows.log || true)
+          echo "SKIP count (windows): $skips"
+          echo "### SKIP count (windows): $skips" >> "$GITHUB_STEP_SUMMARY"
+  macos:
+    # macOS compile check (docs/30 IT-12): no desktop/installer release on macOS yet, but the Rust workspace must keep
+    # building there so platform-gated code does not rot.
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@v2
+      - name: workspace check
+        run: cargo check --workspace
+
   coverage:
     # Coverage ratchet: the pure logic crates carry the port's contract, so a line-coverage floor keeps new branches
     # from landing untested. 55% is the low first step on a code base with many platform-gated and fixture-replay
