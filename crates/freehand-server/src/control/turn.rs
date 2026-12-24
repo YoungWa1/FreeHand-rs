@@ -736,7 +736,6 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     let live_settings = load_settings(this.settings_path.as_deref());
     apply_live_context_prompt(&mut agent.cfg, &live_settings);
     freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
-    let runner = tokio::runtime::Builder::new_current_thread().enable_all().build();
     let mut next = Some((text, images, Vec::<Value>::new()));
     while let Some((message, message_images, pending_parts)) = next.take() {
         let _session_lock = match agent.lock_session() {
@@ -830,11 +829,8 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
             }));
             break;
         }
-        let outcome = match &runner {
-            // `control.Controller.turn`: the web turn is `Agent.submit(...)`, i.e. the *interactive* loop. Calling the
-            // headless `run` here re-injected `task.md` ("No task given." when absent) and overwrote the message
-            // `submit_keeping_cancel` had just appended, so one message produced two model calls.
-            Ok(runner) => runner.block_on(agent.run_interactive(Arc::clone(&client))),
+        let outcome = match crate::runtime::block_on(agent.run_interactive(Arc::clone(&client))) {
+            Ok(outcome) => outcome,
             Err(error) => {
                 this.emit(json!({
                     "type": "turn_end",

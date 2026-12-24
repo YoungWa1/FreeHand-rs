@@ -211,10 +211,12 @@ impl PostHost for HubHost<'_> {
     fn models(&self, _cwd: &Path, config: &Map<String, Value>) -> Result<(Vec<Value>, Value), ActionError> {
         let settings = control::load_settings(self.hub.settings_path.as_deref());
         let config = config.clone();
-        // `handle` runs inside `spawn_blocking`, so a current-thread runtime is the same bridge the provider client
-        // uses for its own async work.
-        let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-            Ok(runtime) => runtime,
+        // `handle` runs inside `spawn_blocking`; the process-wide shared runtime (crate::runtime, IT-11 2026-12-24)
+        // is the same bridge the provider client uses for its own async work, without a new runtime per call.
+        let reply = match crate::runtime::block_on(crate::http::routes_settings::models_reply(
+            self.hub, &config, &settings, true,
+        )) {
+            Ok(reply) => reply,
             Err(error) => {
                 return Err(ActionError {
                     status: 500,
@@ -223,9 +225,6 @@ impl PostHost for HubHost<'_> {
                 })
             }
         };
-        let reply = runtime.block_on(crate::http::routes_settings::models_reply(
-            self.hub, &config, &settings, true,
-        ));
         match reply {
             Ok(value) => {
                 let models = value

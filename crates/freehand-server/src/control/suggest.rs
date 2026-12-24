@@ -193,16 +193,13 @@ pub(crate) fn run_suggestion(
         .map_err(|_| SuggestionError::Failed)?;
     // `agent.provider.user([{"type": "input_text", "text": text}])`: the client's own person-message shape.
     let items = vec![client.user(text)];
-    let runner = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .map_err(|_| SuggestionError::Failed)?;
     let call = client.call(&items, cfg);
-    let outcome = runner.block_on(async {
+    let outcome = crate::runtime::block_on(async {
         tokio::time::timeout(Duration::from_secs(SUGGESTION_TIMEOUT_S), call)
             .await
             .ok()
-    });
+    })
+    .map_err(|_| SuggestionError::Failed)?;
     let Some(reply) = outcome else {
         // `Suggestions.expire` (`suggestions.Suggestions.expire`): the deadline stops the attempt; it counts as cancelled.
         stop.store(true, Ordering::SeqCst);
@@ -290,13 +287,7 @@ pub fn auto_title(
             ));
         }
         agent.submit(&text).ok()?;
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_all()
-            .build()
-            .ok()?;
-        // Name an already submitted exchange: the headless run() would replace it with task.md ("No task given.")
-        // and the model would answer about a conversation it never saw ("No task given yet").
-        runtime.block_on(agent.run_interactive(client));
+        crate::runtime::block_on(agent.run_interactive(client)).ok()?;
         let reply = agent.last_summary.clone();
         Some(clean_title(&reply))
     })();
