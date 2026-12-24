@@ -265,6 +265,9 @@ $vier = if ($product.Split('.').Count -eq 3) { "$product.0" } else { $product }
 & $makensis '-INPUTCHARSET' 'UTF8' "/Dsrcdir=$stage" "/Doutfile=$outFile" "/Dversion=$product" "/Dvier=$vier" "/Dicon=$icon" $InstallerNsi
 if ($LASTEXITCODE -ne 0) { Stop-Package "makensis 失败（exit $LASTEXITCODE）" $LASTEXITCODE }
 if (-not (Test-Path -LiteralPath $outFile)) { Stop-Package "makensis 报成功但没有产物：$outFile" 5 }
+if ((Get-Item -LiteralPath $outFile).Length -gt 200MB) {
+    Write-Host ("  [警告] 安装包 {0:N1} MB 超过 200 MB 体积预算（docs/28 §1.1.1）；请在发布说明写明原因" -f ((Get-Item -LiteralPath $outFile).Length / 1MB)) -ForegroundColor Yellow
+}
 
 # ---- 7. 记录 version.json -------------------------------------------------------------------------------- //
 $sha = (Get-FileHash -LiteralPath $outFile -Algorithm SHA256).Hash.ToLowerInvariant()

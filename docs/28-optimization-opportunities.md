@@ -44,6 +44,11 @@
 - **代价/风险**：低。只动 `send_client.rs` 一处内部实现，不改 wire 行为。
 - **进展（2026-12-24，IT-11）**：`send_client.rs` 已共享 runtime；`freehand-server` 的 `control/suggest.rs:196,293`、`control/turn.rs:739`、`http/routes_workbench.rs:216` 四处每次新建 `current_thread` runtime 也已改为进程级共享 runtime（`crates/freehand-server/src/runtime.rs`，`OnceLock<Result<Runtime, String>>`，2 worker multi-thread，`block_on` 仍在阻塞线程驱动 future；`freehand-server` 全套测试通过）。第六批：`blocking::Client` 已按超时复用（`crates/freehand-workbench/src/http_client.rs` 供 `mcp.rs`/`catalog.rs`；`crates/freehand-cli/src/auth.rs::request_models` 独立按超时缓存）；`live.rs:1625` worker 改用 `freehand_server::runtime::block_on`；`routes_settings.rs::guarded_discovery_client` 因每次 DNS pin 与不跟重定向策略仍保持新建。剩余：Electron 安装包体积分析（约 161 MiB）、transcript append-only 与其它热点实测。
 
+### 1.1.1 Electron 体积构成与预算（2026-12-24 实测）
+- **解包目录 `desktop/dist-app/win-unpacked` 385 MB**：`freehand-desktop.exe` 239 MB（Chromium/Electron 运行时）、`locales` 49 MB、`freehand-rs.exe` 25 MB、`dxcompiler.dll` 25 MB、`resources.pak` 13 MB、`icudtl.dat` 11 MB、`LICENSES.chromium.html` 5.5 MB、`vk_swiftshader.dll` 5.3 MB、`d3dcompiler_47.dll` 4.6 MB、`ffmpeg.dll` 3.0 MB、`web` 与 `resources` 各 1.2 MB；NSIS 压缩后的 `FreeHand_0.1.6.13_x64-setup.exe` 为 168.8 MB。0.1.6.11（Tauri 壳）安装包为 13.7 MB，切换 Electron 后膨胀约 12 倍。
+- **结论**：体积主要来自 Electron/Chromium 自身，Rust 运行时仅 25 MB；继续压体积的首选是 `electron-builder` 的 `electronLanguages` 只保留 `zh-CN`/`en-US`（可裁掉 `locales` 约 40 MB 的大部分），其余 Chromium 渲染/图形 DLL 不建议手工删除；保留 `LICENSES.chromium.html` 以满足合规。
+- **预算/告警**：安装包上限 200 MB（约 209,715,200 B）；`desktop/scripts/package-exe.ps1` 打包结束超过 200 MB 时打印黄色警告（不阻断），超限须在发布说明写明原因（`docs/25` §6）。
+
 ### 1.2 Transcript 每轮整份重写（P1，中改动）
 - **证据**：`crates/freehand-session/src/transcript.rs` / `store.rs`：每轮 `save_transcript` 序列化整份
   `transcript.json`、算 sha256、再原子复制到 `transcript.last_good.json`，然后写 `meta.json`。上下文越大，
