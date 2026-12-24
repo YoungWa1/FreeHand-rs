@@ -2,6 +2,10 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.1.6.15（2026-12-24，无签名发布）
+
+- 修复 Windows 系统代理下无签名更新不启动下载：`desktop/src/updates.ts` 的 `curl` 下载优先用 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 环境变量，未设置时读取 WinINET `ProxyEnable`/`ProxyServer`（`reg query`）并注入子进程；连接类失败 3 次后快速报错。桌面测试 36/36，实测经系统代理下载 Release 资产 SHA256 一致。
+
 ## 0.1.6.14（2026-12-24，无签名发布）
 
 - 迭代 `docs/30-iteration-2026-12-24.md` 第一批/第二批（台账 `docs/07` 289、290）：

@@ -6,7 +6,7 @@
 //   * an automatic startup check offers a newer release whose feed carries a signed manifest or a release-asset SHA-256;
 //   * an available update is downloaded sequentially (curl with resume + stall watchdog), verified against the
 //     signed manifest when present (otherwise the release asset's SHA-256), then installed or remembered for restart.
-import { spawn, type ChildProcess } from "node:child_process";
+import { execFileSync, spawn, type ChildProcess } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
@@ -29,6 +29,49 @@ export const DEVELOPMENT_PUBKEY_HEX = "f1c47e5cdca70f1a4e4caa6b36ff53b8ca9b1576e
 export const RELEASE_UPDATE_PUBKEY_HEX = "1f0c72e4eef3043f3f5e06ad983ab0fcdd25c7149ecb0d28a6e4e4ffac11b160";
 const ED25519_SPKI_PREFIX = Buffer.from("302a300506032b6570032100", "hex");
 const INSTALLER_EXTENSIONS = new Set(["exe", "msi", "dmg", "pkg", "deb", "appimage"]);
+
+// Normalize Windows' ProxyServer value (host:port or http=...;https=...;socks=...) for curl.
+export function normalizeWindowsProxyValue(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const hasScheme = (input: string): boolean => /^[a-zA-Z][a-zA-Z0-9+.-]*:\/\//.test(input);
+  if (value.includes("=")) {
+    const entries = new Map<string, string>();
+    for (const part of value.split(";")) {
+      const index = part.indexOf("=");
+      if (index < 0) continue;
+      entries.set(part.slice(0, index).trim().toLowerCase(), part.slice(index + 1).trim());
+    }
+    const https = entries.get("https");
+    const http = entries.get("http");
+    const socks = entries.get("socks");
+    const picked = https || http || socks;
+    if (!picked) return null;
+    if (!https && !http && socks) return hasScheme(socks) ? socks : "socks5://" + socks;
+    return hasScheme(picked) ? picked : "http://" + picked;
+  }
+  return hasScheme(value) ? value : "http://" + value;
+}
+
+// The proxy curl should use: explicit proxy environment first (curl reads those too), then Windows' system proxy
+// (the WinINET ProxyEnable/ProxyServer values the browser and Electron network stack already honour).
+export function downloadProxy(): string | null {
+  const env =
+    process.env.HTTPS_PROXY || process.env.https_proxy || process.env.HTTP_PROXY || process.env.http_proxy ||
+    process.env.ALL_PROXY || process.env.all_proxy;
+  if (env && env.trim()) return env.trim();
+  if (process.platform !== "win32") return null;
+  try {
+    const key = "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Internet Settings";
+    const enable = execFileSync("reg", ["query", key, "/v", "ProxyEnable"], { encoding: "utf8", windowsHide: true });
+    if (!/ProxyEnable\s+REG_DWORD\s+0x1\b/i.test(enable)) return null;
+    const server = execFileSync("reg", ["query", key, "/v", "ProxyServer"], { encoding: "utf8", windowsHide: true });
+    const match = server.match(/ProxyServer\s+REG_SZ\s+([^\r\n]+)/i);
+    return match ? normalizeWindowsProxyValue(match[1]) : null;
+  } catch {
+    return null;
+  }
+}
 
 export interface Feed {
   version: string;
@@ -525,13 +568,20 @@ export async function downloadInstaller(
   let lastError = "";
   for (let attempt = 1; attempt <= 40; attempt++) {
     if (expectedSize && expectedSize > 0 && size() >= expectedSize) return;
+    const proxy = downloadProxy();
     const child = spawn(
       "curl",
       [
         "-L", "--fail", "--silent", "--show-error", "--connect-timeout", "10", "--max-time", "300", "--speed-limit",
         "4096", "--speed-time", "20", "-C", "-", "-w", "%{http_code}", "-o", file, url,
       ],
-      { stdio: ["ignore", "pipe", "pipe"], windowsHide: true },
+      {
+        stdio: ["ignore", "pipe", "pipe"],
+        windowsHide: true,
+        env: proxy
+          ? { ...process.env, HTTPS_PROXY: proxy, https_proxy: proxy, HTTP_PROXY: proxy, http_proxy: proxy, ALL_PROXY: proxy, all_proxy: proxy }
+          : process.env,
+      },
     );
     let stdout = "";
     let stderr = "";
@@ -596,6 +646,7 @@ export async function downloadInstaller(
       continue;
     }
     if (exitCode === 0) return;
+    if (exitCode === 6 || exitCode === 7 || (exitCode === 28 && size() === 0)) { lastError = `curl exited with ${exitCode}: ${stderr.trim()}`; if (attempt >= 3) break; }
     if (stalled) {
       lastError = `download made no progress for 20s${stderr.trim() ? `: ${stderr.trim()}` : ""}`;
     } else if (exitCode !== undefined && exitCode !== -1) {

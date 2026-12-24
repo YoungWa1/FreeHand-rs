@@ -94,6 +94,10 @@ test("versions compare numerically, and unparsable versions are never newer", ()
   assert.equal(updates.versionNewer("0.1.10", "0.1.9"), true);
   assert.equal(updates.versionNewer("0.1.6-rc.1", "0.1.5"), false);
   assert.equal(updates.versionNewer("garbage", "0.1.5"), false);
+  assert.equal(updates.normalizeWindowsProxyValue("127.0.0.1:65532"), "http://127.0.0.1:65532");
+  assert.equal(updates.normalizeWindowsProxyValue("http=127.0.0.1:1;https=127.0.0.1:2"), "http://127.0.0.1:2");
+  assert.equal(updates.normalizeWindowsProxyValue("socks=127.0.0.1:3"), "socks5://127.0.0.1:3");
+  assert.equal(updates.normalizeWindowsProxyValue(""), null);
 });
 
 test("a GitHub release maps to the feed shape and keeps signed manifest URLs", () => {
