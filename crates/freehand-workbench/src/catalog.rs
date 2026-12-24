@@ -78,7 +78,7 @@ pub const CATALOG_TIMEOUT: Duration = Duration::from_secs(15);
 pub const SYNC_BACKOFF: Duration = Duration::from_secs(60);
 
 /// `models.dev` rejects the empty agent `auth.get_json` sends; the catalogue is the same one.
-const USER_AGENT: &str = "freehand-rs/0.1 (+https://models.dev)";
+pub(crate) const USER_AGENT: &str = "freehand-rs/0.1 (+https://models.dev)";
 
 /// One model's cached record: the capability suggestion from `modelmetadata.build`, plus the fields the sync loop
 /// (and `refresh_models`) contributes.
@@ -361,10 +361,7 @@ pub fn sync_from_timeout(home: &Path, url: &str, timeout: Duration) -> Result<us
 
 /// One GET, as `auth.get_json` does it, with the agent models.dev requires.
 fn fetch(url: &str, timeout: Duration) -> Result<Value, String> {
-    let client = reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        .user_agent(USER_AGENT)
-        .build()
+    let client = crate::http_client::client(timeout, true)
         .map_err(|error| format!("could not build the HTTP client ({error})"))?;
     let response = client
         .get(url)

@@ -42,7 +42,7 @@
   或 `OnceLock<Handle>` 共用 runtime），取消语义仍用 `CancellationToken`；顺带把 `SendClient` 的生命周期简化为可 `Send` 的 handle。
 - **收益**：每次模型调用省一次线程创建 + runtime 构建/销毁（约 0.1–1 ms 量级），工具循环里几十次调用累计可见；线程栈复用。
 - **代价/风险**：低。只动 `send_client.rs` 一处内部实现，不改 wire 行为。
-- **进展（2026-12-24，IT-11）**：`send_client.rs` 已共享 runtime；`freehand-server` 的 `control/suggest.rs:196,293`、`control/turn.rs:739`、`http/routes_workbench.rs:216` 四处每次新建 `current_thread` runtime 也已改为进程级共享 runtime（`crates/freehand-server/src/runtime.rs`，`OnceLock<Result<Runtime, String>>`，2 worker multi-thread，`block_on` 仍在阻塞线程驱动 future；`freehand-server` 全套测试通过）。剩余：`freehand-cli/src/live.rs:1625` 的 worker 每次 turn 新建 runtime（每 turn 一次开销较小）与 `reqwest::blocking::Client` 每次新建（`routes_settings.rs`、`workbench/src/mcp.rs`、`workbench/src/catalog.rs`、`cli/src/auth.rs`）待评估。
+- **进展（2026-12-24，IT-11）**：`send_client.rs` 已共享 runtime；`freehand-server` 的 `control/suggest.rs:196,293`、`control/turn.rs:739`、`http/routes_workbench.rs:216` 四处每次新建 `current_thread` runtime 也已改为进程级共享 runtime（`crates/freehand-server/src/runtime.rs`，`OnceLock<Result<Runtime, String>>`，2 worker multi-thread，`block_on` 仍在阻塞线程驱动 future；`freehand-server` 全套测试通过）。第六批：`blocking::Client` 已按超时复用（`crates/freehand-workbench/src/http_client.rs` 供 `mcp.rs`/`catalog.rs`；`crates/freehand-cli/src/auth.rs::request_models` 独立按超时缓存）；`live.rs:1625` worker 改用 `freehand_server::runtime::block_on`；`routes_settings.rs::guarded_discovery_client` 因每次 DNS pin 与不跟重定向策略仍保持新建。剩余：Electron 安装包体积分析（约 161 MiB）、transcript append-only 与其它热点实测。
 
 ### 1.2 Transcript 每轮整份重写（P1，中改动）
 - **证据**：`crates/freehand-session/src/transcript.rs` / `store.rs`：每轮 `save_transcript` 序列化整份

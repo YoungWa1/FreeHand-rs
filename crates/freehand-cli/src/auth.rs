@@ -2009,14 +2009,34 @@ pub fn models_url(api_base: &str, provider: &str) -> String {
 }
 
 /// The blocking half of [`list_models_with_timeout`].
+/// 按超时复用的普通 blocking HTTP client（IT-11，2026-12-24）：模型列表请求共享连接池与 TLS 会话。
+fn cached_plain_http_client(timeout: std::time::Duration) -> Result<reqwest::blocking::Client, String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+    static CACHE: OnceLock<Mutex<HashMap<u64, reqwest::blocking::Client>>> = OnceLock::new();
+    let key = timeout.as_millis().min(u128::from(u64::MAX)) as u64;
+    let cache = CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(map) = cache.lock() {
+        if let Some(client) = map.get(&key) {
+            return Ok(client.clone());
+        }
+    }
+    let client = reqwest::blocking::Client::builder()
+        .timeout(timeout)
+        .build()
+        .map_err(|error| error.to_string())?;
+    if let Ok(mut map) = cache.lock() {
+        map.insert(key, client.clone());
+    }
+    Ok(client)
+}
+
 fn request_models(url: &str, token: &str, provider: &str, timeout: f64) -> Result<Vec<ModelEntry>, ListError> {
     if url.trim_end_matches('/') == "/models" {
         return Err(ListError::unknown(""));
     }
-    let client = reqwest::blocking::Client::builder()
-        .timeout(std::time::Duration::from_secs_f64(timeout.max(0.001)))
-        .build()
-        .map_err(|error| ListError::unknown(error.to_string()))?;
+    let client = cached_plain_http_client(std::time::Duration::from_secs_f64(timeout.max(0.001)))
+        .map_err(ListError::unknown)?;
     let mut request = client.get(url).header("Accept", "application/json");
     if provider == freehand_providers::ANTHROPIC {
         request = request

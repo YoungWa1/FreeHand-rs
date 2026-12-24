@@ -8,6 +8,7 @@
 pub mod catalog;
 pub mod export;
 pub mod gitflow;
+pub mod http_client;
 pub mod limits;
 pub mod mcp;
 pub mod metadata;

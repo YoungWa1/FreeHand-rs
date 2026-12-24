@@ -613,11 +613,7 @@ impl Http {
 }
 
 fn http_client(timeout: Duration) -> Result<reqwest::blocking::Client, McpError> {
-    reqwest::blocking::Client::builder()
-        .timeout(timeout)
-        // A redirect would re-send the configured headers to whatever address it names: a redirect is an error.
-        .redirect(reqwest::redirect::Policy::none())
-        .build()
+    crate::http_client::client(timeout, false)
         .map_err(|error| McpError::Protocol(format!("could not build the HTTP client ({error})")))
 }
 

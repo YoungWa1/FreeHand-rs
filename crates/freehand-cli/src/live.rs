@@ -1622,17 +1622,14 @@ impl LiveTurn {
         let worker = std::thread::spawn(move || {
             // A current-thread runtime, created on the worker: the UI thread must not carry a reactor it never uses,
             // and the agent's futures are not `Send` across runtimes.
-            let runtime = match tokio::runtime::Builder::new_current_thread().enable_all().build() {
-                Ok(runtime) => runtime,
-                Err(error) => {
-                    send_error(&sender, &format!("the turn runtime could not start: {error}"));
-                    clear_busy(&shared_out);
-                    return;
-                }
-            };
-            runtime.block_on(async move {
+            let error_sender = sender.clone();
+            let error_shared = Arc::clone(&shared_out);
+            if let Err(error) = freehand_server::runtime::block_on(async move {
                 run_turn_async(dir, cwd, cfg, message, images, control, sender, shared_out).await
-            });
+            }) {
+                send_error(&error_sender, &format!("the turn runtime could not start: {error}"));
+                clear_busy(&error_shared);
+            }
         });
         self.worker = Some(worker);
         self.events = Some(receiver);
