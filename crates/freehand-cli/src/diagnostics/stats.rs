@@ -413,4 +413,3 @@ pub fn stats(days: f64, by_model: bool) -> Result<i32, String> {
     }
     Ok(0)
 }
-

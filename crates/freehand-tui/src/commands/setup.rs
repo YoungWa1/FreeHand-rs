@@ -342,4 +342,3 @@ pub(crate) const SHORTCUTS: &[(&str, &str)] = &[
     ("ctrl+l", "redraw"),
     ("ctrl+d", "quit"),
 ];
-

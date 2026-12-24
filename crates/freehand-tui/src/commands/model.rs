@@ -195,4 +195,3 @@ pub(crate) fn usage(session: &dyn Session) -> Outcome {
     }
     Outcome::say(lines)
 }
-

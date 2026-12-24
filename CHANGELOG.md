@@ -2,7 +2,7 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
-## 未发布（main，2026-12-24）
+## 0.1.6.14（2026-12-24，无签名发布）
 
 - 迭代 `docs/30-iteration-2026-12-24.md` 第一批/第二批（台账 `docs/07` 289、290）：
   - 审批门：归一化 `$'…'`/`$IFS`、递归解释器链（`cmd /c`、`powershell -enc/-Command`、`bash -c`、`eval`、`xargs`）与组合开关，移除 `FREEHAND_REAL_BASH` 导出，workbench/TUI 入口统一，桌面首次启动默认 `deny`。
@@ -10,6 +10,14 @@
   - 发布与工程：`desktop/build` 入库；`release.ps1` 增加 `-DryRun`、`--fail-with-body`、同名资产替换、staged 安全检查与版本一致性校验；私钥卫生检查。
   - 门禁：验收 `existence` 档不再计入 auto-pass（119 = 25 实判 + 94 existence + 0 auto-fail）；空树负例；CI SKIP 计数、macOS 检查与 Linux 发布门禁。
   - 等价性/文档：SSE 混合换行分帧；`docs/18` 修正并补 L-104～L-107；`docs/07` 台账修复；治理文件与文档同步。
+
+- 2026-12-24 第十批源码审查修复 19 条（B-1/H-1/H-2/M-1~M-6/L-1~L-10；台账 298）及补完：L-6 `auth.js` token 仅存 `sessionStorage` 并登记为第 15 个补丁文件、L-9 `package-source.ps1` 改 `git ls-files` 清单复制（299）。
+- IT-10 凭据/环境：`bash` 默认剔除密钥环境变量、输出脱敏、桌面默认 DPAPI、CLI/Web 默认关闭（决策七，台账 305）、`restrict_owner` ACL 统一（303/L-112）。
+- IT-13 结构拆分：workbench（mod/flow/gitops/post/export）、acceptance、routes_settings、live、tui（app tests/commands）、control/session、diagnostics（台账 302～316）；`docs/README` 历史批次移入 `CHANGELOG.md`（300）、`docs/30` 全篇收尾同步（317）；IT-11 transcript append-only 评估为暂不实施（301）。
+- 新增 `docs/SuperAgent 接入 FreeHand-rs 设计方案.md`（只读设计稿，未实现；台账 318）。
+- 无签名清单发布：不提供 `update-manifest.json`/`.sig`；桌面更新回退 Release 资产 SHA-256。
+- 修复 `freehand-tui` 剪贴板临时目录在并行测试中重名导致的偶发失败（`TempDir::create` 加进程内原子序号）。
+- 验证：全量 1,987 passed / 0 failed / 0 ignored（132 结果集）、静态 `#[test]` 1,959、gates 4/4、前端 25/25、桌面 36/36。
 
 ## 0.1.6.13（2026-12-23）
 

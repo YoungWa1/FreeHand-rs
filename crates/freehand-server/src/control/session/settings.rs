@@ -159,4 +159,3 @@ pub fn set_trust(path: &Path, cwd: &Path, trusted: bool) -> Result<(), RouteErro
     data.insert("projects".to_string(), Value::Object(projects));
     write_settings_unlocked(path, &data)
 }
-

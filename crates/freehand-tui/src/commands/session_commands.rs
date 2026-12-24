@@ -104,4 +104,3 @@ pub(crate) fn status(session: &dyn Session) -> Outcome {
         row("Session", &status.session_path),
     ])
 }
-

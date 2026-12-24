@@ -223,4 +223,3 @@ pub fn projects(
         })
         .collect()
 }
-

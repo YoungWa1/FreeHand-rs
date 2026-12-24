@@ -268,7 +268,11 @@ pub(crate) fn bash_entry(args: &Map<String, Value>, result: Option<&Map<String, 
     tool_row(if ok { "" } else { "bad" }, "Bash", &first, &side, &body, false)
 }
 
-pub(crate) fn patch_entry(args: &Map<String, Value>, result: Option<&Map<String, Value>>, info: &SessionInfo) -> String {
+pub(crate) fn patch_entry(
+    args: &Map<String, Value>,
+    result: Option<&Map<String, Value>>,
+    info: &SessionInfo,
+) -> String {
     let patch = args
         .get("patch")
         .filter(|value| py_truthy(Some(value)))

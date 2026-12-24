@@ -180,4 +180,3 @@ pub(super) fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
         other => bad(format!("未知的 M6 SSE 判据：{other}"), "existence"),
     }
 }
-

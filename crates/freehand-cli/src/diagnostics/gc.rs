@@ -11,4 +11,3 @@ pub fn gc(days: f64, dry_run: bool) -> Result<i32, String> {
     println!("{}", report.summary(days));
     Ok(0)
 }
-

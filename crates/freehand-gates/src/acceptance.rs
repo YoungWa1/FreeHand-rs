@@ -134,11 +134,10 @@ fn strip_markdown(text: &str) -> String {
     Regex::new(r"\s+").unwrap().replace_all(&text, " ").trim().to_string()
 }
 
-mod checks_runtime;
 mod checks_contract;
-use checks_runtime::*;
+mod checks_runtime;
 use checks_contract::*;
-
+use checks_runtime::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
 // 建模：判据 → 检查 / 人工理由 / 无法机械化理由
@@ -502,12 +501,12 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
 }
 
 mod m2;
+mod m3;
+mod m4;
 mod m6;
 mod m9;
-mod m4;
-mod m3;
 use m2::*;
+use m3::*;
+use m4::*;
 use m6::*;
 use m9::*;
-use m4::*;
-use m3::*;

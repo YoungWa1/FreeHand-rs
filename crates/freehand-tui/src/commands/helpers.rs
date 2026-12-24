@@ -87,4 +87,3 @@ pub(crate) fn similarity(a: &str, b: &str) -> f64 {
     let matches = best[b.len()] as f64;
     2.0 * matches / (a.len() + b.len()) as f64
 }
-

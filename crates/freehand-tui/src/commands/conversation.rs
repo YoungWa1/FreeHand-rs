@@ -403,4 +403,3 @@ pub(crate) fn export(arg: &str, session: &mut dyn Session) -> Outcome {
         Err(reason) => Outcome::one(format!("/export failed, {reason}")),
     }
 }
-

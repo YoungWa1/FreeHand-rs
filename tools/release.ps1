@@ -65,7 +65,7 @@ function Assert-VersionConsistency {
     if ($cargo -match '(?m)^version\s*=\s*"([^"]+)"') { $cargoVersion = $Matches[1] } else { throw 'Cargo.toml 缺少 version' }
     if ($cargoVersion -ne $major) { throw "Cargo.toml version=$cargoVersion 与发布版本 $major 不一致" }
     $lib = Get-Content -LiteralPath (Join-Path $root 'crates\freehand-core\src\lib.rs') -Raw
-    if ($lib -match 'APP_VERSION\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] } else { throw 'crates/freehand-core/src/lib.rs 缺少 APP_VERSION' }
+    if ($lib -match 'APP_VERSION\s*:\s*&str\s*=\s*"([^"]+)"') { $appVersion = $Matches[1] } else { throw 'crates/freehand-core/src/lib.rs 缺少 APP_VERSION' }
     if ($appVersion -ne $Version) { throw "APP_VERSION=$appVersion 与发布版本 $Version 不一致" }
     $pkg = Get-Content -LiteralPath (Join-Path $root 'desktop\package.json') -Raw | ConvertFrom-Json
     if ($pkg.freehandProductVersion -ne $Version) { throw "desktop/package.json freehandProductVersion=$($pkg.freehandProductVersion) 与 $Version 不一致" }

@@ -110,4 +110,3 @@ pub fn render_at(session: &Path, format: &str, now: LocalTime) -> Result<(String
     };
     Ok((content, filename(session, format)))
 }
-

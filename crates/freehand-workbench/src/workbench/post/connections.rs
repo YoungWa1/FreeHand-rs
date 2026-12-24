@@ -643,4 +643,3 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
     }
     Ok(json!({"id": cid, "ok": true, "check_required": check_required}))
 }
-

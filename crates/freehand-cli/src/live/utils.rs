@@ -166,4 +166,3 @@ pub(crate) fn file_change(row: &Value) -> Option<FileChange> {
         removed: (!binary).then(|| row.get("deleted").and_then(Value::as_u64).unwrap_or(0)),
     })
 }
-

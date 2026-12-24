@@ -121,4 +121,3 @@ pub fn project_key(cwd: &Path) -> String {
         .map(|root| root.to_string_lossy().into_owned())
         .unwrap_or_else(|| resolved.to_string_lossy().into_owned())
 }
-

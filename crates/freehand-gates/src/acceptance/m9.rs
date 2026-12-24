@@ -366,4 +366,3 @@ pub(super) fn check_m9_rest(repo: &mut Repo, cid: &str) -> Outcome {
         other => bad(format!("{other} 未登记在 M9 检查器中"), "existence"),
     }
 }
-

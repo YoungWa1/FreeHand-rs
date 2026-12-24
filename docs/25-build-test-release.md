@@ -35,7 +35,7 @@ cargo test -p freehand-gates --test gates parity_guard_passes                 # 
 #    需要时从 git 历史 d7c65f9 临时恢复运行；0.1.6 重录见 parity/reports/README.md
 
 # 5) 出 NSIS 安装包（版本号默认跟随上游 0.1.6；四段产品版本用 -ProductVersion）
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.14
 ```
 
 2026-12-23 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；Rust 全量 **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；前端测试 **25/25**；桌面 Electron+TS 测试 **34/34**；
@@ -277,7 +277,7 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 ### 6.1 版本号规则
 
 - `desktop\package.json` 的 `version`：三段 semver，Electron / electron-builder 使用，默认保持上游基准 `0.1.6`。
-- `desktop\package.json` 的 `freehandProductVersion`：四段产品版本（当前 `0.1.6.13`）；`-ProductVersion` 写入它并同步
+- `desktop\package.json` 的 `freehandProductVersion`：四段产品版本（当前 `0.1.6.14`）；`-ProductVersion` 写入它并同步
   `crates\freehand-core\src\lib.rs` 的 `APP_VERSION`（“关于”面板、`--version` 与更新比较的当前版本）。
 - `-Bump` 才会递增三段 semver（口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）；默认不改 semver。
 - 更新验签公钥：`desktop\src\updates.ts` 的 `RELEASE_UPDATE_PUBKEY_HEX`（64 位 hex）；打包门禁要求它是有效的 32 字节公钥且
@@ -287,9 +287,9 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 ### 6.2 `desktop/scripts/package-exe.ps1`
 
 ```powershell
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.14
 pwsh -File desktop\scripts\package-exe.ps1 -DryRun                       # 只打印会用什么版本
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13 -SkipBuild -SkipBackendBuild   # 复用已编译产物
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.14 -SkipBuild -SkipBackendBuild   # 复用已编译产物
 ```
 
 | 开关 | 作用 |

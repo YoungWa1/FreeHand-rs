@@ -377,6 +377,8 @@ fn darwin_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
     Ok(None)
 }
 
+static NEXT_TEMP_DIR: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
 /// A throwaway directory, standing in for Python's `tempfile.TemporaryDirectory` on the macOS path.
 struct TempDir {
     path: PathBuf,
@@ -385,8 +387,9 @@ struct TempDir {
 impl TempDir {
     fn create() -> io::Result<Self> {
         let base = std::env::temp_dir();
+        let serial = NEXT_TEMP_DIR.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         for attempt in 0..100u32 {
-            let path = base.join(format!("freehand-clipboard-{}-{attempt}", std::process::id()));
+            let path = base.join(format!("freehand-clipboard-{}-{serial}-{attempt}", std::process::id()));
             match std::fs::create_dir(&path) {
                 Ok(()) => return Ok(Self { path }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,

@@ -268,4 +268,3 @@ pub(crate) fn sync_report(count: usize, path: &Path) -> String {
 pub(crate) fn sync_disabled_report() -> String {
     "Catalog sync is disabled (`model_catalog_url` is empty/null) or returned no entries.".to_string()
 }
-

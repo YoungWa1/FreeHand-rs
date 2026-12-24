@@ -1490,6 +1490,5 @@ fn py_str_of_value(value: &Value) -> String {
 mod auth_store;
 pub(crate) use auth_store::*;
 
-
 #[cfg(test)]
 mod tests;

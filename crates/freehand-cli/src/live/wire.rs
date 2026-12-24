@@ -282,7 +282,11 @@ pub(crate) fn resumed_notice(dir: &Path) -> Option<String> {
 }
 
 /// `follow_output` for the terminal: read the newest `log/outputs` file every 200 ms and send `tool_output` deltas.
-pub(crate) fn follow_tui(out_dir: &Path, sender: &Arc<Mutex<mpsc::Sender<Value>>>, stop: &std::sync::atomic::AtomicBool) {
+pub(crate) fn follow_tui(
+    out_dir: &Path,
+    sender: &Arc<Mutex<mpsc::Sender<Value>>>,
+    stop: &std::sync::atomic::AtomicBool,
+) {
     use std::sync::atomic::Ordering;
     let before: std::collections::HashSet<String> = std::fs::read_dir(out_dir)
         .map(|entries| {
@@ -634,4 +638,3 @@ pub(crate) fn clear_busy(shared: &Arc<Mutex<Shared>>) {
     let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
     shared.started = None;
 }
-

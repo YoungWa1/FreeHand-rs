@@ -298,4 +298,3 @@ pub(super) fn check_m3(repo: &mut Repo, cid: &str) -> Outcome {
         "existence",
     )
 }
-
