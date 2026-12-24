@@ -73,6 +73,11 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13
 # -> dist\installer\FreeHand_0.1.6.13_x64-setup.exe + version.json
 ```
 
+> **安装包没有代码签名（Authenticode）**：本项目不做 Authenticode 签名（没有代码签名证书），安装包与其中的 `.exe` 签名均为空，
+> Windows 首次运行会弹 SmartScreen「Windows 已保护你的电脑」。**请先核对 SHA256 再安装**：`Get-FileHash -Algorithm SHA256 dist\installer\FreeHand_0.1.6.13_x64-setup.exe`
+> （或 `certutil -hashfile <文件> SHA256`）的 `Hash` 必须等于 Release 页与 `dist\installer\version.json` 里的 `sha256`，
+> 一致后在 SmartScreen 里点「更多信息 → 仍要运行」。
+
 ## 目录在哪里
 
 | 路径 | 内容 |

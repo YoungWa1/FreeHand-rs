@@ -318,8 +318,11 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.13 -SkipBuild -
   （`version / code_version / product / bundle / file / bytes / sha256 / built_at / source`）。
 - 安装器升级：静默安装与“直接覆盖安装”都会先 `KillProcessesUnder $INSTDIR`（结束该安装目录下的 Electron/运行时进程），
   再覆盖文件；旧品牌（`FreeHand`）与旧的每用户安装（`%LOCALAPPDATA%\FreeHand`）先清理/卸载。
-- 二进制目前**没有代码签名证书**（electron-builder 输出 `no code signing certificate configured, signing is skipped`）；
-  首次安装会有系统安全提示。
+- 二进制目前**没有代码签名证书**（electron-builder 输出 `no code signing certificate configured, signing is skipped`）：
+  安装包与其中的 `.exe` **未做 Authenticode 签名**，发布脚本里也**没有**签名步骤（按用户要求不做代码签名、不买证书）。
+  首次运行 Windows 会弹 SmartScreen（「Windows 已保护你的电脑」），点「更多信息 → 仍要运行」才能继续。
+  **安装前请核对 SHA256**：`Get-FileHash -Algorithm SHA256 dist\installer\FreeHand_<产品版本>_x64-setup.exe`（或 `certutil -hashfile <文件> SHA256`）
+  的结果必须等于 Release 页与 `dist\installer\version.json` 的 `sha256` 字段；不一致就不要安装。
 
 ### 6.4 `desktop/scripts/build-desktop.ps1`
 
