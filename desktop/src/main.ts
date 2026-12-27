@@ -1,8 +1,5 @@
 // FreeHand-rs desktop app (Electron): a window around the local `freehand-rs web --background` runtime.
-//
-// The shell has no agent logic. The runtime is the Rust `freehand-rs` binary (unified with the core CLI and the
-// productization layer). The server outlives the app: closing the window or quitting leaves running turns running,
-// and opening the app again shows them.
+// The shell has no agent logic; the Rust `freehand-rs` runtime (core CLI + productization layer) outlives it.
 import { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } from "electron";
 import type { MenuItemConstructorOptions, MessageBoxOptions, WebContents } from "electron";
 import { spawn } from "node:child_process";
@@ -12,6 +9,7 @@ import * as path from "node:path";
 import * as recovery from "./recovery";
 import { install as installDevelopmentProtocol } from "./development";
 import { ensureExtrasConfig } from "./extras-config";
+import { createSuperagentUi } from "./superagent-ui";
 import { createNotices, type NoticeNote } from "./notice";
 import {
   AUTO_CHECK_KEY,
@@ -292,6 +290,7 @@ let restarting: Promise<void> | null = null;
 let serviceStale = false;
 let address: string | null = null;
 let allowedOrigin: string | null = null;
+const superagentUi = createSuperagentUi({ mainWindow: () => win, findBinary: () => serviceBin ?? findFreehand(), serviceHome, t });
 
 // While the app is open it keeps the server alive and recovers it if it stops answering.
 function keepServer(bin: string): void {
@@ -507,6 +506,7 @@ function buildMenu(): void {
         { role: "togglefullscreen" },
       ],
     },
+    superagentUi.menuItem(),
     { role: "windowMenu" },
     {
       label: t("Help", "帮助"),

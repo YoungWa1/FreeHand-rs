@@ -2,7 +2,7 @@
 //!
 //! | # | route | what is checked |
 //! |---|---|---|
-//! | G16 | `/api/sessions/{sid}/images/{file}` | the `\d{4}\.(png\|jpg\|gif\|webp)` name rule, the four MIMEs, two `Cache-Control`s |
+//! | G16 | `/api/sessions/{sid}/images/{file}` | the `\d{4}\.(png\|jpg\|gif\|webp)` name rule, the four MIMEs, two `Cache-Control`s, the 20 MB ceiling (413) |
 //! | G17 | `…/queued-images/{file}` | the same, from `.state/queue/images/` |
 //! | G18 | `…/file?path=` | MIME from the magic number, `Cache-Control: no-store`, 20 MB |
 //! | G19 | `…/file-info?path=` | the seven keys (`can_browse`/`can_edit` included), `can_open`/`can_preview` |
@@ -147,6 +147,15 @@ impl Fixture {
         fs::create_dir_all(&dir).expect("images");
         let path = dir.join(name);
         fs::write(&path, body).expect("image");
+        path
+    }
+
+    /// A session image that is *bytes* long: *head* is written first and `set_len` grows it sparsely, so a 20 MB
+    /// fixture never writes 20 MB. Used for the `IMAGE_FILE_MAX` ceiling on both image routes.
+    fn session_image_sized(&self, queued: bool, name: &str, head: &[u8], bytes: u64) -> PathBuf {
+        let path = self.session_image(queued, name, head);
+        let file = File::options().write(true).open(&path).expect("open");
+        file.set_len(bytes).expect("set_len");
         path
     }
 }
@@ -349,6 +358,112 @@ async fn queued_images_are_in_the_queue_folder_and_not_in_the_other_one() {
     .await;
     assert_api_error(&reply, StatusCode::NOT_FOUND, "No such image.");
     let reply = call(&app, &format!("/api/sessions/{SID}/images/0002.jpg"), &fixture.hub).await;
+    assert_api_error(&reply, StatusCode::NOT_FOUND, "No such image.");
+}
+
+#[tokio::test]
+async fn images_over_the_size_limit_are_413_and_the_limit_itself_is_still_served() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    // 20 MB + 1: the ceiling is `IMAGE_FILE_MAX`; the sparse file grows from the PNG header, never 20 MB of writes.
+    fixture.session_image_sized(false, "0001.png", PNG, 20_000_001);
+    fixture.session_image_sized(false, "0002.jpg", JPEG, 20_000_000);
+    let app = fixture.app();
+
+    let reply = call(&app, &format!("/api/sessions/{SID}/images/0001.png"), &fixture.hub).await;
+    assert_api_error(&reply, StatusCode::PAYLOAD_TOO_LARGE, "The image is too large to show.");
+    assert_eq!(
+        reply.json(),
+        json!({ "error": "The image is too large to show.", "code": "error" }),
+        "the 413 carries the `image_file` message and not a `No such image.` 404"
+    );
+    assert_eq!(reply.header("content-type"), Some("application/json; charset=utf-8"));
+
+    // Exactly `IMAGE_FILE_MAX` is not over the limit: the whole body still comes back with the image's own headers.
+    let reply = call(&app, &format!("/api/sessions/{SID}/images/0002.jpg"), &fixture.hub).await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header("content-type"), Some("image/jpeg"));
+    assert_eq!(
+        reply.header_lines("cache-control"),
+        vec!["no-store".to_string(), "private, max-age=86400".to_string()]
+    );
+    assert_eq!(reply.header("content-length"), Some("20000000"));
+    assert_eq!(reply.body.len(), 20_000_000);
+    assert_eq!(&reply.body[..JPEG.len()], JPEG);
+}
+
+#[tokio::test]
+async fn queued_images_over_the_size_limit_are_413_and_the_limit_itself_is_still_served() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    fixture.session_image_sized(true, "0003.gif", b"GIF89a", 20_000_001);
+    fixture.session_image_sized(true, "0004.webp", b"RIFF\x00\x00\x00\x00WEBPVP8 ", 20_000_000);
+    let app = fixture.app();
+
+    let reply = call(
+        &app,
+        &format!("/api/sessions/{SID}/queued-images/0003.gif"),
+        &fixture.hub,
+    )
+    .await;
+    assert_api_error(&reply, StatusCode::PAYLOAD_TOO_LARGE, "The image is too large to show.");
+    assert_eq!(
+        reply.json(),
+        json!({ "error": "The image is too large to show.", "code": "error" }),
+        "queued images share the bounded read and the same 413 as G16"
+    );
+
+    let reply = call(
+        &app,
+        &format!("/api/sessions/{SID}/queued-images/0004.webp"),
+        &fixture.hub,
+    )
+    .await;
+    assert_eq!(reply.status, StatusCode::OK);
+    assert_eq!(reply.header("content-type"), Some("image/webp"));
+    assert_eq!(
+        reply.header_lines("cache-control"),
+        vec!["no-store".to_string(), "private, max-age=86400".to_string()]
+    );
+    assert_eq!(reply.header("content-length"), Some("20000000"));
+    assert_eq!(reply.body.len(), 20_000_000);
+    assert_eq!(&reply.body[..12], b"RIFF\x00\x00\x00\x00WEBP");
+}
+
+#[tokio::test]
+async fn images_with_a_missing_or_non_file_target_stay_404() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    // A valid `PICTURE` name that is a directory: `is_file()` is false before any read is attempted.
+    fs::create_dir_all(fixture.session_dir().join("images").join("0001.png")).expect("dir image");
+    fs::create_dir_all(
+        fixture
+            .session_dir()
+            .join(".state")
+            .join("queue")
+            .join("images")
+            .join("0001.png"),
+    )
+    .expect("dir queued image");
+    let app = fixture.app();
+
+    let reply = call(&app, &format!("/api/sessions/{SID}/images/0001.png"), &fixture.hub).await;
+    assert_api_error(&reply, StatusCode::NOT_FOUND, "No such image.");
+    let reply = call(&app, &format!("/api/sessions/{SID}/images/0009.png"), &fixture.hub).await;
+    assert_api_error(&reply, StatusCode::NOT_FOUND, "No such image.");
+    let reply = call(
+        &app,
+        &format!("/api/sessions/{SID}/queued-images/0001.png"),
+        &fixture.hub,
+    )
+    .await;
+    assert_api_error(&reply, StatusCode::NOT_FOUND, "No such image.");
+    let reply = call(
+        &app,
+        &format!("/api/sessions/{SID}/queued-images/0009.png"),
+        &fixture.hub,
+    )
+    .await;
     assert_api_error(&reply, StatusCode::NOT_FOUND, "No such image.");
 }
 

@@ -15,6 +15,14 @@ pub const OUTPUT_MAX: usize = 4_000_000;
 /// Smallest meaningful `image_max_bytes` budget.
 pub const OUTPUT_MIN: usize = 1024;
 
+/// Largest pixel count (width × height) accepted for an image that has to be re-encoded.
+const PIXELS_MAX: u64 = 40_000_000;
+/// Per-axis decoder ceiling; any image within [`PIXELS_MAX`] already satisfies it.
+const SIDE_MAX: u32 = 40_000_000;
+/// Decoder allocation ceiling, matching `image` 0.25's default `max_alloc` (512 MiB). The worst legal
+/// decode is a 40 MP RGBA16 PNG at 320 MB, so this admits every image the pixel budget allows.
+const DECODE_ALLOC_MAX: u64 = 512 * 1024 * 1024;
+
 /// `attachments.budget(cfg)`: a session may need a smaller copy for its model or gateway.
 pub fn budget(cfg: &serde_json::Value) -> usize {
     match cfg.get("image_max_bytes") {
@@ -58,18 +66,27 @@ pub fn prepare(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
     if mime != "image/png" && mime != "image/jpeg" {
         return Err("use a smaller image or attach it in the browser".to_string());
     }
-    let mut image = image::load_from_memory_with_format(
-        data,
-        if mime == "image/jpeg" {
-            image::ImageFormat::Jpeg
-        } else {
-            image::ImageFormat::Png
-        },
-    )
-    .map_err(|_| "could not read this image".to_string())?;
-    if (image.width() as u64) * (image.height() as u64) > 40_000_000 {
+    // The MIME sniff above already chose PNG or JPEG, so keep the format explicit instead of guessing again.
+    let format = if mime == "image/jpeg" {
+        image::ImageFormat::Jpeg
+    } else {
+        image::ImageFormat::Png
+    };
+    // Parse only the header first: a huge declared size must be rejected before any pixel buffer is allocated.
+    let (width, height) = image::ImageReader::with_format(Cursor::new(data), format)
+        .into_dimensions()
+        .map_err(|_| "could not read this image".to_string())?;
+    if u64::from(width) * u64::from(height) > PIXELS_MAX {
         return Err("too many pixels · limit 40 MP".to_string());
     }
+    // `Limits` is non-exhaustive, so start from the default and make every relevant knob explicit.
+    let mut limits = image::Limits::default();
+    limits.max_image_width = Some(SIDE_MAX);
+    limits.max_image_height = Some(SIDE_MAX);
+    limits.max_alloc = Some(DECODE_ALLOC_MAX);
+    let mut reader = image::ImageReader::with_format(Cursor::new(data), format);
+    reader.limits(limits);
+    let mut image = reader.decode().map_err(|_| "could not read this image".to_string())?;
     let jpeg = mime == "image/jpeg";
     if image.width() > 4096 || image.height() > 4096 {
         image = image.thumbnail(4096, 4096);
@@ -110,6 +127,46 @@ pub fn prepare(data: &[u8], limit: usize) -> Result<Vec<u8>, String> {
 mod tests {
     use super::*;
 
+    /// Standard PNG CRC-32 over chunk type and payload.
+    fn png_crc(bytes: &[u8]) -> u32 {
+        let mut crc = 0xFFFF_FFFFu32;
+        for &byte in bytes {
+            crc ^= byte as u32;
+            for _ in 0..8 {
+                let mask = (crc & 1).wrapping_neg();
+                crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
+            }
+        }
+        !crc
+    }
+
+    fn png_chunk(kind: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+        let mut chunk = Vec::with_capacity(payload.len() + 12);
+        chunk.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        chunk.extend_from_slice(kind);
+        chunk.extend_from_slice(payload);
+        chunk.extend_from_slice(&png_crc(&chunk[4..]).to_be_bytes());
+        chunk
+    }
+
+    /// A tiny PNG whose IHDR declares `width × height`: the header and ancillary chunk are valid, so
+    /// `into_dimensions` succeeds, but the one-byte IDAT cannot possibly decode those pixels.
+    fn png_with_declared_size(width: u32, height: u32) -> Vec<u8> {
+        let mut data = b"\x89PNG\r\n\x1a\n".to_vec();
+        let mut ihdr = Vec::with_capacity(13);
+        ihdr.extend_from_slice(&width.to_be_bytes());
+        ihdr.extend_from_slice(&height.to_be_bytes());
+        ihdr.extend_from_slice(&[8, 0, 0, 0, 0]); // 8-bit grayscale, deflate, adaptive filtering, no interlace
+        data.extend_from_slice(&png_chunk(b"IHDR", &ihdr));
+        // Pad past `OUTPUT_MIN` so `prepare` cannot take the "fits untouched" early return.
+        let mut text = b"Comment\0".to_vec();
+        text.resize(1500, b'A');
+        data.extend_from_slice(&png_chunk(b"tEXt", &text));
+        data.extend_from_slice(&png_chunk(b"IDAT", &[0]));
+        data.extend_from_slice(&png_chunk(b"IEND", &[]));
+        data
+    }
+
     #[test]
     fn budget_clamps_to_the_output_maximum() {
         assert_eq!(budget(&serde_json::json!({})), OUTPUT_MAX);
@@ -124,5 +181,62 @@ mod tests {
         let data = b"\x89PNG\r\n\x1a\nsmall";
         assert_eq!(prepare(data, 4000).unwrap(), data.to_vec());
         assert!(prepare(b"not-an-image", 4000).is_err());
+    }
+
+    #[test]
+    fn oversized_header_is_rejected_before_any_pixels_are_decoded() {
+        // 65536 × 65536 = 2^32 pixels: > 40 MP only when multiplied in 64-bit, and a full decode would
+        // need a 4 GiB buffer that the 512 MiB decoder budget would refuse before allocating anything.
+        let data = png_with_declared_size(65_536, 65_536);
+        assert!(
+            data.len() > OUTPUT_MIN,
+            "sample must pass the smallest accepted budget gate"
+        );
+        assert_eq!(
+            image::ImageReader::with_format(Cursor::new(data.as_slice()), image::ImageFormat::Png)
+                .into_dimensions()
+                .unwrap(),
+            (65_536, 65_536),
+            "the sample must be readable from its header"
+        );
+        assert_eq!(prepare(&data, OUTPUT_MIN).unwrap_err(), "too many pixels · limit 40 MP");
+        // The pre-existing budget gate still wins over header parsing when the limit is too small.
+        assert_eq!(prepare(&data, OUTPUT_MIN - 1).unwrap_err(), "too large");
+    }
+
+    #[test]
+    fn a_valid_png_over_budget_is_reencoded_within_the_limit() {
+        // 32 × 32 pseudo-random RGBA pixels: large enough to exceed a 2 KiB budget and force a resize.
+        let mut state = 0x9E37_79B9_7F4A_7C15u64;
+        let pixels = image::RgbaImage::from_fn(32, 32, |_, _| {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            image::Rgba([
+                state as u8,
+                (state >> 8) as u8,
+                (state >> 16) as u8,
+                (state >> 24) as u8,
+            ])
+        });
+        let mut encoded = Cursor::new(Vec::new());
+        image::DynamicImage::ImageRgba8(pixels)
+            .write_to(&mut encoded, image::ImageFormat::Png)
+            .unwrap();
+        let original = encoded.into_inner();
+        let limit = 2048;
+        assert!(
+            original.len() > limit,
+            "sample must exceed the limit to exercise decoding"
+        );
+        let prepared = prepare(&original, limit).expect("a valid small image should be re-encoded");
+        assert!(prepared.len() <= limit);
+        assert_ne!(prepared, original);
+        assert!(prepared.starts_with(b"\x89PNG\r\n\x1a\n"));
+        let (width, height) =
+            image::ImageReader::with_format(Cursor::new(prepared.as_slice()), image::ImageFormat::Png)
+                .into_dimensions()
+                .unwrap();
+        assert!((1..=32).contains(&width) && (1..=32).contains(&height));
     }
 }

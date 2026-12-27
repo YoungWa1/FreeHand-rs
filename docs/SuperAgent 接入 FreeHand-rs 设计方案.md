@@ -2,6 +2,7 @@
 
 - 日期：2026-12-24。性质：**只读调研 + 方案**，未修改 `E:\Agent\FreeHand-rs` 任何文件，未跑构建/测试/发布，未提交。
 - FreeHand-rs 基线：初稿 `HEAD ca9865c`；§1.2.1 增补曾复核于 `HEAD c5f9822`；**2026-12-24 修订（评审后）：全文 `路径:行号` 的 FreeHand 引用逐条复核于 `HEAD de3997249bd6f8aafc7304d0f7499f94822d51f8`（main，核对时间 2026-12-24 15:40 前后，`git rev-parse HEAD` 实读）**——结果：**0 处漂移**（c5f9822→de39972 的 3 个提交只拆了 `freehand-cli/src/diagnostics.rs`、`freehand-tui/src/commands.rs` 并同步 docs，本方案未引用这些文件的行号；工作树无未提交的源码改动（只有一份未跟踪的 `docs/` 副本））；另修正 1 处事实错误（`extras.json` 缺失＝不装门，不是 fail closed），新增 §2.5/§6.2 的引用若干；**2026-12-24 第二轮（复审后）**：改 §1.4 第 4 条（缺失 vs 损坏分写）、§2.5（补桌面 home 与双 home 探测）、退出码 3 口径（§6.6 及全文同步）、§6.2 提示词引号。详见文末「修订记录」第 5 条。
+- **实现状态（2026-12-24 落地后补充）**：本文 §9 的 **M0–M4 主体已落地**——新增 `crates/freehand-superagent` 与 `freehand-rs superagent` 子命令族（SQLite 状态、localfile/github Source、Gate+Eval、Worker 子进程与 prepare、Report 双来源、effects/重启恢复/卡死监控、回环面板 API 与 §8.2.1 面板前端实现（含 §8.2.2 参考项目 new-bot-main 源码级调研后的运行摘要字段与前端约定测试）、doctor/status 四档退出码）；差异登记 `docs/18` L-113～L-117，台账 `docs/07` 322。**未做**：§8.3 两个 M4 可选项（Electron 菜单、`--serve` 摘要）、`--setup` 的 SuperAgent 步骤与 M5 可选项（§10 默认不做）。文档性质自本次落地起由“只读调研 + 方案”转为“设计 + 落地实现说明”，旧的行号基线见下。官方原型 `dsh-superagent-prototype` 的源码级对照与后续待办见 §8.2.3（2026-12-24，本轮按“先完善文档”只登记、不改实现）。**2026-12-24 P0 落地**：§8.2.3 的 P0 四项（阶段与重试、Thread 记录与上下文、恢复已定判据、等待人自动输入扣留与交付失败）已按原型源码独立实现（SQLite v2 自动迁移、新增测试 9 项），差异见 `docs/18` L-119、台账 `docs/07` 324；P1/P2 仍待办。**2026-12-24 面板补齐**：§8.2.3 P2 第 11 项（面板信息架构与 API）已落地——六标签完整管理前端（概览问题/流量/负载空闲、来源、触发与线程详情、评估与已处理、执行与工单详情、设置与提示词/部署检查/保存历史）、搜索、过滤、决策已处理、策略重排/同步与 `/panel-pages.js` 拆分；提示词覆盖（`prompts.workerExtra/assessExtra`）接入执行与评估提示；差异见 `docs/18` L-120、台账 `docs/07` 325。**2026-12-24 桌面入口落地**：§8.3 的 Electron 菜单项已实现——顶级菜单「SuperAgent」提供打开面板（独立窗口、回环令牌）、启动/停止守护与状态；`--serve` 状态页摘要仍未做（差异 `docs/18` L-121、台账 `docs/07` 326）。
 - 原型依据：`deepseek-ai/dsh-superagent-prototype`（main 树 `8c32a9d`，MIT）的 `docs/000–007` 与 `src/`、`cordis.patch.yml`（2026-12-24 取 GitHub tarball 核对）。引用原型文档写作「原型 docs/00N §小节」；补充的源码依据写 `src/…` / `cordis.patch.yml`。
 - 行号均为当前工作树文件的行号；行号只在本次 HEAD 上有效。
 
@@ -521,7 +522,7 @@ pub trait Source: Send {
 
 **环境**（2026-12-24 修订：**显式传入**，不靠继承）：`FREEHAND_HOME = executor.freehandHome`（§2.5 `init` 选定并写死的用户 home（CLI 或桌面），不靠留空；同 `web.rs:282` / `mcp.rs:802` 的 `.env("FREEHAND_HOME", home)` 做法——Worker 的审批门/路由池/凭据/会话目录都由它决定）+ `FREEHAND_SUPERAGENT_STATE_DIR`（状态目录，绝对路径）+ `FREEHAND_SUPERAGENT_REPORT_FILE`（本 Assignment 的 Report 边车文件绝对路径，§6.2）+ `FREEHAND_SUPERAGENT_TICKET / _ASSIGNMENT / _DIR（＝本 Ticket 的工作目录 work/<short>） / _NAME / _BLOCKED_COMMANDS`（对应原型 003 §Execution variables 的 `DSH_SUPERAGENT_*`；均无凭据）；其余继承；**移除** `FREEHAND_EXTRAS_ROUTING` / `FREEHAND_EXTRAS_PRIMARY`（防嵌套二次选择，同 `subtask.rs:229-235`），但**不给** Worker 设 `FREEHAND_SUBTASK_CHILD`——Worker 就是要以 `freehand-rs` 包装层身份走路由池与 failover（`extras/main.rs:447-472`；`README.md:23-35`）。`stdin=null`、`stdout/stderr=piped`、`kill_on_drop`。
 
-**进度与结果**：逐行读 NDJSON（事件类型见 `headless.rs:694-760`：`text/reasoning/tool_start/tool_end/model_call/context_edit/…/result`）。只把下列落库：首行 `session`→`tickets.session_id`；末行 `result`（`status`/`summary`/`usage`，`headless.rs:658-684`）；是否"看到过任何事件"用于卡死判断；完整事件流可选写 `work/<short>/.runner/events.ndjson`（追加，用于面板调试；默认保留 7 天）。**不把 transcript 复制进 DB**。
+**进度与结果**：逐行读 NDJSON（事件类型见 `headless.rs:694-760`：`text/reasoning/tool_start/tool_end/model_call/context_edit/…/result`）。只把下列落库：首行 `session`→`tickets.session_id`；末行 `result`（`status`/`summary`/`usage`，`headless.rs:658-684`）；是否"看到过任何事件"用于卡死判断；完整事件流可选写 `<state>/log/runner/<short>/<assignment>.ndjson`（追加，用于面板调试；默认保留 7 天；`state` = `$FREEHAND_SUPERAGENT_STATE_DIR`，不写 Ticket workdir）。**不把 transcript 复制进 DB**。
 
 **谁算成功**：`result.status` 为 `done`/`replied`（同 `subtask::parse_outcome` 的判法，`subtask.rs:157-196`）→ 进入 §6.2 解析 Report；`error`/无 `result`/非零退出 → Report `failed`（带 stderr 末 2 KiB）。
 
@@ -699,10 +700,199 @@ freehand-rs superagent doctor [--json]               # §2.5 检查表：home �
 - **不**把面板放进 `freehand web` 页面（那是等价核）；不进 `web-src`（16 文件 14,903 行，`crates/freehand-server/web-src`）。若用户要集成，M5 再评估并登记 `docs/18`。
 - **不承担 SubAgent 视图**：本面板是 SuperAgent 的工单/授权面板，与会话内 SubAgent 无关。FreeHand 的 `subtask` 前端现状（Web/桌面只有通用工具卡片，TUI 只有最终 3 行，无子会话链接/开关）见 §1.2.1；若要做专属 SubAgent UI，属另一项改动（`web-src` + 事件协议 + `docs/18`），不混进 M4。
 
+#### 8.2.1 面板前端实现（2026-12-24 落地补充）
+
+> 调研范围：原型仓库不在本工作区，无法逐行核对 `docs/005-panel.md` 原文；本节只依据本文 §8.2 对原型 005 三问/原则的摘要、§1.2 的领域约束，以及本仓库已落地实现（`crates/freehand-superagent/src/panel.rs`、`src/panel_assets/{index.html,panel.js,panel.css}`，差异登记 `docs/18` L-117）整理，不新造原型结论。
+
+**文件与构建（零外部依赖、无框架、无构建链）**
+
+- `src/panel_assets/index.html`：单页骨架，`lang="zh-CN"`、viewport、`<link rel="stylesheet" href="/panel.css">`、`<script src="/panel.js">`；**无内联脚本/样式**（配合 CSP `default-src 'self'` 与 `base-uri 'none'`）。
+- `src/panel_assets/panel.js`：一个 IIFE 原生脚本（`URLSearchParams`/`fetch`/`sessionStorage`），无第三方库、无需打包；`node --check` 作为语法门禁。
+- `src/panel_assets/panel.css`：极简自绘（`color-scheme: light dark`、系统字体、响应式 `max-width: 1100px`），无外部字体/图标/网络资源。
+- `src/panel.rs` 用 `include_str!` 内嵌三份资源，axum 0.7 提供 `/`、`/panel.js`、`/panel.css`；`GET /` 与 `/api/superagent/*` 经鉴权中间件，`/panel.js`、`/panel.css` 只校 `Host`/`Origin`（静态资源、无秘密）。
+
+**页面结构（三段式回答 §8.2 的三问）**
+
+- 顶栏 `<header>`：标题、`#badges`（调度中/已暂停、`load running/maxWorkers（queued）`、审批门模式 `approval`（`yolo` 标黄）、`Policy <版本前 12 位>`）、暂停/恢复按钮 `#pause-toggle`。
+- `#attention`（**需要你吗**）：从 `overview.groups` 按固定顺序读取 live stage `person/delivery` → `person/answer` → `person/review` → `person/blocked` → `person/failed`；每个非空分组渲染一张表（Ticket / 标题 / Stage / 最近 Report〔状态 + 摘要 + `question` + `[report_conflict]` 标记〕/ 操作 Stop、Retry）；全空时显示“目前没有需要你处理的工单”。
+- `#health`（**系统健康吗**）：`counts.open/ended/needsPerson` 摘要 + `health[]` 表（name / state / detail 截断到 240 字符 / 本地时间）。
+- `#history`（**历史**）：全部 Tickets 表（列同上，带操作）；`triggers[]` 最近 200 条（id / 来源 / `actor(actorKind)` / disposition / body 截断 160）；`decisions[]` 最近 200 条（id / `kind`（`would accept` 标记）/ 强度 / 规则列表 / assessor / reason 截断 200 / 每个 `triggerId` 一个 Reevaluate 按钮）。Ticket 详情用 `GET /api/superagent/tickets/<id>`（与 CLI `show` 同源）。
+
+**交互、轮询与错误处理**
+
+- 初次 `load()` 立即并发 `GET overview` / `GET triggers` / `GET decisions`，之后 `setInterval(load, 5000)`；`loading` 标志防重入，前一拍未完成时不叠加请求；不使用 SSE（§8.2）。
+- 动作按钮先 `window.confirm` 二次确认：Stop（撤回 Mandate 并结束 Worker）、Retry（新建 Assignment 并续聊同一 Session）、Reevaluate（把 Trigger 重送 Eval）、暂停/恢复调度；成功后重新 `load()`，失败把服务端 `error`/`message` 显示在 `#toast`（4 秒自动隐藏）并保留旧视图。所有 GET/POST/PUT 带 `Authorization: Bearer <token>`，写请求带 `Content-Type: application/json`。
+- **DOM 与提示注入防线**：所有外部文本（标题、summary、body、reason、detail、question）只用 `document.createElement` + `textContent` 写入，绝不拼 `innerHTML`；超长字段截断（ticket 正文 160、summary/reason 200、detail 240、问题 120）；不渲染 HTML/Markdown，不执行任何仓库/Issue 内容。
+
+**Token 与安全（与 `docs/26` §10.2、`docs/18` L-117 一致）**
+
+- 浏览器打开 `GET /?token=<token>`：`panel.js` 读 query 参数后立即 `sessionStorage.setItem('superagent_token', token)` 并用 `history.replaceState(null, '', location.pathname)` 从地址栏移除；**不写 `localStorage`**（沿用 `docs/18` L-111 的教训）。后续 API 从 `sessionStorage` 读取并放 `Authorization: Bearer`。
+- 面板 token 每次 `superagent run` 随机 32 字节 hex，写入 `<state>/web.json` 并设 0600/收窄 ACL；不出现在日志、状态输出或任何 API 响应里；`status` 仅从 `web.json` 读出用于 ping，并对展示的 URL 剥离 `?token=`。
+- 拒绝统一 `403 text/plain`（不读 body、不给出具体哪一层失败；四重校验顺序 Host → Origin → Content-Type → Bearer 见 `panel.rs::request_allowed`）。所有响应（含 403/404 与静态资源）带 CSP `default-src 'self'; frame-ancestors 'none'; base-uri 'none'`、`X-Content-Type-Options: nosniff`、`Cache-Control: no-store`、`Referrer-Policy: no-referrer`。面板只 `bind(127.0.0.1, panel.port)`，无 `0.0.0.0` 选项。
+
+**API 契约（与 `engine_queries.rs` / `panel.rs` 一致）**
+
+- `GET /api/superagent/ping` → `{ok, pid, version, build, policyVersion}`（`status` 的存活探针，需 Bearer）。
+- `GET overview` → `{paused, policyVersion, revision, approval, serverNow, counts{open,ended,needsPerson}, load{running,queued,maxWorkers}, groups{stage: [summary…]}, tickets[summary…], health[{name,state,detail,at}]}`；`summary` 字段：`id, title, state, stage, needsPerson, shortName, originTrigger, sessionId, workdir, createdAt, endedAt, endedBy, outcome, mandate{policyVersion, strength, scope, rules, sender, source, scopeRow, basis}, runningAssignment, runningSince, latestReport{status, summary, question, source, conflict, at}`（视图里的 Mandate 用 camelCase，SQLite 行仍 snake_case）。
+- `GET tickets` → `{tickets:[summary…]}`；`GET tickets/<id>` → `{ticket, batch, follows, mandate, stage, reports[], assignments[], inputs[], replies[], subscriptions[]}`（不存在 `404`）。
+- `GET triggers` → `{triggers:[最多 200]}`；`GET decisions` → `{decisions:[最多 200]}`；`GET sources` → `{sources:[{id, kind, enabled, config(脱敏), state, error, updatedAt}]}`；`GET settings` → `{revision, config}`。
+- `PUT settings/<block>`（`block ∈ eval|policy|executor|sources|panel`）：请求 `{revision, value}`；`revision` 不等于当前配置修订 → `409 {"error":"revision mismatch","revision":…}`；块反序列化失败或 `config::validate` 有错 → `400`；成功先 `write_atomic_unique` 写回 `superagent.json`（含 ACL）再替换内存配置，返回新 `{revision, config}`。
+- 动作：`POST tickets/<id>/stop` → `{ok:true, ticket}`；`retry` → `{ok:true, ticket, assignment}`；`triggers/<id>/reevaluate` → `{ok:true, trigger, outcome}`（`accepted|pending|filtered`）；`executor/pause` 请求 `{paused: bool}` → `{ok:true, paused}`。错误统一 `{error: "…"}`（`404` 不存在的 ticket/trigger、`400` 参数/状态不允许、`500` 事务失败）。
+
+**参考实现后的前端增补（2026-12-24，调研见 §8.2.2）**
+
+- 刷新状态：顶栏 `#last-refresh` 显示“上次刷新 HH:MM:SS”；失败显示“刷新失败 · 上次成功 …”并保留旧视图（toast 4 s 后仍可看）。`GET overview` 增加 `serverNow`（服务端 epoch 秒）作为相对时间基准。
+- 请求与轮询：`AbortController` 8 s 超时；`loading` 防重入；页面 `visibilitychange` 隐藏时暂停 5 s 轮询、恢复可见时立即刷新。
+- 动作忙态：Stop/Retry/Reevaluate/Pause 确认后按钮 `disabled` 至刷新完成（`button:disabled` 视觉）；错误统一 toast；`#toast` 设 `role="status" aria-live="polite"`；列表行追加“已等待/已运行 X 分钟/小时”（`<1 分钟`不显示；`summary` 增加 `runningSince`）。
+- 约定测试：`panel.rs::panel_frontend_keeps_its_security_and_polling_conventions` 断言 HTML 仅一个外链 `script`、无内联事件/样式；`panel.js` 禁用 `innerHTML/outerHTML/insertAdjacentHTML/document.write/eval(/new Function/localStorage/onclick=` 且保留 `textContent/sessionStorage/replaceState/confirm(/AbortController/visibilitychange/Authorization/setInterval/serverNow`；`panel.css` 无 `url(`。
+
+**测试、验收与边界**
+
+- `cargo test -p freehand-superagent --lib panel::tests`：四层校验（错误/大小写 Host、`[::1]`、跨源 Origin、缺 Content-Type、缺/错 Bearer、`?token=` 仅 `GET /` 可用）与 `settings` 块替换/未知块拒绝。
+- `cargo test -p freehand-superagent --test panel`：真实 `127.0.0.1:0` 监听 + 原始 HTTP 请求，断言 200/403、CSP/no-store、页面 HTML 与 `/panel.js` 可读、403 响应不含 token、`POST executor/pause` 生效。
+- `node --check crates/freehand-superagent/src/panel_assets/panel.js`：前端语法门禁。
+- 与原型 005 的对齐范围：三问布局、极少操作（Stop/Retry/Reevaluate/Pause）、健康不抢注意力（顶栏徽标 + 第二段）、中文界面 + 英文键名。原型 005 的其它面板细节（自由搜索框、图形化设置/规则编辑器、多选项卡）不在 v1：`PUT settings/<block>` 已就绪，页面只做只读展示 + 四个动作按钮。
+- 不放入 `freehand web` / `web-src`（`docs/18` L-117），不做 SSE，不做 SubAgent 视图；§8.3 的 Electron 菜单与 `--serve` 摘要仍是 M4 可选项，本次未改桌面壳与 `serve.rs`。
+
+#### 8.2.2 参考项目 `new-bot-main` 源码级调研（2026-12-24，只借思路、不复制代码）
+
+> 说明：**官方原型 `dsh-superagent-prototype` 是首要实现基准**，源码级对照见 §8.2.3；本节是社区项目 `new-bot-main` 的交互/工程补充调研（只借思路，不复制代码）。
+
+> **对象与边界**：`E:\Agent\new-bot-main`（Electron + React 19 + Vite + TypeScript 的多 Bot 桌面应用：主 Bot 分派、后台任务、cron 例行、Flow/迷你应用、设备配对、灵动岛）。它不是 FreeHand 上游，也不是 `AGENTS.md` 所指的只读参考 `freehand-rs-main`；本次**只读**源码做设计对照，未修改/未引入该仓库内容，**不复制代码、不引入依赖**（与 `AGENTS.md` 参考项目约定一致）。调研日期 2026-12-24，基线为其工作树现有文件。
+
+**调研范围（逐文件读过的证据）**：`package.json`、`AGENTS.md`、`conventions.test.ts`、`electron/{homeLock,credentialFile,checkCredentials,backupSnapshot,dataDirHandlers}.ts`、`shared/{taskCard,taskProcess}.ts`、`src/bot/{PanelFrame,PanelCard,BotPanel,BotBadge,usePanelNav}.tsx/ts`、`src/island/{Island,BotIsland,AskCard}.tsx`、`src/chat/{AskLine,AskButton,groupRoutineReports,UnchangedReports}.tsx`、`src/{activityLabel,elapsedLabel,asleep}.ts`。
+
+**要点 → 本方案落点（采纳情况）**
+
+| # | 参考实现（文件） | 思路 | 本方案对应与状态 |
+|---|---|---|---|
+| 1 | `BotPanel.tsx`/`PanelFrame.tsx`/`PanelCard.tsx`/`usePanelNav.ts`：每 Bot 一个可调宽面板容器 + 顶栏徽标 + tabs（feed/abilities/custom/library）；`PanelCard` 分组行 | 面板信息架构、分组与顶栏状态不抢注意力 | v1 保持 §8.2 单页三问（不引入 tabs/拖宽）；顶栏徽标 + `#attention`/`#health`/`#history` 已具备（§8.2.1） |
+| 2 | `elapsedLabel.ts`（`ELAPSED_REFRESH_MS=15000`；≥1 分钟才显示“· N 分钟”，再显示小时+分钟）；`activityLabel.ts`（每工具一句短语，避免闪烁） | 耗时/活动标签有阈值、少噪音 | **已采纳**：`panel.js` 的 `relative()` 在 <60 s 返回空，之后显示“N 分钟 / H 小时 M 分”；工单行追加“已等待/已运行 X”（`overview.serverNow` + summary 新字段 `runningSince`） |
+| 3 | `src/chat/AskLine.tsx`（单行“问题类型 + 标题 + · 等待中”）、`AskCard.tsx`（类型/时间/问题/选项/忽略）；`BotIsland.tsx` 灵动岛只显示“等人（pending decisions）+ 运行中任务”，`Island.tsx` 带 `aria-live="polite"` | 需要人处理的项前置、状态可见不刷屏 | **部分采纳**：`#attention` 只列 `person/*` stage 并按固定顺序分组；行内突出 `等待回答: <question>`（截断 140）；`#toast` 加 `role="status" aria-live="polite"`。不新增“回答/忽略”面板动作（API 与 v1 设计未定义） |
+| 4 | `src/chat/groupRoutineReports.ts`/`UnchangedReports.tsx`（连续未变化的例行报告折叠成一个可展开组）；`asleep.ts`（3 天无新内容算安静） | 历史去噪与“安静”状态 | **未采纳（留待 M5）**：当前 `#history` 是只读列表，不折叠报告以免改变工单/汇报语义；v1 不上“沉睡”状态。已登记为后续面板增强候选 |
+| 5 | 面板状态由主进程事件桥推送；`usePersistentState` 持久 tab | 状态新鲜度与用户体验 | **按本方案约束调整**：§8.2 规定 5 s 轮询、不用 SSE；借鉴“状态标签稳定”原则，新增顶栏 `#last-refresh`（上次成功刷新时刻；失败保留旧视图并标注）、`AbortController` 8 s 超时、`loading` 防重入、`visibilitychange` 页面隐藏时暂停轮询/恢复立即刷新 |
+| 6 | `AskButton.tsx`（`disabled` 语义/主次按钮）、确认式动作 | 动作按钮防误触/防重复 | **已采纳**：Stop/Retry/Reevaluate/Pause 均 `confirm`；执行期间按钮 `disabled`（`button:disabled` 视觉）至刷新完成；`runAction` 统一错误 toast |
+| 7 | `electron/homeLock.ts`（锁文件+持有 PID 存活判断与陈旧清理；数据目录锁用 SQLite 独占事务）；`dataDirHandlers.ts`（原生目录选择，不信任 renderer 路径）；`backupSnapshot.ts`（按日保留、哈希缓存、恢复路径白名单） | 单实例、目录边界与备份 | **对齐已实现项**：`superagent.lock` 用 OS 文件锁（进程死亡即释放，无需陈旧 PID 清理），`superagent.json`/`sqlite3`/`work/`/`reports/` 分离；`doctor` 检查目录/锁/sqlite；§3.1 保留“停守护后拷 `superagent.sqlite3`”的备份约定。**不新增**备份子系统/`backup` 命令（设计未定义，M5 可评估） |
+| 8 | `electron/credentialFile.ts`（系统钥匙串加密、损坏即拒读、原子替换、写前校验）；`checkCredentials.ts`（迁移/启动前检查组凭据） | 凭据不落业务库、损坏 fail closed、可预检 | **对齐已实现项**：模型密钥只在 Worker home `auth.json`（Windows DPAPI，保持既有行为）；GitHub 凭据只在 `GH_CONFIG_DIR=<state>/gh`；DB/日志/`status`/面板无 key；`doctor` 检查 `auth.json`/`extras.json`/`gh` 存在与可读，损坏 fail closed |
+| 9 | `conventions.test.ts`（用静态断言限定模块导入方向、样式来源、计时器/副作用位置、导出使用与 500 行文件上限等） | “源码约定测试”防回归 | **已采纳思路**：新增 `panel.rs::panel_frontend_keeps_its_security_and_polling_conventions`：`index.html` 恰有一个外链 `<script src="/panel.js">`、无内联事件/样式；`panel.js` 不含 `innerHTML`/`outerHTML`/`insertAdjacentHTML`/`document.write`/`eval(`/`new Function`/`localStorage`/`onclick=`，且保留 `textContent`/`sessionStorage`/`replaceState`/`confirm(`/`AbortController`/`visibilitychange`/`Authorization`/`setInterval`/`serverNow`；`panel.css` 无 `url(` 且有 `button:disabled`。不照搬其 React/样式规则 |
+
+**未采用项及原因**
+
+- **React/Vite/Markdown/motion 与第三方依赖**：与 `§8.2`「单页、极简自绘、无外部资源、CSP `default-src 'self'`、`node --check` 零构建」冲突；且上游等价核已有自己的前端与验收门禁，不引入新栈。
+- **事件推送/SSE/持久化标签页**：`§8.2` 已定 5 s 轮询、不用 SSE；本文只采纳“刷新状态可见 + 页面隐藏暂停轮询”，不改推送模型。
+- **多 Bot/多用户/LAN 配对/移动端/迷你应用/Flow 学习/例行任务**：属于对话式 Bot 产品功能；SuperAgent v1 的 `§1.3` 明确不做多机/多用户调度与其它渠道，`§10` 默认 M5 也不做。
+- **备份子系统/`backup` 子命令、报告折叠（`UnchangedReports` 思路）、沉睡状态**：v1 只保留 `§3.1` 的备份约定（停守护后拷 `superagent.sqlite3`），不新增命令/状态；报告折叠留作 M5 面板增强候选（需先改面板数据契约并登记差异）。
+- **动作按钮的“忽略/回答”**：面板 API 与设计未定义这类 mutation，v1 只保留 Stop/Retry/Reevaluate/Pause；不凭参考项目新增授权动作。
+
+**结论**：只借鉴源码中的**信息层级、状态/耗时标签阈值、需要人处理的呈现、确认与禁用态、单实例/目录/凭据边界、约定式回归测试**六类做法；实现保持原生 JS + Rust 回环面板与既有安全模型不变。本次采纳落点已写入 `§8.2.1`、`docs/18` L-117、`docs/07` 台账 322；新增约定测试与 `serverNow`/`runningSince` 字段后测试基线为静态 `#[test]` 2,019、全量 2,047 passed / 142 结果集。
+
+#### 8.2.3 官方原型 `dsh-superagent-prototype` 源码级对照（2026-12-24，只读调研；本轮不改实现）
+
+> **对象与边界**：`E:\Agent\dsh-superagent-prototype`（DeepSeek Harness 的 SuperAgent 研究原型，MIT，v0.1.0；`docs/000–008`、`src/**`、`prompts/**`、`tests/**`、`scripts/dsh-superagent`）。原型是 DSH bundle（主 Session 及其工具、按 Thread 批处理的 Eval、DSH Executor Session、GitHub/Feishu Source）；本仓库是 FreeHand-rs 的接入实现（无 DSH 主 Session/Executor，Worker 是 `freehand-rs` 子进程）。本次**只读源码对照并更新文档，不修改实现、不复制代码**；差距只登记为下一轮待办（见本节末尾 P0/P1/P2），不在本轮落地。
+
+**调研覆盖（已读证据）**：原型 `src` 共 15,205 行 TS/TSX，`docs/` 与 `prompts/` 共 2,264 行。
+
+- 文档：`README.md`、`docs/001-domain.md`、`docs/002-authorization.md`、`docs/003-execution.md`、`docs/005-panel.md`、`docs/006-deployment.md`（Start and stop / Settings / Management API / Setup checks）、`docs/007-architecture.md`（目录与标题）。
+- 核心：`src/core/{model,stage,tickets,assignments,evals,intake,replies,engine}.ts`、`src/policy.ts`、`src/admission.ts`。
+- 应用/执行：`src/app/{runtime,passes,effects,assessment,outbox,delivery,api,execution-environment}.ts`、`src/executor/dsh.ts`、`src/infra/{health,environment}.ts`。
+- 渠道/部署：`src/sources/{poll,github,github-read,github-trigger,github-pull}.ts`、`src/deployment.ts`、`scripts/dsh-superagent`。
+- 面板/提示词：`src/app/views/{overview,tickets,sources,records,settings}.ts`、`src/app/api.ts`、`src/client/**` 文件清单、`prompts/{admission,work,worker,shared,replies,subscriptions,handoff,handoff-orchestrator,handoff-worker,orchestrator,dispatch}.md`。
+
+**逐域对照（官方原型 → 本实现；结论：已对齐 / 有意适配 / 待办）**
+
+**1. 领域模型与 Ticket 阶段**
+
+- 原型（`core/model.ts`、`core/stage.ts`）：Trigger（`threads`、`actor`、`human`、`addressed`、`meta`）、Thread（`subscriptions`、`context`、`correlated`、`pending`、`evaluating`、`expired`、`meta`）、Evaluation（`deadline`、`delivered`、`pausedAt`、`primary`、`strength`、`basis`）、Decision（`evalId`、`threadKey`、`triggerIds`、`kind: ignore|accept|reopen|stop|unavailable`、`reason[]`、`ticketId`、`mandate`、`audit`、`dismissed`）、Mandate（`strength`、`policyVersion`、`basis`〔via addressed/followup/admission/listed/bot + observation〕、`actor`、`scope`）、Ticket（`ended{at,by,outcome,reason}`、`attention`、`delivery`、`follows[]`、`inputs[]`、`undelivered[]`、`answers[]`、`origin`、`execution`）、Assignment（`state`、`report{state,summary,at}`、`deliveredAt`、`idleAt`、`endedReason`）、Input（`trigger`、`policy-changed`、`reopen`、`resumed`、`text`、`note`）。`ticketStage` 按 docs/003 顺序表：`person/delivery`（输入交付失败）→ `person/answer`（attention）→ `person/review`（latest report ready）→ `person/blocked|failed`（latest blocked/failed 且 `waitsForPerson`）→ `working/queued`（无 Assignment 或 pending）→ `idle`（waiting 或 Assignment ended）→ `working`；`waitsForPerson` 在 blocked/failed 之后有未达的人类 trigger Input 时为真（人类跟进即解除）；`canRetry = !ended && (waitsForPerson || delivery)`。
+- 本实现（`model.rs`、`engine_queries.rs`、`engine_admin.rs`）：Trigger/Thread 行/Decision/Mandate（平铺 `strength`、`basis` 字符串、`rules`、`scope`）/Ticket（`state` open|ended、`ended_by`、`outcome`、`session_id`、`workdir`）/Assignment/Report/Input/Subscription/Effect/Reply 均有对应表或类型；`model::ticket_stage` 按 `latest_report` 状态 + running/queued + 交付回执简化派生；无 `attention`/`delivery` 失败态、无 `follows`/PR 结束、无 `waitsForPerson` 解除（blocked/failed 后人类跟进启动了新 Assignment 时仍可能停在 `person/failed`）；`retry_ticket` 只要求 open 且无 running/pending（比 `canRetry` 宽）；`threads` 表虽有 `Store::upsert_thread`，`engine.receive_trigger` 尚未写入，`Source::thread_context` 也未接入评估；Input 无 `resumed`/`context` 等标记。
+- 结论：领域对象覆盖；**阶段/重试/Thread 写入与 waitsForPerson 对齐为 P0 待办**（见文末）。
+
+**2. Gate / Policy / 准入表**
+
+- 原型（`policy.ts`、`admission.ts`、`docs/002`）：各 Source 独立 `allowed` 与 `bots`；admission 表按 scope row（GitHub `issues/pulls/comments/ci`）三格，默认 `listedUnaddressed=inferred`、`unlistedAddressed=ignore`、`unlistedUnaddressed=ignore`；人类：名单内且 addressed→explicit，否则看格值/已有 ticket 的 Thread 跟进（并要求 `mode!=off`）；非人类 `machineGate`：名单 bot 且（addressed 或 scope observed）→ inferred，非名单 bot 拒绝（`not_human`），无 sender 的系统/CI 事件才看 `unlistedUnaddressed`；`acceptMode off/observe/auto`（observe 记录 `would_accept`、不建单；off 不进 inferred，explicit 仍可用）；`policyVersion = hash({rules, eval.mode, policy.sources})`；`policyEffects(tickets, old, now)` 只给受影响 Ticket 生成 effect（规则改/禁用及新 instruction、`proactive:false`、`requesterAllowed:false`）；`revalidate` 按 basis 的 via/observation/规则启用与当前 gate 细胞重算。
+- 本实现（`policy.rs`、`engine.rs`、`engine_admin.rs`）：同一套默认准入表与 strength；人类/机器人/CI 分支、acceptMode 降级、`prefilter_rules` 关键词短路、`policy_version` 对 `{rules, acceptMode, policy.sources}` 做规范化 JSON 的 sha256；`revalidate` 按 Mandate 的 strength/basis/rules 与当前 Gate 重算；`sync_policy` 对版本变化存 `policy_versions` 并为所有 open Ticket 写同文 `policy_changed` Input（未区分 effect 类型/规则文字）。
+- 结论：Gate 默认、强度、三格表、acceptMode、Policy 版本与重算**已对齐核心**；`Mandate.basis` 的 via/observation 细度、`policyEffects` 精确影响集合、machineGate 边界是**有意简化/P1 待办**（§5.4 的 v1 简化）。
+
+**3. Eval / Assessment（规则匹配 + 模型研判）**
+
+- 原型（`core/evals.ts`、`app/assessment.ts`、`app/effects.ts`、`prompts/admission.md`）：每个 Thread 同时至多一个 Eval；`thread.pending` 为 Trigger 批（由 intake/收拢去抖），`start` 用 Gate 选最强 Trigger 作 primary，`Evaluation{id, threadKey, triggerIds, primary, strength, actor, basis, policyVersion, startedAt, delivered, deadline, pausedAt}`；`assessment` effect 把候选卡送入主 Session，**只有 `candidateDelivered` 后才起算 `deadline = now + evalTimeoutMs`**；`due` 在到达 deadline 时 `expire`：连续 `REQUEUES=2` 次到期重排（`thread.expired` 递增），第三次记 `unavailable`；处理暂停时 `pausedAt` 记点，恢复后 deadline 顺延暂停时长；Policy 版本变化对进行中的 Eval 触发 `reassess`（`policyChanged`，记 `unavailable` 并重排）；评估结果契约：`decision accept|ignore|unavailable`，`rule_assessments` 对每条启用规则恰一条 `{rule_id, matched, reason}`，`direction{implementation_requested,target_basis,requires_design_decision,evidence}`，accept 还要求 `intent_evidence`、`title`、`scope`、`worktree_name`（英文 kebab ≤32）、可选 `acknowledgement`；自动接受只允许 inferred 且 `mode=auto` 且命中 ≥1 条启用规则，否则记录 `would_accept`（observe）或 `ignore`；评估是只读的（`orchestrator_eval_read` 读取窗口/线程/文件/目录/图片，`orchestrator_eval_decide` 落决定；窗口首 5 条 + trigger 两侧各 5 条，长文本截断并可按 id 展开）；`evals` health 报最近 1 小时内未解决/未 dismiss、非最新 Decision、无进行中 Eval、非排队的 `unavailable`。
+- 本实现（`assess.rs`、`effects.rs`、`engine.rs`）：每个 inferred 候选按 Trigger 单独入队 `assess` effect（UNIQUE(kind,key) `assess:<trigger_id>`），按 enabled 规则做关键词预筛短路，未命中直接 `ignore (assessor=rule)`；命中则一次无工具模型调用，输出严格 JSON `{"decisions":[{"rule","matched","why"}],"verdict","intent"}`，失败/非 JSON 重试一次，effect 层失败按 2 s/4 s 退避，第 3 次 `apply_assessment_failure` 记 `unavailable`；`eval.timeoutSeconds` 仅用于包住单次模型调用超时的 `tokio::time::timeout`；observe 记 `ignore+would_accept`，auto 才建单，off 在 Gate 降级；`evals` 健康项不存在（用 `assess` effect 类健康）。
+- 结论：Gate + 规则/模型研判 + acceptMode 结果与 `unavailable` 降级语义**已对齐核心**；**Thread 级批处理/单 Eval、从送达起算 deadline、`REQUEUES`/`expired`、暂停顺延、Policy 变更重排、评估契约字段（rule_assessments 全覆盖/direction/intent_evidence/worktree_name/acknowledgement）、候选窗口/只读读取、`evals` health 为 P1 待办**（当前无 DSH 主 Session，按设计稿 §5.3 用一次性评估适配）。
+
+**4. Ticket 生命周期、恢复、交接与 Attention**
+
+- 原型（`core/tickets.ts`、`core/assignments.ts`、`core/intake.ts`、`core/model.ts`、`docs/002`/`docs/003`）：accept 一次事务建 Ticket+Mandate+订阅各 Trigger 的 Thread+首 Assignment+ack；`waitsForPerson(ticket)` 看最新 Assignment 报告为 blocked/failed 且其后没有人类 trigger Input；blocked/failed 时 `addInput` 扣留自动 Input（`undelivered`），人类消息解除并触发执行；`retry` 要求 `canRetry`（open 且 waitsForPerson 或交付失败），结束旧 Assignment 并在同一 Executor Session/目录/分支/PR 新建；`stop`（人）结束 Ticket 且不再接收任何消息；ended Ticket 上的人消息由 `wake` 用原 Mandate 恢复：先 `revalidate`（按 basis：addressed/followup 直接过；inferred 需 auto 且规则仍启用；admission/listed/bot 需当日仍满足原强度），通过则清除 ended、新建 Assignment、把 `resumed` Input 置队首；失败则 `refuse` 并让未读/未取消息回归 Eval；`assignmentInterrupted`：仅当最新报告不是 waiting/ready/blocked/failed 或之后有新交付才用恢复注记重启，否则保持原 Session 仅补投未交付 Input；`handback`/`followupOwners`/`acknowledged`/`takenUp`/`letGo`/`markUnrelated`/`followForContext`/`dropSubscriptions` 精细记录 TriggerDisposition（fanout/context/requeued/handbacks/acked）并决定人工跟进的归属；`attention`（`Attention{id,question,triggerId}`）：blocked/waiting 报告可带 question，新问题替换旧问题并撤回旧问题的未发回复，`null`/ready 清除，`askedBy`/`answers` 校验提问/回答的人类 Trigger 归属；`policyChanged` 只对受影响的 open Ticket 添加带 `PolicyEffect` 的 `policy-changed` Input（keys 含 from/to/at，按接受顺序）。
+- 本实现（`engine.rs`、`engine_admin.rs`、`store.rs`）：accept 事务内写 Ticket/Mandate/Subscription/首 Assignment/首 Input/ack reply/launch reply effects；运行中收到人类 follow-up 直接入 Input，空闲则新建 pending Assignment；ended（非人 stop）的 Ticket 收到人消息做 `policy::revalidate`，通过则重新 open 并追加 Input；blocked/failed 时 `schedule_launch_if_idle` 对仅自动 Input 不启动；`stop` 结束 Ticket/Assignment、杀进程树、删订阅、作废该 Ticket 的 pending effects；`retry` 新建 pending Assignment + retry Input（条件比 `canRetry` 宽）；`recover` 把所有 `running` Assignment 一律标 `host_restarted`、杀残留进程、重置 Input 并追加 `recovery` Input（排在任务文本首位）后重开；`handback`（报告 `handback:true`）把人类 trigger 触发新 Eval/新 Ticket（v1 简化）；`waitsForPerson`/`attention`/`follows`（PR 结束）/`unrelated`/`context` 订阅/`followupOwners` 所有权与 `resumed` 标记**未实现**；`sync_policy` 对版本变化给所有 open Ticket 写同文 `policy_changed` Input（未区分 effect）。
+- 结论：accept/follow-up/resume/revalidate/stop/retry/重启恢复/handback 路径已按设计稿 §5.4 的 v1 简化落地；**阶段/可重试/恢复 settled 判据/waitsForPerson 为 P0，attention 生命周期、resumed 标记、handback/followup 所有权、PolicyEffect 差异为 P0/P1 待办**。
+
+**5. Executor / Worker 与提示词**
+
+- 原型（`executor/dsh.ts`、`executor/background.ts`、`app/execution-environment.ts`、`prompts/{worker,work,replies,subscriptions,handoff,handoff-worker}.md`）：每个 Ticket 一个 Executor Session（`worker-<ticket id>`，使用 `dsh-superagent-worker` preset，可派 subagent），独立目录在 `executionRoot/<shortName>`（默认 `<stateDir>/work`）；prepare 以 `sh` 在 execution root 跑一次、10 分钟上限，失败即 Ticket failed、不自动重试，失败留下的空目录会被清掉；Worker 提示词要求自检 scope/direction、先 `orchestrator_ack` 再动手、用 `orchestrator_report`（progress/ready/blocked/failed/dropped + changes/tests/risks/`pr_number`）汇报、`orchestrator_trigger_handback` 交回越界消息、`orchestrator_thread_unrelated` 标记无关线程、`reply_to_trigger_id` 回答原问题、`human_action` 提问与 `attention` 生命周期、PR 绑定与不得自动合并；`WorkerReport{state, summary, question, askedBy, answers}`；执行变量 `DSH_SUPERAGENT_DIR/NAME/TICKET/BLOCKED_COMMANDS/GITHUB_REPOSITORY/ACCOUNT/COMMIT_EMAIL/NUMBER/PR_HEAD/FEISHU_BOT/FEISHU_CHAT`（prepare 与 Executor 共用，无凭据）；worker 槽位 + 人额外槽、后台作业与 subagent、handoff、host stop 10 s 宽限、宿主重启恢复注记 `RECOVERY_NOTE`。
+- 本实现（`executor.rs`、`runner.rs`、`engine_admin.rs`）：每 Assignment 启动 `freehand-rs -p <task> --json`（续聊 `--resume <sid> -p <msg> --json`）；`cwd = work/<short>`；prepare 用 `executor.prepare` 以 `bash -c` 在 work root 跑、10 分钟上限（空 prepare 时直接创建目录），失败 `failed_launch`；显式环境 `FREEHAND_HOME`（Worker home）、`FREEHAND_SUPERAGENT_STATE_DIR`、`FREEHAND_SUPERAGENT_REPORT_FILE/TICKET/ASSIGNMENT/DIR/NAME/BLOCKED_COMMANDS`，GitHub 时 `..._GITHUB_REPOSITORY/NUMBER`（prepare 另有 `PR_HEAD=HEAD`）；`BLOCKED_COMMANDS` 只注入任务文本，不是硬边界；Report 双来源（边车文件优先、`result.summary` 的 ```superagent-report 块兜底；设计稿 §6.2 的 `{status,summary,question,handback}` 契约与原型 DSH 工具汇报不同）；`task_text` 注入 Ticket/规则/Inputs/Report 模板，无原型全套提示词；超时 `timeoutSeconds`、卡死 watchdog（`stallSeconds` 告警、`2×` 自动终止并记 `failed(stalled)`）；`maxWorkers` 槽位 + 仅人的 follow-up/retry 多 1 槽（`next_launch_is_human`）；单 `-p` 子进程模型下无后台作业/subagent/handoff；`GITHUB_ACCOUNT`/`COMMIT_EMAIL` 常量已定义但未注入，`PR_HEAD` 未解析真实 PR head；无 PR 分支归属绑定、无 `orchestrator_*` 工具面。
+- 结论：用 FreeHand 子进程替代 DSH Executor Session 是设计稿 §6.1/§6.4 的适配；prepare/超时/卡死/工作目录/报告契约已对齐意图；**执行变量补齐（ACCOUNT/COMMIT_EMAIL、真实 PR_HEAD）、提示词自检与交接约束、PR 绑定、Report 扩展（askedBy/answers）为 P1 待办**；后台作业/subagent 语义不适用（设计稿已说明）。
+
+**6. Effects / Outbox / 交付 / 健康项**
+
+- 原型（`app/effects.ts`、`app/outbox.ts`、`app/sessions.ts`、`app/views/overview.ts`、`infra/health.ts`、`docs/006`）：持久 `effect` 队列，kind `assessment/launch/delivery/relay/notice/reply`；`Later`（槽满/暂停/源未装等）只延迟不增失败计数；按 kind 的并发上限/`ordered`/`quiet`/退避（默认 2 s→60 s、reply 5 s→300 s）；连续 3 次失败把该 kind 健康置 `error`；`outbox` 持久 receipts：同一 Ticket 同一会话保序（前一条连续 3 次失败后不再阻塞后者）、`channelGone`/`channelIgnored` 终态不再重试、`withdraw`/`cancel`、暂停时等待；`Sessions.relay/notice` 以 ordered 投递/注入主 Session；健康项：`runtime`、`models`、`evals`、`assessment`、`launch`、`delivery`、`relay`、`notice`、`reply`、`worker`、`github`、`feishu`、`history`、`sync:<source id>`；暂停只停 dispatch/新 Eval/交付/回复，Sources 仍收 Trigger，运行中 turn 不打断，Eval deadline 顺延。
+- 本实现（`effects.rs`、`engine_admin.rs`、`runner.rs`、`runtime.rs`、`sources/mod.rs`）：kind `launch/delivery/assess/reply/notice`（`handback` 复用 `assess`），`UNIQUE(kind,key)` 合并；指数退避（内部 2 s→60 s、reply 5 s→300 s）、3 连败把对应 kind 健康置 `error`；同一 Ticket 的 reply 按最老未发优先（非最老时 `due_at = now+1`）；`SendOutcome::Gone` → `dropped`、`Retry` → `failed` 退避；`health` 项为 `runtime`、`github`/`localfile`（源 id）、`report`、`executor`、`assess`、`launch`、`delivery`、`reply`；无 `models/evals/assessment/relay/notice/worker/history` 命名；**暂停时 `runtime.tick` 跳过 Source 轮询与 effects**（原型暂停仍记录 Trigger）；无 `Later` 语义（launch 无槽时 `due_at=now+1` 不增 attempts，近似但有字符差异）、无 outbox receipts 的撤回/终态字段（`replies.state` 仅 queued/failed/sent/dropped）。
+- 结论：持久队列/退避/保序/卡死告警意图**已对齐**；`Later` 语义、暂停仍收 Trigger、健康命名集合、outbox 终态/撤回与（未来引入主 Session 时的）`relay/notice` 为 **P1 待办**。
+
+**7. Sources / GitHub / Feishu**
+
+- 原型（`sources/poll.ts`、`sources/github.ts`、`github-read.ts`、`github-trigger.ts`、`github-pull.ts`、`docs/006`）：`POLL_HORIZON_MS=14 天`、`cursorAt` 轮询起点回拨 5 秒、`pollThreads` 对每个订阅 Thread 独立计失败/清错；GitHub：通知 `notifications?all=true&per_page=50&since=`（`rel="next"` 分页），`observeIssues/observePulls/observeComments/observeCi` 默认关、按开关去抖的 observed streams 与 since 游标、默认分支 CI 状态、PR 绑定（分支末段=短期名/agent 账号）与 merge/close 事件、`410 Gone` 丢弃与 `404` 重试、连续失败 1 天后 abandoned、bot/人/本 agent 身份判定、评论/审查上下文读取（admission context、`github-read` 的 comments/review 上下文与图片/CI 状态）；setup 写入 `worker-bin`（`gh`/`lark-cli`/blocked 命令 shim）与 `worker-gitconfig`，检查 agent 账号对仓库可推送；Feishu Source + 事件消费 + allowed 名单同步（`policy-sync`）；`SourceRegistry`/`SourceContext`（`report`、`state`、`pollError`、`dropped`、`stats`）。
+- 本实现（`sources/{mod,localfile,github,github_util}.rs`、`doctor.rs`）：有拉取式 `Source` trait（`validate/poll/send/thread_context`）、`SourceCtx`（`receive`/`persist_state`/`set_health`/`subscribed_threads`）、`SourceEnv`；`localfile`：`spool/inbox/*.json`（id `localfile:<stem>`、处理移 `processed/`、回复 `outbox/<thread>.md`）；`github`：`gh api` + `GH_CONFIG_DIR=<state>/gh`、30 s 超时、Windows 无窗口、通知（reasons 过滤）+订阅 Thread 评论/PR reviews/PR 状态+`receiveAll`（issues/pulls/comments/ci）、原生 id 派生、`followDays` 14 天、404 暂态/保留游标/单线程 3 失败→source 健康、403/429 冷却、`gh auth status`/`user`/`repos/<repo>` 检查；无 Feishu；无 observed stream 的 ETag/304/增量去抖、`410 Gone`、abandoned、PR 绑定/close/merge 结束 Ticket、默认分支 CI/PR 事件细度；`Source::thread_context` 未接入（评估自己用最近 Trigger+repo 摘要）；无 `worker-bin`/`worker-gitconfig`/命令 shim、账号 push 权限检查、allowed 同步。
+- 结论：v1 需要的轮询/幂等/隔离/限流/失败计数**已对齐意图**；PR 生命周期、410/404/abandoned、observed stream 分页/ETag、账号 setup/shim/sync、Feishu 为 **P1/M5 待办**。
+
+**8. 面板与 Management API**
+
+- 原型（`docs/005-panel.md`、`docs/006` Management API、`app/views/*`、`app/api.ts`、`client/**`）：三问顺序（需要你吗 → 系统健康吗 → 历史）；Tabs：Overview / Source / Trigger / Eval / Execution / Settings（设置含 Sources / Eval / Execution / Prompts / Deployment 及保存历史、提示词覆盖/重置/预览）；头部搜索（Trigger 文本/id/消息 id/链接、Thread 引用、Ticket 标题/匹配 Thread）；7 条原则（专注、定义精确、一概念一处、领域术语、诚实计数、默认安静、控件一致）；`/orchestrator/api/` + `x-orchestrator-request: 1`、Host/Origin 校验；`GET state`（setup/accounts、health、load{running,queued,maxWorkers}、paused、masterId）、`GET settings|sources|threads|decisions|tickets|prompts|policy/history|models`、`PUT settings/<block>`（value+revision，409 冲突、400 校验，返回 restarting/policy_changed）、`POST executor/pause|setup/check|tickets/:id/retry|stop|triggers/:id/requeue|decisions/:id/dismiss|sources/:id/labels|policy-sync/:id`、`GET/PUT prompts`；`overview` 输出 `problems[]`（setup/no-source/no-allowed/source-error/executor-paused/runtime-error/eval-overdue/eval-unavailable/outgoing）、`person` Tickets、`executor{load,idle}`、`flow` 24h（received/filtered/triggers/judged/accepted/evaluating/dropped）；`TICKET_FILTERS=open/person/working/idle/ended`、`THREAD_FILTERS=subscribed/evaluating/recent/all`；错误 400/404/409/500 明确 envelope。
+- 本实现（设计稿 §8.2/§8.2.1/§8.2.2、`panel.rs`、`panel_assets/`）：独立回环 axum 服务，四重校验 Host→Origin→Content-Type→Bearer（`GET /` 可一次 `?token=`）替代 `x-orchestrator-request`；CSP `default-src 'self'`、无内联脚本/样式、无外部依赖；单页三问：attention（按 live stage 固定顺序分组）、health（counts+health 表）、history（tickets/triggers(≤200)/decisions(≤200)+Stop/Retry/Reevaluate/Pause 按钮、confirm/忙态禁用/刷新状态/`visibilitychange` 5 s 轮询/`AbortController`/相对时间/ARIA）；`overview` 字段 `paused/policyVersion/revision/approval/serverNow/counts/load/groups/tickets/health`；API：ping/overview/tickets/ticket detail/triggers/decisions/sources/settings、`PUT settings/:block`（revision 乐观锁→409；校验→400；原子写 `superagent.json` 并应用 Policy 变更）、stop/retry/reevaluate/pause；**无** tabs/搜索/settings groups/提示词页/部署页/问题分类/24h flow/threads 列表与过滤/decisions dismiss/triggers requeue/policy-sync/setup-check/prompts/source labels；分页/排序/搜索未做；`PUT settings` 不重启服务；不集成 `freehand web`/`web-src`/`--serve`（§8.2）。
+- 结论：三问/只列需人项/健康不占位/确认与禁用/回环安全与防注入**已对齐意图**（并有 §8.2.2 的交互补强）；原型 tabs/搜索/设置与提示词/部署页、问题分类/24h 指标、threads 与 decisions 管理 API 为 **P2 待办**（按 §8.2/§10 的 v1 裁量）。
+
+**9. 部署 / Setup / 看门狗 / 安全**
+
+- 原型（`scripts/dsh-superagent`、`docs/006`、`deployment.ts`、`setup.ts`）：`scripts/dsh-superagent status|start|restart|stop` 四档退出码 `0/1/2/3`（1＝未运行/重复/无应答/runtime 报错，2＝其他部件 error，3＝等 setup）；`stop` 写 `manually-stopped`，`--respect-stop` 不发恢复；控制文件在 `control/profiles/<profile>/`（锁、pid、停止标记），日志在 `.artifacts/` 保留最近 20 个；启动等待最多 1 分钟就绪/setup、停止最多等 5 分钟不强制结束；`stateDir` 0700 + 目录锁；setup 检查仓库/agent CLI 可执行/账号可推送、写 `worker-bin` 命令 shim（`gh` 用 agent 账号 CLI、`lark-cli`、blocked 命令失败包装）与 `worker-gitconfig`（替换全局/系统 git 配置、GitHub credential helper、SSH→HTTPS、LFS、移除 `GH_TOKEN/GITHUB_TOKEN`、不设提交身份），并剥离 `KEY/PASSWORD/SECRET/TOKEN` 类环境；被自建 shim/gitconfig 文件冲突则停；Feishu setup 失败只禁用 Feishu；管理 API 只允许回环、`x-orchestrator-request`、Host/Origin；文档声明 Worker 以操作者 OS 用户运行、无沙箱。
+- 本实现（`doctor.rs`、`cli.rs`、`config.rs`、`runtime.rs`、`panel.rs`、`sources`、`docs/18` L-113～L-117）：`superagent status` 四档（3 配置不满足→2 健康 error→1 未运行/不答→0）；`run` 无门拒绝（exit 3，`--allow-no-gate` 警告放行）、`superagent.lock` 单实例、`state_dir` 权限/ACL、`db` schema/`user_version`、`doctor` 双 home 探测与 `executor.freehandHome` pin、`--isolated` 复制三文件+trust、`gh auth status`/仓库可达检查、路由/trust 检查、`web.json` token 0600/ACL、`stop-daemon`/`restart --respect-stop` 与 `manually_stopped` 标记；Worker 用 FreeHand 的审批门（`extras.json` 缺失=不装门、损坏 fail closed、`deny` 默认、无终端 `ask` 等同拒绝、`yolo` 仅显式）；安全模型见 `docs/26` §10.2（凭据不落库、日志脱敏、面板四重校验/CSP/sessionStorage、前端约定测试）；**无** `worker-bin`/`worker-gitconfig`/账号可推送检查/allowed 同步/setup 控制脚本/提示词管理（有 CLI 等价操作）。
+- 结论：四档退出码、单实例锁、状态目录与 DB、凭据边界、审批门默认 deny、回环鉴权与安全**已对齐意图（FreeHand 适配）**；账号/setup/shim/gitconfig/sync/脚本为 **P1/P2 待办**（实现需保持不修改上游等价核）。
+
+**10. 提示词与模型面**
+
+- 原型（`prompts/*.md`、`app/prompts.ts`、`app/tools/*`、`app/assessment.ts`）：`admission.md`（评估前先建立“针对本项目/有具体实现意图/方向已定”三事实、每条启用规则恰一条 `rule_assessments`、`direction`/`intent_evidence`、只读评估、窗口上下文/图片读取、不得用 bash 绕过）；`worker/work/replies/subscriptions/handoff*`（scope/direction 复核、`orchestrator_ack` ≤100 词、`orchestrator_report` 报告 status/summary/changes/tests/risks/PR、`reply_to_trigger_id`、`human_action`/attention、`trigger_handback`/`thread_unrelated`、PR 绑定、不得自动合并）；提示词配置/团队 sections/内置覆盖/重置/版本/技能名规则；主 Session 工具集（路由/评估/读取/报告/附注等）与评估只读工具。
+- 本实现（`executor.rs::task_text`、`executor.rs::report_prompt`、`assess.rs::build_prompt`）：Worker 任务文本注入 Ticket 头/目录/短名、Mandate 规则说明、Inputs、report 模板与 blockedCommands；评估提示词注入启用规则、候选摘要、最近 Thread 触发与 repo 摘要，要求严格 JSON；无主 Session 工具集、无提示词管理与团队 sections/技能/预览、无评估窗口/图片/只读工具；Worker 提示未含原型 scope/direction 复核与 ack/handoff/PR 约定。
+- 结论：v1 需要的任务/报告与简化评估提示**已落地**；完整提示词体系/主 Session 工具面/评估只读工具为 **P2/M5 待办**（需先设计 FreeHand 侧契约并登记 `docs/18`）。
+
+**本轮对照结论与优先级（仅登记，不在本轮实现）**
+
+**P0（领域语义，下一轮优先）——2026-12-24 已落地（台账 `docs/07` 324、差异 `docs/18` L-119）；下列 1–4 为实现所依据的原型语义**
+
+1. **Ticket 阶段与重试**：按 `core/stage.ts` 顺序重写 `model::ticket_stage`，补 `delivery`（Input 交付失败状态）、`attention`（未回答的问题）、`waitsForPerson`（blocked/failed 后收到人类消息即解除，不再停在 `person/failed`）、`ready` 与 `follows` 的结束条件；`engine::retry_ticket` 收紧为 `canRetry = !ended && (waitsForPerson || delivery)`（当前条件偏宽）。
+2. **Thread 表与上下文**：`engine.receive_trigger` 调用 `Store::upsert_thread` 并维护 `last_at`、订阅/context 只读关系；`Source::thread_context` 接入评估与面板（当前 `upsert_thread`、`thread_context` 均无调用方，`threads` 表为空）。
+3. **重启恢复 `settled` 判据**：按 `assignments.interrupted`，仅“非 waiting/ready/blocked/failed，或报告后又有交付”的 running Assignment 才 `host_restarted`+恢复注记；settled 者保留会话仅补投未交付 Input（当前 `recover` 对所有 running 一律重启）。
+4. **`waitsForPerson` 自动 Input 扣留/释放**：blocked/failed 后自动（bot/CI/note）Input 只记录不投递，人类消息解除；交付失败记在 Ticket 的 `delivery` 上并重试（当前用调度条件近似，无 `delivery` 字段）。
+
+**P1（评估、交付与渠道精细度）**
+
+5. **Thread 级 Eval**：`thread.pending` 批处理、每 Thread 同时至多一个 Eval、最强 Trigger 作 primary、`candidateDelivered` 后起算 `deadline`、`REQUEUES=2`、`expired`、暂停顺延、`policyChanged` 重排、`evals` 健康（最近 1 小时未解决 unavailable、非最新、未 dismiss、无进行中 Eval、非排队）；当前是 per-Trigger effect + 3 次 attempts。
+6. **评估契约**：`rule_assessments` 对每条启用规则恰一条、`direction`（implementation_requested/target_basis/requires_design_decision/evidence）、`intent_evidence`、`worktree_name`、`acknowledgement`、候选窗口与上下文/图片只读读取（可适配本地仓库与附件）；当前 `{decisions,verdict,intent}` 为简化版，无窗口/图片/direction。
+7. **人工跟进所有权与 Attention**：Trigger disposition（`fanout/context/requeued/handbacks/acked`）、`followupOwners`、`takenUp/letGo/refuse`、`handback` 经 Eval 重排、`resumed` Input 置首、`thread_unrelated`/`followForContext`/`unsubscribe`、`attention{id,question,triggerId}` 生命周期与 `askedBy/answers`、替换时撤回旧未发回复；当前按 §5.4 的 v1 简化。
+8. **Effects / Outbox**：`Later`（槽满/暂停/源不可用仅延迟不增失败计数）、kind 级并发/`ordered`/`quiet`、reply receipt 终态（`channelGone/channelIgnored/dropped`）与 `withdraw`、同 Ticket 同会话前条 3 连败后不阻塞后者、暂停时 Sources 仍收 Trigger 且运行中 turn 不打断、健康项命名对齐/映射（`runtime/models/evals/assessment/launch/delivery/relay/notice/reply/worker/github/…/sync:<id>`）。
+9. **执行变量与 Worker 契约**：补 `GITHUB_ACCOUNT`/`COMMIT_EMAIL` 注入（由部署或 `gh` 登录推导）、`PR_HEAD=refs/pull/<n>/head`；Report 增加 `askedBy/answers` 与 attention 生命周期；任务提示词纳入 scope/direction 自检、ack/handback/PR 约束（用 FreeHand 格式表达，不照搬 DSH 工具名）。
+10. **GitHub 渠道生命周期**：PR 绑定与 `follows`、close/merge 结束 Ticket、`410 Gone` 丢弃、`404` 重试与 abandoned 1 天、observed stream 分页/`rel=next`/ETag/304、默认分支 CI 与 PR 状态事件细度、bots 判定与设置；Feishu 留 M5（§10 默认）。
+
+**P2（面板 / 部署 / 提示词，按 §8.2/§10 裁量）**
+
+11. **面板信息架构与 API**（2026-12-24 已落地：台账 `docs/07` 325、差异 `docs/18` L-120）：按需增加 overview 的 `problems` 分类、24 h `flow`、executor `idle`、Tabs（Source/Trigger/Eval/Execution/Settings）、搜索、`TICKET_FILTERS=open/person/working/idle/ended`、threads/records 过滤、`decisions/:id/dismiss`、`triggers/:id/requeue`、`policy-sync/:id`、`setup/check`、`prompts/preview`、设置保存历史；保留现有回环四重校验、CSP、原生 JS 单页与约定测试（§8.2.1/§8.2.2）。
+12. **部署 / setup**：账号可推送/身份检查、`worker-bin` 命令 shim（`gh`/`lark-cli`/blocked）与 `worker-gitconfig` 隔离、allowed 名单同步、控制脚本或等价 CLI 细节；实现时同步 `docs/18` 与 `docs/26`。
+13. **提示词体系 / 主 Session 工具面 / 评估只读工具**：若未来引入 DSH 等价宿主或 M5 集成，再按原型 `prompts/*` 与 `orchestrator_*` 工具设计 FreeHand 侧契约，不直接移植。
+14. **明确不采用 / 非缺陷**：Feishu（M5 可选）、DSH subagent（FreeHand 对等为默认关闭的 `subtask`，§1.2.1）、主 Session 的评估只读工具（以一次性 `assess` 替代，§5.3）、自动合并/自动发布（§7.5 不承诺）。
+
+**取证与边界**：本节只读访问 `E:\Agent\dsh-superagent-prototype`（未修改、未加入仓库、未复制代码/依赖）；本仓库本轮按用户指示**只完善文档，不改实现**。对照证据可在原型路径与函数名处复查；按 P0/P1/P2 实施时需同步 `docs/18`（适配差异）、`docs/26` §10.2（安全边界）、`docs/07` 台账与 README 测试计数。与 §8.2.2（`new-bot-main` 社区项目交互调研）的关系：**官方原型 `dsh-superagent-prototype` 是首要实现基准，`new-bot-main` 仅作交互/工程补充参考**；两者都只借思路，不复制代码。官方原型对照后的实施建议顺序：P0 → P1 → P2（M5 项按 §10 决策）。
+
 ### 8.3 桌面 / `--serve`（M4 可选，小改）
 
 - Electron 桌面壳（`desktop/src/main.ts`）加一个菜单项/Dock 项「SuperAgent 面板」：`freehand-rs superagent status --json` 查 URL → 用第二个 `BrowserWindow` 打开 `http://127.0.0.1:<port>/?token=…`；不起守护（可由菜单「启动 SuperAgent」调 `freehand-rs superagent run`，同样 45s 超时 JSON 首行协议，书写同 `web --background`，`desktop/src/main.ts:249-282`）。这几处是自家 Electron 壳，不是上游等价核。
 - `freehand-rs --serve`（8787 只读状态页，`extras/serve.rs`）：若 `$FREEHAND_SUPERAGENT_STATE_DIR/web.json` 在，则在页面加一行"SuperAgent: running, 2 open / 1 needs you"，同样只读、无 token 暴露。低优先。
+
+> **2026-12-24 落地状态**：Electron 菜单入口已实现（`desktop/src/superagent-core.ts` + `superagent-ui.ts`；菜单「SuperAgent → 打开 SuperAgent 面板 / 启动守护 / 停止守护 / 状态」；面板为绑定主窗口的独立 `BrowserWindow`，未运行时确认后启动独立守护进程；台账 `docs/07` 326、差异 `docs/18` L-121）。`--serve` 摘要仍未做。
 
 ---
 
@@ -836,3 +1026,16 @@ freehand-rs superagent doctor [--json]               # §2.5 检查表：home �
    - 退出码 3 统一为「配置不满足（可由配置修复），无论 daemon 是否已启动；`run` 因无门拒绝启动也返回 3」：改 §6.6（判定顺序 3→2→1→0、计划任务四档处理）、§7.4、§10 第 5 条、§1.4 第 5 条、§1.3、§1.2 看门狗条目、§9.1 M1 验收 ⑧、CLI 用法注释。
    - §6.2 提示词模板：`$FREEHAND_SUPERAGENT_REPORT_FILE` 写成带引号 `"$FREEHAND_SUPERAGENT_REPORT_FILE"`（Windows 路径可能含空格/反斜杠）。
    - 核对依据：`crates/freehand-routing/src/config.rs:41-63`（`Approval.enabled` 默认 `false`）、`:88-100`（缺失返回默认 `Extras`，损坏才是 `Err`）；`crates/freehand-extras/src/main.rs:430-436`（读失败 exit 2）、`:437-443`（未知 mode exit 2）、`:502-518`（按 `enforces()` 装门）；`crates/freehand-extras/src/gate.rs:163-170`（门进程读失败 exit 126）；`desktop/src/main.ts:28,80-93,251-253,1001-1003`；`desktop/src/extras-config.ts:1-22`；`docs/26-security.md:106-108`。仓库当前无 `superagent` 代码（`freehand-superagent`/`superagent` 子命令/`doctor`/`run` 无门拒绝均为本文设计项，非既有行为）。
+
+**2026-12-24 · 实现落地补充（面板前端实现调研 + 状态同步）**
+
+6. **面板前端实现调研与补充（§8.2.1）**：原型仓库不在本机，无法逐行核对 `docs/005-panel.md` 原文；依据 §8.2 对原型 005 三问/原则的摘要与本仓库实际实现（`crates/freehand-superagent/src/panel.rs`、`panel_assets/{index.html,panel.js,panel.css}`）新增 §8.2.1：文件/构建边界、三段式页面结构、DOM `textContent` 防注入、5 s 轮询与 `confirm` 二次确认（Stop/Retry/Reevaluate/Pause）、token 仅 `sessionStorage` + `replaceState`、CSP/no-store/四重校验、实际 API 响应字段与 `PUT settings/<block>` 的 revision 乐观锁、测试与未做边界。同步顶部实现状态；对应差异 `docs/18` L-113～L-117、`docs/26` §10.2、`docs/07` 台账 322、`docs/README` 索引状态。
+
+7. **参考项目 `E:\Agent\new-bot-main` 源码级调研与面板优化（2026-12-24）**：只读调研（不复制代码、不引入依赖、不改该仓库）后新增 §8.2.2：调研范围与 9 组“参考实现 → 思路 → 本方案采纳/未采纳”对照（面板信息架构、活动/耗时阈值标签、等待人/询问呈现、报告去噪与沉睡、状态新鲜度、确认/禁用态、单实例锁与目录/备份、凭据边界、约定测试）。据此落地：`panel.js` 刷新状态/可见性轮询/`AbortController`/动作禁用/相对时间/问题突出、`#toast` 与徽标 ARIA；`overview` 增加 `serverNow`、工单摘要增加 `runningSince`；新增约定测试 `panel_frontend_keeps_its_security_and_polling_conventions` 与 `tests/panel.rs` 的 overview 断言。未采用 React/Vite/SSE/多 Bot/备份子系统/报告折叠（理由见 §8.2.2）。同步 §8.2.1、顶部实现状态、`docs/18` L-117 补充、`docs/26` §10.2、`docs/07` 322、`docs/10` §14.6、`docs/16` §7.40、`README`/`docs/README` 计数（静态 2,019、实跑 2,047 passed / 142 结果集）。
+
+8. **官方原型 `E:\Agent\dsh-superagent-prototype` 源码级对照与文档完善（2026-12-24）**：只读原型（`src` 15,205 行 TS/TSX + `docs`/`prompts` 2,264 行；`core/{model,stage,tickets,assignments,evals,intake,replies,engine}.ts`、`policy.ts`/`admission.ts`、`app/{runtime,passes,effects,assessment,outbox,delivery,views/*,api}.ts`、`executor/dsh.ts`、`sources/{poll,github,github-read,github-trigger,github-pull}.ts`、`deployment.ts`、`scripts/dsh-superagent`、`prompts/*.md`、`docs/001/002/003/005/006/007`），新增 **§8.2.3**：10 个域的“官方原型 → 本实现 → 结论”对照与 P0/P1/P2 待办清单（阶段/重试/Thread/恢复 `settled`/`waitsForPerson`；Thread 级 Eval/评估契约/人工跟进所有权/`attention`/Effects/Outbox/执行变量/GitHub 生命周期；面板/API、setup/shim/提示词）。**按用户指示本轮只完善文档、不改实现**；同步顶部实现状态与 §8.2.2 主基准说明、`docs/18` L-117 补充与 L-118、`docs/26` §10.2、`docs/07` 台账 322–323、`docs/10` §14.6、`docs/16` §7.40、`README`/`docs/README`/`docs/25`。
+
+
+**2026-12-24 · P0 实施（按官方原型源码独立实现）**：落地 §8.2.3 P0 四项——`model` 阶段顺序（结束→交付失败→注意力→就绪→受阻/失败且等待人→排队→空闲→运行）与 `waits_for_person`/`can_retry` 纯函数；`Ticket` 注意力与交付失败、`Assignment` 交付时间、`ThreadRow` 最后活动时间、`Input` 扣留标记；SQLite `SCHEMA_VERSION=2` 自动迁移六列；引擎接收触发写 `threads` 行，受阻/失败后自动输入记录并扣留、人类消息解除等待并释放，报告处理注意力生命周期与启动失败交付失败，重试收紧为可重试判定，重启恢复按 `settled` 判据（已定保留会话只补投未交付输入）；评估输入与面板工单详情接入 `Source::thread_context` 与订阅。新增测试 9 项（模型 3、存储升级 1、恢复白盒 1、`tests/ticket_semantics.rs` 5）；静态 `#[test]` 2,028、清除桌面壳设置的加密环境后全量 2,056 passed / 0 failed / 0 ignored（142 个结果集）；同步 `docs/18` L-119、台账 `docs/07` 324、`docs/README`/`README`/`CHANGELOG`/`docs/10` §14.6/`docs/16` §7.40。未实现仍为 P1/P2（A1–A10）。
+
+**2026-12-24 · 面板补齐为完整管理前端（P2 第 11 项落地）**：新增 `engine_views.rs` 视图与操作、SQLite `SCHEMA_VERSION=3`（决策已处理）、`prompts` 覆盖配置并接入执行任务文本与评估提示；面板路由新增 threads/thread/search、工单与决策过滤、决策已处理、触发重排、策略同步、部署检查、提示词视图与预览、策略保存历史与 `/panel-pages.js`；前端重写为六标签单页（`panel.js` 308 行 + `panel_pages.js` 647 行）含搜索、详情区、过滤、设置块 JSON 编辑保存、提示词预览保存、部署检查与保存历史，保持安全约定；约定测试覆盖两个脚本，新增 `tests/panel_full.rs` 2 项集成测试。差异 `docs/18` L-120、台账 `docs/07` 325、总纲 §14.6、上游跟踪 §7.40。其余 P1/P2 仍待办。

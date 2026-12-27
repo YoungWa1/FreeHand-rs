@@ -7,6 +7,7 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -306,6 +307,167 @@ async fn delete_refuses_a_session_locked_by_another_process_and_keeps_it() {
     );
     assert!(dir.is_dir());
     drop(guard);
+}
+
+/// F5: deleting a session while readers keep resolving its controller must move the folder exactly once and leave
+/// no registration behind. Before the fix, `remove` evicted first and moved after, so a reader that missed the
+/// registry in that window re-ran the disk check against the not-yet-moved folder and registered a controller
+/// pointing into `trash/` (the deleted session came back on the next request).
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn delete_racing_controller_lookups_never_revives_the_session_or_fails_the_move() {
+    const ROUNDS: usize = 32;
+    const READERS: usize = 8;
+    for round in 0..ROUNDS {
+        let fixture = Fixture::new();
+        let dir = fixture.seed_session();
+        let hub = fixture.hub.clone();
+        let stop = Arc::new(AtomicBool::new(false));
+        let start = Arc::new(tokio::sync::Barrier::new(READERS + 1));
+        let mut readers = Vec::with_capacity(READERS);
+        for _ in 0..READERS {
+            let hub = Arc::clone(&hub);
+            let stop = Arc::clone(&stop);
+            let start = Arc::clone(&start);
+            readers.push(tokio::spawn(async move {
+                start.wait().await;
+                let mut outcomes = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let outcome = hub.controller_async(SID).await;
+                    let code = match outcome {
+                        Ok(controller) if controller.closed() => "closed-ok",
+                        Ok(_) => "open-ok",
+                        Err(freehand_server::control::RouteError::Api { status, .. })
+                            if status == StatusCode::NOT_FOUND =>
+                        {
+                            "not-found"
+                        }
+                        Err(_) => "other-error",
+                    };
+                    outcomes.push(code);
+                }
+                outcomes
+            }));
+        }
+        start.wait().await;
+        // Let the first cold loads and cache hits overlap with the delete that follows.
+        tokio::time::sleep(Duration::from_millis(2)).await;
+
+        let removed = hub.remove(SID);
+        stop.store(true, Ordering::Relaxed);
+        let mut outcomes = Vec::new();
+        for reader in readers {
+            outcomes.extend(reader.await.expect("reader task"));
+        }
+
+        assert!(removed.is_ok(), "round {round}: delete failed: {removed:?}");
+        assert!(
+            !dir.exists(),
+            "round {round}: the session folder left the sessions root"
+        );
+        let trashed = fixture.home().join("trash").join(SID);
+        assert!(
+            trashed.join("session.json").is_file(),
+            "round {round}: the folder is under trash/ with its session.json"
+        );
+        assert!(
+            hub.registered(SID).is_none(),
+            "round {round}: a racing lookup left a controller registered for the deleted session"
+        );
+        assert_eq!(
+            hub.controller_count(),
+            0,
+            "round {round}: the registry still holds a controller after delete"
+        );
+        for outcome in &outcomes {
+            assert!(
+                matches!(*outcome, "open-ok" | "closed-ok" | "not-found"),
+                "round {round}: a racing lookup returned {outcome:?} (outcomes: {outcomes:?})"
+            );
+        }
+        // The public request path agrees after the delete has returned: the session stays gone.
+        let app = fixture.app();
+        let response = send(&app, signed_get(&format!("/api/sessions/{SID}"), &fixture.hub)).await;
+        assert_eq!(
+            response.status(),
+            StatusCode::NOT_FOUND,
+            "round {round}: a later GET must not reopen the deleted session"
+        );
+    }
+}
+
+/// F5 through the public request path: `GET /api/sessions/{sid}` racing `POST …/delete`. The handler resolves the
+/// controller with `controller_async`, so a reader that misses the registry at the wrong moment used to build a
+/// controller from the not-yet-moved folder and register it after the delete had evicted the old one. The route also
+/// reads history/state from disk, which on Windows used to make the folder rename fail while a request held a file.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn http_get_racing_delete_stays_404_and_leaves_no_controller() {
+    for round in 0..16 {
+        let fixture = Fixture::new();
+        let dir = fixture.seed_session();
+        let hub = fixture.hub.clone();
+        let app = fixture.app();
+        let stop = Arc::new(AtomicBool::new(false));
+        let start = Arc::new(tokio::sync::Barrier::new(7));
+        let mut readers = Vec::new();
+        for _ in 0..6 {
+            let app = app.clone();
+            let hub = Arc::clone(&hub);
+            let stop = Arc::clone(&stop);
+            let start = Arc::clone(&start);
+            readers.push(tokio::spawn(async move {
+                start.wait().await;
+                let mut statuses = Vec::new();
+                while !stop.load(Ordering::Relaxed) {
+                    let response = send(&app, signed_get(&format!("/api/sessions/{SID}"), &hub)).await;
+                    let status = response.status();
+                    let _ = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+                    statuses.push(status);
+                }
+                statuses
+            }));
+        }
+        start.wait().await;
+        tokio::time::sleep(Duration::from_millis(2)).await;
+        let removed = hub.remove(SID);
+        stop.store(true, Ordering::Relaxed);
+        let mut statuses = Vec::new();
+        for reader in readers {
+            statuses.extend(reader.await.expect("reader"));
+        }
+        assert!(
+            removed.is_ok(),
+            "round {round}: delete failed: {removed:?}; statuses={statuses:?}"
+        );
+        assert!(!dir.exists(), "round {round}: the folder left the sessions root");
+        assert!(
+            fixture.home().join("trash").join(SID).join("session.json").is_file(),
+            "round {round}: the folder is under trash/"
+        );
+        assert!(
+            hub.registered(SID).is_none(),
+            "round {round}: revived; statuses={statuses:?}"
+        );
+        assert_eq!(hub.controller_count(), 0);
+        for status in &statuses {
+            // 409 is the route's own "Conversation changed" for a reader that had already opened the old controller
+            // while the tree was moving; the registry must never yield anything else.
+            assert!(
+                matches!(*status, StatusCode::OK | StatusCode::NOT_FOUND | StatusCode::CONFLICT),
+                "round {round}: unexpected {status}; statuses={statuses:?}"
+            );
+        }
+        let after = send(&app, signed_get(&format!("/api/sessions/{SID}"), &hub)).await;
+        assert_eq!(
+            after.status(),
+            StatusCode::NOT_FOUND,
+            "round {round}: the deleted session must stay deleted"
+        );
+        assert!(
+            hub.registered(SID).is_none(),
+            "round {round}: the follow-up GET revived nothing"
+        );
+        assert_eq!(hub.controller_count(), 0);
+    }
 }
 
 // ---- P19 branch ------------------------------------------------------------------------------------------------

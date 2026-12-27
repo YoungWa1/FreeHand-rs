@@ -7,7 +7,7 @@
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU16, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, RwLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
@@ -119,13 +119,39 @@ pub struct Hub {
     /// One per hub, started lazily the first time a document is opened in the browser.
     pub html_previews: crate::html_preview::HtmlPreviews,
     port: AtomicU16,
-    controllers: Mutex<HashMap<String, Arc<Controller>>>,
+    /// `Some(controller)` is a live registration; `None` is a delete in progress (a tombstone). `remove` claims
+    /// the id by writing `None`, moves the folder, and then drops the tombstone, so no loader can register a
+    /// controller for a session whose folder is being (or has been) moved to `trash/`.
+    controllers: Mutex<HashMap<String, Option<Arc<Controller>>>>,
+    /// Shared while a controller is being built from a session folder, exclusive while `remove` moves that folder
+    /// to `trash/`. Building a controller reads several files; on Windows an open handle inside the directory makes
+    /// the rename fail, and even where rename tolerates it, a build must not read a tree that is being moved.
+    /// Lock order is `folder_gate` before `controllers`, never the reverse: a loader holds the read side only
+    /// around the disk work and drops it before taking the registry lock; `remove` claims the id (under
+    /// `controllers`, then releases it), takes the write side, and may take `controllers` again to drop the claim.
+    /// The fast registry lookup never waits on this gate.
+    folder_gate: RwLock<()>,
     /// `Hub.tickets` (`server.Hub`, 0.1.4): `value -> (scope, expiry)`. URLs the browser loads itself carry one
     /// of these instead of the session token.
     tickets: Mutex<HashMap<String, (String, f64)>>,
     /// Shutdown broadcast for long-lived SSE responses (F45/F83): once the server begins its graceful shutdown,
     /// every event stream ends so axum does not wait forever on idle keep-alive connections.
     shutdown_tx: tokio::sync::watch::Sender<bool>,
+    /// Deterministic pause points for the unit tests of the delete/load interleavings. Compiled out of production.
+    #[cfg(test)]
+    pub(crate) test_hooks: Mutex<TestHooks>,
+}
+
+/// Test-only callbacks used to hold a load or a delete at the exact point where the race used to happen.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct TestHooks {
+    /// Runs after `load_controller` has built its candidate (and dropped the folder gate) but before it takes the
+    /// registry lock to publish it.
+    pub load_after_build: Option<Arc<dyn Fn() + Send + Sync>>,
+    /// Runs after `remove` has written the tombstone and before it emits `deleted`, closes the controller and moves
+    /// the folder.
+    pub delete_after_claim: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl std::fmt::Debug for Hub {
@@ -178,8 +204,11 @@ impl Hub {
             html_previews: crate::html_preview::HtmlPreviews::new(),
             port: AtomicU16::new(0),
             controllers: Mutex::new(HashMap::new()),
+            folder_gate: RwLock::new(()),
             tickets: Mutex::new(HashMap::new()),
             shutdown_tx: tokio::sync::watch::channel(false).0,
+            #[cfg(test)]
+            test_hooks: Mutex::new(TestHooks::default()),
         }
     }
 
@@ -278,7 +307,7 @@ impl Hub {
         self.controllers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .insert(sid.to_string(), controller);
+            .insert(sid.to_string(), Some(controller));
     }
 
     /// The compatibility form the first slice's tests use: a controller around an event log they already hold, so
@@ -293,7 +322,7 @@ impl Hub {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .get(sid)
-            .cloned()
+            .and_then(|slot| slot.clone())
     }
 
     /// `Hub.controller` (`server.Hub.controller`): the cached one, else a folder that holds a `session.json`, else 404.
@@ -331,31 +360,121 @@ impl Hub {
     }
 
     /// The disk half of [`Hub::controller`]: the path checks, the 404, and the controller build.
+    ///
+    /// The build reads the session's files outside the registry lock (taking only the shared folder gate, which
+    /// makes a delete wait before it moves the tree), so a slow disk never stalls other sessions. Publishing the
+    /// candidate is a separate, atomic check-then-insert: under the registry lock the folder is checked again and a
+    /// delete's tombstone is honoured. A remove that already claimed, moved and evicted therefore wins over a load
+    /// that passed its first check before the move: the stale candidate is dropped and the caller gets 404.
     fn load_controller(&self, sid: &str) -> Result<Arc<Controller>, crate::control::RouteError> {
         // Windows treats `\` as a separator too: `%5C..%5C` must not walk out of the sessions root.
         let bad = bad_sid(sid);
         let dir = self.sessions_root().join(sid);
-        if bad || !freehand_session::paths::session_json(&dir).is_file() {
-            return Err(crate::control::RouteError::api(
-                StatusCode::NOT_FOUND,
-                "No such session.",
-            ));
-        }
-        let controller = Arc::new(self.make_controller(dir, &self.cwd));
+        let candidate = {
+            // Shared side of the folder gate: `remove` cannot move the folder while this build is reading it, and
+            // a build that starts after the move sees no `session.json` and answers 404 before building anything.
+            let _reading = self.folder_gate.read().unwrap_or_else(PoisonError::into_inner);
+            if bad || !freehand_session::paths::session_json(&dir).is_file() {
+                return Err(no_such_session());
+            }
+            Arc::new(self.make_controller(dir.clone(), &self.cwd))
+        };
+        #[cfg(test)]
+        self.run_load_after_build_hook();
         // Check-then-insert is not enough: two requests for the same new session can both miss `registered()` and
         // create separate controllers, each with its own event log — one caller then watches a log nobody writes.
-        // The map's `entry` makes the first registration win and gives every caller that instance.
-        let controller = self
-            .controllers
+        // The recheck and insert below run under one registry lock: either the first registration wins, or a
+        // delete's tombstone / the now-missing folder makes the stale candidate answer 404.
+        let controller = {
+            let mut controllers = self.controllers.lock().unwrap_or_else(PoisonError::into_inner);
+            Self::install_loaded(&mut controllers, sid, &dir, candidate)?
+        };
+        // First open in this process: a session whose title is missing (or came from the old build's failed naming
+        // call, which left no mark) is named now, without waiting for another turn. The probe reads session.json and
+        // the timeline, so it takes the shared folder gate again; a delete that claimed the id in the meantime
+        // either waits for this read before moving, or moves first and the probe finds no folder to read.
+        {
+            let _reading = self.folder_gate.read().unwrap_or_else(PoisonError::into_inner);
+            controller.try_auto_title_on_open();
+        }
+        Ok(controller)
+    }
+
+    /// Publish a candidate built by [`Hub::load_controller`] while holding the registry lock: an existing live
+    /// entry wins, a tombstone refuses the load, and an absent id is inserted only if `session.json` is still there
+    /// **now**. That makes "the folder was moved" and "a controller was registered for it" mutually exclusive.
+    fn install_loaded(
+        controllers: &mut HashMap<String, Option<Arc<Controller>>>,
+        sid: &str,
+        dir: &Path,
+        candidate: Arc<Controller>,
+    ) -> Result<Arc<Controller>, crate::control::RouteError> {
+        if let Some(slot) = controllers.get(sid) {
+            return match slot {
+                Some(existing) => Ok(Arc::clone(existing)),
+                None => Err(no_such_session()),
+            };
+        }
+        if !freehand_session::paths::session_json(dir).is_file() {
+            return Err(no_such_session());
+        }
+        controllers.insert(sid.to_string(), Some(Arc::clone(&candidate)));
+        Ok(candidate)
+    }
+
+    /// Claim `sid` for the delete that validated `controller`: replace its live entry with a tombstone. Fails when
+    /// another delete already claimed it or the registered controller is no longer the one this call validated.
+    fn claim_delete(&self, sid: &str, controller: &Arc<Controller>) -> bool {
+        let mut controllers = self.controllers.lock().unwrap_or_else(PoisonError::into_inner);
+        let ours = matches!(controllers.get(sid), Some(Some(current)) if Arc::ptr_eq(current, controller));
+        if !ours {
+            return false;
+        }
+        controllers.insert(sid.to_string(), None);
+        true
+    }
+
+    /// End a failed delete: put the still-open controller back where its tombstone stands (R8). No-op when the slot
+    /// is no longer a tombstone (another delete already took it over).
+    fn restore_delete(&self, sid: &str, controller: &Arc<Controller>) {
+        let mut controllers = self.controllers.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(controllers.get(sid), Some(None)) {
+            controllers.insert(sid.to_string(), Some(Arc::clone(controller)));
+        }
+    }
+
+    /// End a successful claim: remove the tombstone. On a successful move the folder is already gone.
+    fn finish_delete(&self, sid: &str) {
+        let mut controllers = self.controllers.lock().unwrap_or_else(PoisonError::into_inner);
+        if matches!(controllers.get(sid), Some(None)) {
+            controllers.remove(sid);
+        }
+    }
+
+    #[cfg(test)]
+    fn run_load_after_build_hook(&self) {
+        let hook = self
+            .test_hooks
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .entry(sid.to_string())
-            .or_insert(controller)
+            .load_after_build
             .clone();
-        // First open in this process: a session whose title is missing (or came from the old build's failed naming
-        // call, which left no mark) is named now, without waiting for another turn.
-        controller.try_auto_title_on_open();
-        Ok(controller)
+        if let Some(hook) = hook {
+            hook();
+        }
+    }
+
+    #[cfg(test)]
+    fn run_delete_after_claim_hook(&self) {
+        let hook = self
+            .test_hooks
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .delete_after_claim
+            .clone();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Build a controller with this hub's injected client factory and `auth.json`. Both the lazy path above and
@@ -410,19 +529,38 @@ impl Hub {
 
     /// A copy of the registry, for the sidebar's `busy` flags.
     pub fn controller_snapshot(&self) -> HashMap<String, Arc<Controller>> {
-        self.controllers.lock().unwrap_or_else(PoisonError::into_inner).clone()
+        self.controllers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter_map(|(sid, slot)| slot.as_ref().map(|controller| (sid.clone(), Arc::clone(controller))))
+            .collect()
     }
 
     pub fn controller_count(&self) -> usize {
-        self.controllers.lock().unwrap_or_else(PoisonError::into_inner).len()
+        self.controllers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .values()
+            .filter(|slot| slot.is_some())
+            .count()
     }
 
     /// `Hub.remove` (`server.Hub.remove`): take a session out of every list by moving its folder to `trash/`.
     ///
-    /// The order is the source's: the controller must not be running a turn (409 `refused`), no other process may
-    /// hold its lock (409 plain `error`), the log gets `deleted`, the controller is closed and **evicted from the
-    /// registry** — without that a later request would keep answering from the moved folder — and only then is the
-    /// folder moved. The in-process terminal check has no counterpart because this build starts no terminal.
+    /// The checks are the source's: the controller must not be running a turn (409 `refused`), no other process may
+    /// hold its lock (409 plain `error`), no integrated terminal may be live (409). The in-process terminal check has
+    /// no counterpart because this build starts no terminal. Unlike the source, the log only gets `deleted` and the
+    /// controller is only closed **after the folder actually moved** (R8, see below): a failed move answers 500 and
+    /// leaves the session open and registered instead of telling the page it was deleted.
+    ///
+    /// The registry transition is what makes delete safe against a concurrent load (F5). Once the checks above have
+    /// passed, the id is claimed in the registry as a **tombstone**: from that moment `registered()` and every new
+    /// load answer 404, so no caller can find the old controller or publish a replacement built from the old folder.
+    /// The folder is moved while the tombstone stands, with the folder gate held exclusively for each rename attempt
+    /// (no load is reading the tree being renamed). The tombstone is released after the move attempt, so a later
+    /// load either sees the folder gone (404) or, when the move failed, sees the untouched folder and the controller
+    /// that was never closed. A closed controller is never left registered.
     pub fn remove(&self, sid: &str) -> Result<(), crate::control::RouteError> {
         let controller = self.controller(sid)?;
         let _idle = controller.idle_guard()?;
@@ -444,14 +582,41 @@ impl Hub {
             ));
         }
         crate::pty::close_owned(sid);
-        controller.emit(json!({ "type": "deleted" }));
-        controller.close();
-        self.controllers
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(sid);
-        freehand_session::store::trash_under(&self.freehand_home(), controller.dir()).map_err(io_failure)?;
-        Ok(())
+        // Claim the id before telling the page and closing the controller: a concurrent delete or load from here on
+        // sees the tombstone and answers 404 instead of racing the move or registering the folder being moved.
+        if !self.claim_delete(sid, &controller) {
+            return Err(no_such_session());
+        }
+        #[cfg(test)]
+        self.run_delete_after_claim_hook();
+        // Move first, then tell the page and close the controller (R8, a deliberate divergence from upstream, which
+        // emits `deleted` and sets `closed` before the move). Emitting or closing up front left a failed move
+        // answering 500 while the page had already been told the session was deleted and the controller could no
+        // longer be used; now the success path is the only one that emits/closes, and a failed move leaves the
+        // session fully usable. The event log is in memory, so emitting after the rename touches no moved file.
+        //
+        // The folder gate is taken for each rename attempt on its own and dropped between retries (R8): a Windows
+        // sharing refusal sleeps 5 ms per try for up to ~300 ms in total, and holding the write lock across those
+        // sleeps stalled every cold controller build in the process (the reader side of this same lock). The
+        // tombstone still stands for the whole loop, so a load that slips in between two attempts cannot register
+        // a controller for the folder, and each attempt still renames with no controller build reading the tree
+        // (on Windows an open handle makes the rename fail).
+        match self.trash_session_gated(controller.dir()) {
+            Ok(_) => {
+                // Told, then closed, then evicted: the event precedes the registry change (the order the
+                // session_actions test describes), and all three happen only when the folder really moved.
+                controller.emit(json!({ "type": "deleted" }));
+                controller.close();
+                self.finish_delete(sid);
+                Ok(())
+            }
+            Err(error) => {
+                // The folder is still on disk: put the controller that was never closed back in place of the
+                // tombstone, so the session stays registered and usable, and report the failure (500).
+                self.restore_delete(sid, &controller);
+                Err(io_failure(error))
+            }
+        }
     }
 
     /// `server.make_server.close_workbench` `close_workbench`: controllers closed, suggestions stopped, PTYs and HTML previews
@@ -505,6 +670,7 @@ impl Hub {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
+            .filter_map(|slot| slot.as_ref())
             .map(|controller| controller.listeners())
             .sum()
     }
@@ -519,6 +685,7 @@ impl Hub {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .values()
+            .filter_map(|slot| slot.as_ref())
             .any(|controller| controller.busy())
     }
 
@@ -638,6 +805,57 @@ fn io_failure(error: std::io::Error) -> crate::control::RouteError {
     )
 }
 
+impl Hub {
+    /// Move a session folder to `trash/`, giving transient Windows sharing refusals a short chance to clear.
+    ///
+    /// The folder gate keeps controller *builds* out of the tree while it is renamed, but a request that already holds
+    /// the old controller's `Arc` can still be reading its history/context when the delete starts. On Windows an open
+    /// handle inside a directory makes the rename fail with access-denied/sharing-violation even though nothing about
+    /// the delete is wrong; `trash_under` leaves the folder in place on that error, so retrying briefly lets the reader
+    /// finish. Real move failures and handles held past the deadline surface as before (500, folder intact).
+    ///
+    /// The gate's write side is held for one attempt at a time, never across the retry sleep (R8): the caller's
+    /// tombstone already refuses a loader for the whole loop, so letting a cold build proceed between attempts is
+    /// safe, and it keeps a ~300 ms contention from stalling every other session's load.
+    fn trash_session_gated(&self, dir: &Path) -> std::io::Result<PathBuf> {
+        const ATTEMPTS: u32 = 60;
+        let home = self.freehand_home();
+        for attempt in 0..ATTEMPTS {
+            let outcome = {
+                let _moving = self.folder_gate.write().unwrap_or_else(PoisonError::into_inner);
+                freehand_session::store::trash_under(&home, dir)
+            };
+            match outcome {
+                Ok(target) => return Ok(target),
+                Err(error) if attempt + 1 < ATTEMPTS && transient_move_refusal(&error) => {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!("the loop returns on the last attempt")
+    }
+}
+
+/// Windows: `ERROR_ACCESS_DENIED`, `ERROR_SHARING_VIOLATION`, `ERROR_LOCK_VIOLATION` from a rename with open
+/// handles in the directory. On Unix an open file does not block a directory rename, so nothing is retried there.
+fn transient_move_refusal(error: &std::io::Error) -> bool {
+    #[cfg(windows)]
+    {
+        matches!(error.raw_os_error(), Some(5) | Some(32) | Some(33))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = error;
+        false
+    }
+}
+
+/// `ApiError(404, "No such session.")`: an unknown id, or one whose delete has claimed it.
+fn no_such_session() -> crate::control::RouteError {
+    crate::control::RouteError::api(StatusCode::NOT_FOUND, "No such session.")
+}
+
 /// The reply shape of `/api/ping` (`server.Handler.reply`). Field names and order are part of what the desktop shell
 /// reads: `build` decides whether the app must be replaced, `busy` whether it may be.
 pub fn ping_body(hub: &Hub) -> Value {
@@ -705,3 +923,7 @@ mod sid_tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "hub_remove_tests.rs"]
+mod remove_tests;

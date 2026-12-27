@@ -328,6 +328,11 @@ fn main() -> std::process::ExitCode {
     if args.first().map(String::as_str) == Some("-lc") {
         return std::process::ExitCode::from(exit_status_u8(Some(gate::run(&args))));
     }
+    // `freehand-rs superagent ...`: the optional productization layer SuperAgent subcommand family
+    // (SuperAgent design 2.4/8.1). Intercepted before the core CLI pass-through, only as the first argument.
+    if args.first().map(String::as_str) == Some("superagent") {
+        return std::process::ExitCode::from(exit_status_u8(Some(freehand_superagent::cli::run(&args[1..]))));
+    }
     let inv = match parse_args(&args) {
         Ok(inv) => inv,
         Err(error) => {

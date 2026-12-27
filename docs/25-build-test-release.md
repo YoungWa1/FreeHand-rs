@@ -24,7 +24,7 @@ pwsh -File build.ps1 test --workspace --no-fail-fast
 
 # 3b) 前端与桌面（Electron + TypeScript）
 node --test tools/web-tests/*.test.mjs                      # 前端（25 项）
-npm test --prefix desktop                                   # 桌面：tsc 严格类型检查 + Node 测试（29 项）
+npm test --prefix desktop                                   # 桌面：tsc 严格类型检查 + Node 测试（45 项）
 pwsh -File desktop\scripts\build-desktop.ps1                 # 编译 Rust release 运行时 + Electron 解包应用
 
 # 4) 文档 / 验收 / 语料门禁（`crates/freehand-gates`，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.1.6 作上游基线）
@@ -39,7 +39,11 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 ```
 
 2026-12-23 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；Rust 全量 **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；前端测试 **25/25**；桌面 Electron+TS 测试 **34/34**；
+
+2026-12-24 SuperAgent 落地基线（Windows，Medium 工具链，清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH` 后实跑）：`cargo test --workspace --no-fail-fast` **2,047 passed / 0 failed / 0 ignored（142 个测试结果集）**；`freehand-superagent` 56 项（lib 42、panel 1、runtime_flow 3、report_and_recovery 5、eval_flow 5）+ `freehand-extras` 新增 `superagent_cli` 4 项；gates 4/4；静态 `#[test]` 2,019；桌面 34/34；前端 25/25；官方原型 `dsh-superagent-prototype` 源码级对照见设计稿 §8.2.3（P0/P1/P2 待办；本轮只文档、不改实现；`docs/18` L-118、台账 323）。
 `cargo test -p freehand-gates --test gates repository_static_checks_pass`、`cargo test -p freehand-gates --test gates acceptance_gate_passes`（119/0/0/0）、`cargo test -p freehand-gates --test gates parity_guard_passes` PASS；`parity/reports/parity-0.1.6-2026-12-21.json` 124/124（`A-M9-06` auto-pass）。
+
+2026-12-25 审查 F1–F5 修复后实跑（Windows，Medium 工具链，工作树含既有的未提交 SuperAgent 改动）：`cargo test -p freehand-core -p freehand-server -p freehand-superagent --no-fail-fast` **618 passed / 0 failed / 0 ignored（47 个测试结果集）**；全量 `cargo test --workspace --no-fail-fast` **2,074 passed / 1 failed / 0 ignored（143 个测试结果集）**。唯一失败仍是 `freehand-cli --test four_entry_smoke :: entry_desktop_window_opens_and_the_backend_outlives_it`：自动化会话的 `UserInteractive=True` 但 Electron 立即以 `0x80000003` 退出，未触发跳过路径（环境可用性判定问题，非本轮引入，见 `docs/07` 327 与 `.chief-reports/03-evaluation.md` §3.1）。静态 `#[test]` **2,047**（`freehand-gates` 校验；新增 17 项：core 3、server 10、superagent 4）；`fmt --all --check`、`clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`、静态/验收/parity guard 三件套通过；前端 25/25、桌面 45/45（沿用 `/03` 实测，本轮未改前端）。
 
 ---
 
@@ -148,14 +152,15 @@ pwsh -File build.ps1 fmt    --all --check                                       
 . .\env.ps1
 pwsh -File build.ps1 test --workspace --no-fail-fast
 node --test tools/web-tests/*.test.mjs                                                # 前端测试（25 项）
-npm --prefix desktop test                                                             # 桌面 Electron+TS 测试（29 项）
+npm --prefix desktop test                                                             # 桌面 Electron+TS 测试（45 项）
 pwsh -File build.ps1 test -p freehand-agent --test bash_tool -- --nocapture      # 单个二进制
 pwsh -File build.ps1 test -p freehand-core -- --list                             # 只列不跑
 ```
 
 2026-12-23 实测（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；桌面壳为 Electron + TypeScript：`npm test --prefix desktop` **34/34 通过**；前端 `node --test tools/web-tests/*.test.mjs` **25/25 通过**。
-2026-12-24 迭代实跑（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,987 passed / 0 failed / 0 ignored（132 个测试结果集）**；gates 三项 3/3；桌面壳 `npm test --prefix desktop` **34/34**；前端 **25/25**；静态 `#[test]` 计数 1,959。
-静态 `#[test]` 计数（`cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）：**1,959**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
+2026-12-24 迭代实跑（Windows，Medium 工具链，清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH`）：`cargo test --workspace --no-fail-fast` **2,047 passed / 0 failed / 0 ignored（142 个测试结果集）**；gates 4/4；桌面壳 `npm test --prefix desktop` **45/45**；前端 **25/25**；静态 `#[test]` 计数 2,030；`freehand-superagent` 56 项与 `freehand-extras` `superagent_cli` 4 项为本轮 SuperAgent 接入新增（详见 `docs/07` 322、`docs/18` L-113～L-117）。
+2026-12-27 第二轮审查修复（R1–R9 / S-1–S-7，`docs/18` L-123）：新增 28 项回归（`freehand-superagent`：`process_id` 5、`executor` 5、`log` 1、`runner` 4、`github_util` 4、`localfile` 3、`tests/hardening.rs` 6，其中 1 条 Unix-only；R8 改用例 1 项），`freehand-superagent` 定向实测 **98 passed / 0 failed / 0 ignored**；`freehand-server` `session_actions` 21 passed；`freehand-extras` 50 passed；全量 `cargo test --workspace --no-fail-fast`（`-j 4`）实跑 **2,101 passed / 1 failed / 0 ignored（144 个测试结果集）**，唯一失败仍是既有的无 GUI Electron 桌面冒烟（`0x80000003`），一条 Unix-only 回归在 Windows 跳过。静态 `#[test]` 计数 **2,075**（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）。
+静态 `#[test]` 计数沿革：**2,019**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）；2026-12-24 SuperAgent 新增 60 项（`freehand-superagent` 56 + `freehand-extras` `superagent_cli` 4，含面板约定回归测试 1 项）→ 2,030；2026-12-25 F1–F5 回归 +17 → 2,047；2026-12-27 审查修复 +28 → **2,075**。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
@@ -418,7 +423,7 @@ pwsh -File desktop\scripts\build-desktop.ps1 -SkipBackendBuild
 | `gates` | ubuntu-latest | `cargo test -p freehand-gates --test gates repository_static_checks_pass`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo test -p freehand-gates --test gates acceptance_gate_passes`；`cargo test -p freehand-gates --test gates parity_guard_passes` |
 | `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`（前端 i18n 与状态回归测试） |
 | `windows` | windows-latest | `cargo test --workspace --no-fail-fast`（Windows 专属路径/进程树测试） |
-| `desktop` | windows-latest | Node 24：`npm ci --no-audit --no-fund`；`npm test`（tsc 严格类型检查 + Node 测试 29 项）；`npx electron-builder --win dir --x64` |
+| `desktop` | windows-latest | Node 24：`npm ci --no-audit --no-fund`；`npm test`（tsc 严格类型检查 + Node 测试 45 项）；`npx electron-builder --win dir --x64` |
 
 注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；
 CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）。

@@ -305,8 +305,16 @@ fn hex_value(byte: u8) -> Option<u8> {
 /// for a queued message). The type comes from the extension here — these names were written by
 /// `export.store_image`, so the extension is trustworthy in a way an arbitrary path's is not.
 ///
+/// **Hardening (audit F2)**: upstream reads the whole file with `path.read_bytes()` and has no ceiling on these two
+/// routes. Here both pass through [`read_capped`] at [`IMAGE_FILE_MAX`]: the stat check refuses an oversized file
+/// before any bytes are read, and the `limit + 1` read catches one that grows in between. An oversized image is
+/// **413** `The image is too large to show.` — the same answer `G18` gives — and at most `IMAGE_FILE_MAX + 1`
+/// bytes are ever read from the file.
+///
 /// **Difference**: a read failure after `is_file()` is 404 `No such image.` here; upstream lets the `OSError`
-/// reach its catch-all and become 500. The file is gone either way.
+/// reach its catch-all and become 500. The file is gone either way. [`Capped::Unreadable`] (open or read failure)
+/// and [`Capped::TooLarge`] are mapped apart so a missing file never turns into a 413 and an oversized one never
+/// turns into a 404.
 pub(crate) async fn g_image(
     _: AllowedGet,
     AxumPath((sid, file)): AxumPath<(String, String)>,
@@ -346,8 +354,13 @@ async fn g_image_at(hub: Arc<Hub>, sid: &str, file: &str, queued: bool) -> Resul
         _ => return Err(RouteError::api(StatusCode::NOT_FOUND, "No such image.")),
     };
     let read_path = path.clone();
-    let bytes = blocking::run(move || {
-        std::fs::read(&read_path).map_err(|_| RouteError::api(StatusCode::NOT_FOUND, "No such image."))
+    let bytes = blocking::run(move || match read_capped(&read_path, IMAGE_FILE_MAX) {
+        Ok(bytes) => Ok(bytes),
+        Err(Capped::TooLarge) => Err(RouteError::api(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "The image is too large to show.",
+        )),
+        Err(Capped::Unreadable) => Err(RouteError::api(StatusCode::NOT_FOUND, "No such image.")),
     })
     .await?;
     Ok(reply::reply(
@@ -802,7 +815,8 @@ enum Capped {
 }
 
 /// Read at most `limit` bytes, and refuse rather than truncate: the stat check catches a file that is already too
-/// big, the one-byte margin catches one that grew between the two calls (`server.Handler.do_GET`).
+/// big, the one-byte margin catches one that grew between the two calls (`server.Handler.do_GET`). `G21` uses it
+/// at `DOWNLOAD_MAX`; `G16`/`G17` use it at [`IMAGE_FILE_MAX`].
 fn read_capped(path: &Path, limit: u64) -> Result<Vec<u8>, Capped> {
     let file = std::fs::File::open(path).map_err(|_| Capped::Unreadable)?;
     let size = file.metadata().map(|meta| meta.len()).unwrap_or(0);
@@ -932,5 +946,40 @@ mod tests {
         assert!(has_control("a\u{0}b"));
         assert!(has_control("a\u{1b}b"));
         assert!(!has_control("a\u{7f}b"));
+    }
+
+    #[test]
+    fn read_capped_separates_too_large_from_unreadable() {
+        let root = std::env::temp_dir().join(format!("freehand-read-capped-{}", Hub::token()));
+        std::fs::create_dir_all(&root).expect("temp dir");
+        let path = root.join("image.bin");
+        let missing = root.join("missing.bin");
+
+        std::fs::write(&path, b"12345678").expect("write");
+        assert_eq!(
+            read_capped(&path, 8).ok().as_deref(),
+            Some(&b"12345678"[..]),
+            "exactly the limit is read whole"
+        );
+        assert!(
+            matches!(read_capped(&missing, 8), Err(Capped::Unreadable)),
+            "a missing file is Unreadable, which the route answers 404, never TooLarge"
+        );
+        assert!(
+            matches!(read_capped(&root, 1_000_000), Err(Capped::Unreadable)),
+            "an open/read failure (a directory, here) is Unreadable on every platform"
+        );
+
+        std::fs::write(&path, b"123456789").expect("write");
+        assert!(
+            matches!(read_capped(&path, 8), Err(Capped::TooLarge)),
+            "one byte over the limit is TooLarge, which the route answers 413"
+        );
+        assert!(
+            matches!(read_capped(&path, 9), Ok(bytes) if bytes == b"123456789"),
+            "the same file at the larger limit is served"
+        );
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

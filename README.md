@@ -21,6 +21,10 @@ freehand-rs --report                # 本机按路由计数 + 会话统计（无
 freehand-rs --serve [PORT]          # 只读回环状态页（默认 http://127.0.0.1:8787/）
 freehand-rs -p "task"               # 经已配置路由池运行；其余参数透传给内嵌核心
 freehand-rs --yolo -p "task"        # 单次覆盖审批门（审批门启用时默认模式 "deny"；"ask" 在终端提示）
+freehand-rs superagent init         # SuperAgent 常驻层：选定 Worker home、写 superagent.json（docs/18 L-113）
+freehand-rs superagent run          # 常驻守护（SQLite、Source 轮询、Worker 子进程、回环面板）；--once 跑一个有界 pass
+freehand-rs superagent status       # 四档退出码：0 正常 / 1 未运行或不作答 / 2 运行但降级 / 3 配置不满足
+freehand-rs superagent doctor       # 同一套配置检查：auth.json、extras.json/审批门、路由池、trust、gh（docs/18 L-116）
 ```
 
 Copilot 是唯一需要外部运行时的可选 provider。原生 Rust 桥 `freehand-copilot-bridge`
@@ -63,7 +67,7 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace --no-fail-fast
 node --test tools/web-tests/*.test.mjs                                                 # 前端测试（25 项）
-npm test --prefix desktop                                                              # 桌面 Electron+TS：严格类型检查 + 29 项 Node 测试
+npm test --prefix desktop                                                              # 桌面 Electron+TS：严格类型检查 + 45 项 Node 测试
 cargo test -p freehand-gates --test gates repository_static_checks_pass                # 无 Python 静态门禁：结构/上游校验、NUL 字节、README 测试数、web 清单/补丁重放
 cargo test -p freehand-gates --test gates acceptance_gate_passes                       # 无 Python 验收：docs/11-acceptance.md 119 条判据
 cargo test -p freehand-gates --test gates parity_guard_passes                          # 语料守卫：录制哈希、留出隔离、反作弊（无 Python）
@@ -92,9 +96,10 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 | `crates/freehand-agent` | turn 循环、transcript、bash 工具、压缩、hooks、状态行 |
 | `crates/freehand-session` | 会话目录布局、设置合并、附件 |
 | `crates/freehand-routing` | 路由池配置、每日预算、冷却与失败分类（`--setup`/`--routes`/`--doctor` 的实现体） |
+| `crates/freehand-superagent` | SuperAgent 常驻层：SQLite 工单/授权/调度、`localfile`/`github` Source、Worker 子进程与回环面板（`freehand-rs superagent …`，设计稿 §8.2.1–§8.2.3，`docs/18` L-113～L-118） |
 | `crates/freehand-gates` | 仓库门禁：静态检查、验收矩阵、语料守卫（`cargo test -p freehand-gates`） |
 | `crates/freehand-cli` / `-tui` / `-server` / `-workbench` | 四个前端库 |
-| `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`（`docs/18` L-70、L-86） |
+| `crates/freehand-extras` | 统一运行时二进制 `freehand-rs`（内嵌核心 CLI）+ 产品化层：`--setup` 向导、危险命令审批门、路由池、`--doctor/--report`、`superagent` 常驻层子命令族（`docs/18` L-70、L-86） |
 | `desktop/` | Electron + TypeScript 桌面壳（`src/*.ts` → `dist/*.js`，`notice.html`、`installer.nsi`、`scripts/package-exe.ps1`）；`npm test` 跑更新/壳契约测试 |
 | `docs/` | 架构、逐模块规格、验收标准、审计报告 |
 | `tools/` | 基准、打包/发布脚本、前端测试（`tools/web-tests`）与 `crates/freehand-server/web-src` 的 TypeScript 工具链（`tools/web-types`）；静态/验收/parity 门禁在 `cargo run -p freehand-gates --` |
@@ -105,14 +110,14 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 
 ## 当前状态
 
-- 测试：树内 `#[test]` 函数 1,959 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
-  `cargo test --workspace --no-fail-fast` 实跑 **1,987 passed / 0 failed / 0 ignored**（132 个测试结果集，2026-12-24）；
+- 测试：树内 `#[test]` 函数 2,075 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
+  2026-12-27 第二轮审查修复（R1–R9、S-1–S-7，`docs/18` L-123）新增 28 项回归（`freehand-superagent`：`process_id` 5、`executor` 5、`log` 1、`runner` 4、`github_util` 4、`localfile` 3、`tests/hardening.rs` 6；R8 改用例 1 项），`freehand-superagent` 定向测试 **98 passed / 0 failed / 0 ignored**；2026-12-27 全量 `cargo test --workspace --no-fail-fast` 实跑 **2,101 passed / 1 failed / 0 ignored**（144 个测试结果集；唯一失败同前：无 GUI 自动化会话下 Electron 桌面冒烟 `0x80000003`，一条 Unix-only 回归在 Windows 跳过）；此前 2026-12-25 源码级审查 F1–F5 修复新增 17 项回归（core +3、server +10、superagent +4），变更 crate 定向测试 **618 passed / 0 failed / 0 ignored**（47 个测试结果集），同日全量 `cargo test --workspace --no-fail-fast` 实跑 **2,074 passed / 1 failed / 0 ignored**（143 个测试结果集；唯一失败为无 GUI 自动化会话下 `freehand-cli` 桌面冒烟 `four_entry_smoke::entry_desktop_window_opens_and_the_backend_outlives_it` 的 Electron 启动环境限制 `0x80000003`，见 `docs/25`）；`fmt`/`clippy -D warnings`/静态门禁/验收门禁/parity guard 通过。2026-12-24 基线：`cargo test --workspace --no-fail-fast` 实跑 **2,058 passed / 0 failed / 0 ignored**（142 个测试结果集；清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH` 后实跑）；2026-12-24 按官方原型 `dsh-superagent-prototype` 落地设计稿 §8.2.3 的 P0（阶段顺序、可重试资格、等待人、注意力、交付失败、扣留自动输入、恢复已定判据、Thread 记录与上下文；`docs/18` L-119、`docs/07` 324）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
-  **34/34**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
+  **45/45**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
   `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 条：25 条实判 auto-pass + 94 条 existence 证据档，0 auto-fail）与 parity guard 通过。
-  （静态 `#[test]` 计数 1,959：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  （静态 `#[test]` 计数 2,075 = 2026-12-25 的 2,047 + 2026-12-27 审查修复 28 项。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
-  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试；2026-12-24 迭代新增 18 个（含 google_auth 2、bash 输出脱敏 1、审查修复回归 4）：审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2（IT-10）、TUI 上下文压缩 slam 3（`slam_tests`）、`live` `transcript_edit` 转发 1（IT-7）。）
+  `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试（→ 2,030）；2026-12-24 迭代新增 18 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI 上下文压缩 slam 3、`live` `transcript_edit` 转发 1、google_auth 2、bash 输出脱敏 1、审查修复回归 4）；2026-12-24 SuperAgent 接入新增 60 项（`freehand-superagent` 56 + `freehand-extras` `superagent_cli` 4）；2026-12-24 按原型 P0 净增 9 项；2026-12-24 面板补齐净增 2 项；2026-12-25 F1–F5 回归 +17（→ 2,047）。）
 - 等价性证据（2026-12-22）：`parity/reports/parity-0.1.6-2026-12-21.json` 记录了在 Windows 上重录的 **0.1.6** 差分结果：
   **124/124 pass、0 fail、0 baseline drift**（cli 39 / http 40 / session 5 / fuzz 40），来源字段与 `UPSTREAM.lock`
   一致（`upstream.version=0.1.6`、`tree_sha256`、`generated_at`、`source_digest`）；124 条 `parity/baselines` 均为

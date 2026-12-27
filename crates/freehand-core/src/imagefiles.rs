@@ -70,17 +70,19 @@ fn complete_png(data: &[u8]) -> bool {
 pub fn looks_complete(data: &[u8]) -> bool {
     match image_mime(data) {
         "image/png" => complete_png(data),
-        "image/jpeg" => match data.windows(2).position(|window| window == b"\xff\xda") {
-            Some(scan) => data[scan + 8..].windows(2).any(|window| window == b"\xff\xd9"),
-            None => false,
-        },
-        "image/gif" => match data[13..].iter().position(|byte| *byte == b',') {
-            Some(offset) => {
-                let frame = 13 + offset;
-                data[frame + 11..].windows(2).any(|window| window == b"\x00;")
-            }
-            None => false,
-        },
+        "image/jpeg" => data
+            .windows(2)
+            .position(|window| window == b"\xff\xda")
+            .and_then(|scan| scan.checked_add(8))
+            .and_then(|start| data.get(start..))
+            .is_some_and(|rest| rest.windows(2).any(|window| window == b"\xff\xd9")),
+        "image/gif" => data
+            .get(13..)
+            .and_then(|body| body.iter().position(|byte| *byte == b','))
+            .and_then(|offset| 13usize.checked_add(offset))
+            .and_then(|frame| frame.checked_add(11))
+            .and_then(|start| data.get(start..))
+            .is_some_and(|rest| rest.windows(2).any(|window| window == b"\x00;")),
         "image/webp" => {
             if data.len() < 16 {
                 return false;
@@ -513,6 +515,84 @@ mod tests {
         broken[40] ^= 0xff;
         assert!(!looks_complete(&broken), "a bad CRC rejects the image");
         assert!(!looks_complete(b"not an image"));
+    }
+
+    /// A minimal JPEG whose EOI starts exactly at `scan + 8` (scan is the first `\xff\xda`).
+    fn valid_jpeg() -> Vec<u8> {
+        let mut jpeg = vec![0xff, 0xd8, 0xff, 0xda];
+        jpeg.extend_from_slice(&[0u8; 6]);
+        jpeg.extend_from_slice(b"\xff\xd9");
+        jpeg
+    }
+
+    /// A minimal GIF whose frame comma is at index 13 and whose `\x00;` trailer starts at `frame + 11`.
+    fn valid_gif() -> Vec<u8> {
+        let mut gif = b"GIF89a".to_vec();
+        gif.extend_from_slice(&[0u8; 7]);
+        gif.push(b',');
+        gif.extend_from_slice(&[0u8; 10]);
+        gif.extend_from_slice(b"\x00;");
+        gif
+    }
+
+    #[test]
+    fn looks_complete_rejects_truncated_jpeg_and_gif_without_panicking() {
+        // Regression (F1): these truncated inputs used to slice past the end of the buffer and panic.
+        assert!(!looks_complete(b"\xff\xd8\xff\xda"));
+        assert!(!looks_complete(b"GIF89a"));
+
+        // A GIF of at least 13 bytes whose only comma sits at/near the end (frame + 11 is past the end).
+        let comma_at_end: &[u8] = b"GIF89a........,";
+        assert_eq!(comma_at_end.len(), 15);
+        assert_eq!(comma_at_end.iter().position(|byte| *byte == b','), Some(14));
+        assert!(!looks_complete(comma_at_end));
+        assert!(!looks_complete(b"GIF89a\x00\x00\x00\x00\x00\x00\x00,"));
+
+        // Every truncation of the JPEG/GIF magic prefixes is rejected without panicking.
+        for magic in [&b"\xff\xd8\xff"[..], &b"GIF87a"[..], &b"GIF89a"[..]] {
+            for len in 0..=magic.len() {
+                assert!(!looks_complete(&magic[..len]));
+            }
+        }
+
+        // Positive framing samples are still accepted, and every proper prefix of them is rejected.
+        let jpeg = valid_jpeg();
+        let gif = valid_gif();
+        assert!(looks_complete(&jpeg));
+        assert!(looks_complete(&gif));
+        for len in 0..jpeg.len() {
+            assert!(
+                !looks_complete(&jpeg[..len]),
+                "JPEG prefix of {len} bytes must be incomplete"
+            );
+        }
+        for len in 0..gif.len() {
+            assert!(
+                !looks_complete(&gif[..len]),
+                "GIF prefix of {len} bytes must be incomplete"
+            );
+        }
+
+        // Boundary semantics: EOI must start at scan + 8 or later; an EOI one byte earlier does not count.
+        let early_jpeg_eoi: &[u8] = &[0xff, 0xd8, 0xff, 0xda, 0, 0, 0, 0, 0, 0xff, 0xd9];
+        assert_eq!(
+            early_jpeg_eoi.windows(2).position(|window| window == b"\xff\xda"),
+            Some(2)
+        );
+        assert_eq!(
+            early_jpeg_eoi.windows(2).position(|window| window == b"\xff\xd9"),
+            Some(9)
+        );
+        assert!(!looks_complete(early_jpeg_eoi));
+
+        // Boundary semantics: GIF `\x00;` must start at frame + 11 or later; ending there is not enough.
+        let mut early_gif_trailer = b"GIF89a".to_vec();
+        early_gif_trailer.extend_from_slice(&[0u8; 7]);
+        early_gif_trailer.push(b',');
+        early_gif_trailer.extend_from_slice(&[0u8; 9]);
+        early_gif_trailer.extend_from_slice(b"\x00;"); // `\x00` at 23 == frame + 10, `;` at frame + 11
+        assert_eq!(early_gif_trailer.len(), 25);
+        assert!(!looks_complete(&early_gif_trailer));
     }
 
     #[test]

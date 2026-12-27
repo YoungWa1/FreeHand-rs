@@ -1,0 +1,24 @@
+[package]
+name = "freehand-superagent"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Resident ticket/authorization/scheduling layer (SuperAgent) around the FreeHand runtime"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+freehand-core = { path = "../freehand-core" }
+freehand-session = { path = "../freehand-session" }
+freehand-agent = { path = "../freehand-agent" }
+freehand-routing = { path = "../freehand-routing" }
+rusqlite = { version = "0.43", features = ["bundled"] }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "net", "signal", "process"] }
+axum = { version = "0.7", features = ["macros"] }
+rand = "0.8"
+
+# Test fixture: a scripted NDJSON worker (never installed; `FREEHAND_SUPERAGENT_BIN` / runtime option points at it).
+[[bin]]
+name = "freehand-superagent-fakeworker"
+path = "src/bin/fake_worker.rs"

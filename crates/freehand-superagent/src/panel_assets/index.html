@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SuperAgent 面板</title>
+<link rel="stylesheet" href="/panel.css">
+</head>
+<body>
+<header>
+  <h1>SuperAgent</h1>
+  <span id="badges" class="badges" aria-label="运行状态"></span>
+  <form id="search-form" class="search" role="search">
+    <input id="search-input" type="search" placeholder="搜索工单、线程、触发（标题 / 文本 / 编号）" aria-label="搜索">
+    <button id="search-button" type="submit">搜索</button>
+  </form>
+  <span id="last-refresh" class="muted" aria-live="off">加载中…</span>
+  <button id="pause-toggle" type="button">暂停调度</button>
+</header>
+<nav id="tabs" role="tablist" aria-label="面板标签页">
+  <button type="button" class="tab" data-tab="overview" role="tab" aria-selected="true">概览</button>
+  <button type="button" class="tab" data-tab="sources" role="tab" aria-selected="false">来源</button>
+  <button type="button" class="tab" data-tab="triggers" role="tab" aria-selected="false">触发</button>
+  <button type="button" class="tab" data-tab="evals" role="tab" aria-selected="false">评估</button>
+  <button type="button" class="tab" data-tab="execution" role="tab" aria-selected="false">执行</button>
+  <button type="button" class="tab" data-tab="settings" role="tab" aria-selected="false">设置</button>
+</nav>
+<section id="search-results" aria-labelledby="search-title" hidden>
+  <div class="bar"><h2 id="search-title">搜索结果</h2><button type="button" id="search-close">关闭</button></div>
+  <div id="search-body"></div>
+</section>
+<section id="detail" aria-labelledby="detail-title" hidden>
+  <div class="bar"><h2 id="detail-title">详情</h2><button type="button" id="detail-close">返回</button></div>
+  <div id="detail-body"></div>
+</section>
+<main>
+  <section id="tab-overview" class="page" data-page="overview" aria-labelledby="overview-title">
+    <h2 id="overview-title">概览</h2>
+    <div id="overview-body">加载中…</div>
+  </section>
+  <section id="tab-sources" class="page" data-page="sources" aria-labelledby="sources-title" hidden>
+    <h2 id="sources-title">来源</h2>
+    <div id="sources-body">加载中…</div>
+  </section>
+  <section id="tab-triggers" class="page" data-page="triggers" aria-labelledby="triggers-title" hidden>
+    <h2 id="triggers-title">触发与线程</h2>
+    <div id="triggers-body">加载中…</div>
+  </section>
+  <section id="tab-evals" class="page" data-page="evals" aria-labelledby="evals-title" hidden>
+    <h2 id="evals-title">评估与决策</h2>
+    <div id="evals-body">加载中…</div>
+  </section>
+  <section id="tab-execution" class="page" data-page="execution" aria-labelledby="execution-title" hidden>
+    <h2 id="execution-title">执行与工单</h2>
+    <div id="execution-body">加载中…</div>
+  </section>
+  <section id="tab-settings" class="page" data-page="settings" aria-labelledby="settings-title" hidden>
+    <h2 id="settings-title">设置</h2>
+    <div id="settings-body">加载中…</div>
+  </section>
+</main>
+<div id="toast" role="status" aria-live="polite" hidden></div>
+<script src="/panel-pages.js"></script>
+<script src="/panel.js"></script>
+</body>
+</html>

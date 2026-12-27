@@ -2,6 +2,31 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 未发布（2026-12-27，第二轮审查全量修复 R1–R9 / S-1–S-7）
+
+- 按 `.chief-reports/r2-20261226/` 四份报告全量修复（台账 `docs/07` 328、差异 `docs/18` L-123、安全说明 `docs/26` §10.2）：
+  - 进程身份：新增 `freehand-superagent/src/process_id.rs`（Windows kernel32 FFI / Linux `/proc` / macOS `ps`）；`Assignment` 增 `pid_started`/`pid_image`（SQLite schema v4），`WebState` 增同名字段；`recover`/`stop_ticket`/stall watchdog/`stop_daemon`/`stop-daemon`/`restart` 在 `kill_tree` 前 `verify_pid`，不匹配只记事件/health/日志并跳过。
+  - Worker 启动：`-p - --json`，任务文本经 stdin 写入（不受 Windows 32,767 字符命令行上限）；`--resume=<id>` 单 token；会话 id 仅接受 `[A-Za-z0-9_-]{1,64}` 且不以 `-` 开头。
+  - 有界与安全：prepare 输出尾部 1 MiB、NDJSON 单行 1 MiB、stderr 尾部 2 KiB、事件文件 16 MiB、sidecar 256 KiB；localfile inbox 1 MiB / outbox 4 MiB 轮转；`reset_from_text` 非 ASCII 安全；`run_gh` stdin 独立线程；`REMOVED_ENV` 增 `FREEHAND_EXTRAS_YOLO` 等包装层开关；日志按 `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`/`github_pat_`/`sk-` 前缀脱敏。
+  - 守卫与权限：每次 spawn 前复核审批门（缺失/损坏/禁用即拒绝该 Worker）；状态目录/DB/日志/报告/`gh/` 创建即 `restrict_owner`（含 `--once`）；面板 engine 调用移入 `spawn_blocking`；删除会话只在目录实际移入 trash 后才 `emit(deleted)`→`close()`→移出注册表，移动失败返回 500 且保留打开的控制器（`restore_delete`，有意偏离上游）；Windows 重试循环每次尝试单独取 `folder_gate`，不再长时间阻塞冷加载。
+  - 测试：新增 28 项回归（`freehand-superagent`，含 R5 假 `gh` 的 stdout-先于-stdin 死锁回放）；该 crate 定向 98 passed / 0 failed / 0 ignored；静态 `#[test]` 2,075；全量 2,101 passed / 1 failed（既有桌面冒烟环境限制）/ 0 ignored。
+
+## 未发布（2026-12-24，SuperAgent 官方原型 P0）
+
+- 按官方原型 `dsh-superagent-prototype` 落地设计稿 §8.2.3 的 P0 四项（台账 `docs/07` 324、差异 `docs/18` L-119）：
+  - 领域语义：`ticket_stage` 按原型顺序重写（结束→交付失败→注意力→就绪→受阻/失败且等待人→排队→空闲→运行），`waits_for_person`/`can_retry` 纯函数；`Ticket` 增加注意力与交付失败，`Assignment` 增加交付时间，`ThreadRow` 增加最后活动时间，`Input` 增加扣留标记；SQLite 自动迁移到第二版。
+  - 引擎：接收触发写入/更新线程行；受阻/失败后自动输入只记录并扣留，人类消息解除等待并释放随新分配交付；报告维护注意力生命周期、启动失败记录交付失败、结束时清理；重试收紧为仅等待人阻塞/失败或交付失败；重启恢复按已定判据（已定保留会话只补投未交付输入）；评估输入与面板工单详情接入线程上下文与订阅。
+  - 测试：净增 9 项（模型 3、存储升级 1、恢复白盒 1、`tests/ticket_semantics.rs` 5）；静态 `#[test]` 2,028；清除桌面壳设置的加密环境后全量 2,056 passed / 0 failed / 0 ignored（142 个结果集）。
+- 面板补齐为完整管理前端（台账 `docs/07` 325、差异 `docs/18` L-120）：
+  - 后端：新增 `engine_views.rs`（概览问题、24 小时流量、负载空闲、来源计数、线程列表与详情、工单过滤计数、决策过滤与已处理、搜索、策略历史、提示词视图/预览、部署检查、策略同步）；SQLite 第三版自动迁移（决策已处理）；配置新增提示词覆盖段并接入 Worker 任务文本与评估提示；新增面板路由与 `/panel-pages.js`。
+  - 前端：六标签单页（概览、来源、触发、评估、执行、设置）、头部搜索、详情区、过滤按钮、设置块 JSON 编辑与带修订号的保存、提示词编辑/预览/保存、部署检查与策略保存历史；保留四重校验、无内联脚本样式、`textContent`、令牌仅会话存储、确认与忙态、超时及可见性轮询；约定测试覆盖两个脚本。
+  - 测试：新增 `tests/panel_full.rs` 2 项；静态 `#[test]` 2,030；全量 2,058 passed / 0 failed / 0 ignored（142 个结果集）。
+- 桌面壳新增 SuperAgent 菜单与面板窗口（台账 `docs/07` 326、差异 `docs/18` L-121）：
+  - 顶级菜单「SuperAgent」：打开 SuperAgent 面板、启动守护、停止守护、状态；面板为绑定主窗口的独立窗口（无 preload、隔离沙箱、禁止非同源导航、外链交系统浏览器）。
+  - 守护未运行时确认后以独立进程启动 `freehand-rs superagent run`（桌面退出后继续运行），并轮询 `web.json` + `/api/superagent/ping` 等待就绪（45 秒）。
+  - 新增 `desktop/src/superagent-core.ts`、`desktop/src/superagent-ui.ts` 与 `desktop/test/superagent.test.mjs`（9 项）；桌面测试 45/45。
+  - 设计稿 §8.2.3 的 P1/P2 仍待办。
+
 ## 0.1.6.15（2026-12-24，无签名发布）
 
 - 修复 Windows 系统代理下无签名更新不启动下载：`desktop/src/updates.ts` 的 `curl` 下载优先用 `HTTPS_PROXY`/`HTTP_PROXY`/`ALL_PROXY` 环境变量，未设置时读取 WinINET `ProxyEnable`/`ProxyServer`（`reg query`）并注入子进程；连接类失败 3 次后快速报错。桌面测试 36/36，实测经系统代理下载 Release 资产 SHA256 一致。
