@@ -117,6 +117,107 @@ fn check_readme_test_count(root: &Path) -> Vec<String> {
     Vec::new()
 }
 
+/// The line ceiling for one production Rust file (AGENTS.md IT-13).
+const FILE_LENGTH_LIMIT: usize = 1000;
+
+/// The grandfathered files that were already over the ceiling when the gate was written, each with the line
+/// count it had at that moment. The baseline is a ceiling, not a target: it may only go down.
+const FILE_LENGTH_ALLOWLIST: &str = "crates/freehand-gates/file-length-allowlist.json";
+
+/// A file the gate counts: `crates/**/*.rs` minus the `tests/` directories and the `tests.rs` modules, which are
+/// fixtures rather than shipped code. `src/bin/` binaries stay in scope even when one of them is a test double
+/// (`freehand-superagent/src/bin/fake_worker.rs`): they are compiled into the crate, and excluding the whole
+/// directory would let a real binary grow unnoticed.
+fn is_production_file(relative: &str) -> bool {
+    let file_name = relative.rsplit('/').next().unwrap_or(relative);
+    file_name != "tests.rs" && !relative.split('/').any(|part| part == "tests")
+}
+
+/// `str::lines().count()`: the lines a reader sees. A file whose last line has no trailing newline counts that
+/// last line once, and a trailing newline does not add an empty one.
+fn line_count(path: &Path) -> usize {
+    let bytes = std::fs::read(path).unwrap_or_default();
+    String::from_utf8_lossy(&bytes).lines().count()
+}
+
+/// IT-13: a new production file must not exceed 1,000 lines, and a file that was already over the ceiling is
+/// registered in [`FILE_LENGTH_ALLOWLIST`] with the line count it had then — it may only shrink, and the entry
+/// must be removed as soon as the file fits again (so the list cannot rot into a permission slip).
+fn check_file_length(root: &Path, notes: &mut Vec<String>) -> Vec<String> {
+    let mut problems = Vec::new();
+    let text = std::fs::read_to_string(root.join(FILE_LENGTH_ALLOWLIST)).unwrap_or_default();
+    let allowlist: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
+    if !allowlist.is_object() {
+        problems.push(format!(
+            "[file-length] {FILE_LENGTH_ALLOWLIST} is missing or not valid JSON; the {FILE_LENGTH_LIMIT}-line ceiling cannot be checked"
+        ));
+        return problems;
+    }
+    match allowlist.get("limit").and_then(|value| value.as_u64()) {
+        Some(limit) if limit as usize == FILE_LENGTH_LIMIT => {}
+        other => problems.push(format!(
+            "[file-length] {FILE_LENGTH_ALLOWLIST} states limit {other:?} but the gate enforces {FILE_LENGTH_LIMIT}; the file records the ceiling, it does not set it"
+        )),
+    }
+    let baseline: std::collections::BTreeMap<String, usize> = allowlist
+        .get("files")
+        .and_then(|value| value.as_object())
+        .map(|map| {
+            map.iter()
+                .filter_map(|(name, lines)| Some((name.clone(), lines.as_u64()? as usize)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut grandfathered = 0usize;
+    let mut over_baseline = 0usize;
+    let mut new_over_limit = 0usize;
+    for path in source_files(root) {
+        let relative = path
+            .strip_prefix(root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        if !is_production_file(&relative) {
+            continue;
+        }
+        let lines = line_count(&path);
+        match baseline.get(&relative) {
+            Some(&registered) => {
+                grandfathered += 1;
+                if lines > registered {
+                    over_baseline += 1;
+                    problems.push(format!(
+                        "[file-length] {relative} is {lines} lines, above its grandfathered baseline of {registered}: a file over {FILE_LENGTH_LIMIT} lines may only shrink (AGENTS.md IT-13)"
+                    ));
+                }
+                if lines <= FILE_LENGTH_LIMIT {
+                    problems.push(format!(
+                        "[file-length] {relative} is {lines} lines, back under the {FILE_LENGTH_LIMIT}-line ceiling: remove it from {FILE_LENGTH_ALLOWLIST}"
+                    ));
+                }
+            }
+            None if lines > FILE_LENGTH_LIMIT => {
+                new_over_limit += 1;
+                problems.push(format!(
+                    "[file-length] {relative} is {lines} lines, over the {FILE_LENGTH_LIMIT}-line ceiling for a production file: split it (AGENTS.md IT-13)"
+                ));
+            }
+            None => {}
+        }
+    }
+    for (name, registered) in &baseline {
+        if is_production_file(name) && !root.join(name).is_file() {
+            problems.push(format!(
+                "[file-length] {FILE_LENGTH_ALLOWLIST} lists {name} ({registered} lines) but that production file does not exist: remove the entry"
+            ));
+        }
+    }
+    notes.push(format!(
+        "[file-length] {grandfathered} grandfathered, {over_baseline} over baseline, {new_over_limit} new over limit"
+    ));
+    problems
+}
+
 /// The vendored frontend must match `MANIFEST.json`, and every registered local patch file must be exactly
 /// "upstream original + `patches/web-ui.patch`" (`docs/18` L-68).
 fn check_web(root: &Path) -> Vec<String> {
@@ -289,15 +390,114 @@ pub struct Outcome {
     pub problems: Vec<String>,
 }
 
-/// Run every static check (structure, upstream baseline, NUL bytes, Markdown controls, README test count, web
-/// manifest + patch replay) and return the notes and problems.
+/// Run every static check (structure, upstream baseline, NUL bytes, Markdown controls, README test count,
+/// production file length, web manifest + patch replay) and return the notes and problems.
 pub fn run(root: &Path) -> Outcome {
     let mut problems = Vec::new();
     let mut notes = Vec::new();
     problems.extend(check_no_nul(root));
     problems.extend(check_markdown_controls(root));
     problems.extend(check_readme_test_count(root));
+    problems.extend(check_file_length(root, &mut notes));
     problems.extend(check_web(root));
     crate::selfcheck::run(root, &mut notes, &mut problems);
     Outcome { notes, problems }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A throwaway repository root: `files` are `(relative path, line count)` production sources, `allowlist`
+    /// is the grandfathered baseline written to `FILE_LENGTH_ALLOWLIST`.
+    fn fixture(name: &str, files: &[(&str, usize)], allowlist: &[(&str, usize)]) -> PathBuf {
+        let root = std::env::temp_dir().join(format!("fh-gates-length-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        for (relative, lines) in files {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "// line\n".repeat(*lines)).unwrap();
+        }
+        let registry = serde_json::json!({
+            "limit": FILE_LENGTH_LIMIT,
+            "files": allowlist
+                .iter()
+                .map(|(name, lines)| (name.to_string(), serde_json::json!(lines)))
+                .collect::<serde_json::Map<String, serde_json::Value>>(),
+        });
+        let path = root.join(FILE_LENGTH_ALLOWLIST);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(&path, registry.to_string()).unwrap();
+        root
+    }
+
+    /// IT-13 负例自测：门禁不是恒真——新增超线、豁免文件超基线、豁免文件回落到线内、清单指向已删除文件都必须报。
+    #[test]
+    fn file_length_gate_holds_the_it13_ceiling() {
+        // A tree that breaks every rule at once: `new.rs` is unregistered and over the ceiling, `grandfathered.rs`
+        // grew past its baseline, `shrunk.rs` fits again and must leave the list, and `gone.rs` no longer exists.
+        let root = fixture(
+            "fail",
+            &[
+                ("crates/demo/src/new.rs", FILE_LENGTH_LIMIT + 1),
+                ("crates/demo/src/grandfathered.rs", 1100),
+                ("crates/demo/src/shrunk.rs", FILE_LENGTH_LIMIT),
+            ],
+            &[
+                ("crates/demo/src/grandfathered.rs", 1050),
+                ("crates/demo/src/shrunk.rs", 1010),
+                ("crates/demo/src/gone.rs", 1001),
+            ],
+        );
+        let mut notes = Vec::new();
+        let problems = check_file_length(&root, &mut notes);
+        let joined = problems.join("\n");
+        assert!(
+            problems
+                .iter()
+                .any(|line| line.contains("crates/demo/src/new.rs is 1001 lines, over the 1000-line ceiling")),
+            "a new file over the ceiling must fail: {joined}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|line| line.contains("grandfathered.rs is 1100 lines, above its grandfathered baseline of 1050")),
+            "a grandfathered file that grew must fail: {joined}"
+        );
+        assert!(
+            problems
+                .iter()
+                .any(|line| line.contains("shrunk.rs is 1000 lines, back under the 1000-line ceiling")),
+            "an allowance that is no longer needed must fail: {joined}"
+        );
+        assert!(
+            problems.iter().any(|line| line.contains("gone.rs")),
+            "an allowance for a deleted file must fail: {joined}"
+        );
+        assert_eq!(
+            notes,
+            vec!["[file-length] 2 grandfathered, 1 over baseline, 1 new over limit".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+
+        // The same gate on a clean tree (a small new file, a grandfathered file at its baseline, tests ignored).
+        let root = fixture(
+            "pass",
+            &[
+                ("crates/demo/src/small.rs", 120),
+                ("crates/demo/src/grandfathered.rs", 1050),
+                ("crates/demo/tests/huge.rs", 4000),
+                ("crates/demo/src/tests.rs", 4000),
+            ],
+            &[("crates/demo/src/grandfathered.rs", 1050)],
+        );
+        let mut notes = Vec::new();
+        let problems = check_file_length(&root, &mut notes);
+        assert!(problems.is_empty(), "clean tree reported: {}", problems.join("\n"));
+        assert_eq!(
+            notes,
+            vec!["[file-length] 1 grandfathered, 0 over baseline, 0 new over limit".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

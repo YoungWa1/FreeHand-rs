@@ -135,15 +135,26 @@ fn strip_markdown(text: &str) -> String {
 }
 
 mod checks_contract;
+mod checks_exec;
 mod checks_runtime;
+mod exec_cli;
+mod exec_headless;
+mod exec_session;
+mod exec_web;
 use checks_contract::*;
+use checks_exec::*;
 use checks_runtime::*;
+use exec_web::check_exec_web;
 
 // ----------------------------------------------------------------------------------------------------------------------
 // 建模：判据 → 检查 / 人工理由 / 无法机械化理由
 
 fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
     Some(match cid {
+        // 2026-12-27 实判升级（`checks_exec.rs`）：这些判据不再是"测试/夹具存在"，而是起真实进程断言行为。
+        c if EXEC_CLI.contains(&c) => ("exec_cli", Some(c)),
+        c if EXEC_HEADLESS.contains(&c) => ("exec_headless", Some(c)),
+        c if EXEC_WEB.contains(&c) => ("exec_web", Some(c)),
         "P0-BE-01" => ("web_boot", Some("01")),
         "P0-BE-02" => ("web_boot", Some("02")),
         "P0-BE-03" => ("web_boot", Some("03")),
@@ -251,6 +262,9 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
         let checked = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| -> Outcome {
             match name {
                 "auth_403" => check_auth_403(repo),
+                "exec_cli" => check_exec_cli(repo, root, param.unwrap_or("")),
+                "exec_headless" => check_exec_headless(repo, root, param.unwrap_or("")),
+                "exec_web" => check_exec_web(root, param.unwrap_or("")),
                 "web_boot" => check_web_boot(root, param.unwrap_or("")),
                 "bash_boot" => check_bash_boot(param.unwrap_or("")),
                 "fixtures_present" => check_fixtures_present(repo),

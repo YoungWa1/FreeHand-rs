@@ -159,8 +159,8 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 
 2026-12-23 实测（Windows，Medium 工具链）：`cargo test --workspace --no-fail-fast` **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；桌面壳为 Electron + TypeScript：`npm test --prefix desktop` **34/34 通过**；前端 `node --test tools/web-tests/*.test.mjs` **25/25 通过**。
 2026-12-24 迭代实跑（Windows，Medium 工具链，清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH`）：`cargo test --workspace --no-fail-fast` **2,047 passed / 0 failed / 0 ignored（142 个测试结果集）**；gates 4/4；桌面壳 `npm test --prefix desktop` **45/45**；前端 **25/25**；静态 `#[test]` 计数 2,030；`freehand-superagent` 56 项与 `freehand-extras` `superagent_cli` 4 项为本轮 SuperAgent 接入新增（详见 `docs/07` 322、`docs/18` L-113～L-117）。
-2026-12-27 第二轮审查修复（R1–R9 / S-1–S-7，`docs/18` L-123）：新增 28 项回归（`freehand-superagent`：`process_id` 5、`executor` 5、`log` 1、`runner` 4、`github_util` 4、`localfile` 3、`tests/hardening.rs` 6，其中 1 条 Unix-only；R8 改用例 1 项），`freehand-superagent` 定向实测 **98 passed / 0 failed / 0 ignored**；`freehand-server` `session_actions` 21 passed；`freehand-extras` 50 passed；全量 `cargo test --workspace --no-fail-fast`（`-j 4`）实跑 **2,101 passed / 1 failed / 0 ignored（144 个测试结果集）**，唯一失败仍是既有的无 GUI Electron 桌面冒烟（`0x80000003`），一条 Unix-only 回归在 Windows 跳过。静态 `#[test]` 计数 **2,075**（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）。
-静态 `#[test]` 计数沿革：**2,019**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）；2026-12-24 SuperAgent 新增 60 项（`freehand-superagent` 56 + `freehand-extras` `superagent_cli` 4，含面板约定回归测试 1 项）→ 2,030；2026-12-25 F1–F5 回归 +17 → 2,047；2026-12-27 审查修复 +28 → **2,075**。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
+2026-12-27 第二轮审查修复（R1–R9 / S-1–S-7，`docs/18` L-123）：新增 28 项回归（`freehand-superagent`：`process_id` 5、`executor` 5、`log` 1、`runner` 4、`github_util` 4、`localfile` 3、`tests/hardening.rs` 6，其中 1 条 Unix-only；R8 改用例 1 项），`freehand-superagent` 定向实测 **98 passed / 0 failed / 0 ignored**；`freehand-server` `session_actions` 21 passed；`freehand-extras` 50 passed；全量 `cargo test --workspace --no-fail-fast`（`-j 4`）实跑 **2,104 passed / 0 failed / 0 ignored（144 个测试结果集）**（无可用 window station 时 Electron 桌面冒烟按 allow-list 打印 `SKIP` 后通过，见 §5.2），一条 Unix-only 回归在 Windows 跳过。静态 `#[test]` 计数 **2,076**（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）。
+静态 `#[test]` 计数沿革：**2,019**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）；2026-12-24 SuperAgent 新增 60 项（`freehand-superagent` 56 + `freehand-extras` `superagent_cli` 4，含面板约定回归测试 1 项）→ 2,030；2026-12-25 F1–F5 回归 +17 → 2,047；2026-12-27 审查修复 +28 + `restrict_once` 回归 1 → **2,076**。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
@@ -215,7 +215,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 ### 5.1 `cargo test -p freehand-gates --test gates repository_static_checks_pass`（原 `tools/selfcheck.py --strict`，已归档）
 
 机械自检：文档里的 crate 名/测试数/路径/上游行引用、死枚举变体/死导出函数、算了没存的数据、未被生产代码调用的模块、
-`web/` 的 SHA256 清单。退出码 1 表示有 problem。只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`（当前 0.1.6），不读环境变量或本机其它目录（R4 §4.2）。输出里的 `reference-copy` 一行在非 GBK 控制台可能显示乱码，不影响结果。
+`web/` 的 SHA256 清单、**IT-13 生产文件行数（`file-length`：未登记文件 >1,000 行、登记文件超过其基线、登记文件回落到 ≤1,000 行未移出、清单指向已删除文件都会报 problem；豁免清单 `crates/freehand-gates/file-length-allowlist.json`，初始 30 个既有文件为基线，只减不增）**。退出码 1 表示有 problem。只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`（当前 0.1.6），不读环境变量或本机其它目录（R4 §4.2）。输出里的 `reference-copy` 一行在非 GBK 控制台可能显示乱码，不影响结果。
 
 ### 5.2 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（原 `tools/acceptance.py --strict`，已归档）
 
@@ -223,9 +223,9 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 > 判定、汇总与退出码一致；`A-M0-02` 在 freehand-gates 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
 > 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo test -p freehand-gates --test gates repository_static_checks_pass` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
-119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-24 实跑：**25 auto-pass（实判）/ 94 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（`A-M9-06` 因 0.1.6 parity 报告转 auto-pass）；2026-12-24 IT-5 起 existence 档只核对测试/夹具存在，**不再计入 auto-pass**，真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
+119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-27 实跑：**46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（2026-12-27 把 21 条 existence 升级为真实进程实判：`checks_exec.rs` 起真实 `freehand` 跑 CLI / headless / web 并断言字节与计数，清单见 `docs/11` §8.1；`A-M9-06` 因 0.1.6 parity 报告转 auto-pass）；2026-12-24 IT-5 起 existence 档只核对测试/夹具存在，**不再计入 auto-pass**，真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 
-**可选依赖跳过（allow-list，2026-12-24）**：`skip_without_dependency` 只允许以下环境缺失项：桌面壳未打包产物（`four_entry_smoke` 的窗口/桌面项）、剪贴板/取图、Copilot 真机运行时（`FREEHAND_COPILOT_PYTHON`/官方 CLI 缺失）、上游 checkout 相关项（`A-M9-06` 的 parity 报告由已录报告承担）。CI 的 `test` 步骤输出 `SKIP count` 并写入 step summary；新增跳过项必须在台账说明。
+**可选依赖跳过（allow-list，2026-12-24；2026-12-27 增补）**：`skip_without_dependency` 只允许以下环境缺失项：桌面壳未打包产物（`four_entry_smoke` 的窗口/桌面项）、**自动化/CI 会话里 Electron 启动即中止 `0x80000003`（无可用 window station，`four_entry_smoke::electron_cannot_open_a_window` 只认这一个退出码，其它退出码仍是失败；`FREEHAND_REQUIRE_DEPS=1` 时照常失败）**、剪贴板/取图、Copilot 真机运行时（`FREEHAND_COPILOT_PYTHON`/官方 CLI 缺失）、上游 checkout 相关项（`A-M9-06` 的 parity 报告由已录报告承担）。2026-12-27 起全量 workspace 测试在本机为 **0 failed**（该桌面冒烟打印 `SKIP ...` 后通过）。CI 的 `test` 步骤输出 `SKIP count` 并写入 step summary；新增跳过项必须在台账说明。
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 
 ### 5.3 上游基线（只认仓库内 vendor）

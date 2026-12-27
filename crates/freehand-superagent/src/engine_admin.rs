@@ -1,4 +1,7 @@
 //! Engine administration half: Assignment launch/finish, Ticket stop/retry, restart recovery, pause (§6.5, §6.6).
+//!
+//! Restart recovery lives in `engine_admin/recovery.rs` and the tests in `engine_admin/tests.rs`, so every file
+//! of this module stays under the 1,000-line ceiling (IT-13); the entry points are unchanged (`Engine::recover`).
 
 use serde_json::{json, Value};
 
@@ -7,6 +10,11 @@ use crate::engine::{schedule_launch_if_idle, waits_for_person_now, Engine};
 use crate::model::*;
 use crate::process_id::{self, ProcessIdentity};
 use crate::store::Store;
+
+mod recovery;
+
+#[cfg(test)]
+mod tests;
 
 /// A pid read back from the database, together with the identity recorded when this daemon spawned it.
 struct KillTarget {
@@ -665,166 +673,6 @@ impl Engine {
         }
     }
 
-    /// Restart recovery (prototype Assignments.interrupted): every Assignment still marked running belongs
-    /// to a dead host. A settled Assignment (its own report is waiting/ready/blocked/failed and no Input was
-    /// delivered at or after that report) keeps its session and only flushes waiting undelivered Inputs; any
-    /// other Assignment is ended as host_restarted, its Inputs become pending again and a new Assignment
-    /// starts with the recovery note first.
-    pub fn recover(&self, now: f64) -> Result<usize, String> {
-        let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
-        let cfg = self.config();
-        if store.begin_immediate().is_err() {
-            return Err("cannot begin transaction".to_string());
-        }
-        let result = (|| -> Result<(usize, Vec<(String, KillTarget)>), String> {
-            let running = store.assignments_with_status(AssignmentStatus::Running);
-            if running.is_empty() {
-                return Ok((0, Vec::new()));
-            }
-            let mut interrupted = 0usize;
-            let mut restart: Vec<String> = Vec::new();
-            let mut settled: Vec<String> = Vec::new();
-            let mut pids: Vec<(String, KillTarget)> = Vec::new();
-            for mut assignment in running {
-                interrupted += 1;
-                if let Some(target) = KillTarget::for_assignment(&assignment) {
-                    pids.push((assignment.ticket_id.clone(), target));
-                }
-                let report = store.report_for_assignment(&assignment.id);
-                let busy = assignment
-                    .delivered_at
-                    .zip(report.as_ref().map(|report| report.at))
-                    .map(|(delivered, reported)| delivered >= reported)
-                    .unwrap_or(false);
-                let is_settled = report
-                    .as_ref()
-                    .map(|report| {
-                        matches!(
-                            report.status,
-                            ReportStatus::Waiting | ReportStatus::Ready | ReportStatus::Blocked | ReportStatus::Failed
-                        )
-                    })
-                    .unwrap_or(false)
-                    && !busy;
-                let reason = if is_settled { "host_settled" } else { "host_restarted" };
-                assignment.status = AssignmentStatus::Ended;
-                assignment.ended_at = Some(now);
-                assignment.end_reason = Some(reason.into());
-                store.save_assignment(&assignment);
-                if is_settled {
-                    if !settled.contains(&assignment.ticket_id) {
-                        settled.push(assignment.ticket_id.clone());
-                    }
-                } else {
-                    store.reset_inputs_for_recovery(&assignment.id);
-                    if !restart.contains(&assignment.ticket_id) {
-                        restart.push(assignment.ticket_id.clone());
-                    }
-                }
-                store.append_event(
-                    now,
-                    "assignment.interrupted",
-                    Some(&assignment.ticket_id),
-                    &json!({"assignment": assignment.id, "reason": reason, "settled": is_settled}),
-                );
-            }
-            let mut recovered = 0usize;
-            for ticket_id in &restart {
-                let Some(ticket) = store.get_ticket(ticket_id) else {
-                    continue;
-                };
-                if ticket.state != TicketState::Open {
-                    continue;
-                }
-                let note = Input {
-                    id: new_id("in"),
-                    ticket_id: ticket_id.clone(),
-                    assignment_id: None,
-                    kind: "recovery".into(),
-                    body: "上一次运行因宿主重启中断（host restarted）。请先核对工作目录、git 历史与远端状态，避免重复已完成的动作，再继续未完成的工作。".into(),
-                    trigger_id: None,
-                    human: false,
-                    created_at: now,
-                    delivered_at: None,
-                    read_at: None,
-                    held: false,
-                };
-                store.insert_input(&note);
-                store.append_event(
-                    now,
-                    "ticket.recovered",
-                    Some(ticket_id),
-                    &json!({"assignment_interrupted": true}),
-                );
-                schedule_launch_if_idle(&store, &cfg, ticket_id, now, 0.0);
-                recovered += 1;
-            }
-            for ticket_id in &settled {
-                if restart.contains(ticket_id) {
-                    continue;
-                }
-                let Some(ticket) = store.get_ticket(ticket_id) else {
-                    continue;
-                };
-                if ticket.state != TicketState::Open {
-                    continue;
-                }
-                if store.pending_inputs(ticket_id).is_empty() {
-                    continue;
-                }
-                if schedule_launch_if_idle(&store, &cfg, ticket_id, now, 0.0).is_some() {
-                    recovered += 1;
-                }
-                store.append_event(now, "ticket.inputs_flushed", Some(ticket_id), &json!({"settled": true}));
-            }
-            store.set_health(
-                "executor",
-                "warn",
-                &format!("{interrupted} assignment(s) interrupted by host restart; {recovered} ticket(s) reopened"),
-                now,
-            );
-            Ok((interrupted, pids))
-        })();
-        match result {
-            Ok((count, targets)) => {
-                store.commit()?;
-                store.append_event(now, "runtime.recovered", None, &json!({"interrupted": count}));
-                drop(store);
-                let mut skipped = Vec::new();
-                for (ticket_id, target) in &targets {
-                    if kill_verified(target) {
-                        continue;
-                    }
-                    // Most often this is a host restart: the pid was reused by an unrelated process, so the
-                    // recorded Assignment rows are still reconciled but nothing is killed (review R1/S-3).
-                    skipped.push(target.pid);
-                    self.event(
-                        now,
-                        "assignment.pid_stale",
-                        Some(ticket_id),
-                        &json!({"pid": target.pid, "operation": "recover"}),
-                    );
-                }
-                if !skipped.is_empty() {
-                    self.set_health(
-                        "executor",
-                        "warn",
-                        &format!(
-                            "recovery skipped {} stale pid(s) that are no longer the Workers this daemon started",
-                            skipped.len()
-                        ),
-                        now,
-                    );
-                }
-                Ok(count)
-            }
-            Err(error) => {
-                store.rollback();
-                Err(error)
-            }
-        }
-    }
-
     pub fn set_paused(&self, paused: bool, _now: f64) {
         let store = self.store.lock().unwrap_or_else(|e| e.into_inner());
         store.set_meta("paused", if paused { "1" } else { "0" });
@@ -1037,137 +885,5 @@ impl Engine {
             .get_meta("manually_stopped")
             .as_deref()
             == Some("1")
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::config::SuperAgentConfig;
-
-    fn sample_ticket(id: &str) -> Ticket {
-        Ticket {
-            id: id.into(),
-            title: format!("工单 {id}"),
-            state: TicketState::Open,
-            short_name: format!("{id}-0000"),
-            origin_trigger: None,
-            batch: vec![],
-            mandate: Mandate {
-                policy_version: String::new(),
-                strength: Strength::Explicit,
-                scope: vec!["localfile:demo".into()],
-                rules: vec![],
-                sender: "youngwa".into(),
-                source: "localfile".into(),
-                scope_row: "localfile".into(),
-                basis: "addressed".into(),
-            },
-            follows: vec!["localfile:demo".into()],
-            session_id: None,
-            workdir: "/tmp/demo".into(),
-            created_at: 1.0,
-            ended_at: None,
-            ended_by: None,
-            outcome: None,
-            attention: None,
-            delivery: None,
-        }
-    }
-
-    fn sample_assignment(id: &str, ticket_id: &str, delivered_at: f64) -> Assignment {
-        Assignment {
-            id: id.into(),
-            ticket_id: ticket_id.into(),
-            status: AssignmentStatus::Running,
-            pid: None,
-            started_at: Some(delivered_at - 1.0),
-            ended_at: None,
-            end_reason: None,
-            delivered_at: Some(delivered_at),
-            pid_started: None,
-            pid_image: None,
-        }
-    }
-
-    fn sample_report(id: &str, ticket_id: &str, assignment_id: &str, status: ReportStatus, at: f64) -> Report {
-        Report {
-            id: id.into(),
-            ticket_id: ticket_id.into(),
-            assignment_id: assignment_id.into(),
-            status,
-            summary: "s".into(),
-            question: None,
-            at,
-            source: "sidecar".into(),
-            conflict: false,
-            alt_status: None,
-        }
-    }
-
-    fn sample_input(id: &str, ticket_id: &str) -> Input {
-        Input {
-            id: id.into(),
-            ticket_id: ticket_id.into(),
-            assignment_id: None,
-            kind: "trigger".into(),
-            body: "hello".into(),
-            trigger_id: None,
-            human: true,
-            created_at: 25.0,
-            delivered_at: None,
-            read_at: None,
-            held: false,
-        }
-    }
-
-    #[test]
-    fn recover_distinguishes_settled_assignments_from_interrupted_ones() {
-        let dir = std::env::temp_dir().join(format!("fh-sa-recover-{}-{}", std::process::id(), new_id("t")));
-        let engine = Engine::open(&dir, SuperAgentConfig::default(), 1.0).unwrap();
-        {
-            let store = engine.raw_store();
-            for id in ["tka", "tkb", "tkc"] {
-                store.insert_ticket(&sample_ticket(id));
-            }
-            // tka: settled (waiting report, delivered before the report) with an undelivered Input.
-            store.insert_assignment(&sample_assignment("a1", "tka", 10.0));
-            store.insert_report(&sample_report("r1", "tka", "a1", ReportStatus::Waiting, 20.0));
-            store.insert_input(&sample_input("ia1", "tka"));
-            // tkb: delivered after the report -> busy -> restarted with the recovery note.
-            store.insert_assignment(&sample_assignment("b1", "tkb", 30.0));
-            store.insert_report(&sample_report("r2", "tkb", "b1", ReportStatus::Waiting, 20.0));
-            // tkc: settled with nothing left to deliver -> no restart and no new Assignment.
-            store.insert_assignment(&sample_assignment("c1", "tkc", 10.0));
-            store.insert_report(&sample_report("r3", "tkc", "c1", ReportStatus::Ready, 20.0));
-        }
-        let count = engine.recover(30.0).unwrap();
-        assert_eq!(count, 3);
-        let store = engine.raw_store();
-        assert_eq!(
-            store.get_assignment("a1").unwrap().end_reason.as_deref(),
-            Some("host_settled")
-        );
-        assert_eq!(
-            store.get_assignment("b1").unwrap().end_reason.as_deref(),
-            Some("host_restarted")
-        );
-        assert_eq!(
-            store.get_assignment("c1").unwrap().end_reason.as_deref(),
-            Some("host_settled")
-        );
-        let a_assignments = store.list_assignments("tka");
-        assert_eq!(a_assignments.len(), 2);
-        assert_eq!(a_assignments[1].status, AssignmentStatus::Pending);
-        assert!(store.list_inputs("tka").iter().all(|input| input.kind != "recovery"));
-        assert_eq!(store.pending_inputs("tka").len(), 1);
-        let b_assignments = store.list_assignments("tkb");
-        assert_eq!(b_assignments.len(), 2);
-        assert_eq!(b_assignments[1].status, AssignmentStatus::Pending);
-        let b_pending = store.pending_inputs("tkb");
-        assert_eq!(b_pending.first().map(|input| input.kind.as_str()), Some("recovery"));
-        assert_eq!(store.list_assignments("tkc").len(), 1);
-        drop(store);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

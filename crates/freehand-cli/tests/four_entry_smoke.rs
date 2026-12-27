@@ -883,6 +883,14 @@ fn desktop_session_available() -> Result<(), String> {
     Ok(())
 }
 
+/// Whether a desktop-shell exit means "this machine has no window station Electron can use to open a window"
+/// rather than a shell failure. On Windows that is the Chromium startup abort `0x80000003` (a breakpoint raised
+/// before any window exists); it is what an automation/CI session with `UserInteractive=True` but no usable
+/// desktop produces. Anything else is a real failure and must fail the test.
+fn electron_cannot_open_a_window(status: &std::process::ExitStatus) -> bool {
+    status.code() == Some(0x8000_0003u32 as i32)
+}
+
 #[test]
 fn entry_desktop_window_opens_and_the_backend_outlives_it() {
     let exe = match desktop_exe() {
@@ -928,6 +936,21 @@ fn entry_desktop_window_opens_and_the_backend_outlives_it() {
         let mut title = String::new();
         while Instant::now() < deadline {
             if let Ok(Some(status)) = _guard.0.try_wait() {
+                // An automation/CI session can report UserInteractive=True yet have no window station Electron can
+                // create a window on: Chromium then aborts at startup with the breakpoint exception 0x80000003
+                // before any window exists. That is the machine, not the shell — skip with the reason instead of
+                // failing (the same policy as the other optional-dependency skips; FREEHAND_REQUIRE_DEPS=1 turns it
+                // back into a failure). Any other exit code stays a failure.
+                if electron_cannot_open_a_window(&status) {
+                    skip_without_dependency(
+                        "entry_desktop_window_opens_and_the_backend_outlives_it",
+                        &format!(
+                            "the desktop shell exited with {status} before showing a window (no usable desktop \
+                             session for Electron on this machine)"
+                        ),
+                    );
+                    return;
+                }
                 panic!("the desktop shell exited with {status} before showing a window");
             }
             title = powershell(&format!(

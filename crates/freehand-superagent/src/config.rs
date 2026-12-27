@@ -616,16 +616,22 @@ pub fn write_web_state(state_dir: &Path, state: &WebState) -> Result<(), String>
 static RESTRICTED: std::sync::Mutex<Vec<PathBuf>> = std::sync::Mutex::new(Vec::new());
 
 /// [`restrict_owner`] once per path and process: state directory, database, log, reports and `gh` config all
-/// stay owner-only even when the panel is disabled or the daemon runs with `--once` (review S-2).
+/// stay owner-only even when the panel is disabled or the daemon runs with `--once` (review S-2). Only a
+/// successful restriction is remembered: a transient failure (icacls missing, a file still being written) is
+/// retried on the next call instead of being written off forever.
 pub fn restrict_once(path: &Path, directory: bool) {
     {
-        let mut seen = RESTRICTED.lock().unwrap_or_else(|e| e.into_inner());
+        let seen = RESTRICTED.lock().unwrap_or_else(|e| e.into_inner());
         if seen.iter().any(|entry| entry == path) {
             return;
         }
-        seen.push(path.to_path_buf());
     }
-    fsutil::restrict_owner(path, directory);
+    if fsutil::try_restrict_owner(path, directory) {
+        RESTRICTED
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .push(path.to_path_buf());
+    }
 }
 
 pub fn read_web_state(state_dir: &Path) -> Option<WebState> {
@@ -648,6 +654,44 @@ pub type RuntimeClock = std::sync::Arc<dyn Fn() -> f64 + Send + Sync>;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// `restrict_once` must remember only a restriction that really succeeded: a failed attempt (here a path that
+    /// does not exist) is not cached, so the next call tries again; a success is cached, so repeated calls (every
+    /// `gh` poll, every log write) do not re-run `icacls`.
+    #[test]
+    fn restrict_once_caches_only_a_successful_restriction() {
+        let root = std::env::temp_dir().join(format!("fh-restrict-once-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        let missing = root.join("does-not-exist");
+        restrict_once(&missing, false);
+        let cached = |path: &Path| {
+            RESTRICTED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .any(|entry| entry == path)
+        };
+        if std::env::var_os("FREEHAND_SKIP_ACL").is_none() {
+            assert!(!cached(&missing), "a failed restriction must not be remembered");
+        }
+        let file = root.join("secret.txt");
+        std::fs::write(&file, b"x").unwrap();
+        restrict_once(&file, false);
+        assert!(cached(&file), "a successful restriction is remembered");
+        restrict_once(&file, false);
+        assert_eq!(
+            RESTRICTED
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .iter()
+                .filter(|entry| *entry == &file)
+                .count(),
+            1,
+            "the success is recorded once"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
 
     #[test]
     fn defaults_match_section_5_1_and_6_4() {

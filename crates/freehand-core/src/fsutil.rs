@@ -114,23 +114,35 @@ fn sync_parent(path: &Path) {
 /// Shared by the CLI (`auth.rs`/`web.rs`) and the server's OAuth routes so all entry points put the same ACL on the
 /// FreeHand home, `auth.json`, `web.json` and `host_id` (`docs/30` IT-10).
 pub fn restrict_owner(path: &Path, directory: bool) {
+    let _ = try_restrict_owner(path, directory);
+}
+
+/// [`restrict_owner`], reporting whether the restriction is now in place. A caller that caches "already
+/// narrowed" (the SuperAgent wrapper's `restrict_once`) must only remember a success, so a transient `icacls`
+/// or chmod failure is retried on the next call instead of being treated as done.
+pub fn try_restrict_owner(path: &Path, directory: bool) -> bool {
     // A failure here leaves credentials or the bearer token readable by other accounts, so it must not be
     // swallowed: report it on stderr (the callers also keep their own behaviour when the ACLs stay inherited).
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
         let mode = if directory { 0o700 } else { 0o600 };
-        if let Err(error) = std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
-            eprintln!(
-                "freehand: could not restrict permissions on {} ({error}); it keeps its current mode",
-                path.display()
-            );
+        match std::fs::set_permissions(path, std::fs::Permissions::from_mode(mode)) {
+            Ok(()) => true,
+            Err(error) => {
+                eprintln!(
+                    "freehand: could not restrict permissions on {} ({error}); it keeps its current mode",
+                    path.display()
+                );
+                false
+            }
         }
     }
     #[cfg(windows)]
     {
         if std::env::var_os("FREEHAND_SKIP_ACL").is_some() {
-            return;
+            // The person asked for no ACL work (the tests set this): nothing to retry.
+            return true;
         }
         let user = match (std::env::var("USERDOMAIN"), std::env::var("USERNAME")) {
             (Ok(domain), Ok(name)) if !domain.is_empty() && !name.is_empty() => format!("{domain}\\{name}"),
@@ -140,7 +152,7 @@ pub fn restrict_owner(path: &Path, directory: bool) {
                     "freehand: cannot restrict {} (neither USERDOMAIN nor USERNAME is set); it keeps its inherited ACLs",
                     path.display()
                 );
-                return;
+                return false;
             }
         };
         let mut icacls = std::process::Command::new("icacls");
@@ -163,7 +175,7 @@ pub fn restrict_owner(path: &Path, directory: bool) {
             .stderr(std::process::Stdio::piped())
             .output()
         {
-            Ok(output) if output.status.success() => {}
+            Ok(output) if output.status.success() => true,
             Ok(output) => {
                 let detail = String::from_utf8_lossy(&output.stderr);
                 let detail = detail.trim();
@@ -177,18 +189,21 @@ pub fn restrict_owner(path: &Path, directory: bool) {
                         format!(": {detail}")
                     }
                 );
+                false
             }
             Err(error) => {
                 eprintln!(
                     "freehand: could not run icacls to restrict {} ({error}); it keeps its inherited ACLs",
                     path.display()
                 );
+                false
             }
         }
     }
     #[cfg(not(any(unix, windows)))]
     {
         let _ = (path, directory);
+        true
     }
 }
 

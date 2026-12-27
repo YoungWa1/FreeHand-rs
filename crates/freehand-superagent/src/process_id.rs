@@ -51,24 +51,24 @@ pub fn capture(pid: u32) -> Option<ProcessIdentity> {
 /// Whether `pid` is still the process described by `expected`.
 ///
 /// * `Some(expected)`: the process must exist, its image must match and its creation marker must be identical.
-/// * `None` (pid persisted by an older build): the process must exist and its image must be a known FreeHand
-///   binary ([`WORKER_IMAGES`]).
+/// * `None` (pid persisted by an older build, which recorded no creation marker): always `false`. A pid alone
+///   can be reused by any binary, including another `freehand-rs` this daemon did not start (a person's own
+///   session), so a row without an identity is treated as stale: the caller cleans up its bookkeeping and
+///   leaves the process alone. The daemon will simply start a fresh Worker.
 pub fn verify_pid(pid: u32, expected: Option<&ProcessIdentity>) -> bool {
     if pid == 0 {
         return false;
     }
+    let Some(expected) = expected else {
+        return false;
+    };
     let Some(current) = query(pid) else {
         return false;
     };
-    match expected {
-        Some(expected) => {
-            !expected.image.is_empty()
-                && !current.image.is_empty()
-                && current.image.eq_ignore_ascii_case(&expected.image)
-                && current.created == expected.created
-        }
-        None => is_worker_image(&current.image),
-    }
+    !expected.image.is_empty()
+        && !current.image.is_empty()
+        && current.image.eq_ignore_ascii_case(&expected.image)
+        && current.created == expected.created
 }
 
 /// Whether an executable file name is one of the binaries this daemon is allowed to kill.
@@ -263,16 +263,17 @@ mod tests {
     }
 
     #[test]
-    fn legacy_rows_without_an_identity_only_match_a_freehand_image() {
+    fn a_row_without_a_recorded_identity_is_never_killed() {
+        // A pid persisted by an older build carries no creation marker. Even when the live process at that pid
+        // is a FreeHand binary (another session the person started), it must not be killed: a bare pid proves
+        // nothing.
         let me = std::process::id();
-        let current = capture(me).unwrap();
-        if is_worker_image(&current.image) {
-            // Running under a FreeHand binary (the integration tests do): the legacy check accepts it.
-            assert!(verify_pid(me, None));
-        } else {
-            // `cargo test` runs the test binary, which is not a Worker image: refuse.
-            assert!(!verify_pid(me, None));
-        }
+        assert!(!verify_pid(me, None), "an unidentifiable row must never verify");
+        assert!(
+            verify_pid(me, capture(me).as_ref()),
+            "the same pid with its recorded identity still verifies"
+        );
+        // The image-name vocabulary itself is still used to describe a process, not to authorise a kill.
         assert!(is_worker_image("C:\\Program Files\\FreeHand\\freehand-rs.exe"));
         assert!(is_worker_image("/usr/local/bin/freehand-rs"));
         assert!(is_worker_image("FREEHAND.EXE"));

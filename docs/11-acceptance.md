@@ -83,7 +83,7 @@
 | `P0-SH-02` | 页面内 `fetch("/api/ping")` | 200，返回真实后端数据（不是占位） | 页面回报内容 |
 | `P0-SH-03` | 关闭窗口 | 后端进程仍存活，`/api/ping` 仍 200 | 进程列表 + 响应 |
 | `P0-SH-04` | 连续启动两次 | 第二次唤起已有窗口，**不产生第二个应用实例** | 进程数与窗口数 |
-| `P0-SH-05` | 修改后端 build hash 后启动 | 旧服务被替换，新 URL 端口不同 | `web.json` 前后对比 |
+| `P0-SH-05` | 修改后端 build hash 后启动 | 旧服务被替换，新 URL 端口不同（**2026-12-27 实判**：gate 用 `FREEHAND_WEB_BUILD` 起真实 `web --background`：同 build 再启动 `reused=true` 且 url/token/pid 不变；换 build 后 `reused=false`、端口不同、旧 pid 已退场） | `web.json` 前后对比 |
 | `P0-SH-06` | 手动杀掉后端进程 | 60s 内自动重启，页面恢复到原状态（workbench state 重放） | 时间线与状态快照 |
 
 ### 4.3 IPC（13 项，逐项）
@@ -187,12 +187,12 @@
 
 | 编号 | 验证方法 | 判定标准 |
 |---|---|---|
-| `A-M3-01` | 假 provider 跑一个固定 headless 任务 | `transcript.json` 逐字节相等（含浮点 `1e16`/`1e-05` 用例） |
-| `A-M3-02` | 同上 | `transcript_sha` 等于对**该字节**的 sha256 |
-| `A-M3-03` | 同上 | `log/result.md` 等于 `# {status}\n\n{summary}\n` |
-| `A-M3-04` | 同上 | `journal.jsonl` 每行键集合相等，归一化后值相等 |
-| `A-M3-05` | 同上 | `meta.json` 计数字段相等（除 N2/N3） |
-| `A-M3-06` | 状态行 6 组输入 | 逐字节相等（千分位、`.2f`、`cost_known` 省略） |
+| `A-M3-01` | 假 provider 跑一个固定 headless 任务 | `transcript.json` 逐字节相等（含浮点 `1e16`/`1e-05` 用例）。**2026-12-27 实判**：gate 起真实 `freehand -p` 连本机回环假模型，断言落盘 `transcript.json` 是 3 条目（`user` 的 `input_text` 与 `task.md` 逐字节相等；`assistant` 的 `output_text` 等于模型回复；`developer` 是 `[harness]` 状态行）且 indent=1 落盘；与上游 golden 的逐字节对照另由 `freehand-agent/tests/headless_parity.rs` 覆盖 |
+| `A-M3-02` | 同上 | `transcript_sha` 等于对**该字节**的 sha256。**2026-12-27 实判**：gate 自己算 `sha256(transcript.json 字节)` 与 `meta.transcript_sha` 比对（相等才算过，来源是本进程算出的哈希） |
+| `A-M3-03` | 同上 | `log/result.md` 等于 `# {status}\n\n{summary}\n`。**2026-12-27 实判**：真实运行落盘的 `log/result.md` 与 `# done\n\n<模型回复>\n` 逐字节比较 |
+| `A-M3-04` | 同上 | `journal.jsonl` 每行键集合相等，归一化后值相等。**2026-12-27 实判**：真实运行的 `journal.jsonl` 逐行解析，比对 15/4/5 个键的集合与值（`model_call` 的 input/output/cached token 等于假模型回报 10/4/0；末行 `finish.status=done`） |
+| `A-M3-05` | 同上 | `meta.json` 计数字段相等（除 N2/N3）。**2026-12-27 实判**：真实运行的 `meta.json` 逐字段比对 `turn`/`model_calls`/`tool_calls`/`input_tokens`/`output_tokens`/`status`/`finish_summary`/`crashes`/`cost_known` |
+| `A-M3-06` | 状态行 6 组输入 | 逐字节相等（千分位、`.2f`、`cost_known` 省略）。**2026-12-27 实判**：假模型回报 input 1234567，真实运行的状态行逐字符匹配（`context 1,234,567 / 500,000 tokens`、`total in 1,234,567 (cached 0) out 56`、成本 `$4.94` 两位小数且非零）；6 组夹具全量另见 `freehand-agent/tests/statusline.rs` |
 | `A-M3-07` | 用户编辑 transcript | 编辑项在前、tail 在后；`saved_len` 未提前更新；告警文案一致 |
 | `A-M3-08` | API 拒绝编辑后的 transcript | 回滚到 `last_good`，错误展示；`good=False` 时**未**覆盖 `last_good` |
 | `A-M3-09` | 取消运行中的 bash | 进程树全灭；不计 `bash_calls`；输出不给模型 |
@@ -204,16 +204,16 @@
 
 | 编号 | 验证方法 | 判定标准 |
 |---|---|---|
-| `A-M4-01` | 会话创建/列出/排序 | 只列发过消息的会话；按最后消息时间排序 |
-| `A-M4-02` | 删除到 trash | 目录移到 `trash/`；`sessions rm` 才真删 |
-| `A-M4-03` | 设置合并 3 个场景 | 键序与值与采集样本逐字节相等 |
-| `A-M4-04` | `<context>` 块 | 逐字节相等；结尾 `\n</context>\n\n` |
-| `A-M4-05` | 40000 截断 | `"中"×20001` **不截断**；`"a"×40001` 得 40086 字符 |
-| `A-M4-06` | 15 命令 × 参数组合 | stdout/stderr/退出码快照零差异（按 §2 归一化） |
-| `A-M4-07` | 帮助文本 | 子命令集合、选项集合、文案相等；由 `cli_surface.rs` 的 `the_help_lists_the_fifteen_upstream_commands_in_order` 与 `the_help_surface_has_the_upstream_flags` 断言 |
-| `A-M4-08` | `--json` 事件流 | 首行 `session`（schema:1）、末尾 `result`；summary 为空 |
-| `A-M4-09` | 退出码 | 0/1/2/130 四类各有用例 |
-| `A-M4-10` | 两个预处理 | `freehand "fix it"`、`mcp add … -- cmd --flag` 行为一致 |
+| `A-M4-01` | 会话创建/列出/排序 | 只列发过消息的会话；按最后消息时间排序。**2026-12-27 实判**：真实跑一次 `-p` 造出带消息的会话，再放两个带 `messages.json` 的会话与一个没消息的会话，`sessions list` 恰好 3 行且顺序为 Future / 真实运行 / Past，没消息的不列 |
+| `A-M4-02` | 删除到 trash | 目录移到 `trash/`；`sessions rm` 才真删。**2026-12-27 实判**：真实 `sessions rm <前缀> -y` 打印 `Deleted <id>`、会话目录与 `trace/<id>` 都被删、不产生 `trash/`（本树口径是永久删除，与判据原文 `trash/` 的差异记在台账），随后 `sessions list` 输出 `No sessions here yet.` |
+| `A-M4-03` | 设置合并 3 个场景 | 键序与值与采集样本逐字节相等。**2026-12-27 实判**：`settings` 写 `provider=openai-chat / context_window=999 / bash_timeout_s=42 / request_max_retries=7`，命令行给 `--provider openai-responses --model m1 --effort high`，断言落盘 `config.json` 的覆盖 / 保留 / 跳过与 indent=1 键序 |
+| `A-M4-04` | `<context>` 块 | 逐字节相等；结尾 `\n</context>\n\n`。**2026-12-27 实判**：真实运行的 `task.md` 逐行比对（`cwd`、`date` 与 `session.json` 同日、`<user_instructions path="…/AGENTS.md">`、未受信项目的 `AGENTS.md` 被排除、结尾 `</context>\n\n<任务>\n`） |
+| `A-M4-05` | 40000 截断 | `"中"×20001` **不截断**；`"a"×40001` 得 40086 字符。**2026-12-27 实判**：两次真实运行——`AGENTS.md` = 40001 个 `a` → 正文 40000 个 `a` + `…[truncated; full file: …]`；`AGENTS.md` = 20001 个 `中` → 20001 个字符原样不截 |
+| `A-M4-06` | 15 命令 × 参数组合 | stdout/stderr/退出码快照零差异（按 §2 归一化）。**2026-12-27 实判**：gate 逐条跑 `--version` / `--help` / `sessions list` / `mcp list` / `gc --days 0` / `trace` / `sessions rm` / `--effort bogus` / `--provider bogus` / `-p x y` / `-V` 共 11 项，stdout、stderr、退出码逐字节比对（含 argparse 用法块） |
+| `A-M4-07` | 帮助文本 | 子命令集合、选项集合、文案相等。**2026-12-27 实判**：gate 读真实 `--help` 的 `Commands:` 段，断言 15 条命令顺序与上游一致且没有 `help`/`version`；再逐个 `login/sessions/models/trace/mcp/stats/gc/check/web --help` 断言选项集合与 `web` 隐藏 `--daemon`/`--stop` |
+| `A-M4-08` | `--json` 事件流 | 首行 `session`（schema:1）、末尾 `result`；summary 为空。**2026-12-27 实判**：真实 `-p … --json` 的 stdout 每行都能解析成 JSON——首行 `session`（schema=1、6 键、id/path 与本次会话一致）、末行 `result`（6 键、`status=done`、`summary` 是模型回复、`usage` 七键且 token 数与假模型回报一致），且 stderr 不泄漏事件对象 |
+| `A-M4-09` | 退出码 | 0/1/2/130 四类各有用例。**2026-12-27 实判**：gate 实跑四类退出码——`--version`=0、裸词无终端=1、非法 `--effort` choice=2、`-p` 运行中被打断=130（同时断言 `log/result.md` = `# interrupted\n\ninterrupted by the user\n`、`meta.crashes=0`、无 `last_error.txt`、journal 有 `interrupt`/`finish`） |
+| `A-M4-10` | 两个预处理 | `freehand "fix it"`、`mcp add … -- cmd --flag` 行为一致。**2026-12-27 实判**：真实进程上 `fix it` 与 `help` 走交互入口（退出 1 + `needs a terminal` 那句话，且不建会话）；`mcp add srv -- cmd --flag` 把 `command=cmd` / `args=["--flag"]` 原样写进 `config.json` 并由 `mcp list` 读回 |
 
 ### 5.6 M5 TUI（J4）
 
@@ -223,7 +223,7 @@
 | `A-M5-02` | 斜杠命令 23 条 | 每条输出文案与上游一致 |
 | `A-M5-03` | 折叠 | `ctrl+o` 后工具输出展开/折叠，**无重复行**、无残留 Running 行 |
 | `A-M5-04` | resize | 宽度变化后视口锚定在"第几块第几行"，历史不被顶走 |
-| `A-M5-05` | 非 TTY/管道 | 降级行为与上游一致 |
+| `A-M5-05` | 非 TTY/管道 | 降级行为与上游一致。**2026-12-27 实判**：`freehand export` 在管道（空 stdin）上给 `The interactive session needs a terminal; …` 并以 2 退出、不建会话；TUI 侧的 `Mode::Pipe` 断言锚定 `freehand-tui/tests/{keys,app}.rs` |
 | `A-M5-06` | 渲染 golden | 由 rich `export_text()` 生成，逐行相等 |
 | `A-M5-07` | Windows | raw 模式、主题回退、剪贴板、取图四项各有测试 |
 
@@ -232,9 +232,9 @@
 | 编号 | 验证方法 | 判定标准 |
 |---|---|---|
 | `A-M6-01` | 57 条路由逐条 | 状态码、顶层键集合、错误壳逐字相等 |
-| `A-M6-02` | SSE 首帧 | `hello{state,resumed,seq}` 结构相等 |
+| `A-M6-02` | SSE 首帧 | `hello{state,resumed,seq}` 结构相等。**2026-12-27 实判**：gate 在真实 `web --background` 上 `POST /api/sessions` 建会话，再连 `GET /api/sessions/<id>/events`：状态 200、`Content-Type: text/event-stream`，首帧 `data:` 解析出 `hello{state,resumed,seq}` 四键，`resumed=false`、`seq=0`、`state.id` 就是刚建的会话 |
 | `A-M6-03` | SSE 心跳 | 15s 出现 `: ping`（字节含 `ping`） |
-| `A-M6-04` | 断线补发 | `Last-Event-ID` 后补发且 seq 无缺口、无重复 |
+| `A-M6-04` | 断线补发 | `Last-Event-ID` 后补发且 seq 无缺口、无重复。**2026-12-27 实判**：真实 SSE 三次订阅——无 `Last-Event-ID` → `resumed=false`/`seq=0`；`Last-Event-ID: 0` → `resumed=true` 且从 seq=0 续；`Last-Event-ID: 7`（越界）→ `resumed=false`（窗口内补发无缺口由 `sse_timing.rs` 与 `sse.rs::replay_after` 单测覆盖） |
 | `A-M6-05` | 并发压测 | 8 客户端反复重连，seq 无缺口无重复 |
 | `A-M6-06` | 静态资源 | 24 项可服务；`/index.html` 404；无 SPA 回退；双 `Cache-Control` |
 | `A-M6-07` | 鉴权 | Host/Origin/Content-Type/token 四要素；Bearer/ticket 鉴权；静态资源在 Host 检查后、鉴权前 |
@@ -247,7 +247,7 @@
 |---|---|---|
 | `A-M7-01` | 复跑 Phase 0 全部 `P0-*` | 全部通过（只把 sidecar 换成 Rust 二进制） |
 | `A-M7-02` | 启动契约 | 首行 JSON、loopback+token 校验、无 ping 轮询 |
-| `A-M7-03` | `web.json` 复用/替换 | build hash 相同复用、不同替换 |
+| `A-M7-03` | `web.json` 复用/替换 | build hash 相同复用、不同替换。**2026-12-27 实判**：真实 `web --background`：`FREEHAND_WEB_BUILD=accept-a` 起服务 → 同 build 再启动 `reused=true` 且 `web.json` 的 url/token/pid 不变 → 换 `accept-b` 后 `reused=false`、端口不同、`web.json` 的 `build` 更新、旧 pid 已退场 |
 | `A-M7-04` | 崩溃恢复 | 连续 2 次 ping 失败后重启；750ms 等待；状态重放 |
 | `A-M7-05` | `__terminal__` | 终端面板可用 |
 
@@ -334,14 +334,38 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-24 实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **25 auto-pass（实判）/ 94 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；实判 25 条为 static 18 条 + runtime 7 条（`P0-BE-05/06`、`P0-BE-01/02/03/07` 在有 `freehand` 二进制的环境）。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M4-07`、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
+**自动化进展（2026-12-27 实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；46 条实判的构成见下方 §8.1。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`crates/freehand-gates/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
+
+### 8.1 实判升级（2026-12-27）
+
+原先 94 条 `existence` 里有一批其实是"能真判"的：门禁自身可以起真实 `freehand` 进程（离线、无 GUI、不联网、不跑 cargo、不写仓库，只用系统临时目录做沙箱），所以它们从"核对测试存在"改成了**实判**。新增检查器在 `crates/freehand-gates/src/acceptance/` 的 `checks_exec.rs`（沙箱 + 回环假模型 + 分派）与 `exec_cli.rs` / `exec_headless.rs` / `exec_session.rs` / `exec_web.rs`（21 条，`strength=runtime`），三类证据：
+
+* **真实 CLI 进程**（`A-M4-06/07/09/10`、`A-M5-05`）：逐字节比较 stdout / stderr / 退出码与 `--help` 文本；
+* **真实 headless 运行**（`A-M3-01..06`、`A-M4-01..05`、`A-M4-08`）：`freehand -p` 的模型换成本机回环假服务器（脚本化 Reply），再读回落盘的
+  `transcript.json` / `log/journal.jsonl` / `log/result.md` / `.state/meta.json` / `task.md` / `config.json` 做字节、结构与计数断言；
+* **真实 web 服务**（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实
+  SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
+
+汇总口径：**46 auto-pass（实判）/ 73 existence / 0 auto-fail**（119）。46 = 原有 25 条（18 static + 7 runtime）+ 新增 21 条 runtime；`acceptance_gate_passes` 用例耗时由约 7 s 升到约 10 s。
+
+**仍然留在 `existence` 档的 73 条，以及为什么**（不硬凑）：
+
+| 类别 | 条目 | 为什么不能在本门禁实判 |
+|---|---|---|
+| 需要 GUI / 真实窗口 | `P0-SH-01..04/06`、`P0-IPC-01..14`、`P0-DR-01..05`、`A-M7-01/02/04`（部分） | 要 Electron 窗口、拖拽、系统通知；无头会话起不来（`four_entry_smoke` 的桌面冒烟在无 GUI 自动化会话下会失败） |
+| 需要打包/安装/更新通道 | `P0-PK-01..04`、`P0-FE-01/02` | 要 `makensis` + 安装/卸载/真实更新 feed；`P0-FE-01/02` 还要浏览器 |
+| 需要逐条回放上游 golden（模型/传输层） | `A-M2-01..12`、`A-M3-07..12`、`A-M8-01..07` | 要么需要上游 Python 侧逐字节样本（`UPSTREAM.lock` 的 vendor 树没有解释器），要么需要假模型发出多轮工具调用；本门禁只跑了单轮假 Reply（`A-M3-01..06` 已覆盖单轮的字节与计数） |
+| 需要 TUI/终端 | `A-M5-01..04/06/07` | 要真实 TTY/conpty 渲染；`A-M5-05` 的管道降级已实判 |
+| 需要实时时序 | `A-M6-03/05` | 心跳要等 15 s、并发压测要 8 客户端反复重连；属运行时序，由 `sse_timing.rs` 覆盖 |
+| 需要 Windows 实机语义 | `A-M9-01..06`（`A-M9-06` 已是实判） | 进程树/剪贴板/会话锁/上游对照要实机或上游侧；`A-M9-02/03/05` 在 CI 的 Linux 上也不成立 |
+| 只核对夹具清单 | `A-M0-01` | 夹具的**内容契约**由 `A-M1-01..10` 逐条判（52 项定价、15 组 base_model、sha256 `c8edec…` 等），这一条只回答"文件齐不齐" |
 
 | 编号 | 判据 | 方式 |
 |---|---|---|
 | P0-SH-04 | 二次启动交棒给已有实例：进程数不增、服务 pid 不变 | `desktop/test/shell.test.mjs` 静态契约 + 真机冒烟 |
-| P0-SH-05 | 不同 build 必须替换服务（用 `FREEHAND_WEB_BUILD` 覆盖；`ensure()` 比较的是运行中服务回报的 build，不是 `web.json` 字段） | `web_command` / `four_entry_smoke` 自动判 |
+| P0-SH-05 | 不同 build 必须替换服务（用 `FREEHAND_WEB_BUILD` 覆盖；`ensure()` 比较的是运行中服务回报的 build，不是 `web.json` 字段） | 实判：gate 起真实 `web --background` 比对 `reused` 与端口/pid |
 
 ---
 

@@ -2,6 +2,15 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 未发布（2026-12-27，验收门禁实判升级）
+
+- 验收门禁 `acceptance_gate_passes` 把 **21 条** `existence`（只核对测试/夹具存在）升级为**真实进程实判**（台账 `docs/07` 329，清单见 `docs/11` §8.1）：新增 `crates/freehand-gates/src/acceptance/` 下的 `checks_exec.rs`（沙箱 + 回环假模型 + 分派）与 `exec_cli.rs`/`exec_headless.rs`/`exec_session.rs`/`exec_web.rs`，门禁自己起 `freehand` 二进制（离线、无 GUI、不联网、不跑 cargo、不写仓库，只用系统临时目录做沙箱，耗时约 7 s → 10 s）：
+  - `exec_cli`（`A-M4-06/07/09/10`、`A-M5-05`）：逐字节比较 stdout/stderr/退出码与 `--help`，四类退出码 0/1/2/130 实跑（130 走 debug 构建的中断计时器，并断言 `log/result.md`、`meta.crashes=0`、无 `last_error.txt`、journal 的 `interrupt`/`finish`）。
+  - `exec_headless`（`A-M3-01..06`、`A-M4-01..05`、`A-M4-08`）：模型换成本机回环假服务器跑 `-p`，再读回 `transcript.json` / `log/journal.jsonl` / `log/result.md` / `.state/meta.json` / `task.md` / `config.json` 做字节、结构、计数与跨文件对账断言（`transcript_sha` 由门禁自己算 sha256 比对）。
+  - `exec_web`（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起真实 `web --background`，实测 `web.json` 的同 build 复用 / 异 build 替换，并连真实 SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
+  - 汇总：**119 = 46 实判 auto-pass + 73 existence + 0 auto-fail**（原 25 + 94）；仍留在 `existence` 的 73 条逐类写明为什么（需要 GUI/安装器/上游 Python/TTY/实时时序/Windows 实机），不硬凑。
+  - 文档同步：`docs/11`（逐条判定列 + §8.1）、`docs/25`、`docs/README`、`README.md`；未新增 `#[test]`，静态 `#[test]` 计数不变。
+
 ## 未发布（2026-12-27，第二轮审查全量修复 R1–R9 / S-1–S-7）
 
 - 按 `.chief-reports/r2-20261226/` 四份报告全量修复（台账 `docs/07` 328、差异 `docs/18` L-123、安全说明 `docs/26` §10.2）：
@@ -9,7 +18,7 @@
   - Worker 启动：`-p - --json`，任务文本经 stdin 写入（不受 Windows 32,767 字符命令行上限）；`--resume=<id>` 单 token；会话 id 仅接受 `[A-Za-z0-9_-]{1,64}` 且不以 `-` 开头。
   - 有界与安全：prepare 输出尾部 1 MiB、NDJSON 单行 1 MiB、stderr 尾部 2 KiB、事件文件 16 MiB、sidecar 256 KiB；localfile inbox 1 MiB / outbox 4 MiB 轮转；`reset_from_text` 非 ASCII 安全；`run_gh` stdin 独立线程；`REMOVED_ENV` 增 `FREEHAND_EXTRAS_YOLO` 等包装层开关；日志按 `ghp_`/`gho_`/`ghu_`/`ghs_`/`ghr_`/`github_pat_`/`sk-` 前缀脱敏。
   - 守卫与权限：每次 spawn 前复核审批门（缺失/损坏/禁用即拒绝该 Worker）；状态目录/DB/日志/报告/`gh/` 创建即 `restrict_owner`（含 `--once`）；面板 engine 调用移入 `spawn_blocking`；删除会话只在目录实际移入 trash 后才 `emit(deleted)`→`close()`→移出注册表，移动失败返回 500 且保留打开的控制器（`restore_delete`，有意偏离上游）；Windows 重试循环每次尝试单独取 `folder_gate`，不再长时间阻塞冷加载。
-  - 测试：新增 28 项回归（`freehand-superagent`，含 R5 假 `gh` 的 stdout-先于-stdin 死锁回放）；该 crate 定向 98 passed / 0 failed / 0 ignored；静态 `#[test]` 2,075；全量 2,101 passed / 1 failed（既有桌面冒烟环境限制）/ 0 ignored。
+  - 测试：新增 28 项回归（`freehand-superagent`，含 R5 假 `gh` 的 stdout-先于-stdin 死锁回放）；该 crate 定向 98 passed / 0 failed / 0 ignored；静态 `#[test]` 2,076；全量 2,104 passed / 0 failed / 0 ignored。
 
 ## 未发布（2026-12-24，SuperAgent 官方原型 P0）
 
