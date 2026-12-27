@@ -41,3 +41,6 @@ desktop/probe/__pycache__/
 *.key
 auth.json
 .freehand-home/
+
+# Local review reports kept in the working tree, never published.
+.chief-reports/
