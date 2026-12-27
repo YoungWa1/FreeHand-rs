@@ -422,6 +422,46 @@ fn models_reports_a_failed_list_and_refuses_an_unknown_provider() {
     );
 }
 
+/// #912/#913: the Anthropic SDK falls back to ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN on its own, so an address
+/// that names no key of its own would send the environment's key to it. `cli.cmd_models` refuses instead, and says
+/// which variable to set (or that config.json has to name one).
+#[test]
+fn models_refuses_an_anthropic_address_with_no_key_of_its_own() {
+    let sb = Sandbox::new("models-anthropic-key");
+    // A gateway address with a named variable that holds nothing: the answer names the variable.
+    sb.write_json(
+        &sb.home.join("config.json"),
+        &json!({
+            "provider": "anthropic",
+            "api_base": "https://gateway.example/v1",
+            "api_key_env": "FREEHAND_TEST_ANTHROPIC_KEY",
+        }),
+    );
+    let output = sb.run(&["models"]);
+    assert_eq!(code(&output), 1, "{}", stdout(&output));
+    assert_eq!(stderr(&output), "Set FREEHAND_TEST_ANTHROPIC_KEY.\n");
+    assert_eq!(stdout(&output), "", "no request was made");
+
+    // The same address with no variable named at all: config.json has to name one.
+    sb.write_json(
+        &sb.home.join("config.json"),
+        &json!({"provider": "anthropic", "api_base": "https://gateway.example/v1"}),
+    );
+    let output = sb.run(&["models"]);
+    assert_eq!(code(&output), 1, "{}", stdout(&output));
+    assert_eq!(
+        stderr(&output),
+        "Name the variable that holds the key for this address (\"api_key_env\" in config.json).\n"
+    );
+
+    // The provider's own address is a different sentence: there the key has one obvious variable
+    // (`session.credentials_problem`), and the guard above never runs.
+    sb.write_json(&sb.home.join("config.json"), &json!({"provider": "anthropic"}));
+    let output = sb.run(&["models"]);
+    assert_eq!(code(&output), 1, "{}", stdout(&output));
+    assert!(stderr(&output).contains("ANTHROPIC_API_KEY"), "{}", stderr(&output));
+}
+
 /// Without the optional Python SDK every Copilot command degrades with upstream's one install sentence
 /// (`copilot.INSTALL`): `models` and `check` cannot list or run, `login`/`logout` fail, and `status` has no
 /// Copilot line. Nothing here fakes a sign-in: the runtime really is absent on a machine that did not install it.
@@ -659,7 +699,9 @@ fn doctor_is_green_without_git_and_exits_zero() {
     assert_eq!(lines(&output).len(), 7, "first line plus six rows");
 }
 
-/// No bash and no sh is the one environment failure `doctor` reports without trying an API.
+/// No bash and no sh is the one environment failure `doctor` reports without trying an API. On Windows the shell is
+/// Git Bash, which `osutil.find_bash` looks for by itself, so an empty `PATH` is not "no shell" there (0.2.0).
+#[cfg(not(windows))]
 #[test]
 fn doctor_without_bash_fails_with_a_cross_and_exit_one() {
     let sb = Sandbox::new("doctor-no-shell");
@@ -672,9 +714,57 @@ fn doctor_without_bash_fails_with_a_cross_and_exit_one() {
     assert!(text.contains("neither bash nor sh found on PATH"), "{text}");
 }
 
-/// `cli._proxy_display` judges an ordinary writable secrets file too open on Windows as well, where Python's
-/// `stat.S_IMODE` reports `0o666`. The row is a `✗` and `doctor` exits 1.
+/// `cli.cmd_doctor` on Windows: the shell row names the Git Bash the model's commands run in (found through
+/// `osutil.find_bash`, not through `PATH`), and when there is none it says what to install — `osutil.NO_BASH`.
 #[cfg(windows)]
+#[test]
+fn doctor_finds_git_bash_without_path_or_says_what_to_install() {
+    let sb = Sandbox::new("doctor-windows-shell");
+    let bin = sb.base.join("bin");
+    fs::create_dir_all(&bin).unwrap();
+    let output = sb
+        .command()
+        .arg("doctor")
+        .env("PATH", &bin)
+        .env("OPENAI_API_KEY", "not-a-real-key")
+        .output()
+        .unwrap();
+    let text = stdout(&output);
+    assert!(text.contains("shell"), "{text}");
+    if text.contains("✓ shell") {
+        assert!(
+            text.to_lowercase().contains("bash"),
+            "the row names the shell it found: {text}"
+        );
+    } else {
+        assert!(
+            text.contains("no bash was found. Install Git for Windows (https://gitforwindows.org)"),
+            "{text}"
+        );
+        assert_eq!(code(&output), 1);
+    }
+}
+
+/// `cli.cmd_doctor`: Unix mode bits do not describe Windows access lists, so there is no `auth.json` row there. The
+/// credentials row is what fails this run (the sandbox has no key).
+#[cfg(windows)]
+#[test]
+fn doctor_has_no_unix_mode_row_on_windows() {
+    let sb = Sandbox::new("doctor-open-auth");
+    fs::write(sb.home.join("auth.json"), "{}").unwrap();
+    let output = sb.run(&["doctor"]);
+    assert_eq!(code(&output), 1, "{}", stdout(&output));
+    let text = stdout(&output);
+    assert!(
+        !text.contains("auth.json"),
+        "no Unix mode row for a secrets file on Windows: {text}"
+    );
+    assert!(text.contains("✗ credentials"), "{text}");
+}
+
+/// `cli.cmd_doctor` judges an ordinary writable secrets file too open where mode bits mean something, where Python's
+/// `stat.S_IMODE` reports `0o666`. The row is a `✗` and `doctor` exits 1.
+#[cfg(unix)]
 #[test]
 fn doctor_flags_a_world_writable_auth_file() {
     let sb = Sandbox::new("doctor-open-auth");
@@ -684,6 +774,16 @@ fn doctor_flags_a_world_writable_auth_file() {
     let text = stdout(&output);
     assert!(text.contains("✗ auth.json"), "{text}");
     assert!(text.contains("(too open; run `chmod 600 "), "{text}");
+}
+
+/// `cli.cmd_doctor`: on Windows the clipboard is read through PowerShell, so that is the tool the row names.
+#[cfg(windows)]
+#[test]
+fn doctor_names_powershell_as_the_windows_clipboard() {
+    let sb = Sandbox::new("doctor-clipboard");
+    let output = sb.run(&["doctor"]);
+    let text = stdout(&output);
+    assert!(text.contains("clipboard=powershell"), "{text}");
 }
 
 // ----------------------------------------------------------------------------------------------------------------------

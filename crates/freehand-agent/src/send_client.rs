@@ -194,6 +194,9 @@ pub struct SendClient {
     /// The bash schema without the `description` argument, used by headless runs (0.1.6 #795).
     tools_headless: Vec<Value>,
     interactive: std::sync::atomic::AtomicBool,
+    /// `agent.user_input`'s spec (`agent.Agent.tools`, 0.2.0): `None` until an interactive host installs questions,
+    /// and never sent by a headless run.
+    user_input: Mutex<Option<Value>>,
     http: Arc<ReqwestHttp>,
     /// `auth.json`'s `api_keys[api_key_env]`, read when the client is built. Upstream's order is explicit token,
     /// then the environment, then this (`providers.Anthropic.api_key_env`); leaving it out meant a key saved by `login` was
@@ -271,6 +274,12 @@ impl ModelClient for SendClient {
     fn set_interactive(&self, interactive: bool) {
         self.interactive
             .store(interactive, std::sync::atomic::Ordering::Relaxed);
+    }
+
+    /// `Agent.tools`: `specs = tool_specs(self.user, interactive=self._interactive); if self._interactive and
+    /// self.user_input is not None: specs.append(self.user_input.spec)`.
+    fn set_user_input(&self, spec: Option<Value>) {
+        *self.user_input.lock().unwrap_or_else(|error| error.into_inner()) = spec;
     }
 
     fn anthropic_wire(&self) -> Option<Value> {
@@ -508,7 +517,18 @@ impl SendClient {
         let last_wire = Arc::clone(&self.last_wire);
         let keepalive_off = Arc::clone(&self.keepalive_off);
         let tools = if self.interactive.load(std::sync::atomic::Ordering::Relaxed) {
-            self.tools.clone()
+            let mut tools = self.tools.clone();
+            // `agent.Agent.tools` (0.2.0): the question tool is the interactive host's, so it is never sent by a
+            // headless run even when an agent object still carries a `Questions`.
+            if let Some(spec) = self
+                .user_input
+                .lock()
+                .unwrap_or_else(|error| error.into_inner())
+                .clone()
+            {
+                tools.push(spec);
+            }
+            tools
         } else {
             self.tools_headless.clone()
         };
@@ -898,6 +918,7 @@ fn build_single_client_with_overrides(
         tools,
         tools_headless,
         interactive: std::sync::atomic::AtomicBool::new(true),
+        user_input: Mutex::new(None),
         http: shared.http_for(cfg),
         stored_key: stored_key(cfg, provider, auth_json),
         plan,
@@ -977,6 +998,13 @@ fn resolve_copilot_home(auth_json: Option<&Path>) -> PathBuf {
         return PathBuf::from(home).join(".freehand");
     }
     PathBuf::from(".freehand")
+}
+
+/// `plan_signs(cfg)` (`agent.plan_signs`) with the home's `auth.json` resolved: `agent.supports_persistent` asks the
+/// same question, and the agent has no `auth.json` of its own to hand in.
+pub(crate) fn plan_signs_for(cfg: &Value) -> bool {
+    let auth_json = resolve_copilot_home(None).join("auth.json");
+    plan_signs(cfg, Some(&auth_json))
 }
 
 /// `plan_signs(cfg)` (`agent.plan_signs`): only OpenAI's own responses address, only when no key is named, and only

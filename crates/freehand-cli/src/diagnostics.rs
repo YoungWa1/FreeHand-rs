@@ -144,6 +144,9 @@ fn user_home() -> PathBuf {
 }
 
 /// `_dir_bytes` (`cli._dir_bytes`): a file's size, or every file below a directory.
+///
+/// On Windows a linked directory (a junction, or a symlink) is not walked: the walk would count — and `gc` would
+/// then account for — whatever the link points at, which may be another volume entirely (`osutil.is_link`).
 fn dir_bytes(path: &Path) -> u64 {
     let Ok(meta) = fs::symlink_metadata(path) else {
         return 0;
@@ -156,9 +159,36 @@ fn dir_bytes(path: &Path) -> u64 {
     };
     let mut total = 0;
     for entry in entries.flatten() {
-        total += dir_bytes(&entry.path());
+        let child = entry.path();
+        // `children[:] = [d for d in children if not osutil.is_link(...)]`: os.walk's directory children, so a linked
+        // *directory* is skipped and a linked file is still counted by its own size.
+        if cfg!(windows) && is_link(&child) && fs::metadata(&child).map(|meta| meta.is_dir()).unwrap_or(false) {
+            continue;
+        }
+        total += dir_bytes(&child);
     }
     total
+}
+
+/// `osutil.is_link`: a symlink, or on Windows any reparse point — which is what a directory junction is, and what
+/// `Path::is_symlink` alone misses.
+fn is_link(path: &Path) -> bool {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return false;
+    };
+    if meta.file_type().is_symlink() {
+        return true;
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0
+    }
+    #[cfg(not(windows))]
+    {
+        false
+    }
 }
 
 /// `_fmt_bytes` (`cli._fmt_bytes`): bytes are integers, the larger units carry one decimal, and GB is the ceiling.
@@ -345,10 +375,19 @@ pub fn doctor() -> Result<i32, String> {
         None => row(None, "git", "not found (/undo snapshots disabled)"),
     }
 
-    // 2. Shell.
-    match which("bash").or_else(|| which("sh")) {
+    // 2. Shell. `cli.cmd_doctor`: Windows looks for the Git Bash the model's commands actually run in
+    // (`osutil.find_bash`), and says what to install when there is none.
+    match crate::find_bash() {
         Some(shell) => row(Some(true), "shell", &shell.display().to_string()),
-        None => row(Some(false), "shell", "neither bash nor sh found on PATH"),
+        None => row(
+            Some(false),
+            "shell",
+            if cfg!(windows) {
+                crate::NO_BASH
+            } else {
+                "neither bash nor sh found on PATH"
+            },
+        ),
     }
 
     // 3. Credentials.
@@ -364,8 +403,12 @@ pub fn doctor() -> Result<i32, String> {
         },
     );
 
-    // 4. Private file permissions, for the files that hold secrets.
+    // 4. Private file permissions, for the files that hold secrets. `cli.cmd_doctor`: Unix mode bits do not describe
+    // Windows access lists, so there is no such row there.
     for name in ["auth.json", "web.json"] {
+        if cfg!(windows) {
+            continue;
+        }
         let path = home.join(name);
         if !path.exists() {
             continue;
@@ -389,6 +432,9 @@ pub fn doctor() -> Result<i32, String> {
         .unwrap_or_else(|| "unset".to_string());
     let clipboard = if cfg!(target_os = "macos") {
         "osascript".to_string()
+    } else if cfg!(windows) {
+        // `cli.cmd_doctor`: the Windows clipboard is read through PowerShell.
+        "powershell".to_string()
     } else {
         which("wl-paste")
             .or_else(|| which("xclip"))

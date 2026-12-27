@@ -3,6 +3,127 @@ use super::*;
 // ----------------------------------------------------------------------------------------------------------------------
 // The sidebar: listed sessions, projects, overview
 
+/// `Hub.sidebar` (`server.Hub.sidebar`, 0.2.0): one sidebar list, paged independently of the polled `overview`.
+///
+/// The filter runs over the *whole* list before the slice, so a needle also finds rows beyond the first page (and
+/// rows whose title was written before the filter existed). `kind` chooses the list:
+///
+/// * `projects` — every project of `hub.location(query)`, with the session count and the archived count;
+/// * `conversations` — every live conversation of any project, pinned first;
+/// * `sessions` — the same list narrowed to `path`, which must be present for this kind to be accepted.
+///
+/// `offset` and `pages` are read only when they are unsigned integers (`str.isdecimal()`), so `-1`, `1.5` and a
+/// missing key all mean 0 / 1; one page is `MAX_LISTED` rows.
+pub fn sidebar(hub: &Hub, query: &std::collections::HashMap<String, String>) -> Result<Value, RouteError> {
+    let kind = query.get("kind").map(String::as_str).unwrap_or("");
+    let needle = query
+        .get("q")
+        .map(|text| text.trim().to_lowercase())
+        .unwrap_or_default();
+    let mut data = Map::new();
+    if let Some(cwd) = query.get("cwd") {
+        data.insert("cwd".to_string(), Value::String(cwd.clone()));
+    }
+    let no_project = query.get("no_project").map(String::as_str) == Some("1");
+    let mut rows: Vec<Value>;
+    let key;
+    if kind == "projects" {
+        let settings = load_settings(hub.settings_path.as_deref());
+        let cwd = location(hub, no_project, &data)?;
+        let found = listed_sessions(&hub.sessions_root());
+        let controllers = hub.controller_snapshot();
+        let projects = projects(cwd.as_deref(), usize::MAX, &[], &found, &controllers, &settings);
+        rows = projects
+            .iter()
+            .map(|project| {
+                let mut row = Map::new();
+                for name in ["name", "path", "count", "missing", "archived"] {
+                    row.insert(name.to_string(), project.get(name).cloned().unwrap_or(Value::Null));
+                }
+                Value::Object(row)
+            })
+            .collect();
+        key = "name";
+    } else if kind == "conversations" || (kind == "sessions" && query.contains_key("path")) {
+        let project = if kind == "sessions" {
+            query.get("path").cloned()
+        } else {
+            None
+        };
+        let found = listed_sessions(&hub.sessions_root());
+        let controllers = hub.controller_snapshot();
+        rows = found
+            .iter()
+            .filter(|info| {
+                truthy(info.get("interactive")) && !truthy(info.get("archived")) && project_path(info) == project
+            })
+            .map(|info| row(info, &controllers))
+            .collect();
+        rows.sort_by_key(|entry| !truthy(entry.get("pinned")));
+        key = "title";
+    } else {
+        return Err(RouteError::api(StatusCode::BAD_REQUEST, "Choose a sidebar list."));
+    }
+    let matches: Vec<Value> = if needle.is_empty() {
+        rows.clone()
+    } else {
+        rows.iter()
+            .filter(|entry| {
+                entry
+                    .get(key)
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                    .to_lowercase()
+                    .contains(&needle)
+            })
+            .cloned()
+            .collect()
+    };
+    let offset = decimal_of(query.get("offset")).unwrap_or(0);
+    let pages = decimal_of(query.get("pages")).unwrap_or(1).max(1);
+    let page: Vec<Value> = matches
+        .iter()
+        .skip(offset)
+        .take(pages.saturating_mul(MAX_LISTED))
+        .cloned()
+        .collect();
+    Ok(json!({
+        "rows": page,
+        "total": rows.len(),
+        "matches": matches.len(),
+    }))
+}
+
+/// `query["offset"] if query.get("offset", "").isdecimal() else 0`: an unsigned decimal only — `-1`, `+1`, `1.0`
+/// and a missing key are not one.
+fn decimal_of(value: Option<&String>) -> Option<usize> {
+    let text = value?;
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse::<usize>().ok()
+}
+
+/// `Hub.file_search_location` (`server.Hub.file_search_location`, 0.2.0): which folder an `@` search reads, and
+/// which project's extra folders it shares.
+///
+/// A session (`?session=`) searches its own `cwd` and shares the extra folders of its *project*, so a worktree
+/// searches its own files but still finds what the project added. Without a session the folder is the caller's
+/// (`hub.location`) and it is its own project.
+pub fn file_search_location(
+    hub: &Hub,
+    sid: Option<&str>,
+    cwd_source: &Map<String, Value>,
+) -> Result<(Option<PathBuf>, Option<PathBuf>), RouteError> {
+    if let Some(sid) = sid.filter(|sid| !sid.is_empty()) {
+        let controller = hub.controller(sid)?;
+        let project = read_session(controller.dir()).and_then(|info| project_path(&info));
+        return Ok((Some(controller.cwd().to_path_buf()), project.map(PathBuf::from)));
+    }
+    let cwd = location(hub, false, cwd_source)?;
+    Ok((cwd.clone(), cwd))
+}
+
 /// `Hub.row` (`server.Hub.row`): a session as the sidebar lists it.
 pub fn row(info: &Value, controllers: &std::collections::HashMap<String, Arc<Controller>>) -> Value {
     let id = info.get("id").and_then(Value::as_str).unwrap_or("");
@@ -21,6 +142,18 @@ pub fn row(info: &Value, controllers: &std::collections::HashMap<String, Arc<Con
         .and_then(Value::as_str)
         .unwrap_or("");
     let busy = controllers.get(id).map(|controller| controller.busy()).unwrap_or(false);
+    // `Hub.row` (0.2.0): `"question_count": sum(len(q["questions"]) for q in c.questions.snapshot()) if c else 0`
+    // — how many `request_user_input` questions the sidebar shows as waiting on this conversation.
+    let questions = controllers
+        .get(id)
+        .map(|controller| {
+            controller
+                .questions()
+                .iter()
+                .map(|request| request.get("questions").and_then(Value::as_array).map_or(0, Vec::len))
+                .sum::<usize>()
+        })
+        .unwrap_or(0);
     json!({
         "id": id,
         "title": info.get("title").cloned().unwrap_or_else(|| json!("")),
@@ -30,6 +163,7 @@ pub fn row(info: &Value, controllers: &std::collections::HashMap<String, Arc<Con
         "branch": branch,
         "calls": info.get("turns").and_then(Value::as_u64).unwrap_or(0),
         "busy": busy,
+        "question_count": questions,
         "pinned": truthy(info.get("pinned")),
         "archived": truthy(info.get("archived")),
     })

@@ -294,13 +294,48 @@ pub(crate) async fn p_trust(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let folder = control::folder(&hub, text_of(data.get("cwd")).as_deref())?;
-    let Some(settings_path) = hub.settings_path.clone() else {
-        return Ok(reply::json(StatusCode::OK, json!({ "ok": true })));
-    };
-    // `set_trust` rewrites `config.json`: a blocking write in an async handler, moved like the read side.
     let trusted = truthy(data.get("trusted"));
-    blocking::run(move || control::set_trust(&settings_path, &folder, trusted)).await?;
+    if let Some(settings_path) = hub.settings_path.clone() {
+        // `set_trust` rewrites `config.json`: a blocking write in an async handler, moved like the read side.
+        let trusted_folder = folder.clone();
+        blocking::run(move || control::set_trust(&settings_path, &trusted_folder, trusted)).await?;
+    }
+    // `server.Handler.post` (0.2.0): `if data.get("trusted"): snapshots.warm_async(folder)` — a folder the person
+    // just trusted is prepared for its first checkpoint now, so the first turn does not wait for it.
+    if trusted {
+        warm_snapshot(&hub, &folder);
+    }
     Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
+}
+
+/// `POST /api/warm-snapshot` (`server.Handler.post`, 0.2.0): prepare a project's shared snapshot store without
+/// creating a session or an undo point. `snapshots.warm_async(hub.folder(data["cwd"]))`; a missing or empty `cwd`
+/// answers `{"ok": true}` without touching anything, exactly as the source's `if data.get("cwd")`.
+pub(crate) async fn p_warm_snapshot(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    if let Some(cwd) = text_of(data.get("cwd")).filter(|text| !text.is_empty()) {
+        let folder = control::folder(&hub, Some(cwd.as_str()))?;
+        warm_snapshot(&hub, &folder);
+    }
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
+}
+
+/// `snapshots.warm_async(folder)`: the store is prepared on a thread of its own, so opening a project never waits.
+///
+/// The workbench's own `warm_async` always uses `~/.freehand`; this one takes the hub's injected home so a test
+/// never writes to the machine's store (the reason [`control::Controller`] takes its home the same way).
+fn warm_snapshot(hub: &Hub, folder: &std::path::Path) {
+    let home = hub.freehand_home();
+    let user_home = control::home_dir();
+    let workdir = folder.to_path_buf();
+    let _ = std::thread::Builder::new()
+        .name("freehand-snapshot-warm".to_string())
+        .spawn(move || {
+            let _ = freehand_workbench::snapshots::warm(&home, &user_home, &workdir);
+        });
 }
 
 /// `POST /api/shutdown` (`server.Handler.get`): 404 when this server was not started as a daemon, 409 when a turn is

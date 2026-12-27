@@ -98,6 +98,16 @@ fn every_mcp_action_is_constructible() {
             "add",
         ),
         (McpAction::Remove { name: "server".into() }, "remove"),
+        (
+            McpAction::Login {
+                name: "server".into(),
+                no_browser: false,
+                port: 0,
+                timeout: 300.0,
+            },
+            "login",
+        ),
+        (McpAction::Logout { name: "server".into() }, "logout"),
         (McpAction::Daemon { name: "server".into() }, "_daemon"),
         (
             McpAction::Tools {
@@ -124,6 +134,8 @@ fn every_mcp_action_is_constructible() {
             McpAction::List => "list",
             McpAction::Add { .. } => "add",
             McpAction::Remove { .. } => "remove",
+            McpAction::Login { .. } => "login",
+            McpAction::Logout { .. } => "logout",
             McpAction::Daemon { .. } => "_daemon",
             McpAction::Tools { .. } => "tools",
             McpAction::Call { .. } => "call",

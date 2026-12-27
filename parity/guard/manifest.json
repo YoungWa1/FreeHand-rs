@@ -84,12 +84,12 @@
         "sha256": "70d32a8642211bb48b6735e3c9bb63220c5f2023d2bf8e9ae808898c238c263c"
       },
       "crates/freehand-workbench/tests/fixtures/export/basic/expected.html": {
-        "bytes": 5739,
-        "sha256": "6c0464814473460c182217be86ba3518f689d2e6738cebfb8f9fd40a69ff83a5"
+        "bytes": 8205,
+        "sha256": "d5d9699ede61b8bbbc1c9a9ed2cf48ba63f327a5965c175c8bb6916269c40d84"
       },
       "crates/freehand-workbench/tests/fixtures/export/basic/expected.md": {
-        "bytes": 864,
-        "sha256": "986ddd5a272c8d39ab5e6b42d133e95915b8f4577d574dbbe0e0f8c2a5b9582f"
+        "bytes": 810,
+        "sha256": "bcf4e521f047fbf4d160d921e48179300f05e81ca4083a878b910fc2815bb173"
       },
       "crates/freehand-workbench/tests/fixtures/export/basic/session/.state/meta.json": {
         "bytes": 221,
@@ -120,12 +120,12 @@
         "sha256": "74844aca177b76b5e9a9c5f4f604add655713fcaab5559a0b5e744445f174bbe"
       },
       "crates/freehand-workbench/tests/fixtures/export/empty/expected.html": {
-        "bytes": 3719,
-        "sha256": "41d6774628e41edabedf51d861007a9b8789ea25038ded79783b8ce95e6303ac"
+        "bytes": 6333,
+        "sha256": "a2bd6f98f2eb92e31c5598742d4f7f2eec5b14191e196e914ae27b217ce9c204"
       },
       "crates/freehand-workbench/tests/fixtures/export/empty/expected.md": {
-        "bytes": 117,
-        "sha256": "2e5323ae222a45ee61ca2546758703ecda088dca3ac4a494ec03ee5856a4f1e3"
+        "bytes": 114,
+        "sha256": "6ca4ca5044e6c69bd39a7223126e5b06d1f28ce6efd2984eb512295c6635458c"
       },
       "crates/freehand-workbench/tests/fixtures/export/empty/session/log/journal.jsonl": {
         "bytes": 0,
@@ -140,8 +140,8 @@
         "sha256": "cdb41a33b98fb818c9143fe998d888d3ca941babc530c372116afdd089e021dc"
       },
       "crates/freehand-workbench/tests/fixtures/export/expected-markdown.json": {
-        "bytes": 4802,
-        "sha256": "4f20d06d41afbb5ea9fe24840781b77042b2274b8ddbbb7f3bef4accb35d6488"
+        "bytes": 4906,
+        "sha256": "c42e2fd008c33cc19a228876af6a276eed37fe6772387f0f476f9a6a55667f0d"
       },
       "crates/freehand-workbench/tests/fixtures/export/expected-names.json": {
         "bytes": 7062,
@@ -156,12 +156,12 @@
         "sha256": "28857e4fd59278835291c1a36b6af43ce43f1a4b73263822d7153e6d07ea8db0"
       },
       "crates/freehand-workbench/tests/fixtures/export/legacy/expected.html": {
-        "bytes": 23954,
-        "sha256": "08dc22d9b81c1d7446bf1631512cb13f0f2ffbf721c0863d1b92c3502be20828"
+        "bytes": 26488,
+        "sha256": "4b36c7ab04de713ed0ad4b9ab767640ad14fa72dae42ade667c9198b01f74e38"
       },
       "crates/freehand-workbench/tests/fixtures/export/legacy/expected.md": {
-        "bytes": 16457,
-        "sha256": "34237c896daf24781c0d723945cb2d8b81e12473fe49f55757a7d4b7c6605d5d"
+        "bytes": 16432,
+        "sha256": "2a4159f7dc8d620da36025ddf9184c64684d0df20c82f0a89366ec9b54b81ec9"
       },
       "crates/freehand-workbench/tests/fixtures/export/legacy/session/.state/meta.json": {
         "bytes": 164,
@@ -192,12 +192,12 @@
         "sha256": "9e72526b84e672c2a9364277641ab926c678001b05bbd058993b6f3fbdf4332a"
       },
       "crates/freehand-workbench/tests/fixtures/export/long-title/expected.html": {
-        "bytes": 4379,
-        "sha256": "f1ffcf8909db5db75a4f56f4abbebba6c4ff4d10d7822d49c893cf64d45e945f"
+        "bytes": 6993,
+        "sha256": "a3f00f863b86a1ed2e5b91154c2e4cd21c6f9e4c9ae4ea4aa8b8a6f43aba8030"
       },
       "crates/freehand-workbench/tests/fixtures/export/long-title/expected.md": {
-        "bytes": 436,
-        "sha256": "b07c046888fd6e683d0566996058ff07bd05b9e567734e40842ed5913b61e904"
+        "bytes": 433,
+        "sha256": "251144860f6e8ea3e7d75c6194656afee6b499c45a843b8a8e9d5e96a9382dbf"
       },
       "crates/freehand-workbench/tests/fixtures/export/long-title/session/log/journal.jsonl": {
         "bytes": 0,
@@ -212,12 +212,12 @@
         "sha256": "246fcc4e386e408e3f124fbbe9ba64d90580fbee1f5eace7bae070d7cffaa8f5"
       },
       "crates/freehand-workbench/tests/fixtures/export/tools/expected.html": {
-        "bytes": 10355,
-        "sha256": "4a735be3b0f246ce4f2348e7fbf3bdb70ff9861525f0df0a66225910cbeda637"
+        "bytes": 12557,
+        "sha256": "a44217eb5181dbf9bb44cebb13668fadea0464345c67e824a1a1bd1915034ba4"
       },
       "crates/freehand-workbench/tests/fixtures/export/tools/expected.md": {
-        "bytes": 1390,
-        "sha256": "7d7ab90281b06092969e68d3d143e9732a498150d7c1d276ebce058e11dad035"
+        "bytes": 1283,
+        "sha256": "a2735f3347d76811d628c0f836204bcb0739b95bbc5d71268ddba2555a32ba3e"
       },
       "crates/freehand-workbench/tests/fixtures/export/tools/session/.state/meta.json": {
         "bytes": 169,

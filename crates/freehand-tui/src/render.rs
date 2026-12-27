@@ -177,7 +177,7 @@ impl Renderer {
             Some(EventKind::Stream) => self.stream(event),
             Some(EventKind::ToolStart) => self.tool_start(event),
             Some(EventKind::ToolOutput) => self.tool_output(event),
-            Some(EventKind::ToolEnd) => Some(self.tool_end(event)),
+            Some(EventKind::ToolEnd) => self.tool_end(event),
             Some(EventKind::TurnEnd) => Some(self.turn_end(event)),
             Some(EventKind::Interrupt) => Some(self.interrupted()),
             // Replay-only events (`ui.Renderer.result`): a dim side note, the context-edit result line, and a raw line
@@ -369,6 +369,11 @@ impl Renderer {
         self.close_line();
         let name = event.get("name").and_then(Value::as_str).unwrap_or("");
         let args = event.get("args").cloned().unwrap_or(Value::Null);
+        if name == "request_user_input" {
+            // `ui.Renderer.tool_start`: a question closes the running command's group instead of joining it, and
+            // draws nothing of its own until it ends.
+            return self.end_group();
+        }
         if name == "bash" {
             if self.group.is_none() {
                 self.gap("tool");
@@ -432,10 +437,20 @@ impl Renderer {
         Some(id)
     }
 
-    fn tool_end(&mut self, event: &Value) -> u64 {
+    fn tool_end(&mut self, event: &Value) -> Option<u64> {
         let name = event.get("name").and_then(Value::as_str).unwrap_or("");
         let args = event.get("args").cloned().unwrap_or(Value::Null);
         let result = event.get("result").map(render_value).unwrap_or_default();
+        if name == "request_user_input" {
+            // A question is not a command with output: the receipt says what became of it, and "Asked" says nothing
+            // at all (`ui.Renderer.tool_end`, which shows the detail as a dim note, or as an error when the tool
+            // gave no status).
+            let (status, detail) = freehand_agent::questions::receipt(&result);
+            if status == "Asked" {
+                return None;
+            }
+            return Some(self.notice(&detail));
+        }
         if name == "bash" {
             let block = self.group.as_ref().map(|group| group.block);
             if let Some(id) = block {
@@ -452,15 +467,16 @@ impl Renderer {
                 };
                 self.redraw_group(id);
                 if filled {
-                    return id;
+                    return Some(id);
                 }
             }
             // A cancelled turn: the call was never started on screen.
-            return self
-                .log
-                .push(vec![header(self.width, name, &args, Some("stopped"), BRANCH)]);
+            return Some(
+                self.log
+                    .push(vec![header(self.width, name, &args, Some("stopped"), BRANCH)]),
+            );
         }
-        self.result(name, &args, false, result.lines().map(str::to_string).take(3).collect())
+        Some(self.result(name, &args, false, result.lines().map(str::to_string).take(3).collect()))
     }
 
     fn result(&mut self, name: &str, args: &Value, ok: bool, lines: Vec<String>) -> u64 {
@@ -1371,8 +1387,13 @@ fn inline(text: &str) -> String {
         if (ch == '!' && i + 1 < chars.len() && chars[i + 1] == '[') || ch == '[' {
             let open = if ch == '!' { i + 1 } else { i };
             if let Some((label, url, next)) = parse_link(&chars, open) {
-                out.push_str(&inline(&label));
-                out.push_str(&format!(" ({url})"));
+                let words = inline(&label);
+                out.push_str(&words);
+                // `ui._say_once`: a link whose words are its address (`[app/main.py](app/main.py)`) is that address,
+                // once — the address beside it would say the same thing twice.
+                if ch == '!' || !says_once(&words, &url) {
+                    out.push_str(&format!(" ({url})"));
+                }
                 i = next;
                 continue;
             }
@@ -1397,6 +1418,14 @@ fn inline(text: &str) -> String {
         }
         if ch == '<' {
             if let Some(end) = (i..chars.len()).find(|&j| chars[j] == '>') {
+                let inner: String = chars[i + 1..end].iter().collect();
+                // An autolink (`<https://…>`, `<someone@example.com>`) is that address, once (`ui._say_once`);
+                // anything else between angle brackets is text, as it is upstream.
+                if is_autolink(&inner) {
+                    out.push_str(&inner);
+                } else {
+                    out.push_str(&format!("<{inner}>"));
+                }
                 i = end + 1;
                 continue;
             }
@@ -1405,6 +1434,62 @@ fn inline(text: &str) -> String {
         i += 1;
     }
     out
+}
+
+/// `ui.RichMarkdown._say_once`: is this link's address the very words it is drawn with?
+///
+/// The address is unquoted first (`urllib.parse.unquote`) and `mailto:` left off, so `[a b](a%20b)` and
+/// `<https://x>` count, and `[docs](https://x)` does not.
+fn says_once(words: &str, url: &str) -> bool {
+    if words.is_empty() {
+        return false;
+    }
+    let href = percent_decode(url);
+    href.strip_prefix("mailto:").unwrap_or(&href) == words
+}
+
+/// `urllib.parse.unquote`: `%XX` becomes the byte it names; a run that is not UTF-8 is replaced, not refused.
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = std::str::from_utf8(&bytes[i + 1..i + 3])
+                .ok()
+                .and_then(|hex| u8::from_str_radix(hex, 16).ok());
+            if let Some(byte) = hex {
+                out.push(byte);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// `markdown_it`'s autolink: an absolute URI (a scheme, a colon, nothing that breaks a link) or an email address.
+fn is_autolink(text: &str) -> bool {
+    if text.is_empty() || text.contains(char::is_whitespace) {
+        return false;
+    }
+    if let Some((scheme, rest)) = text.split_once(':') {
+        let scheme_ok = scheme.chars().next().is_some_and(|c| c.is_ascii_alphabetic())
+            && scheme
+                .chars()
+                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '+' | '-' | '.'));
+        if scheme_ok && !rest.is_empty() {
+            return true;
+        }
+    }
+    match text.split_once('@') {
+        Some((local, domain)) => {
+            !local.is_empty() && domain.contains('.') && !domain.starts_with('.') && !domain.ends_with('.')
+        }
+        None => false,
+    }
 }
 
 fn find_marker(chars: &[char], from: usize, marker: &str) -> Option<usize> {

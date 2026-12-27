@@ -6,16 +6,108 @@ pub(crate) fn model(arg: &str, session: &mut dyn Session) -> Outcome {
     let current = session.model();
     let mut arg = arg.to_string();
     if arg.is_empty() {
+        // `ui.Interactive.command`: the models this connection lists, then the models of every other saved
+        // connection, one list (a tab) each — ←/→ moves between them and a search covers them all, so no model is a
+        // long way down a merged list.
         let models = session.models();
-        if models.is_empty() {
+        let others = session.other_connection_models();
+        if models.is_empty() && others.is_empty() {
             return Outcome::one("/model NAME switches to another model.".to_string());
         }
-        let rows: Vec<Choice> = models
+        let names: Vec<String> = models
             .iter()
-            .map(|name| Choice::new(name.clone(), if *name == current { "current" } else { "" }))
+            .cloned()
+            .chain(others.iter().map(|other| other.model.clone()))
             .collect();
+        // One read of the catalog for the whole picker: parsed again for each of a gateway's hundred models it took
+        // seconds (`ui.standard_prices`).
+        let catalog = session.model_catalog();
+        let prices = standard_prices(&names, catalog.as_ref());
+        let mut rows: Vec<Choice> = names
+            .iter()
+            .map(|name| Choice::new(name.clone(), price_hint(prices.get(name))))
+            .collect();
+        if let Some(i) = models.iter().position(|name| *name == current) {
+            rows[i] = Choice::new(
+                current.clone(),
+                format!("{}  current", rows[i].detail).trim().to_string(),
+            );
+        }
+        // One tab per connection, the session's own first: `cids` keeps the order the connections were found in.
+        let mut cids: Vec<String> = Vec::new();
+        for other in &others {
+            if !cids.contains(&other.connection) {
+                cids.push(other.connection.clone());
+            }
+        }
+        let own = match session.connection_name() {
+            name if name.is_empty() => "This connection".to_string(),
+            name => name,
+        };
+        let mut tabs = vec![own];
+        for cid in &cids {
+            let name = others
+                .iter()
+                .find(|other| &other.connection == cid)
+                .map(|other| other.name.clone())
+                .unwrap_or_default();
+            tabs.push(name);
+        }
+        let here = "Used for this session and new ones · type a name the list does not have to use it";
+        // A conversation that moves to another connection leaves the default for new sessions alone.
+        let there = if session.has_items() {
+            "Continues this conversation on {} · new sessions keep their default"
+        } else {
+            "Starts this session on {} · the default for new ones too"
+        };
+        let found = if session.has_items() {
+            "A model of another connection continues this conversation there"
+        } else {
+            "A model of another connection starts this session there"
+        };
+        let mut subtitles = vec![here.to_string()];
+        for name in tabs.iter().skip(1) {
+            subtitles.push(there.replace("{}", name));
+        }
+        subtitles.push(found.to_string());
+        if !prices.is_empty() {
+            for subtitle in subtitles.iter_mut() {
+                subtitle.push_str("\nStandard USD / 1M tokens · read/write = cache");
+            }
+        }
+        let tab_of: Vec<usize> = std::iter::repeat_n(0usize, models.len())
+            .chain(
+                others
+                    .iter()
+                    .map(|other| 1 + cids.iter().position(|cid| *cid == other.connection).unwrap_or(0)),
+            )
+            .collect();
+        let subtitle = subtitles.first().cloned().unwrap_or_default();
+        let picker_tabs = Tabs::new(tabs, tab_of, 0, if others.is_empty() { "" } else { "All connections" })
+            .map(|tabs| tabs.with_subtitles(subtitles));
+        let empty = if others.is_empty() {
+            ""
+        } else {
+            "no models listed here · type a name to use it"
+        };
         let initial = models.iter().position(|name| *name == current).unwrap_or(0);
-        arg = match select_at(session, "Model", &rows, initial) {
+        arg = match select(
+            session,
+            Question::select_tabs("Model", subtitle, &rows, initial, picker_tabs, empty),
+        ) {
+            // A row of another connection: a conversation moves there, an unused session starts over there.
+            Ok(Some(i)) if i >= models.len() => {
+                let other = &others[i - models.len()];
+                let switched = if session.has_items() {
+                    session.move_connection(&other.connection, &other.name, &other.model)
+                } else {
+                    session.switch_connection(&other.connection, &other.model)
+                };
+                return match switched {
+                    Ok(lines) => Outcome::say(lines),
+                    Err(reason) => Outcome::one(reason),
+                };
+            }
             Ok(Some(i)) => models[i].clone(),
             Ok(None) => String::new(),
             Err(out) => return out,
@@ -80,6 +172,109 @@ pub(crate) fn model(arg: &str, session: &mut dyn Session) -> Outcome {
     }
     lines.push(format!("Model: {}", session.model()));
     Outcome::say(lines)
+}
+
+/// The price columns `/model` prints, in the order `ui.standard_prices` reads them.
+const PRICE_FIELDS: [&str; 4] = ["input", "cached_input", "cache_write", "output"];
+
+/// Reference prices, not a connection's negotiated rate (`ui.standard_prices`): USD per million tokens, as
+/// `("in", "read", "write", "out")` for each model the built-in table or the synced catalog knows.
+///
+/// *catalog* is the synced catalog's model map (`session.models_cache()["models"]`) and is read once for the whole
+/// picker; `None` leaves only the built-in table.
+pub fn standard_prices(
+    models: &[String],
+    catalog: Option<&serde_json::Map<String, serde_json::Value>>,
+) -> std::collections::BTreeMap<String, [String; 4]> {
+    let mut result = std::collections::BTreeMap::new();
+    for model in models {
+        let base = freehand_core::pricing::base_model(model);
+        let mut prices: Option<[String; 4]> = None;
+        if let Some(rates) = freehand_core::pricing::lookup(&base).map(|pricing| pricing.base) {
+            prices = Some(price_columns(|field| match field {
+                "input" => Some(rates.input),
+                "cached_input" => Some(rates.cached_input),
+                "cache_write" => Some(rates.cache_write),
+                _ => Some(rates.output),
+            }));
+        } else if let Some(catalog) = catalog {
+            // The catalog's entries are the service's own listing: `model`, then the base name, then it lowercased.
+            for key in [model.clone(), base.clone(), base.to_lowercase()] {
+                let pricing = catalog
+                    .get(&key)
+                    .and_then(|entry| entry.get("pricing"))
+                    .and_then(serde_json::Value::as_object);
+                if let Some(pricing) = pricing {
+                    prices = Some(price_columns(|field| {
+                        pricing.get(field).and_then(serde_json::Value::as_f64)
+                    }));
+                    break;
+                }
+            }
+        }
+        if let Some(prices) = prices {
+            result.insert(model.clone(), prices);
+        }
+    }
+    result
+}
+
+/// The four amounts of one rate: a per-token price times a million, as `$` and six significant digits, or `—`
+/// where the service gave no usable number (`amount()` inside `ui.standard_prices`).
+fn price_columns(read: impl Fn(&str) -> Option<f64>) -> [String; 4] {
+    PRICE_FIELDS.map(|field| amount(read(field)))
+}
+
+fn amount(value: Option<f64>) -> String {
+    match value {
+        // `not 0 <= value < 1e300`: a negative, a NaN or an infinity is not a price.
+        Some(value) if (0.0..1e300).contains(&value) => format!("${}", py_g(value * 1e6, 6)),
+        _ => "—".to_string(),
+    }
+}
+
+/// `ui.price_hint`: the four prices as one dim detail beside a model's name.
+pub fn price_hint(prices: Option<&[String; 4]>) -> String {
+    let Some([input, read, write, out]) = prices else {
+        return String::new();
+    };
+    format!("in {input}  read {read}  write {write}  out {out}")
+}
+
+/// Python's `f"{value:.6g}"`: *precision* significant digits, exponential where the exponent is below −4 or not
+/// below the precision, and no trailing zeros either way (`ui.standard_prices`'s `f"${value * 1e6:.6g}"`).
+pub fn py_g(value: f64, precision: usize) -> String {
+    if !value.is_finite() {
+        return format!("{value}");
+    }
+    if value == 0.0 {
+        return "0".to_string();
+    }
+    let precision = precision.max(1);
+    let exponent = value.abs().log10().floor() as i32;
+    if exponent < -4 || exponent >= precision as i32 {
+        let text = format!("{:.*e}", precision - 1, value);
+        let (mantissa, power) = text.split_once('e').unwrap_or((text.as_str(), "0"));
+        let power: i32 = power.parse().unwrap_or(0);
+        format!(
+            "{}e{}{:02}",
+            trim_zeros(mantissa),
+            if power < 0 { '-' } else { '+' },
+            power.abs()
+        )
+    } else {
+        let decimals = (precision as i32 - 1 - exponent).max(0) as usize;
+        trim_zeros(&format!("{value:.decimals$}")).to_string()
+    }
+}
+
+/// Drop the zeros after a decimal point, and the point with them.
+fn trim_zeros(text: &str) -> &str {
+    if !text.contains('.') {
+        return text;
+    }
+    let text = text.trim_end_matches('0');
+    text.strip_suffix('.').unwrap_or(text)
 }
 
 pub(crate) fn effort(arg: &str, session: &mut dyn Session) -> Outcome {

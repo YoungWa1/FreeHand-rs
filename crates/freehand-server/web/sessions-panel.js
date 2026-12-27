@@ -17,22 +17,39 @@ const guard = (fn     , scoped = false) => async (...args       ) => {
 };
 
 // ---- the sidebar --------------------------------------------------------------------------------------------------
-// Projects past the first few dozen, and the sessions of a project past its first few dozen, are asked for when the
-// person asks to see them ("Show more"): the list is complete, and what is polled stays small.
-async function loadOverview(cwd     , current = () => true) {
+async function loadOverview(cwd      = undefined, current      = () => true, refreshSidebar = true)               {
+  // Another choice can arrive while a refresh waits. Asking about the old project before the last choice
+  // settles would make its answer stale and send the first message to the old project.
+  while (cwd === undefined && view.opening) await view.opening.catch(() => {});
   const req = ((loadOverview       ).req = ((loadOverview       ).req || 0) + 1);
-  const where = cwd === undefined ? view.cwd : cwd;
+  const where = ((loadOverview       ).where = cwd === undefined ? view.cwd : cwd);
   const query = new URLSearchParams();
   if (where === null) query.set("no_project", "1");
   else if (where) query.set("cwd", where);
-  if (view.projectsShown) query.set("projects", String(view.projectsShown));
-  if (view.unfolded.size) query.set("all", [...view.unfolded].filter((p) => p !== null).join("\n"));
-  if (view.unfolded.has(null)) query.set("all_no_project", "1");
-  const data = await api("/api/state" + (String(query) ? `?${query}` : ""));
-  if (req !== (loadOverview       ).req || !current()) return data;
+  const waiting = ((loadOverview       ).waiting ||= new Map());
+  waiting.set(req, Date.now());
+  let data;
+  try {
+    data = await api("/api/state" + (String(query) ? `?${query}` : ""));
+  } finally {
+    waiting.delete(req);
+  }
+  // An answer is left out when a later one is already shown or the page has since asked about another folder, not
+  // because a later request was made: where an overview takes seconds, requests overlap, and waiting for the last
+  // of them kept a session off the sidebar long after an answer that listed it had arrived (#1083).
+  if (req < ((loadOverview       ).shown || 0) || where !== (loadOverview       ).where || !current()) return data;
+  (loadOverview       ).shown = req;
   noticeFinished(data);
   if (view.cwd !== data.cwd) loadCommands(data.cwd);
   const previousName = pickerName();
+  if (view.sidebar && !refreshSidebar) {
+    // A changed overview (for example, a turn from a second window) invalidates the open list, not every tick.
+    const { kind, group } = view.sidebar;
+    const summary = (o     ) => kind === "projects"
+      ? [o.projects_total, o.projects.map((p     ) => [p.path, p.count, p.archived, p.missing])]
+      : sessionGroups(o).find((p) => p.path === group.path);
+    refreshSidebar = JSON.stringify(summary(view.overview)) !== JSON.stringify(summary(data));
+  }
   view.overview = data;
   if (view.next?.model && view.next.models_scope !== data.models_scope) {
     delete view.next.model;                          // a draft's model belongs to the connection it was picked on
@@ -49,7 +66,17 @@ async function loadOverview(cwd     , current = () => true) {
   if (!view.state || pickerName() !== previousName) drawModel();
   $("about").textContent = "";                        // the version is in Settings, About
   drawSessions();
+  if (view.sidebar && refreshSidebar) loadSidebarPage();
   return data;
+}
+
+// What the sidebar's timer asks. An answer still on its way is waited for: asking again every three seconds of a
+// server that takes longer than that only gives it more to do. Half a minute on, the answer is taken not to be coming.
+// Each request is waited for by its own age: one that hangs must not hold the timer back once a later one is answered.
+function pollOverview() {
+  const now = Date.now();
+  for (const asked of ((loadOverview       ).waiting || new Map()).values()) if (now - asked < 30000) return;
+  loadOverview(undefined, undefined, false).catch(() => {});
 }
 
 function sessionGroups(data     ) {
@@ -81,7 +108,7 @@ async function loadCommands(cwd = view.cwd) {
   }
 }
 
-const SHOWN = 6;                                      // leave room for both conversations and projects
+const RECENT = { conversations: 3, sessions: 6, projects: 4 };
 
 // Which sessions the person has seen finished, kept in this browser: a session that ends while they are elsewhere
 // gets a green dot until they open it. One met for the first time counts as seen as it is.
@@ -161,7 +188,13 @@ function sessionRow(s     , meta     ) {
     name.prepend(pin);
   }
   // the dot already says a conversation is working: the row keeps its time rather than repeating it in words
-  row.append(name, el("span", "meta", s.archived ? `archived · ${meta}` : meta), more);
+  const info = el("span", "meta", s.archived ? `archived · ${meta}` : meta);
+  if (s.question_count && s.id !== view.session) {
+    info.textContent = `${s.question_count} ?`;
+    info.title = "Questions for you";
+    info.classList.add("question-label");
+  }
+  row.append(name, info, more);
   const open = async () => {
     $("app").classList.remove("nav");
     drawSideButtons();
@@ -180,7 +213,7 @@ function sessionRow(s     , meta     ) {
   row.addEventListener("keydown", (event     ) => {
     if (event.target !== row) return;
     if (event.key === "Enter" || event.key === " ") { event.preventDefault(); open(); }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {    // through the list, as in a menu
+    if (!view.sidebar && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       event.preventDefault();
       const rows = [...$("sessions").querySelectorAll(".row")];
       const next = rows[rows.indexOf(row) + (event.key === "ArrowDown" ? 1 : -1)];
@@ -210,7 +243,7 @@ function drawConversationDot() {
   if (view.sectionsFolded.has("conversations")) addFoldedDot(label, view.overview?.no_project?.sessions || []);
 }
 
-function projectHead(p     , open     ) {
+function projectHead(p     , open     , browse = false) {
   const head = el("div", "proj-head");
   head.setAttribute("role", "button");
   head.tabIndex = 0;
@@ -237,8 +270,13 @@ function projectHead(p     , open     ) {
   const mark = icon(open ? "folderOpen" : "folder");
   mark.classList.add("fold-mark");
   head.append(mark, el("span", "name", p.name), tools);
-  if (!open) addFoldedDot(head.querySelector(".name"), p.sessions);
+  if (browse) {
+    head.classList.add("row", "folder");
+    head.classList.toggle("current", open);
+    tools.before(el("span", "meta", plural(p.count, "session")));
+  } else if (!open) addFoldedDot(head.querySelector(".name"), p.sessions);
   const fold = () => {
+    if (browse) { browseSidebar("sessions", p); return; }
     if (open) view.folded.add(p.path); else view.folded.delete(p.path);
     keep("folded", [...view.folded]);
     drawSessions();
@@ -255,41 +293,131 @@ function projectHead(p     , open     ) {
   return head;
 }
 
+// Keep the selected item in a short list without expanding every row before it.
+function recent(items     , limit     , selected     ) {
+  const rows = items.slice(0, limit);
+  const current = items.find(selected);
+  if (current && !rows.includes(current)) rows[limit - 1] = current;
+  return rows;
+}
+
 function appendSessions(box     , group     ) {
-  const sessions = orderSessions(group.sessions);
-  const at = sessions.findIndex((s) => s.id === view.session);
-  const count = view.unfolded.has(group.path) ? sessions.length : Math.max(SHOWN, at + 1);
-  for (const s of sessions.slice(0, count)) box.append(sessionRow(s, when(s.updated)));
-  if (!group.sessions.length) {
-    const kind = group.path === null ? "conversations" : "sessions";
-    box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
+  const kind = group.path === null ? "conversations" : "sessions";
+  const rows = recent(orderSessions(group.sessions), RECENT[kind], (s     ) => s.id === view.session);
+  for (const s of rows) box.append(sessionRow(s, when(s.updated)));
+  if (!rows.length) box.append(el("div", "none", group.archived ? `Only archived ${kind}` : `No ${kind} yet`));
+  if (group.count > rows.length) box.append(viewAll(kind, group));
+}
+
+function viewAll(kind     , group      ) {
+  const button = el("button", "all", `View all ${kind}`);
+  button.append(icon("chev"));
+  button.dataset.browse = group?.path || kind;
+  button.addEventListener("click", () => browseSidebar(kind, group));
+  return button;
+}
+
+// A project reached through All projects goes back to the same filtered list, then to the original sidebar.
+function browseSidebar(kind     , group     ) {
+  if (!find.parentNode.hidden) search(false);
+  const parent = view.sidebar, scroll = $("sessions").scrollTop;
+  const total = group?.count ?? view.overview.projects_total;
+  view.sidebar = { kind, group, parent, scroll, query: "", rows: [], total };
+  showSidebarPage();
+  loadSidebarPage();
+}
+
+function backSidebar() {
+  const { parent, scroll, kind, group } = view.sidebar;
+  view.sidebar = parent;
+  if (parent) {
+    showSidebarPage();
+    loadSidebarPage();
+  } else {
+    drawSessions();
+    const target = [...$("sessions").querySelectorAll("[data-browse]")]
+      .find((b) => b.dataset.browse === (group?.path || kind));
+    target?.focus({ preventScroll: true });
   }
-  if (group.count > count) {
-    const all = el("button", "all", `Show ${group.count - count} more`);
-    all.type = "button";
-    all.addEventListener("click", guard(async () => {
-      const had = view.unfolded.has(group.path);
-      view.unfolded.add(group.path);
-      if (had || group.sessions.length >= group.count) drawSessions();
-      else { all.disabled = true; await (loadOverview       )(); }      // the rest of them, from the server
-    }));
-    box.append(all);
-  } else if (view.unfolded.has(group.path) && group.count > SHOWN) {
-    const fewer = el("button", "all", "Show fewer");
-    fewer.type = "button";
-    fewer.addEventListener("click", () => { view.unfolded.delete(group.path); drawSessions(); });
-    box.append(fewer);
+  $("sessions").scrollTop = scroll;
+}
+
+function showSidebarPage() {
+  const { kind, query } = view.sidebar;
+  const field = $("history-find");
+  field.value = query;
+  field.placeholder = `Search ${kind}`;
+  field.setAttribute("aria-label", field.placeholder);
+  drawSessions();
+  $("sessions").scrollTop = 0;
+  $("history-back").focus({ preventScroll: true });
+}
+
+async function loadSidebarPage(more = false) {
+  const page = view.sidebar;
+  const { kind, group, rows, query } = page;
+  const params = new URLSearchParams({ kind, q: query });
+  if (group?.path) params.set("path", group.path);
+  if (more) params.set("offset", rows.length);
+  else if (page.pages) params.set("pages", page.pages);
+  const request = page.request = {};
+  page.failed = false;
+  try {
+    const path = `/api/sidebar?${params}`;
+    const data = await api(kind === "projects" ? withCwd(path) : path);
+    if (page !== view.sidebar || page.request !== request) return;
+    page.pages = more ? page.pages + 1 : page.pages || 1;
+    page.rows = more ? rows.concat(data.rows) : data.rows;
+    page.matches = data.matches;
+    page.total = data.total;
+  } catch {
+    if (page !== view.sidebar || page.request !== request) return;
+    page.failed = true;
+  }
+  page.request = null;
+  drawSessions();
+}
+
+function sidebarPeriod(s     , today     ) {
+  if (s.pinned) return "Pinned";
+  const days = Math.round((today - new Date(s.asked * 1000).setHours(0, 0, 0, 0)) / 86400000);
+  return days <= 0 ? "Today" : days === 1 ? "Yesterday" : days <= 7 ? "Previous 7 days" : "Earlier";
+}
+
+function drawSidebarPage(page     ) {
+  const { kind, group, rows, total } = page;
+  const title = kind === "projects" ? "All projects" : kind === "conversations" ? "Conversations" : group.name;
+  const count = kind === "sessions" ? plural(total, "session") : total;
+  const name = el("span", kind === "sessions" ? "name raw" : "name", title);
+  $("history-back").replaceChildren(icon("back"), name, el("span", "meta", count));
+  const list = $("history-list"), today = new Date().setHours(0, 0, 0, 0);
+  list.replaceChildren();
+  let previous;
+  for (const item of rows) {
+    const period = kind === "projects" ? "Recently active" : sidebarPeriod(item, today);
+    if (period !== previous) list.append(el("div", "period", period));
+    previous = period;
+    list.append(kind === "projects" ? projectHead(item, item.path === place(), true)
+      : sessionRow(item, when(item.updated)));
+  }
+  if (page.failed) {
+    const retry = el("button", "quiet", "Try again");
+    retry.addEventListener("click", () => loadSidebarPage());
+    list.append(retry);
+  } else if (!rows.length) {
+    const empty = page.query ? "No matches" : `No ${kind} yet`;
+    list.append(el("div", "empty", page.matches === undefined ? "Loading…" : empty));
   }
 }
 
 function drawSessions() {
   const active = document.activeElement, root = $("sessions"), scroll = root.scrollTop;
-  const focused = root.contains(active) ? active .closest?.(".row") : null;
+  const focused      = root.contains(active       ) ? (active       ).closest?.(".row") : null;
   const menu = (focused?.querySelector("[data-menu]")       )?.dataset.menu;
   drawSessionLists();
   if (menu) {
     const button = [...root.querySelectorAll("[data-menu]")].find((b) => b.dataset.menu === menu);
-    const target = active .tagName === "BUTTON" ? button : button?.closest(".row");
+    const target = (active       ).tagName === "BUTTON" ? button : button?.closest(".row");
     target?.focus({ preventScroll: true });
     root.scrollTop = scroll;
   }
@@ -302,6 +430,16 @@ function drawSessionLists() {
   conversations.replaceChildren();
   list.replaceChildren();
   results.replaceChildren();
+  $("sidebar-history").hidden = !view.sidebar;
+  if (view.sidebar) {
+    for (const id of SECTIONS) $(id).hidden = true;
+    results.hidden = true;
+    drawSidebarPage(view.sidebar);
+    drawActivity();
+    drawTitle();
+    return;
+  }
+  $("history-list").replaceChildren();
   const q = view.filter.trim().toLowerCase();
   // conversations outside a project are listed once there are some: an empty heading is not worth its room
   const loose = view.overview?.no_project;
@@ -328,8 +466,8 @@ function drawSessionLists() {
       results.append(row);
     }
     const hits = found ? found.hits.map((s     ) => [s, s.project])
-      : sessionGroups(view.overview).flatMap((p) => p.sessions.filter((s     ) => (s.title || "").toLowerCase().includes(q)
-        || p.name.toLowerCase().includes(q)).map((s     ) => [s, p.name])).sort((a, b) => b[0].asked - a[0].asked);
+      : sessionGroups(view.overview).flatMap((p     ) => p.sessions.filter((s     ) => (s.title || "").toLowerCase().includes(q)
+        || p.name.toLowerCase().includes(q)).map((s     ) => [s, p.name])).sort((a     , b     ) => b[0].asked - a[0].asked);
     for (const [s, name] of hits) {
       const row = results.appendChild(sessionRow(s, name));
       if (s.line) { row.classList.add("hit"); row.querySelector(".name").after(hitLine(s.line, q, 12)); }
@@ -341,25 +479,16 @@ function drawSessionLists() {
   for (const s of orderSessions(pinned)) pinnedList.append(sessionRow(s, s.project));
   if (!none) appendSessions(conversations, loose);
   drawConversationDot();
-  for (const p of projects) {
+  const shown = recent(projects, RECENT.projects, (p     ) => p.path === place());
+  for (const p of shown) {
     const open = !view.folded.has(p.path);
-    const box = el("section", "proj" + (open ? " open" : "") + (p.path === view.cwd ? " here" : ""));
+    const box = el("section", "proj" + (open ? " open" : "") + (p.path === place() ? " here" : ""));
     box.append(projectHead(p, open));
     if (open) appendSessions(box, p);
     list.append(box);
   }
   if (!projects.length) list.append(el("div", "none", "No projects yet"));
-  const more = (view.overview?.projects_total || 0) - projects.length;
-  if (more > 0) {                                     // the projects past the first ones
-    const all = el("button", "all projects", `Show ${plural(more, "more project")}`);
-    all.type = "button";
-    all.addEventListener("click", guard(async () => {
-      all.disabled = true;
-      view.projectsShown = projects.length + 60;
-      await (loadOverview       )();
-    }));
-    list.append(all);
-  }
+  if ((view.overview?.projects_total ?? projects.length) > shown.length) list.append(viewAll("projects"));
   drawActivity();
   drawTitle();
   markStuck();
@@ -456,10 +585,10 @@ const showArchived = guard(async (p     ) => {
   const title = p.path === null ? "Archived conversations" : `Archived in ${p.name}`;
   const id = await choose(title, "Open one, then Unarchive it from its menu to list it again.",
     hits.map((s     ) => ({ value: s.id, label: s.title || "(no title)", detail: when(s.updated) })));
-  if (id) await (openSession       )(id);
+  if (id) await openSession(id);
 });
 
-function sessionMenu(id     , title     , flags = {}, anchor = $("more"), extra        = []) {
+function sessionMenu(id     , title     , flags      = {}, anchor      = $("more"), extra        = []) {
   const markUnread = () => {
     unmarkSeen(id, MANUAL_UNREAD);
     drawSessions();
@@ -467,10 +596,10 @@ function sessionMenu(id     , title     , flags = {}, anchor = $("more"), extra 
   };
   return [
     ["Rename", () => renameSession(id, title)],
-    ...((flags       ).archived ? [] : [[(flags       ).pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
-                                                                                         !(flags       ).pinned)]]),
-    ...((flags       ).archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
-    [(flags       ).archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !(flags       ).archived)],
+    ...(flags.archived ? [] : [[flags.pinned ? "Unpin" : "Pin to the top", () => flagSession(id, "pinned",
+                                                                                         !flags.pinned)]]),
+    ...(flags.archived || atWork(flags) || unreadRow(flags) ? [] : [["Mark as unread", markUnread]]),
+    [flags.archived ? "Unarchive" : "Archive", () => flagSession(id, "archived", !flags.archived)],
     [extra.length ? "More actions…" : "Export…", () => popMenu(anchor, [
       ...extra,
       ["Export as a web page", () => { void exportSession(id); }],
@@ -484,7 +613,7 @@ function sessionMenu(id     , title     , flags = {}, anchor = $("more"), extra 
 const flagSession = guard(async (id     , name     , on     , undone = false) => {
   const data = await api(`/api/sessions/${id}/flag`, { name, on });
   if (id === view.session) setState(data.state);
-  await (loadOverview       )();
+  await loadOverview();
   if (view.found) find.dispatchEvent(new Event("input"));     // a search showing it: found again, as it now is
   // archiving takes the session out of sight: one click brings it back, without a search for it
   toast(name === "pinned" ? (on ? "pinned to the top of the list" : "unpinned")
@@ -497,7 +626,7 @@ const renameSession = guard(async (id     , title     ) => {
   if (!name) return;
   const data = await api(`/api/sessions/${id}/title`, { title: name });
   if (id === view.session) setState(data.state);
-  await (loadOverview       )();
+  await loadOverview();
 });
 
 const deleteSession = guard(async (id     , title     ) => {
@@ -508,11 +637,11 @@ const deleteSession = guard(async (id     , title     ) => {
   await api(`/api/sessions/${id}/delete`, {});
   const wasOpen = id === view.session;
   if (wasOpen) clearSession();
-  await (loadOverview       )();
+  await loadOverview();
   toast("moved to the trash", ["Undo", guard(async () => {
     const back = await api("/api/workbench/restore", { session: null, id });
-    await (loadOverview       )();
-    if (wasOpen && !view.session) await (openSession       )(back.id);
+    await loadOverview();
+    if (wasOpen && !view.session) await openSession(back.id);
     toast("restored");
   })]);
 });
@@ -521,6 +650,7 @@ const NEEDS_MODEL = "Connect a model to send this. Your message stays here until
 
 // *still*: the same page drawn again in place (after Settings changed), not a new session arriving: it does not write
 // itself again
+let setupSeen = false;
 function welcome(still = false) {
   const box = el("div", "welcome");
   const brand = el("div", "welcome-brand");
@@ -534,16 +664,16 @@ function welcome(still = false) {
   const ready = !view.overview || view.overview.ready;
   if (ready && $("notice").querySelector("[data-needs-model]")) notice("");   // connected: said and done
   if (!ready) {
-    box.append(el("h2", "welcome-title", "Welcome to FreeHand-rs"));
+    box.append(el("h2", "welcome-title", "Connect a model to start"));
     // the services as Models offers them, each with its brand; one opens Models on adding it
     const setup = el("div", "setup");
-    setup.append(el("p", "setup-lede", "Pick the service you have an account with to start."));
+    setup.append(el("p", "setup-lede", "Pick the service you have an account with."));
     const tiles = el("div", "setup-tiles");
     for (const [name, detail, tab] of [
       ["ChatGPT", "Use your ChatGPT plan", "chatgpt"],
       ["OpenAI", "API key", "openai"],
       ["Anthropic", "Claude models", "anthropic"],
-      ["More services", "DeepSeek, OpenRouter, Gemini, Kimi, Qwen…", "more"]]) {
+      ["More services", "DeepSeek, Gemini, Kimi…", "more"]]) {
       const tile = el("button", "setup-tile");
       tile.type = "button";
       tile.dataset.service = tab;
@@ -560,6 +690,12 @@ function welcome(still = false) {
     }
     setup.append(tiles, el("p", "setup-note", "FreeHand-rs talks to the service directly, with your own account or key."));
     box.append(setup);
+    // The page has just been opened and nothing can be sent yet: the cursor does not wait in the message box, though
+    // typing still goes there. Whoever then starts or opens a conversation has it there, as ever.
+    if (!setupSeen) setTimeout(() => {
+      if (box.isConnected && !view.session && document.activeElement === input && !input.value) input.blur();
+    });
+    setupSeen = true;
     return box;
   }
   const title = el("h2", "welcome-title welcome-tagline");
@@ -572,10 +708,13 @@ function welcome(still = false) {
   if (view.overview) {                                // the next session's project, or its own persistent folder
     const where = el("button", "chip where");
     where.type = "button";
-    where.title = view.cwd === null ? "Each conversation has its own local folder" : short(view.cwd);
+    const at = place();
+    where.title = at === null ? "Each conversation has its own local folder" : short(at);
     // no project is just a conversation, not a place to "work in"
-    if (view.cwd === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
-    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(view.cwd)), icon("chev"));
+    if (at === null) where.append(icon("folder"), el("b", "", "Conversation"), icon("chev"));
+    else where.append(icon("folder"), el("span", "", "Work in"), el("b", "", baseName(at)), icon("chev"));
+    // chosen, and its sessions and state still on their way: the name is already its own, and shows it is coming
+    if (view.going) { where.classList.add("loading"); where.setAttribute("aria-busy", "true"); }
     where.addEventListener("click", () => pickProject(where));
     box.append(where);
   }
@@ -606,7 +745,11 @@ function pickProject(anchor     ) {
   add.type = "button";
   add.append(icon("plus"), el("span", "menu-label", "Add a project…"));
   add.addEventListener("click", () => { closeMenus(); addProject(); });
-  let shown      = [], at = -1;
+  const folders = el("button", "project-add");
+  folders.type = "button";
+  folders.append(icon("folder"), el("span", "menu-label", "Additional folders…"));
+  folders.addEventListener("click", () => { closeMenus(); additionalDirectories("manage"); });
+  let shown        = [], at = -1;
   const pick = (p     ) => { closeMenus(); openFolder(p.path); };
   const mark = () => list.querySelectorAll("button").forEach((b     , i     ) => {
     b.classList.toggle("on", i === at);
@@ -616,8 +759,8 @@ function pickProject(anchor     ) {
     const q = search.value.trim().toLowerCase();
     shown = projects.filter((p) => !q || `${p.name} ${p.path || ""}`.toLowerCase().includes(q));
     list.replaceChildren();
-    shown.forEach((p     , i     ) => {
-      const current = p.path === view.cwd;
+    shown.forEach((p, i) => {
+      const current = p.path === place();
       const row = el("button", (current ? "current" : "") + (p.path === null ? " loose" : ""));
       row.type = "button";
       row.tabIndex = -1;
@@ -634,10 +777,10 @@ function pickProject(anchor     ) {
       list.append(row);
     });
     if (!shown.length) list.append(el("p", "empty", "No project matches"));
-    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p     ) => p.path === view.cwd);
+    at = q ? (shown.length ? 0 : -1) : shown.findIndex((p) => p.path === place());
     mark();
   };
-  const keys      = (event     ) => {
+  const keys = (event     ) => {
     if (event.isComposing) return;
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
       event.preventDefault();
@@ -654,6 +797,7 @@ function pickProject(anchor     ) {
   const searchable = projects.length > 6;             // a handful is read at a glance; a search would only crowd it
   if (searchable) pop.append(search);
   pop.append(list, add);
+  if (view.cwd) pop.append(folders);
   draw();
   document.body.append(pop);
   const box = anchor.getBoundingClientRect();

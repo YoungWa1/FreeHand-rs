@@ -1,5 +1,53 @@
 use super::*;
 
+/// `terminals.windows_shell` (0.2.0): on Windows the shell is `$SHELL` when it names a program (with `--login -i`
+/// for the three shells that take them), else `pwsh`/`powershell` with `-NoLogo`, else `%COMSPEC%`/`cmd.exe`.
+/// The choice is made from this machine's environment, so the branch it took is checked against the same inputs.
+#[test]
+fn the_windows_shell_prefers_shell_then_powershell_then_cmd() {
+    let (program, args) = shell();
+    #[cfg(windows)]
+    {
+        let named = std::env::var_os("SHELL")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file());
+        match named {
+            Some(named) => {
+                assert_eq!(program, named, "a $SHELL that is a file wins");
+                let stem = named
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                let expected: Vec<std::ffi::OsString> = if matches!(stem.as_str(), "bash" | "zsh" | "sh") {
+                    vec!["--login".into(), "-i".into()]
+                } else {
+                    Vec::new()
+                };
+                assert_eq!(args, expected, "login flags belong to the three shells that take them");
+            }
+            None => {
+                let powershell = freehand_workbench::workbench::which_path("pwsh")
+                    .or_else(|| freehand_workbench::workbench::which_path("powershell"));
+                match powershell {
+                    Some(found) => {
+                        assert_eq!(program, found, "PowerShell is the system's own terminal");
+                        assert_eq!(args, vec![std::ffi::OsString::from("-NoLogo")]);
+                    }
+                    None => {
+                        assert_eq!(args, Vec::<std::ffi::OsString>::new(), "cmd takes no arguments");
+                        assert!(program.to_string_lossy().to_lowercase().ends_with("cmd.exe"));
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(unix)]
+    {
+        assert_eq!(args, vec![std::ffi::OsString::from("-i")], "an interactive shell");
+        assert!(!program.to_string_lossy().is_empty());
+    }
+}
+
 #[test]
 fn terminal_ids_are_uuid4_hex() {
     let id = terminal_id();
@@ -93,7 +141,15 @@ fn closing_a_terminal_kills_a_grandchild_that_outlived_the_shell() {
 
     let probe = PingProbe::new();
     let cwd = std::env::temp_dir();
-    let terminal = Terminal::spawn(&cwd, "probe", "probe", 30, 100).expect("spawn the probe terminal");
+    // The probe script is `cmd` syntax (`start /b … & exit`). `terminals.windows_shell` (0.2.0) picks `$SHELL`
+    // first and PowerShell next, so the shell under test would be whichever the person's environment names — pin
+    // `cmd` here instead, which is the interpreter the probe below is written for.
+    let program = std::env::var_os("COMSPEC")
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from("cmd.exe"));
+    let terminal =
+        Terminal::spawn_with(&program, &[], &cwd, "probe", "probe", 30, 100).expect("spawn the probe terminal");
     let line = format!(
         "start /b \"\" \"{}\" -n 60 127.0.0.1 >nul & exit\r",
         probe.exe.display()

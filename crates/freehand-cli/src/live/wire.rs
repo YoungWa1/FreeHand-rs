@@ -81,7 +81,10 @@ pub(crate) fn history_events(dir: &Path) -> Vec<Value> {
                 queued,
                 images,
                 ts,
+                ..
             } => {
+                // `pictures` (0.2.0, `export._with_pictures`) is only filled when an export asks to bind the images
+                // folder; a live session's timeline carries the count above and no paths.
                 // A queued message joined the running turn; only a fresh one starts a new one (`ui.Interactive.expand_last`).
                 if !queued {
                     close(&mut events, &mut open, started, last);

@@ -26,6 +26,8 @@ body line
 
 ````console
 $ tail -n 5
+````
+
 ---
 
 3 model calls · 2 tool calls · input 0 tokens (0% cached) · output 12 · $0.00 at API prices

@@ -33,6 +33,82 @@ fn usage_limit_text() -> String {
     "Usage limit reached on your ChatGPT plan (or on Freehand's share of it). Manage usage: https://chatgpt.com/settings/usage".to_string()
 }
 
+/// `providers.Responses.PERSISTENT_MODELS` (0.2.0): the models that accept `reasoning_effort: "persistent"`.
+///
+/// The list lives on the provider class upstream; the agent is the only reader, so it is spelled here rather than
+/// adding a provider-layer surface nothing else would use.
+pub const PERSISTENT_MODELS: [&str; 1] = ["gpt-6.3-astra"];
+
+/// `agent.PERSISTENT_UNAVAILABLE` (0.2.0): the sentence for a session that asks for `persistent` where it cannot work.
+pub const PERSISTENT_UNAVAILABLE: &str = "Persistent requires a supported model and an OpenAI Responses API key.";
+
+/// `agent.DEADLINE_EXPIRED` (0.2.0): the sentence for a reasoning deadline the service reports as exceeded.
+pub const DEADLINE_EXPIRED: &str = "The Persistent reasoning deadline expired.";
+
+/// `agent.supports_persistent(cfg)` (0.2.0): whether this config can select `reasoning_effort: "persistent"`.
+///
+/// The model name alone does not establish hosted clock support on a gateway or a ChatGPT plan: the request must go
+/// to OpenAI's own Responses endpoint with an API key, not through a `gateway`, not to another base address, and not
+/// signed by the ChatGPT login.
+pub fn supports_persistent(cfg: &Value) -> bool {
+    let provider = cfg
+        .get("provider")
+        .and_then(Value::as_str)
+        .filter(|name| !name.is_empty())
+        .unwrap_or(freehand_providers::RESPONSES);
+    if provider != freehand_providers::RESPONSES {
+        return false;
+    }
+    if !cfg
+        .get("model")
+        .and_then(Value::as_str)
+        .is_some_and(|model| PERSISTENT_MODELS.contains(&model))
+    {
+        return false;
+    }
+    if cfg.get("gateway").is_some_and(freehand_core::py::truthy) {
+        return false;
+    }
+    let own = freehand_providers::provider::Provider::Responses.api_base();
+    let base = cfg
+        .get("api_base")
+        .and_then(Value::as_str)
+        .filter(|base| !base.is_empty())
+        .unwrap_or(own);
+    if base.trim_end_matches('/') != own.trim_end_matches('/') {
+        return false;
+    }
+    let auth = cfg
+        .get("auth")
+        .and_then(Value::as_str)
+        .filter(|mode| !mode.is_empty())
+        .unwrap_or("auto");
+    if !matches!(auth, "auto" | "api_key") {
+        return false;
+    }
+    !crate::send_client::plan_signs_for(cfg)
+}
+
+/// `agent.latest_deadline(items)` (0.2.0): the newest `reasoning_deadline` item that carries a deadline.
+///
+/// The transcript's Persistent clock is one item the service wrote; every later request must still show it, which is
+/// why compaction re-inserts it and an edit that removes it stops the run.
+pub fn latest_deadline(items: &[Value]) -> Option<Value> {
+    items
+        .iter()
+        .rev()
+        .find(|item| {
+            item.get("type").and_then(Value::as_str) == Some("reasoning_deadline")
+                && item.get("deadline").is_some_and(freehand_core::py::truthy)
+        })
+        .cloned()
+}
+
+/// `agent.Agent.__init__`'s `self.cfg.get("reasoning_effort") == "persistent"` (0.2.0).
+pub fn persistent_requested(cfg: &Value) -> bool {
+    cfg.get("reasoning_effort").and_then(Value::as_str) == Some("persistent")
+}
+
 /// The control surface: what a second thread (the TUI, the web server, a signal handler) is allowed to do to a
 /// running agent. Deliberately small — cancel, and a queue of messages typed while the model was working.
 ///
@@ -114,15 +190,25 @@ impl SteerHandle {
 
     /// `Agent.unqueue` for a message that went to the live-turn handle: take the newest exact text back.
     pub fn unqueue(&self, text: &str) -> bool {
-        let mut inbox = self.inbox.lock().unwrap_or_else(|error| error.into_inner());
-        for index in (0..inbox.len()).rev() {
-            if inbox[index].text == text {
-                inbox.remove(index);
-                return true;
-            }
-        }
-        false
+        self.withdraw_pending(text).is_some()
     }
+
+    /// `withdraw_pending` (`agent.Agent.withdraw_pending`, 0.2.0): take the newest exact text back and hand its
+    /// image parts to the caller, so a withdrawn message can be put back in the composer complete.
+    pub fn withdraw_pending(&self, text: &str) -> Option<Vec<Value>> {
+        withdraw_from(&self.inbox, text)
+    }
+}
+
+/// The body both `unqueue`/`withdraw_pending` share: the newest exact match, with its images.
+fn withdraw_from(inbox: &Mutex<Vec<PendingMessage>>, text: &str) -> Option<Vec<Value>> {
+    let mut inbox = inbox.lock().unwrap_or_else(|error| error.into_inner());
+    for index in (0..inbox.len()).rev() {
+        if inbox[index].text == text {
+            return Some(inbox.remove(index).images);
+        }
+    }
+    None
 }
 
 /// `Agent.queue_message`'s body, shared by the agent and a [`SteerHandle`] so both see one inbox.
@@ -405,6 +491,12 @@ pub struct Agent {
     /// `providers.Copilot._ceiling` / `_applied` (0.1.6): the configured window ceiling and the last applied state.
     copilot_ceiling: Option<u64>,
     copilot_applied: Option<(String, Option<u64>)>,
+    /// `self.user_input` (`agent.Agent.__init__`, 0.2.0): only interfaces that can collect answers install this
+    /// tool. `None` keeps the session exactly as it was before the tool existed.
+    pub user_input: Option<Arc<crate::questions::Questions>>,
+    /// `self._interactive` (`agent.Agent.__init__`, 0.2.0): interactive until a run says otherwise. Moving between
+    /// the two re-reads `prompt.md`, because the prompt names the tools the session actually offers.
+    pub interactive: bool,
     /// The session's transport resources (H1): the call trace, the WebSocket state, the Copilot adapter, the HTTP
     /// carrier. Created once here and borrowed by every [`crate::send_client::SendClient`] the session builds, so
     /// the exclusive `calltrace.lock` is taken once per session instead of blocking 3 s on every later turn.
@@ -432,6 +524,12 @@ impl Agent {
             .and_then(Value::as_object)
             .is_some_and(|map| !map.is_empty());
         let store = TranscriptStore::load_with_meta(dir, &mut meta);
+        // `agent.Agent.load_state` (0.2.0): `self._edit_tail = list(meta.get("transcript_edit_tail", ())) if
+        // self.edited_pending else []` — without a pending edit the tail means nothing, so it is dropped here
+        // rather than carried into the next save.
+        if !store.edited_pending {
+            turn::set_edit_tail(&mut meta, None);
+        }
         // `agent.Agent.load_state`: True when a previous state existed (meta dict or transcript items).
         let resumed = has_meta || !store.items.is_empty();
         Ok(Self {
@@ -458,6 +556,8 @@ impl Agent {
             hooks: None,
             copilot_ceiling: None,
             copilot_applied: None,
+            user_input: None,
+            interactive: true,
             shared: crate::send_client::shared_for_session(dir),
         })
     }
@@ -580,8 +680,23 @@ impl Agent {
     async fn run_loop(&mut self, client: Arc<dyn ModelClient>, interactive: bool) -> RunOutcome {
         self.set_client(Arc::clone(&client));
         self.apply_copilot_window();
-        // `agent.Agent.run_turn`: a session can move between an interactive interface and a headless script.
+        // `agent.Agent.run_turn`: a session can move between an interactive interface and a headless script, and
+        // 0.2.0 re-reads the prompt on the way: the question tool is offered by interactive runs only.
+        if self.interactive != interactive {
+            self.interactive = interactive;
+            if self.user_input.is_some() {
+                self.reload_prompt();
+            }
+        }
         client.set_interactive(interactive);
+        // `Agent.tools` (`agent.Agent.tools`, 0.2.0): the schema follows the host, so the client carries it too.
+        self.apply_user_input_tool();
+        client.set_user_input(
+            self.user_input
+                .as_ref()
+                .filter(|_| self.interactive)
+                .map(|_| crate::questions::spec()),
+        );
         // `Agent.start()` (`agent.Agent.start`): a resumed session repairs calls a crash left unanswered before
         // the first request. Without it the request is invalid (400) and every later turn repeats the failure.
         if self.resumed {
@@ -661,6 +776,10 @@ impl Agent {
                 // `agent.Agent.__init__`: the interface's observer. A turn must not fail because a display did.
                 ctx.io.observer = observer;
                 ctx.io.hooks = self.hooks.clone();
+                // `agent.Agent.run_turn` (0.2.0): the question tool runs only for an interactive host that installed
+                // one; every other mode answers `unknown tool request_user_input`.
+                ctx.io.interactive = interactive;
+                ctx.io.user_input = self.user_input.clone();
                 if let Some(clock) = clock.as_ref() {
                     ctx.io.clock = Some(&**clock);
                 }
@@ -790,11 +909,13 @@ impl Agent {
             turn::adopt_edits(&mut ctx, "between turns").map_err(|failure| io::Error::other(failure.message))?;
             turn::flush_notes(&mut ctx);
             drop(ctx);
-            self.store.items.push(client.user_parts(text, &images));
+            let item = client.user_parts(text, &images);
+            self.push_user_item(item);
         } else {
             // No client yet (a `submit` before the session's first `run`): the Responses message shape is the
             // crate's default, and the notes are left for the first turn to flush.
-            self.store.items.push(turn::user_parts_message(text, &images));
+            let item = turn::user_parts_message(text, &images);
+            self.push_user_item(item);
         }
         let turn = self.meta_u64(meta::TURN);
         journal_event(
@@ -804,6 +925,12 @@ impl Agent {
         )?;
         set(&mut self.meta, meta::STATUS, json!("running"));
         self.save_transcript_with_images(true)?;
+        // `if self.edited_pending: self.save_meta()` (0.2.0): the message joined the provisional edit's tail, which
+        // lives in `meta` and must reach the disk with it.
+        if self.store.edited_pending {
+            let t0 = self.t0();
+            save_meta(&self.dir, &mut self.meta, t0)?;
+        }
         // `session.set_preview` (F27): remember the first line of the person's first message in session.json so a
         // session list or the TUI /resume can name an untitled session without re-reading every transcript.
         let has_preview = self
@@ -841,12 +968,48 @@ impl Agent {
             turn::adopt_edits(&mut ctx, "between turns").map_err(|failure| io::Error::other(failure.message))?;
             turn::flush_notes(&mut ctx);
             drop(ctx);
-            self.store.items.push(client.user_parts(text, &[]));
+            let item = client.user_parts(text, &[]);
+            self.push_user_item(item);
         } else {
-            self.store.items.push(turn::user_parts_message(text, &[]));
+            let item = turn::user_parts_message(text, &[]);
+            self.push_user_item(item);
         }
         journal_event(&self.dir, "user", json!({"text": text, "context_only": true}))?;
-        self.save_transcript_with_images(true)
+        self.save_transcript_with_images(true)?;
+        // `if self.edited_pending: self.save_meta()` (0.2.0) — the message is part of the edit's tail now.
+        if self.store.edited_pending {
+            let t0 = self.t0();
+            save_meta(&self.dir, &mut self.meta, t0)?;
+        }
+        Ok(())
+    }
+
+    /// `_append_user`'s `self._edit_tail.append(item)` half (`agent.Agent._append_user`, 0.2.0), for the paths that
+    /// append a user message outside the turn loop (`submit`, `add_user_context`).
+    fn push_user_item(&mut self, item: Value) {
+        self.store.items.push(item.clone());
+        if self.store.edited_pending {
+            let mut tail = turn::edit_tail(&self.meta);
+            tail.push(item);
+            turn::set_edit_tail(&mut self.meta, Some(&tail));
+        }
+    }
+
+    /// `cut_items(cut)` (`agent.Agent.cut_items`, 0.2.0): drop the items from `cut` on — and the same items from what
+    /// a rejected edit would put back.
+    ///
+    /// The tail is a suffix of the transcript, so the two are popped together: an item that is no longer in the
+    /// conversation must not come back through a rollback (`session.rewind`/`/undo` use this).
+    pub fn cut_items(&mut self, cut: usize) {
+        let cut = cut.min(self.store.items.len());
+        let mut tail = turn::edit_tail(&self.meta);
+        for item in self.store.items[cut..].iter().rev() {
+            if tail.last() == Some(item) {
+                tail.pop();
+            }
+        }
+        turn::set_edit_tail(&mut self.meta, Some(&tail));
+        self.store.items.truncate(cut);
     }
 
     /// `agent.observe(kind, **data)` (`agent.Agent.observe`): a display problem must never stop the agent.
@@ -887,6 +1050,56 @@ impl Agent {
         ));
     }
 
+    /// `agent.user_input` (`agent.Agent.__init__`, 0.2.0): install the host's question collector and offer the
+    /// `request_user_input` tool with it.
+    ///
+    /// Only an interface that can actually collect answers calls this — the terminal, the browser and the desktop
+    /// app. A headless run, a fixture, ACP or a benchmark never does, and their prompt and tool list stay exactly
+    /// as they were.
+    pub fn install_user_input(&mut self, questions: Arc<crate::questions::Questions>) {
+        self.user_input = Some(questions);
+        self.apply_user_input_tool();
+    }
+
+    /// `agent.Agent.load_prompt`'s 0.2.0 half: the prompt names the question tool and `cfg["tools"]` carries its
+    /// schema, but only while the session is interactive **and** a host installed one.
+    ///
+    /// `cfg["tools"]` is memory only (see [`load_prompt`]): the estimator and the usage fingerprint read it, the
+    /// request builders build their own list from the same `tool_specs`, and the session layer never writes it out.
+    fn apply_user_input_tool(&mut self) {
+        if !self.interactive || self.user_input.is_none() {
+            return;
+        }
+        let Some(map) = self.cfg.as_object_mut() else { return };
+        if let Some(Value::String(prompt)) = map.get_mut("prompt") {
+            // `self.prompt.replace("Tool: bash.", "Tools: bash, request_user_input.", 1)`: the first occurrence
+            // only, and only when the template really says that.
+            if prompt.contains("Tool: bash.") {
+                *prompt = prompt.replacen("Tool: bash.", "Tools: bash, request_user_input.", 1);
+            }
+        }
+        let spec = crate::questions::spec();
+        let name = spec.get("name").cloned().unwrap_or(Value::Null);
+        // `load_prompt` normally runs first (`Agent::open`); a config without a `tools` list gets none, exactly
+        // like a caller that never called `load_prompt` at all.
+        if let Some(Value::Array(tools)) = map.get_mut("tools") {
+            if !tools.iter().any(|tool| tool.get("name") == Some(&name)) {
+                tools.push(spec);
+            }
+        }
+    }
+
+    /// `agent.Agent.start`/`run_turn` (0.2.0): re-read `prompt.md` for the mode this run is in.
+    ///
+    /// Upstream reloads the prompt when `run_turn`'s `interactive` differs from `self._interactive`, which is what
+    /// removes `Tools: bash, request_user_input.` again when an interactive session becomes a headless script (and
+    /// puts it back the other way). It is public for the same reason upstream's `load_prompt` is: an interface that
+    /// changed a setting the prompt names calls it (`agent.Agent.load_prompt`).
+    pub fn reload_prompt(&mut self) {
+        load_prompt(&self.dir, &mut self.cfg);
+        self.apply_user_input_tool();
+    }
+
     /// `take_pending(limit=None)` (`agent.Agent.take_pending`): take queued messages with their images, in delivery order.
     pub fn take_pending(&self) -> Vec<PendingMessage> {
         let mut inbox = self.inbox.lock().unwrap_or_else(|error| error.into_inner());
@@ -903,14 +1116,17 @@ impl Agent {
     /// Upstream refuses when the live transport may already have swallowed the message; with no steering socket
     /// every queued message is still here, so the latest exact match is always removable.
     pub fn unqueue(&self, text: &str) -> bool {
-        let mut inbox = self.inbox.lock().unwrap_or_else(|error| error.into_inner());
-        for index in (0..inbox.len()).rev() {
-            if inbox[index].text == text {
-                inbox.remove(index);
-                return true;
-            }
-        }
-        false
+        self.withdraw_pending(text).is_some()
+    }
+
+    /// `withdraw_pending(text)` (`agent.Agent.withdraw_pending`, 0.2.0): take the latest matching message back and
+    /// return its image parts. `Some(vec![])` is a text-only message; `None` is "nothing matched".
+    ///
+    /// Upstream's extra refusal (`if self._steer is not None and not images: return None`) is the steering caveat
+    /// above: this port keeps no per-message record of what the live transport already took, so the newest exact
+    /// match is always withdrawable.
+    pub fn withdraw_pending(&self, text: &str) -> Option<Vec<Value>> {
+        withdraw_from(&self.inbox, text)
     }
 
     /// `steered(texts)` (`agent.Agent.steered`): messages a *running* response took in mid-turn.
@@ -948,7 +1164,11 @@ impl Agent {
         if captured != self.store.items {
             self.store.items = captured;
         }
-        save_transcript(&mut self.store, &self.dir, &mut self.meta, good)
+        let edited_pending = self.store.edited_pending;
+        save_transcript(&mut self.store, &self.dir, &mut self.meta, good)?;
+        // `Agent.save_transcript` (0.2.0): `transcript_edit_tail` follows `transcript_edit_pending` in `meta`.
+        turn::sync_edit_tail(&mut self.meta, edited_pending);
+        Ok(())
     }
 
     /// `finish()`: the journal's `finish` event, `result.md`, and the final `save_transcript` + `save_meta`.
@@ -1087,6 +1307,10 @@ impl Agent {
             return Ok(false);
         }
         self.store = TranscriptStore::load_with_meta(&self.dir, &mut self.meta);
+        // `load_state` again: the tail belongs to a pending edit, and this store may not have one.
+        if !self.store.edited_pending {
+            turn::set_edit_tail(&mut self.meta, None);
+        }
         self.context_est = None;
         Ok(true)
     }
@@ -1123,6 +1347,9 @@ impl Agent {
         let _ = self
             .store
             .load_transcript_if_edited(&self.dir, &mut self.meta, &mut self.notes, "between turns");
+        // `self._edit_tail.clear()` (`agent.Agent.switch_api`, 0.2.0): the transcript is about to be converted to
+        // another API's format, so any tail a rejected edit would have put back no longer applies.
+        turn::set_edit_tail(&mut self.meta, None);
         switch_api_state(
             &self.dir,
             &mut self.cfg,

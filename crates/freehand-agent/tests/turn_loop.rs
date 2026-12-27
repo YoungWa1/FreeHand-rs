@@ -507,18 +507,21 @@ async fn an_incomplete_reply_makes_the_loop_call_again() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// 5. A-M3-07: an edit adopted mid-turn keeps this turn's tail, and `saved_len` was not updated early
+// 5. A-M3-07 (0.2.0): an edit adopted mid-turn replaces what the file held and keeps only the unsaved tail
 
 #[tokio::test]
-async fn mid_turn_edit_puts_the_edit_first_and_keeps_the_tail() {
+async fn mid_turn_edit_replaces_the_saved_history_and_keeps_only_the_unsaved_tail() {
     let _gate = bash_gate();
     let (dir, mut store, mut meta, cfg) = init("midturn", vec![user("task")]);
     // The person edits the transcript between turns: two items, while `saved_len` is still 1.
     let edited_before = json!({"items": [user("edited-a"), user("edited-b")]});
     std::fs::write(dir.path().join("transcript.json"), py_dumps_indent(&edited_before)).unwrap();
 
-    // During the turn, bash edits it again. If `saved_len` had been moved to 2 when the first edit was adopted,
-    // the second adoption would take only items[2..] and `edited-b` would silently disappear.
+    // During the turn, bash replaces the file with a single item. 0.2.0 moved `saved_len` to what the file held
+    // when the first edit was adopted (2), so this second adoption takes `items[2:]` — the unsaved tail — and the
+    // file's own content replaces `edited-a`/`edited-b`. `edited-b` is gone because the newest edit removed it
+    // (`agent.Agent.load_transcript_if_edited`: "What the file now holds, so that a second edit before the next save
+    // takes only the items added after it").
     let command = edit_command(&dir.path().join("transcript.json"), "edited-c");
     let client = ScriptedClient::new(vec![
         Ok(calls_reply(vec![bash_call("c1", &command)])),
@@ -537,9 +540,8 @@ async fn mid_turn_edit_puts_the_edit_first_and_keeps_the_tail() {
     assert_eq!(end, TurnEnd::Replied);
     assert_eq!(meta["transcript_edits"], 2, "two adopted edits");
 
-    // Edits first, then this turn's tail (the function call and its output).
+    // The edit's own content first, then this turn's tail (the function call and its output).
     assert_eq!(item_text(&store.items[0]), "edited-c");
-    assert_eq!(item_text(&store.items[1]), "edited-b");
     assert!(
         store
             .items
@@ -548,15 +550,23 @@ async fn mid_turn_edit_puts_the_edit_first_and_keeps_the_tail() {
         "the current turn's call must survive the second adoption: {:?}",
         store.items
     );
+    assert!(
+        !store.items.iter().any(|item| item_text(item) == "edited-b"),
+        "the newest edit replaced the file; items it removed do not come back: {:?}",
+        store.items
+    );
 
-    // The request after the edit carries the edited items in front and the tail after them.
+    // The request after the edit carries the edit's items in front and the tail after them.
     let next = client.request(1);
     assert_eq!(item_text(&next[0]), "edited-c");
-    assert_eq!(item_text(&next[1]), "edited-b");
     assert!(
         next.iter()
             .any(|item| item["type"] == "function_call" && item["call_id"] == "c1"),
         "the function call must be in the tail: {next:?}"
+    );
+    assert!(
+        !next.iter().any(|item| item_text(item) == "edited-b"),
+        "the request must not carry what the newest edit removed: {next:?}"
     );
 
     let edits: Vec<Value> = journal(dir.path())

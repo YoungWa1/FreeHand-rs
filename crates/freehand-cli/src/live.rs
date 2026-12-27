@@ -1213,6 +1213,15 @@ pub fn open(
     let live = live(&dir, cwd, cfg, fresh);
     live.session.set_width(size.0);
     let mut app = freehand_tui::app::App::with_parts(size.0, size.1, mode, Box::new(live.session), Box::new(live.turn));
+    // `ui.Interactive.run`: the release notice comes before the first prompt, and today's check starts in the
+    // background. Only this interactive entry calls it; a `-p` run never does (`updates`).
+    if let Some(line) = crate::updates::notice(&settings, &paths::home(), freehand_core::PRODUCT_VERSION) {
+        app.reset_and_replay(&freehand_tui::app::ScreenReset {
+            notice: Some(line),
+            ..Default::default()
+        });
+    }
+    crate::updates::check_later(&settings, &paths::home());
     // `inputs.ProjectHistory(auth.home()/history, cwd)` (`ui.Interactive.open`): every TTY interface shares one history
     // file; a pipe has no input area to remember.
     if mode != freehand_tui::input::Mode::Pipe {

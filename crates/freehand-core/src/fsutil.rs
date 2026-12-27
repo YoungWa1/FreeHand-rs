@@ -75,12 +75,75 @@ fn write_through(tmp: &Path, path: &Path, bytes: &[u8]) -> io::Result<()> {
             return Err(error);
         }
     }
-    if let Err(error) = std::fs::rename(tmp, path) {
+    if let Err(error) = rename_over(tmp, path) {
         let _ = std::fs::remove_file(tmp);
         return Err(error);
     }
     sync_parent(path);
     Ok(())
+}
+
+/// `os.replace`, waited out on Windows (`osutil.replace`).
+///
+/// Windows cannot replace the destination in the instant another process — or a virus scanner — has it open, and it
+/// reports that as a plain permission error rather than a distinct "busy" one. Upstream retries for a second
+/// (`40 × 25 ms`) instead of failing a save that would have succeeded a moment later; POSIX `rename` never needed it.
+fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
+    #[cfg(windows)]
+    {
+        const ATTEMPTS: usize = 40;
+        for attempt in 0..ATTEMPTS {
+            match std::fs::rename(from, to) {
+                Ok(()) => return Ok(()),
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied && attempt + 1 < ATTEMPTS => {
+                    std::thread::sleep(std::time::Duration::from_millis(25));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!()
+    }
+    #[cfg(not(windows))]
+    {
+        std::fs::rename(from, to)
+    }
+}
+
+/// `osutil.read_bytes`: a whole file, waiting out the Windows replacement window (`osutil._read`).
+///
+/// Windows can briefly deny reads while another process replaces a state file. Upstream does not treat that as
+/// "missing" or "corrupt": it retries for up to a second (`40` attempts, `5 ms` then `20 ms`) before giving up. Only
+/// a `PermissionError` is retried — a missing file stays `NotFound` on the first attempt, because every caller
+/// distinguishes the two.
+pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
+    retry_read(path, |path| std::fs::read(path))
+}
+
+/// `osutil.read_text`: [`read_bytes`] as UTF-8 text (upstream's `read_text(encoding="utf-8")`).
+pub fn read_text(path: &Path) -> io::Result<String> {
+    retry_read(path, |path| std::fs::read_to_string(path))
+}
+
+fn retry_read<T>(path: &Path, read: impl Fn(&Path) -> io::Result<T>) -> io::Result<T> {
+    #[cfg(windows)]
+    {
+        const ATTEMPTS: usize = 40;
+        for attempt in 0..ATTEMPTS {
+            match read(path) {
+                Ok(value) => return Ok(value),
+                Err(error) if error.kind() == io::ErrorKind::PermissionDenied && attempt + 1 < ATTEMPTS => {
+                    let pause = if attempt < 20 { 5 } else { 20 };
+                    std::thread::sleep(std::time::Duration::from_millis(pause));
+                }
+                Err(error) => return Err(error),
+            }
+        }
+        unreachable!()
+    }
+    #[cfg(not(windows))]
+    {
+        read(path)
+    }
 }
 
 /// `fsync` the directory holding `path` so the rename is durable. Best effort: a platform or filesystem that refuses
@@ -243,5 +306,48 @@ mod tests {
             Path::new("/a/b/transcript.json.tmp")
         );
         assert_eq!(tmp_path(Path::new("/a/b/journal")), Path::new("/a/b/journal.tmp"));
+    }
+
+    /// `read_text` / `read_bytes` (`osutil.read_text` / `read_bytes`): the bytes the file holds, and `NotFound` —
+    /// not a retried error — for a file that is not there.
+    #[test]
+    fn reading_gives_the_bytes_and_a_missing_file_stays_not_found() {
+        let dir = temp_dir("read");
+        let path = dir.join("state.json");
+        std::fs::write(&path, "{\"a\": 1}").expect("the temp dir is writable");
+        assert_eq!(read_text(&path).expect("the file exists"), "{\"a\": 1}");
+        assert_eq!(read_bytes(&path).expect("the file exists"), b"{\"a\": 1}");
+        let missing = read_text(&dir.join("absent.json")).expect_err("the file is not there");
+        assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// On Windows a destination held open with no sharing cannot be replaced at that instant; `osutil.replace` waits
+    /// for it (up to a second) instead of failing the save, so the replacement lands once the handle is closed.
+    #[cfg(windows)]
+    #[test]
+    fn a_replacement_waits_out_a_handle_on_the_destination() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = temp_dir("locked");
+        let path = dir.join("session.json");
+        write_atomic(&path, b"first").expect("the first write succeeds");
+        // `share_mode(0)`: no other open, read, write or delete while it is held — the same window a virus scanner
+        // opens, which is what the retry exists for.
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the file can be held exclusively");
+        let target = path.clone();
+        let writer = std::thread::spawn(move || write_atomic(&target, b"second"));
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        drop(held);
+        writer
+            .join()
+            .expect("the writer thread finishes")
+            .expect("the rename is retried until the handle closes");
+        assert_eq!(std::fs::read(&path).expect("the file exists"), b"second");
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

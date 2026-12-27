@@ -13,6 +13,23 @@ use serde_json::{Map, Value};
 /// (`providers.Responses.digest`).
 const UNSENT_ID: [&str; 3] = ["message", "reasoning", "function_call"];
 
+/// The models the Persistent reasoning mode runs on (`providers.Responses.PERSISTENT_MODELS`, 0.2.0).
+pub const PERSISTENT_MODELS: [&str; 1] = ["gpt-6.3-astra"];
+
+/// The hosted-clock items of a Persistent session (`providers.Responses.TIMING`, 0.2.0).
+///
+/// They belong to the live clock a persistent call runs on: an ordinary request must not carry them, or the service
+/// reads a replay of another session's timing. Under `reasoning_effort: "persistent"` they stay.
+pub const TIMING: [&str; 4] = [
+    "reasoning_deadline",
+    "current_time_reminder",
+    "clock_call",
+    "clock_call_output",
+];
+
+/// `reasoning_effort: "persistent"` (`providers.Responses.body`, 0.2.0): the one effort value that is not a level.
+pub const PERSISTENT_EFFORT: &str = "persistent";
+
 /// The request body for one call.
 ///
 /// * `items` is the transcript as the runtime holds it (already in Responses format).
@@ -29,6 +46,8 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
         .filter(|v| py_truthy(v))
         .cloned()
         .unwrap_or_else(|| Value::String("medium".into()));
+    // `persistent = effort == "persistent"` (`providers.Responses.body`, 0.2.0): a mode, not a level.
+    let persistent = effort.as_str() == Some(PERSISTENT_EFFORT);
 
     // `model, instructions, input, tools, parallel_tool_calls, reasoning, store, include, stream`
     let mut body = Map::new();
@@ -40,7 +59,7 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
         "instructions".into(),
         cfg_get(cfg, "prompt").cloned().unwrap_or(Value::Null),
     );
-    body.insert("input".into(), Value::Array(sendable_input(items)));
+    body.insert("input".into(), Value::Array(sendable_input(items, persistent)));
     body.insert("tools".into(), Value::Array(tools.to_vec()));
     body.insert(
         "parallel_tool_calls".into(),
@@ -59,6 +78,25 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
         Value::Bool(cfg_get(cfg, "stream").map(py_truthy).unwrap_or(true) || plan),
     );
 
+    if persistent {
+        // A separate summary request must not start its own clock. The task replays its original cutoff.
+        // `cfg["compacting"]` is the port's `getattr(agent, "_compacting", False)`: the compaction request is built
+        // through this same function, one call up.
+        if cfg_get(cfg, "compacting").map(py_truthy).unwrap_or(false) {
+            body.shift_remove("reasoning");
+        } else {
+            // A persistent call carries the experimental reasoning block and the hosted clock tool *instead of* a
+            // plain effort level.
+            body.insert(
+                "reasoning".into(),
+                serde_json::json!({"experimental": {"persistent": {"deadline": "24h"}}}),
+            );
+            let mut extended = tools.to_vec();
+            extended.push(serde_json::json!({"type": "clock"}));
+            body.insert("tools".into(), Value::Array(extended));
+        }
+    }
+
     // Conditional keys keep their upstream order: service_tier, reasoning.summary, prompt_cache_key,
     // max_output_tokens (`providers.Responses.sendable`).
     if let Some(tier) = cfg_get(cfg, "service_tier").filter(|v| !v.is_null()) {
@@ -66,6 +104,7 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
         // send it", a value goes through verbatim (e.g. `"priority"`).
         body.insert("service_tier".into(), tier.clone());
     }
+    // `and "reasoning" in body` (0.2.0): a compaction request popped the block, so there is nothing to summarise.
     if let Some(summary) = cfg_get(cfg, "reasoning_summary").filter(|v| py_truthy(v)) {
         if let Some(Value::Object(reasoning)) = body.get_mut("reasoning") {
             reasoning.insert("summary".into(), summary.clone());
@@ -92,13 +131,23 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
 
 /// What of the transcript can go out: a reasoning item verifies only by its encrypted content, so one without it
 /// (cut off, or written by hand) would fail every later request; it stays in the transcript (`providers.Anthropic.materialize_images.content`).
-fn sendable_input(items: &[Value]) -> Vec<Value> {
+///
+/// 0.2.0 (`providers.Responses.body`): the hosted-clock items ([`TIMING`]) go out only under `persistent`; on any
+/// other effort they are another session's timing and are left behind.
+fn sendable_input(items: &[Value], persistent: bool) -> Vec<Value> {
     items
         .iter()
         .filter(|it| {
             !(is_object(it)
                 && it.get("type").and_then(Value::as_str) == Some("reasoning")
                 && !py_truthy(it.get("encrypted_content").unwrap_or(&Value::Null)))
+        })
+        .filter(|it| {
+            persistent
+                || !it
+                    .get("type")
+                    .and_then(Value::as_str)
+                    .is_some_and(|kind| TIMING.contains(&kind))
         })
         .map(strip_id)
         .collect()
@@ -229,5 +278,89 @@ mod tests {
     fn a_prefix_with_an_account_renames_the_model() {
         let cfg = json!({"model": "gw-gpt", "accounts": {"gw-": "team"}, "prompt": "p", "session_id": "s"});
         assert_eq!(request_body(&[], &cfg, &[])["model"], "gw/gpt@team");
+    }
+
+    /// 0.2.0 (`providers.Responses.body`): `reasoning_effort: "persistent"` sends the experimental reasoning block
+    /// with the 24h deadline and the hosted `clock` tool, instead of a plain effort level.
+    #[test]
+    fn persistent_effort_sends_its_own_reasoning_block_and_the_clock_tool() {
+        let cfg = json!({
+            "model": "gpt-6.3-astra",
+            "prompt": "p",
+            "session_id": "s",
+            "reasoning_effort": "persistent",
+            "reasoning_summary": "auto",
+        });
+        let tools = vec![json!({"type": "function", "name": "bash"})];
+        let body = request_body(&[], &cfg, &tools);
+        assert_eq!(
+            body["reasoning"],
+            json!({"experimental": {"persistent": {"deadline": "24h"}}, "summary": "auto"})
+        );
+        // The clock tool is appended after the caller's own; the caller's list is not mutated.
+        assert_eq!(
+            body["tools"],
+            json!([{"type": "function", "name": "bash"}, {"type": "clock"}])
+        );
+        assert_eq!(tools.len(), 1);
+        // The key keeps its place in the upstream order (`reasoning` between `parallel_tool_calls` and `store`).
+        let keys: Vec<_> = body.as_object().unwrap().keys().map(String::as_str).collect();
+        assert_eq!(
+            keys,
+            [
+                "model",
+                "instructions",
+                "input",
+                "tools",
+                "parallel_tool_calls",
+                "reasoning",
+                "store",
+                "include",
+                "stream",
+                "prompt_cache_key"
+            ]
+        );
+    }
+
+    /// The summary request of a compaction must not start a second clock: upstream pops `reasoning` entirely, and the
+    /// `reasoning_summary` that follows only applies when the key is still there.
+    #[test]
+    fn a_compacting_request_drops_the_reasoning_block_and_its_summary() {
+        let cfg = json!({
+            "model": "gpt-6.3-astra",
+            "prompt": "p",
+            "session_id": "s",
+            "reasoning_effort": "persistent",
+            "reasoning_summary": "auto",
+            "compacting": true,
+        });
+        let tools = vec![json!({"type": "function", "name": "bash"})];
+        let body = request_body(&[], &cfg, &tools);
+        assert!(body.get("reasoning").is_none(), "{body}");
+        // No clock tool either: the summary request is not a persistent call.
+        assert_eq!(body["tools"], json!([{"type": "function", "name": "bash"}]));
+    }
+
+    /// The clock items of a persistent session stay in the request only under `persistent`; on any other effort
+    /// they are timing from another call and are dropped, while ordinary items go out as usual.
+    #[test]
+    fn timing_items_are_sent_only_under_persistent() {
+        let items = vec![
+            json!({"type": "reasoning_deadline", "deadline": "2027-01-01T00:00:00Z"}),
+            json!({"type": "clock_call", "id": "c1"}),
+            json!({"type": "clock_call_output", "call_id": "c1", "output": "now"}),
+            json!({"type": "current_time_reminder", "text": "now"}),
+            json!({"type": "message", "role": "user", "id": "m1", "content": []}),
+        ];
+        let high = json!({"model": "m", "prompt": "p", "session_id": "s", "reasoning_effort": "high"});
+        let sent = request_body(&items, &high, &[]);
+        assert_eq!(sent["input"].as_array().unwrap().len(), 1);
+        assert_eq!(sent["input"][0]["role"], "user");
+
+        let persistent = json!({"model": "m", "prompt": "p", "session_id": "s", "reasoning_effort": "persistent"});
+        let kept = request_body(&items, &persistent, &[]);
+        assert_eq!(kept["input"].as_array().unwrap().len(), 5);
+        assert_eq!(kept["input"][0]["type"], "reasoning_deadline");
+        assert_eq!(kept["input"][3]["type"], "current_time_reminder");
     }
 }

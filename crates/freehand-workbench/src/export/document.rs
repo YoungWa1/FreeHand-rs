@@ -21,53 +21,76 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
     } else {
         info.title.clone()
     };
-    let mut images = stored_images(dir).into_iter();
 
     let mut out: Vec<String> = Vec::new();
-    for entry in timeline(dir) {
-        match entry {
-            TimelineEntry::User {
-                text,
-                queued,
-                images: count,
-                ..
-            } => {
-                let mut pictures = String::new();
-                for _ in 0..count {
-                    let Some(path) = images.next() else { break };
-                    pictures.push_str(&image_tag(&path));
-                }
-                let label = if queued {
-                    "You · sent while the model worked"
-                } else {
-                    "You"
-                };
-                out.push(format!(
-                    "<div class=\"entry\"><div class=\"label\">{label}</div>\
-                     <div class=\"you\">{}</div>{pictures}</div>",
-                    escape_html(&text)
-                ));
-            }
-            TimelineEntry::Shared { text } => out.push(format!(
-                "<div class=\"entry\"><div class=\"label\">You · shared output</div><pre class=\"out\">{}</pre></div>",
+    // `export.export_html`: the work between the person's message and the reply is folded into one line, and the
+    // turn's clock runs from that message to the last thing that happened in it.
+    let mut turn: Vec<TurnItem> = Vec::new();
+    let mut began = 0.0f64;
+    let mut ended = 0.0f64;
+
+    for entry in timeline_full(dir, None, 0, Some(0)) {
+        if let TimelineEntry::User {
+            text,
+            queued,
+            pictures,
+            ts,
+            ..
+        } = entry
+        {
+            out.extend(folded_turn(&turn, if began != 0.0 { ended - began } else { 0.0 }));
+            turn.clear();
+            let at = py_float(Some(&ts));
+            began = at;
+            ended = at;
+            let pics: String = pictures.iter().map(|path| image_tag(path)).collect();
+            // as in the app: what the person sent is a bubble on the right, which says whose it is without a label
+            let label = if queued {
+                "<div class=\"label\">Sent while the model worked</div>"
+            } else {
+                ""
+            };
+            out.push(format!(
+                "<div class=\"entry mine\">{label}<div class=\"you\">{}</div>{pics}</div>",
                 escape_html(&text)
-            )),
-            TimelineEntry::Assistant { text, .. } => {
-                out.push(format!("<div class=\"entry reply\">{}</div>", markdown_to_html(&text)));
-            }
+            ));
+            continue;
+        }
+        ended = ended.max(entry_ts(&entry));
+        match entry {
+            TimelineEntry::Shared { text, .. } => turn.push(TurnItem {
+                kind: "shared",
+                html: format!(
+                    "<div class=\"entry\"><div class=\"label\">You · shared output</div><pre class=\"out\">{}</pre></div>",
+                    escape_html(&text)
+                ),
+            }),
+            TimelineEntry::Assistant { text, .. } => turn.push(TurnItem {
+                kind: "reply",
+                html: format!("<div class=\"entry reply\">{}</div>", markdown_to_html(&text)),
+            }),
             TimelineEntry::Tool { kind, args, result, .. } => match kind.as_str() {
-                "bash" => out.push(format!(
-                    "<div class=\"entry\">{}</div>",
-                    bash_entry(&args, result.as_ref())
-                )),
-                "apply_patch" => out.push(format!(
-                    "<div class=\"entry\">{}</div>",
-                    patch_entry(&args, result.as_ref(), &info)
-                )),
-                "view_image" => out.push(format!(
-                    "<div class=\"entry\">{}</div>",
-                    view_entry(&args, result.as_ref(), &info)
-                )),
+                "bash" => {
+                    let (failed, html) = bash_step(&args, result.as_ref());
+                    turn.push(TurnItem {
+                        kind: if failed { "failed" } else { "step" },
+                        html: format!("<div class=\"entry\">{html}</div>"),
+                    });
+                }
+                "apply_patch" => {
+                    let (failed, html) = patch_step(&args, result.as_ref(), &info);
+                    turn.push(TurnItem {
+                        kind: if failed { "failed" } else { "step" },
+                        html: format!("<div class=\"entry\">{html}</div>"),
+                    });
+                }
+                "view_image" => {
+                    let (failed, html) = view_step(&args, result.as_ref(), &info);
+                    turn.push(TurnItem {
+                        kind: if failed { "failed" } else { "step" },
+                        html: format!("<div class=\"entry\">{html}</div>"),
+                    });
+                }
                 // Any other tool has no row in the page, exactly as upstream renders nothing for it.
                 _ => {}
             },
@@ -77,10 +100,13 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
                 } else {
                     ""
                 };
-                out.push(format!(
-                    "<div class=\"entry done reply\">{}{cut}</div>",
-                    markdown_to_html(&summary)
-                ));
+                turn.push(TurnItem {
+                    kind: "reply",
+                    html: format!(
+                        "<div class=\"entry done reply\">{}{cut}</div>",
+                        markdown_to_html(&summary)
+                    ),
+                });
             }
             TimelineEntry::Edit {
                 you,
@@ -92,10 +118,19 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
                 images_before,
                 images_after,
             } => match viewed {
-                Some(viewed) => out.push(format!(
-                    "<div class=\"entry\">{}</div>",
-                    tool_row("", "View", &viewed_note(&viewed), "", "", false)
-                )),
+                Some(viewed) => turn.push(TurnItem {
+                    kind: "step",
+                    html: format!(
+                        "<div class=\"entry\">{}</div>",
+                        tool_step(
+                            &format!("View {}", viewed_note(&viewed)),
+                            "",
+                            "",
+                            false,
+                            false
+                        )
+                    ),
+                }),
                 None => {
                     let who = if you {
                         "You edited the context"
@@ -110,7 +145,10 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
                         Some(&images_before),
                         Some(&images_after),
                     );
-                    out.push(format!("<div class=\"note\">✂ {who}: {}</div>", escape_html(&note)));
+                    turn.push(TurnItem {
+                        kind: "note",
+                        html: format!("<div class=\"note\">✂ {who}: {}</div>", escape_html(&note)),
+                    });
                 }
             },
             TimelineEntry::Compaction {
@@ -126,32 +164,50 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
                     Some(&error),
                     fallback,
                 );
-                out.push(format!("<div class=\"note\">{}</div>", escape_html(&note)));
+                turn.push(TurnItem {
+                    kind: "note",
+                    html: format!("<div class=\"note\">{}</div>", escape_html(&note)),
+                });
             }
-            TimelineEntry::Interrupt { .. } => out.push("<div class=\"note\">Interrupted</div>".to_string()),
-            TimelineEntry::Refusal { .. } => {
-                out.push("<div class=\"note\">The model declined to continue</div>".to_string())
-            }
+            TimelineEntry::Interrupt { .. } => turn.push(TurnItem {
+                kind: "note",
+                html: "<div class=\"note\">Interrupted</div>".to_string(),
+            }),
+            TimelineEntry::Refusal { .. } => turn.push(TurnItem {
+                kind: "note",
+                html: "<div class=\"note\">The model declined to continue</div>".to_string(),
+            }),
             // `changes`, `step`, `turn_end` and `reasoning` have no row in the page (`docs/06 §5.5`).
             _ => {}
         }
     }
+    out.extend(folded_turn(&turn, if began != 0.0 { ended - began } else { 0.0 }));
 
-    let stats = stats_block(&info.meta);
+    let stats = stats_line(&info.meta);
     let started: String = info.created.replace('T', " ").chars().take(16).collect();
-    let head = format!(
-        "<header><h1>{}</h1><div class=\"meta\">{} · {} · {} · started {}</div></header>{}",
-        escape_html(&title),
-        escape_html(&config.get("model").map_or_else(String::new, |value| text(Some(value)))),
-        escape_html(
-            &config
-                .get("reasoning_effort")
-                .map_or_else(String::new, |value| text(Some(value)))
-        ),
-        escape_html(&info.cwd),
-        escape_html(&started),
-        stats
-    );
+    let about = [
+        config.get("model").map_or_else(String::new, |value| text(Some(value))),
+        config
+            .get("reasoning_effort")
+            .map_or_else(String::new, |value| text(Some(value))),
+        info.cwd.clone(),
+        started,
+    ];
+    let facts: Vec<String> = [&about[..], &stats[..]]
+        .iter()
+        .map(|line| {
+            line.iter()
+                .filter(|part| !part.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" · ")
+        })
+        .collect();
+    let mut head = format!("<header><h1>{}</h1>", escape_html(&title));
+    for line in facts.iter().filter(|line| !line.is_empty()) {
+        head.push_str(&format!("<div class=\"meta\">{}</div>", escape_html(line)));
+    }
+    head.push_str("</header>");
     let footer = format!(
         "<footer>Exported from Freehand {VERSION} on {:04}-{:02}-{:02} {:02}:{:02} · session {}</footer>",
         now.year,
@@ -164,68 +220,68 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
     format!(
         "<!doctype html><html lang=\"en\"><head><meta charset=\"utf-8\">\
          <meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\
-         <title>{} · Freehand</title><style>{CSS}</style></head><body><main>{head}{}{footer}</main></body></html>\n",
+         <title>{} · Freehand</title><style>{}</style></head><body><main>{head}{}{footer}</main></body></html>\n",
         escape_html(&title),
+        css(),
         out.join("\n")
     )
 }
 
-pub(crate) fn stats_block(meta: &Map<String, Value>) -> String {
-    let mut out = String::from("<div class=\"stats\">");
+/// `float(e.get("ts") or 0)` for one timeline entry: the entries that carry no time count as zero.
+fn entry_ts(entry: &TimelineEntry) -> f64 {
+    let ts = match entry {
+        TimelineEntry::Assistant { ts, .. }
+        | TimelineEntry::Reasoning { ts, .. }
+        | TimelineEntry::Finish { ts, .. }
+        | TimelineEntry::Interrupt { ts }
+        | TimelineEntry::TurnEnd { ts, .. } => Some(ts),
+        _ => None,
+    };
+    ts.map_or(0.0, |value| py_float(Some(value)))
+}
+
+/// `export.export_html`'s `count`: a number with thousands separators and its word in the plural where it is one.
+fn count(n: i64, word: &str) -> String {
+    format!("{} {word}{}", thousands(n), if n == 1 { "" } else { "s" })
+}
+
+/// `export.export_html`'s `stats`: the numbers that were the chips under the header are one line of the header now.
+pub(crate) fn stats_line(meta: &Map<String, Value>) -> Vec<String> {
     if meta.is_empty() {
-        // `export.export_html`: the wrapper is always written, even when no meta.json gave it any rows.
-        out.push_str("</div>");
-        return out;
+        return Vec::new();
     }
     let input = int_or_zero(meta.get("input_tokens"));
     let cached = if input != 0 {
         format!(
-            "{:.0}%",
+            " ({:.0}% cached)",
             100.0 * int_or_zero(meta.get("cached_tokens")) as f64 / input as f64
         )
     } else {
-        "–".to_string()
+        String::new()
     };
-    let cost_known = meta.get("cost_known").is_none_or(|value| py_truthy(Some(value)));
-    let cost = if cost_known {
-        format!(
-            "{}${:.2}",
-            if meta.get("auth").and_then(Value::as_str) == Some("chatgpt") {
-                "≈"
-            } else {
-                ""
-            },
-            py_float(meta.get("cost_usd"))
-        )
-    } else {
-        "unknown".to_string()
-    };
-    let label = if meta.get("auth").and_then(Value::as_str) == Some("chatgpt") {
-        "Cost at API prices"
-    } else {
-        "Cost"
-    };
-    let rows = [
-        ("Model calls", py_str_or(meta.get("model_calls"), "0")),
-        ("Tool calls", py_str_or(meta.get("tool_calls"), "0")),
-        ("Input tokens", thousands(input)),
-        ("Cached", cached),
-        ("Output tokens", thousands(int_or_zero(meta.get("output_tokens")))),
-        (label, cost),
-        ("Context edits", py_str_or(meta.get("transcript_edits"), "0")),
+    let plan = meta.get("auth").and_then(Value::as_str) == Some("chatgpt");
+    let mut stats = vec![
+        count(int_or_zero(meta.get("model_calls")), "model call"),
+        count(int_or_zero(meta.get("tool_calls")), "tool call"),
+        format!("{} tokens in{cached}", thousands(input)),
+        format!("{} out", thousands(int_or_zero(meta.get("output_tokens")))),
     ];
-    for (key, value) in rows {
-        out.push_str(&format!(
-            "<div class=\"stat\"><b>{}</b>{}</div>",
-            escape_html(&value),
-            escape_html(key)
-        ));
+    if meta.get("cost_known").is_none_or(|value| py_truthy(Some(value))) {
+        let cost = format!("${:.2}", py_float(meta.get("cost_usd")));
+        stats.push(if plan { format!("≈{cost} at API prices") } else { cost });
+    } else {
+        stats.push("cost unknown".to_string());
     }
-    out.push_str("</div>");
-    out
+    let edits = int_or_zero(meta.get("transcript_edits"));
+    if edits != 0 {
+        stats.push(count(edits, "context edit"));
+    }
+    stats
 }
 
-pub(crate) fn bash_entry(args: &Map<String, Value>, result: Option<&Map<String, Value>>) -> String {
+/// `export.export_html`'s bash branch: the step and whether it *failed* — one that was interrupted did not fail,
+/// which is why the answer is not simply `!ok`.
+fn bash_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>) -> (bool, String) {
     let command = args
         .get("command")
         .filter(|value| py_truthy(Some(value)))
@@ -260,19 +316,38 @@ pub(crate) fn bash_entry(args: &Map<String, Value>, result: Option<&Map<String, 
         kept.extend_from_slice(&lines[lines.len() - half..]);
         lines = kept;
     }
-    let first = py_splitlines(&command).first().cloned().unwrap_or_default();
-    let mut body = format!("<pre class=\"out\"><code>$ {}</code></pre>", escape_html(&command));
+    let mut body = format!(
+        "<pre class=\"out\"><code>$ {}</code></pre>",
+        code_html(&command, "bash")
+    );
     if !lines.is_empty() {
         body.push_str(&format!("<pre class=\"out\">{}</pre>", escape_html(&lines.join("\n"))));
     }
-    tool_row(if ok { "" } else { "bad" }, "Bash", &first, &side, &body, false)
+    // `export.export_html`: the model's own description of the command is the step's name where there is one, and
+    // the command line itself otherwise; the duration takes the place the exit code has on a failure.
+    let said = args
+        .get("description")
+        .filter(|value| py_truthy(Some(value)))
+        .map(py_str_value)
+        .unwrap_or_default()
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ");
+    let first = py_splitlines(&command).first().cloned().unwrap_or_default();
+    let took = result
+        .and_then(|map| map.get("duration_s"))
+        .filter(|value| !value.is_null())
+        .map(|value| format!("{}s", py_str_value(value)))
+        .unwrap_or_default();
+    let name = if said.is_empty() { first } else { said.clone() };
+    // `failed = bool(r) and not ok`: a command with no result at all was interrupted, which is not a failure.
+    let failed = result.is_some_and(|map| !map.is_empty()) && !ok;
+    let html = tool_step(&name, if ok { &took } else { &side }, &body, failed, said.is_empty());
+    (failed, html)
 }
 
-pub(crate) fn patch_entry(
-    args: &Map<String, Value>,
-    result: Option<&Map<String, Value>>,
-    info: &SessionInfo,
-) -> String {
+/// `export.export_html`'s apply_patch branch: the step and whether it failed.
+fn patch_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>, info: &SessionInfo) -> (bool, String) {
     let patch = args
         .get("patch")
         .filter(|value| py_truthy(Some(value)))
@@ -311,22 +386,20 @@ pub(crate) fn patch_entry(
             .map_or_else(String::new, |value| text(Some(value)));
         body.push_str(&format!("<pre class=\"out\">{}</pre>", escape_html(&error)));
     }
-    let arg = files
-        .iter()
-        .map(|file| relative_to_cwd(file, &info.cwd))
-        .collect::<Vec<_>>()
-        .join(", ");
-    tool_row(
-        if ok { "" } else { "bad" },
-        "Edit",
-        &arg,
-        &format!("+{adds} −{dels}"),
-        &body,
-        false,
-    )
+    let name = format!(
+        "Edit {}",
+        files
+            .iter()
+            .map(|file| relative_to_cwd(file, &info.cwd))
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    let html = tool_step(&name, &format!("+{adds} −{dels}"), &body, !ok, false);
+    (!ok, html)
 }
 
-pub(crate) fn view_entry(args: &Map<String, Value>, result: Option<&Map<String, Value>>, info: &SessionInfo) -> String {
+/// `export.export_html`'s view_image branch: the step and whether it failed.
+fn view_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>, info: &SessionInfo) -> (bool, String) {
     let path = result
         .and_then(|map| map.get("path"))
         .filter(|value| py_truthy(Some(value)))
@@ -341,14 +414,9 @@ pub(crate) fn view_entry(args: &Map<String, Value>, result: Option<&Map<String, 
     } else {
         String::new()
     };
-    tool_row(
-        if ok { "" } else { "bad" },
-        "View",
-        &relative_to_cwd(&shown, &info.cwd),
-        "",
-        &body,
-        false,
-    )
+    let name = format!("View {}", relative_to_cwd(&shown, &info.cwd));
+    let html = tool_step(&name, "", &body, !ok, false);
+    (!ok, html)
 }
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -389,8 +457,21 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
         ),
         String::new(),
     ];
-    for event in journal(dir) {
+    // `session.export_markdown`: the conversation *after* the rewinds — a message the person took back is gone
+    // from the conversation, so it is gone from the export too.
+    let mut open_console = false;
+    for event in after_rewinds(&journal(dir), 0) {
         let kind = event.get("kind").and_then(Value::as_str).unwrap_or_default();
+        if open_console
+            && matches!(
+                kind,
+                "user" | "assistant" | "tool_call" | "transcript_edit" | "interrupt"
+            )
+        {
+            out.push(fence.to_string());
+            out.push(String::new());
+            open_console = false;
+        }
         match kind {
             "user" if !py_truthy(event.get("context_only")) => {
                 let queued = if py_truthy(event.get("queued")) {
@@ -424,6 +505,7 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
                     "bash" => {
                         out.push(format!("{fence}console"));
                         out.push(format!("$ {}", text(args.get("command"))));
+                        open_console = true;
                     }
                     "apply_patch" => {
                         out.push(format!("{fence}diff"));
@@ -442,6 +524,9 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
                 }
             }
             "tool_result" if event.get("tool").and_then(Value::as_str) == Some("bash") => {
+                if !open_console {
+                    out.push(format!("{fence}console"));
+                }
                 let path = text(event.get("output"));
                 let body = read_text_universal(Path::new(&path)).unwrap_or_default();
                 // `session.fork`: the first line of the file holds the command; only the body is shown.
@@ -466,6 +551,7 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
                 out.push(format!("[{status}, {}s]", py_str_required(event.get("duration_s"))));
                 out.push(fence.to_string());
                 out.push(String::new());
+                open_console = false;
             }
             "transcript_edit" if py_truthy(event.get("viewed")) => {
                 let viewed = event.get("viewed").cloned().unwrap_or(Value::Null);
@@ -495,6 +581,11 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
             }
             _ => {}
         }
+    }
+    // `session.export_markdown`: a command whose output the log never recorded still closes its fence.
+    if open_console {
+        out.push(fence.to_string());
+        out.push(String::new());
     }
     if !info.meta.is_empty() {
         let input = int_or_zero(info.meta.get("input_tokens"));

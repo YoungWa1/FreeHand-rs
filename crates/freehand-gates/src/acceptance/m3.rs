@@ -112,10 +112,10 @@ pub(super) fn m3_criteria_more() -> Vec<(&'static str, M3Entry)> {
             ],
         }),
         ("A-M3-07", M3Entry {
-            evidence: "turn_loop.rs 在 turn 中途用真实 bash 重写 transcript.json：断言编辑项在前、本轮 tail（function_call）在后，`transcript_edits == 2` 证明 `saved_len` 没有被提前推进，告警文案出现在状态行之前",
+            evidence: "turn_loop.rs 在 turn 中途用真实 bash 重写 transcript.json（0.2.0：采纳编辑把 saved_len 推进到文件所持有的长度，第二次采纳只拼接尚未保存的 tail）：断言最新编辑项 edited-c 在前、本轮 tail（function_call）在后、被新编辑移除的 edited-b 不回来，`transcript_edits == 2`，告警文案出现在状态行之前",
             file_literals: &[],
             tests: &[
-                M3Test { rel: M3_TURN_LOOP, name: "mid_turn_edit_puts_the_edit_first_and_keeps_the_tail", min_asserts: 8, literals: &[
+                M3Test { rel: M3_TURN_LOOP, name: "mid_turn_edit_replaces_the_saved_history_and_keeps_only_the_unsaved_tail", min_asserts: 8, literals: &[
                     "transcript_edits\"]", "edited-b", "two adopted edits", "loaded your edited transcript.json", "flush_notes must precede",
                 ]},
             ],

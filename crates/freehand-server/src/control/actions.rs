@@ -67,8 +67,22 @@ impl Controller {
         Ok(json!({ "label": last.label, "files": files_json(&done) }))
     }
 
-    /// `revert_files()` (`control.Controller.revert_files`): put back only `paths`, keeping the checkpoint.
-    pub fn revert_files(&self, store: &snapshots::Store, paths: &[String]) -> Result<Value, RouteError> {
+    /// `revert_files()` (`control.Controller.revert_files`, 0.2.0): put back only `paths`, keeping the checkpoint.
+    ///
+    /// Unlike `undo`, the whole selected files are restored, including edits made after the turn. `commit` is the
+    /// checkpoint the person reviewed: when the newest one is a different one, the restore is refused instead of
+    /// putting back files from a checkpoint nobody looked at. `to` is the snapshot that review showed, which
+    /// [`snapshots::restore_selected`] compares against the files as they are now.
+    ///
+    /// The reply carries `recovery`, the snapshot taken just before the restore, which `put-back` accepts: the
+    /// recovery lives in this controller, never in the forced rewind's own slot.
+    pub fn revert_files(
+        &self,
+        store: &snapshots::Store,
+        paths: &[String],
+        commit: Option<&str>,
+        to: Option<&str>,
+    ) -> Result<Value, RouteError> {
         let _idle = self.idle_guard()?;
         if let Some(reason) = store.disabled_reason() {
             return Err(control_error(reason));
@@ -77,10 +91,18 @@ impl Controller {
         let Some(last) = entries.last().cloned() else {
             return Err(control_error("There is no checkpoint to put these files back to."));
         };
+        if let Some(commit) = commit {
+            if last.commit != commit {
+                return Err(control_error(
+                    "The checkpoint changed. Review the latest changes and try again.",
+                ));
+            }
+        }
         // `control.ControlError`: `ControlError(f"The files could not be restored: {exc}")`, with no `detail`.
-        let done = snapshots::restore_paths(store, &last.commit, paths)
+        let (before, done) = snapshots::restore_selected(store, &last.commit, paths, to)
             .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
         if !done.is_empty() {
+            self.remember_file_revert(&before, &last.commit, &done);
             self.note(format!(
                 "[harness] the user undid the file changes made since their message “{}”; these files are back to \
                  their earlier state: {}.",
@@ -88,7 +110,32 @@ impl Controller {
                 listing(&done)
             ));
         }
-        Ok(json!({ "label": last.label, "files": files_json(&done) }))
+        Ok(json!({
+            "label": last.label,
+            "files": files_json(&done),
+            "recovery": if done.is_empty() { Value::Null } else { json!(before) },
+        }))
+    }
+
+    /// `self._file_reverts[before] = (commit, paths)` (`control.Controller.revert_files`, 0.2.0): keep what one
+    /// single-file revert replaced, so `put-back` can restore exactly that. Insertion-ordered and capped at 16, the
+    /// oldest dropped first, exactly like the source's `dict`.
+    fn remember_file_revert(&self, before: &str, commit: &str, done: &[Change]) {
+        let entry = (
+            before.to_string(),
+            (
+                commit.to_string(),
+                done.iter().map(|change| change.path.clone()).collect::<Vec<_>>(),
+            ),
+        );
+        let mut reverts = lock_or_recover(&self.file_reverts);
+        match reverts.iter_mut().find(|(key, _)| key == before) {
+            Some(slot) => slot.1 = entry.1,
+            None => reverts.push(entry),
+        }
+        while reverts.len() > 16 {
+            reverts.remove(0);
+        }
     }
 
     /// `rewind()` (`control.Controller.rewind`): back to before the person's message number `n` — the conversation, the
@@ -175,7 +222,9 @@ impl Controller {
             given_back = text;
             let mut runtime = self.lock_runtime();
             if let Some(agent) = runtime.agent.as_mut() {
-                agent.store.items.truncate(cut);
+                // `control.Controller.rewind` (0.2.0): `self.agent.cut_items(cut)` — the cut also keeps the
+                // transcript's edit marker in step with the items that are left.
+                agent.cut_items(cut);
                 // `save_transcript()` defaults to `good=True` (`agent.Agent.save_transcript`).
                 let _ = save_transcript(&mut agent.store, &agent.dir.clone(), &mut agent.meta, true);
                 let turn = agent.meta.get("turn").cloned().unwrap_or(json!(0));
@@ -188,6 +237,12 @@ impl Controller {
                 let _ = save_meta(&agent.dir.clone(), &mut agent.meta, t0);
             }
             drop(runtime);
+            // `control.Controller.rewind` (0.2.0): `self.questions.clear()` — a question asked in the turns that were
+            // just taken back must not stay on the page. Outside the runtime lock: clearing notifies the page, whose
+            // `state()` reads the runtime again.
+            if let Some(questions) = self.questions.get() {
+                questions.clear();
+            }
             let keep = (at.max(0)) as usize;
             let _ = write_messages(&self.dir, &records[..keep.min(records.len())]);
             if !code && !restored.is_empty() {
@@ -214,11 +269,34 @@ impl Controller {
         }))
     }
 
-    /// `put_back()` (`control.Controller.put_back`): restore only the person's files a forced rewind overwrote.
-    pub fn put_back(&self, store: &snapshots::Store) -> Result<Value, RouteError> {
+    /// `put_back()` (`control.Controller.put_back`, 0.2.0): restore the person's own files that a forced rewind
+    /// replaced — or, with `recovery`, the files one single-file revert replaced.
+    ///
+    /// `recovery` is the snapshot name [`Controller::revert_files`] answered with. It is looked up in
+    /// [`Controller::file_reverts`] (the forced rewind's own slot, `snapshots.overwritten`, is a different one) and
+    /// the restore is checked against the commit that revert recorded, so a file edited since is refused rather
+    /// than overwritten.
+    pub fn put_back(&self, store: &snapshots::Store, recovery: Option<&str>) -> Result<Value, RouteError> {
         let _idle = self.idle_guard()?;
-        let done = snapshots::put_back(store)
-            .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
+        let done = match recovery {
+            Some(before) => {
+                let entry = lock_or_recover(&self.file_reverts)
+                    .iter()
+                    .find(|(key, _)| key == before)
+                    .map(|(_, entry)| entry.clone());
+                let Some((expected, paths)) = entry else {
+                    return Err(control_error("This file recovery is no longer available."));
+                };
+                let (_, done) = snapshots::restore_selected(store, before, &paths, Some(expected.as_str()))
+                    .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
+                // `self._file_reverts.pop(recovery, None)` — only after the restore went through.
+                lock_or_recover(&self.file_reverts).retain(|(key, _)| key != before);
+                done
+            }
+            // `elif self.snaps.overwritten:` — the forced rewind's own recovery slot, cleared as it is used.
+            None => snapshots::put_back(store)
+                .map_err(|error| control_error(format!("The files could not be restored: {error}")))?,
+        };
         if !done.is_empty() {
             let files = done
                 .iter()
@@ -323,10 +401,9 @@ impl Controller {
             }
         }
         fs::create_dir_all(fresh.join("log")).map_err(io_refusal)?;
-        let journal = self.dir.join("log").join("journal.jsonl");
-        if journal.is_file() {
-            fs::copy(&journal, fresh.join("log/journal.jsonl")).map_err(io_refusal)?;
-        }
+        // `session.copy_journal(self.dir, d)` (0.2.0): whole lines only, written in one step — another process may be
+        // appending to the source journal, and a half-written last line would join the next record written here.
+        freehand_session::store::copy_journal(&self.dir, &fresh).map_err(io_refusal)?;
         if index + 1 < shown.len() {
             // What came after is taken back as a rewind takes it back, so the page shows the same cut.
             let turn = read_json(&freehand_session::paths::meta_json(&self.dir))
@@ -387,10 +464,34 @@ impl Controller {
     /// `configure()` (`control.Controller.configure`): the model or the reasoning effort of this session.
     ///
     /// The key set and every message are the source's. Chosen while a turn runs, the value waits in `pending` and is
-    /// applied by [`finish_turn`], because a turn does not change model halfway. `settings_path` is the document the
+    /// applied by [`finish_work`], because a turn does not change model halfway. `settings_path` is the document the
     /// choice is saved to outside the session (`None` leaves it unsaved, as a test hub has no settings file).
-    pub fn configure(&self, key: &str, value: Value, settings_path: Option<&Path>) -> Result<(), RouteError> {
+    ///
+    /// 0.2.0 adds two parameters. `connection` names a *saved connection* the model belongs to: a model of this
+    /// session's own connection is not a move, and no other key carries one at all. `between_turns` is
+    /// `apply_pending`'s call, which must set the value now even though the worker still holds `busy`.
+    ///
+    /// **Divergence** (`move`): upstream hands a model of another saved connection to `connections.session_route` /
+    /// `move_session` / `write_session_route`, which this port does not have (they live unported in `connections.py`).
+    /// Such a switch is refused with the source's 409 envelope instead of being applied to the wrong service.
+    pub fn configure(
+        &self,
+        key: &str,
+        value: Value,
+        connection: Option<&str>,
+        between_turns: bool,
+        settings_path: Option<&Path>,
+    ) -> Result<(), RouteError> {
         let value = validate_setting(key, value)?;
+        // `control.Controller.configure` (0.2.0): `if key != "model" or connection == (cfg.connection_id or
+        // "current"): connection = None` — a model of this session's own connection is not a move.
+        let current = config_of(&self.dir)
+            .get("connection_id")
+            .and_then(Value::as_str)
+            .filter(|text| !text.is_empty())
+            .unwrap_or("current")
+            .to_string();
+        let connection = connection.filter(|cid| key == "model" && *cid != current);
         // `control.Controller.turn`: an effort is only settable when the model's service offers it, and the refusal names
         // the levels it does offer. The model is the one a running turn already chose (`self.pending`), else this
         // session's.
@@ -423,14 +524,31 @@ impl Controller {
         }
         {
             let mut runtime = self.lock_runtime();
-            if runtime.busy {
-                // `control.Controller.configure`: remember it, and let `finish_turn` apply it.
+            if runtime.busy && !between_turns {
+                // `control.Controller.configure`: remember it, and let `finish_work` apply it. The connection
+                // belongs to the model chosen last, so a new model drops the connection parked with the old one.
                 match runtime.pending.iter_mut().find(|(name, _)| name == key) {
                     Some(slot) => slot.1 = value,
                     None => runtime.pending.push((key.to_string(), value)),
                 }
+                if key == "model" {
+                    runtime.pending.retain(|(name, _)| name != "connection");
+                    if let Some(connection) = connection {
+                        runtime
+                            .pending
+                            .push(("connection".to_string(), Value::String(connection.to_string())));
+                    }
+                }
                 return Ok(());
             }
+        }
+        // `self.suggestions.cancel()`: a prediction for a model the person is leaving is worthless.
+        self.cancel_suggestion(None);
+        if let Some(connection) = connection {
+            return Err(control_error(format!(
+                "Moving this conversation to the connection “{connection}” is not available in this build. Set the \
+                 model from a session of that connection, or change the default connection in Settings."
+            )));
         }
         self.apply_setting(key, value, settings_path)
     }

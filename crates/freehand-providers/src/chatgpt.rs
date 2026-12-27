@@ -97,8 +97,12 @@ pub fn has_login(auth_json: &Path) -> bool {
 }
 
 /// `Store.load`: a missing file is an empty document; a file that is not an object is an error.
+///
+/// The read goes through [`freehand_core::fsutil::read_text`] (`auth.Store.load` → `osutil.read_text`, 0.2.0): on
+/// Windows a state file being replaced by another process can refuse a read for a moment, and that is not a corrupt
+/// sign-in.
 pub fn read_document(auth_json: &Path) -> Result<Value, Error> {
-    let mut data = match std::fs::read_to_string(auth_json) {
+    let mut data = match freehand_core::fsutil::read_text(auth_json) {
         Ok(text) => serde_json::from_str::<Value>(&text).map_err(|error| {
             Error::Auth(format!(
                 "{} is not valid JSON ({error}). Fix it, or move the file away.",

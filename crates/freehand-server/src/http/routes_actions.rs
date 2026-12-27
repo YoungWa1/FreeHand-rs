@@ -149,14 +149,50 @@ pub(crate) async fn p_config(
     let controller = hub.controller_async(&sid).await?;
     let key = python_str(data.get("key"));
     let value = data.get("value").cloned().unwrap_or(Value::Null);
+    // `c.configure(str(data.get("key")), data.get("value"), data.get("connection"))` (0.2.0): the saved connection
+    // the chosen model belongs to. Only a string names one; a model of this session's own connection is not a move.
+    let connection = data.get("connection").and_then(Value::as_str).map(str::to_string);
     let settings_path = hub.settings_path.clone();
     // `configure` may write config.json; `state` reads the session and settings from disk (X D8).
     let state = blocking::run(move || {
-        controller.configure(&key, value, settings_path.as_deref())?;
+        controller.configure(&key, value, connection.as_deref(), false, settings_path.as_deref())?;
         Ok::<_, RouteError>(controller.state())
     })
     .await?;
     Ok(reply::json(StatusCode::OK, json!({ "state": state })))
+}
+
+/// `POST /api/sessions/{sid}/answer` (`server.Handler.post`, `control.Controller.answer`, 0.2.0): `{"id", "answers"}`
+/// in, `{"ok": true}` out.
+///
+/// `answers` must be **present**: the key's absence is not a skip. `null` is the explicit skip
+/// (`{"answers": null}`), and a list must answer every question of the request with no blank. Both refusals are the
+/// source's 409 `refused`: "An answer or explicit skip is required." from the route, "This question is no longer
+/// pending." / "Answer each question before submitting." / "This turn is stopping." from `answer`.
+pub(crate) async fn p_answer(
+    _: AllowedPost,
+    AxumPath(sid): AxumPath<String>,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    let Some(answers) = data.get("answers") else {
+        return Err(crate::control::control_error("An answer or explicit skip is required."));
+    };
+    // `data["answers"]`: `None` skips, a list must be all strings. Anything else is upstream's
+    // `not isinstance(answers, list)` → the same "Answer each question before submitting." refusal.
+    let answers: Option<Vec<String>> = match answers {
+        Value::Null => None,
+        Value::Array(items) if items.iter().all(Value::is_string) => {
+            Some(items.iter().filter_map(Value::as_str).map(str::to_string).collect())
+        }
+        _ => return Err(crate::control::control_error("Answer each question before submitting.")),
+    };
+    let id = python_str(data.get("id"));
+    // `answer` may post the reply as a new user message, which starts or queues a turn: it must run in the request's
+    // own runtime context, not on the blocking pool (`Controller::send` spawns the turn there).
+    controller.answer(&id, answers.as_deref())?;
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
 }
 
 /// Python's `str(value)` for the key: a missing key is `None`, booleans are capitalised, and a container is its JSON

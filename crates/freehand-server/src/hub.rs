@@ -303,7 +303,12 @@ impl Hub {
 
     /// Register a controller a test built: the SSE tests do this with a detached state and no folder
     /// (`m6_core.rs`). Production reaches controllers through [`Hub::controller`].
+    ///
+    /// `Hub.controller` builds a controller with `user_input=True` (`server.Hub.controller`, 0.2.0): the web is an
+    /// interface that can answer a `request_user_input` call, so its collector is installed here, once, for every
+    /// controller the hub hands out — ACP's controllers do not go through the hub and install none.
     pub fn register_controller(&self, sid: &str, controller: Arc<Controller>) {
+        controller.install_user_input();
         self.controllers
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -379,6 +384,9 @@ impl Hub {
             }
             Arc::new(self.make_controller(dir.clone(), &self.cwd))
         };
+        // `Controller(d, cwd, user_input=True)` (`server.Hub.controller`, 0.2.0): the web can answer a
+        // `request_user_input` call, so its collector is installed before the controller is published.
+        candidate.install_user_input();
         #[cfg(test)]
         self.run_load_after_build_hook();
         // Check-then-insert is not enough: two requests for the same new session can both miss `registered()` and
@@ -612,8 +620,14 @@ impl Hub {
             }
             Err(error) => {
                 // The folder is still on disk: put the controller that was never closed back in place of the
-                // tombstone, so the session stays registered and usable, and report the failure (500).
+                // tombstone, so the session stays registered and usable, and report the failure.
                 self.restore_delete(sid, &controller);
+                // `server.Hub.remove` (0.2.0): `except RuntimeError as exc: raise ApiError(409, str(exc))` —
+                // `session.trash` refuses while another process is still finishing a checkpoint in the session, and
+                // that refusal is a 409, not the generic 500. `store::trash_under` reports it as `WouldBlock`.
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    return Err(crate::control::RouteError::api(StatusCode::CONFLICT, error.to_string()));
+                }
                 Err(io_failure(error))
             }
         }

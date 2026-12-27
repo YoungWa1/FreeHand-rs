@@ -277,7 +277,19 @@ async fn state_overview_has_the_documented_fields_and_nested_shapes() {
     let row = &projects[0]["sessions"][0];
     assert_eq!(
         keys(row),
-        set(&["id", "title", "updated", "asked", "project", "branch", "calls", "busy", "pinned", "archived",])
+        set(&[
+            "id",
+            "title",
+            "updated",
+            "asked",
+            "project",
+            "branch",
+            "calls",
+            "busy",
+            "pinned",
+            "archived",
+            "question_count",
+        ])
     );
     assert_eq!(row["id"], SID);
     assert_eq!(row["project"], "workspace");
@@ -396,6 +408,7 @@ async fn session_returns_state_and_history() {
             "seq",
             "asset_ticket",
             "asset_ticket_expires_in",
+            "returned",
         ])
     );
     assert!(
@@ -444,6 +457,8 @@ async fn session_returns_state_and_history() {
             "queued",
             "queued_messages",
             "pending",
+            // 0.2.0 (`control.Controller.state`): the pending `request_user_input` questions.
+            "questions",
         ]),
         "State has exactly the source's keys: {state}"
     );

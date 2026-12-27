@@ -12,8 +12,8 @@ use crate::paths;
 /// `GIT` (`session.GIT`): the repository's own config must not name a program to run (`core.fsmonitor=false`).
 const GIT: [&str; 3] = ["git", "-c", "core.fsmonitor=false"];
 
-/// How much of a `SKILL.md` the front matter is read from (`session.GIT`).
-const FRONT_MATTER_CHARS: usize = 8000;
+/// How many bytes of a `SKILL.md` the header is read from (`session._skill_lines`, 0.2.0: 64 KiB).
+const HEADER_BYTES: usize = 64 * 1024;
 
 /// The description kept per skill (`session.GIT`), and the part of it the listing prints (`cli.parse`).
 pub const DESCRIPTION_CHARS: usize = 500;
@@ -31,8 +31,12 @@ pub struct Skill {
     pub name: String,
     pub description: String,
     pub path: PathBuf,
+    /// `source` (`session.skills`, 0.2.0): where the skill was found — `shared` (`~/.agents/skills`),
+    /// `freehand` (`$FREEHAND_HOME/skills`) or `project` (the repository's or cwd's own).
+    pub source: &'static str,
     /// `session._model_invocation` (`session._model_invocation`, 0.1.4): `disable-model-invocation: true|yes|1` keeps a
-    /// skill out of the model's `<context>` block while leaving it available to the person.
+    /// skill out of the model's `<context>` block while leaving it available to the person. A header that was cut
+    /// short by the scan budget never disables it: the line may have been outside what was read.
     pub model_invocation: bool,
 }
 
@@ -40,28 +44,25 @@ pub struct Skill {
 pub fn skills(cwd: &Path, project: bool) -> Vec<Skill> {
     let mut order: Vec<String> = Vec::new();
     let mut found: Vec<Skill> = Vec::new();
-    for root in skill_dirs(cwd, project) {
-        if !root.is_dir() {
-            continue;
-        }
-        let mut files: Vec<PathBuf> = match std::fs::read_dir(&root) {
-            Ok(entries) => entries
-                .flatten()
-                .map(|entry| entry.path().join("SKILL.md"))
-                .filter(|path| path.is_file())
-                .collect(),
+    for (root, source) in skill_roots(cwd, project) {
+        let mut entries: Vec<PathBuf> = match std::fs::read_dir(&root) {
+            Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
             Err(_) => continue,
         };
-        // `sorted(root.glob("*/SKILL.md"))`: `Path` orders case-insensitively on Windows, which is where this
-        // command normally runs (`PurePath._str_normcase`).
-        files.sort_by_key(|path| path_text(path).to_lowercase());
-        for file in files {
+        // `sorted(root.iterdir())`: `Path` orders case-insensitively on Windows, which is where this command
+        // normally runs (`PurePath._str_normcase`).
+        entries.sort_by_key(|path| path_text(path).to_lowercase());
+        for entry in entries {
+            let file = entry.join("SKILL.md");
+            if !file.is_file() {
+                continue;
+            }
             let bytes = match std::fs::read(&file) {
                 Ok(bytes) => bytes,
                 Err(_) => continue,
             };
-            let text = decode_head(&bytes, FRONT_MATTER_CHARS);
-            let meta = front_matter(&text);
+            let lines = skill_lines(&bytes);
+            let (meta, complete) = parse_header(lines.iter().map(String::as_str));
             let name = match meta.get("name").filter(|name| !name.is_empty()) {
                 Some(name) => name.clone(),
                 // `meta.get("name") or f.parent.name`
@@ -75,14 +76,16 @@ pub fn skills(cwd: &Path, project: bool) -> Vec<Skill> {
                 meta.get("description").map(String::as_str).unwrap_or(""),
                 DESCRIPTION_CHARS,
             );
-            let model_invocation = meta
-                .get("disable-model-invocation")
-                .map(|value| !matches!(value.trim().to_lowercase().as_str(), "true" | "yes" | "1"))
-                .unwrap_or(true);
+            let model_invocation = complete
+                && meta
+                    .get("disable-model-invocation")
+                    .map(|value| !matches!(value.trim().to_lowercase().as_str(), "true" | "yes" | "1"))
+                    .unwrap_or(true);
             let skill = Skill {
                 name: name.clone(),
                 description,
                 path: file,
+                source,
                 model_invocation,
             };
             match order.iter().position(|known| *known == name) {
@@ -97,20 +100,59 @@ pub fn skills(cwd: &Path, project: bool) -> Vec<Skill> {
     found
 }
 
-/// `session.skill_dirs`: the person's own, then (in a folder they trust) the repository's
-/// and cwd's. `dict.fromkeys` dedupes the two bases before both subdirectories are added for each.
+/// `_skill_lines` (`session._skill_lines`, 0.2.0): the lines of a `SKILL.md` within the scan budget.
+///
+/// The read stops at the budget even in the middle of a line, and a last line that was cut short is dropped: a
+/// truncated field could give the skill a different name. The first line is decoded as UTF-8 with a byte-order mark
+/// removed, the rest as plain UTF-8; invalid bytes are replaced, as Python's `errors="replace"` does.
+fn skill_lines(bytes: &[u8]) -> Vec<String> {
+    let mut lines = Vec::new();
+    let mut remaining = HEADER_BYTES;
+    let mut rest = bytes;
+    let mut first = true;
+    while remaining > 0 && !rest.is_empty() {
+        let chunk = &rest[..remaining.min(rest.len())];
+        let (line, used, newline) = match chunk.iter().position(|byte| *byte == b'\n') {
+            Some(at) => (&chunk[..=at], at + 1, true),
+            None => (chunk, chunk.len(), false),
+        };
+        remaining -= used;
+        rest = &rest[used..];
+        if !newline && remaining == 0 {
+            break;
+        }
+        let text = String::from_utf8_lossy(line).into_owned();
+        let text = if first {
+            text.trim_start_matches('\u{feff}').to_string()
+        } else {
+            text
+        };
+        first = false;
+        lines.push(text);
+    }
+    lines
+}
+
+/// `session.skill_dirs`: the person's own, then (in a folder they trust) the repository's and cwd's.
 pub fn skill_dirs(cwd: &Path, project: bool) -> Vec<PathBuf> {
-    let mut dirs = vec![paths::home().join("skills")];
+    skill_roots(cwd, project).into_iter().map(|(dir, _)| dir).collect()
+}
+
+/// `session.skill_dirs` (0.2.0): the skill roots in increasing order of precedence, with their source for Settings.
+///
+/// The shared `~/.agents/skills` is the person's own as well, but only when FreeHand's home *is* `~/.freehand`: an
+/// isolated profile (`FREEHAND_HOME` pointing elsewhere) keeps to its own directory.
+pub fn skill_roots(cwd: &Path, project: bool) -> Vec<(PathBuf, &'static str)> {
+    let home = paths::user_home();
+    let managed = paths::home();
+    let mut dirs: Vec<(PathBuf, &'static str)> = Vec::new();
+    if managed == home.join(".freehand") {
+        dirs.push((home.join(".agents").join("skills"), "shared"));
+    }
+    dirs.push((managed.join("skills"), "freehand"));
     if !project {
         return dirs;
     }
-    let resolve = |path: &Path| -> PathBuf {
-        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-        match resolved.to_string_lossy().strip_prefix(r"\\?\") {
-            Some(stripped) => PathBuf::from(stripped.to_string()),
-            None => resolved,
-        }
-    };
     let resolved = resolve(cwd);
     let mut bases: Vec<PathBuf> = Vec::new();
     for base in [git_root(&resolved).unwrap_or_else(|| resolved.clone()), resolved] {
@@ -119,25 +161,48 @@ pub fn skill_dirs(cwd: &Path, project: bool) -> Vec<PathBuf> {
         }
     }
     for base in bases {
-        dirs.push(base.join(".agents").join("skills"));
-        dirs.push(base.join(".freehand").join("skills"));
+        // A trusted home is not a project override, even when using an isolated profile.
+        if base == resolve(&home) {
+            continue;
+        }
+        for folder in [".agents", ".freehand"] {
+            let path = base.join(folder).join("skills");
+            if !dirs.iter().any(|(known, _)| *known == path) {
+                dirs.push((path, "project"));
+            }
+        }
     }
     dirs
+}
+
+/// `Path.resolve()` as this file uses it: the canonical path, without the `\\?\` prefix Windows adds.
+fn resolve(path: &Path) -> PathBuf {
+    let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    match resolved.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped.to_string()),
+        None => resolved,
+    }
 }
 
 /// `session.front_matter`: `key: value` lines between the two `---` lines that open the file.
 /// A value may be quoted, or run over the indented lines after `>` or `|`. Nothing else of YAML is read.
 pub fn front_matter(text: &str) -> HashMap<String, String> {
+    parse_header(text.split('\n').map(strip_carriage)).0
+}
+
+/// `_parse_header` (`session._parse_header`, 0.2.0): the fields, and whether a complete header was seen (or there
+/// was no header at all). A header that runs past the lines given is reported incomplete, so that the caller can
+/// keep the slash command and leave the model invocation alone.
+pub fn parse_header<'a, I: Iterator<Item = &'a str>>(mut lines: I) -> (HashMap<String, String>, bool) {
     let mut out = HashMap::new();
-    let mut lines = text.split('\n').map(strip_carriage);
     match lines.next() {
         Some(first) if first.trim() == "---" => {}
-        _ => return out,
+        _ => return (out, true),
     }
     let mut key: Option<String> = None;
     for line in lines {
-        if line.trim() == "---" {
-            break;
+        if line.trim_end() == "---" {
+            return (out, true);
         }
         if let Some(open) = key.clone() {
             if line.starts_with(' ') || line.starts_with('\t') {
@@ -153,30 +218,49 @@ pub fn front_matter(text: &str) -> HashMap<String, String> {
             continue;
         }
         let name = name.trim().to_string();
-        let value = value.trim();
+        let value = strip_carriage(value).trim();
         let stored = if matches!(value, ">" | "|" | ">-" | "|-") {
             String::new()
+        } else if let Some(inner) = value
+            .strip_prefix('"')
+            .and_then(|rest| rest.strip_suffix('"'))
+            .or_else(|| value.strip_prefix('\'').and_then(|rest| rest.strip_suffix('\'')))
+        {
+            // A matching pair of quotes is removed; anything else is taken as written.
+            inner.to_string()
         } else {
-            value.trim_matches(['"', '\'']).to_string()
+            value.to_string()
         };
         key = Some(name.clone());
         out.insert(name, stored);
     }
-    out
+    // A later `disable-model-invocation` may be outside the scan budget. Keep the slash command only.
+    (out, false)
 }
 
 /// `session.trust`: `Some(true/false)` once the person said so for this project, else
 /// `None`. A value edited by hand into something else reads as "not asked yet".
 pub fn trust(settings: &serde_json::Map<String, Value>, cwd: &Path) -> Option<bool> {
+    trust_with(settings, cwd, None)
+}
+
+/// `trust(cwd, key)` (`session.trust`, 0.2.0): *key* is [`project_key`] from a caller that has it already —
+/// finding it starts a git process.
+pub fn trust_with(settings: &serde_json::Map<String, Value>, cwd: &Path, key: Option<&str>) -> Option<bool> {
     let projects = settings.get("projects")?.as_object()?;
-    match projects.get(&project_key(cwd))?.as_str()? {
+    let key = match key {
+        Some(key) => key.to_string(),
+        None => project_key(cwd),
+    };
+    match projects.get(&key)?.as_str()? {
         "trusted" => Some(true),
         "untrusted" => Some(false),
         _ => None,
     }
 }
 
-fn project_key(cwd: &Path) -> String {
+/// `session.project_key`: the repository root, or the folder itself when it is not in one.
+pub fn project_key(cwd: &Path) -> String {
     let resolved = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
     let root = git_root(&resolved).unwrap_or(resolved);
     path_text(&root)
@@ -220,11 +304,6 @@ pub fn path_text(path: &Path) -> String {
 
 fn strip_carriage(line: &str) -> &str {
     line.strip_suffix('\r').unwrap_or(line)
-}
-
-/// `f.read_text(encoding="utf-8", errors="replace")[:8000]`: the decoded head, never splitting a replacement.
-fn decode_head(bytes: &[u8], limit: usize) -> String {
-    String::from_utf8_lossy(bytes).chars().take(limit).collect()
 }
 
 /// `" ".join(text.split())[:500]`: whitespace collapsed, then cut to a character count, not a byte count.
@@ -384,18 +463,19 @@ pub fn project_files(cwd: &Path) -> Vec<PathBuf> {
         }
         dirs.push(parent.to_path_buf());
     }
-    let settings = crate::settings::load_settings();
     let mut names: Vec<String> = vec!["AGENTS.md".to_string()];
-    let fallbacks = settings
-        .get("instruction_fallbacks")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_else(|| {
-            INSTRUCTION_FALLBACKS
+    // An unreadable setting may have disabled optional instructions, so nothing but AGENTS.md applies then
+    // (`session.instructions`, 0.2.0). A key that is not a list is read as the default, as `isinstance` does.
+    let fallbacks: Vec<Value> = match crate::settings::read_settings() {
+        Ok(settings) => match settings.get("instruction_fallbacks") {
+            Some(Value::Array(list)) => list.clone(),
+            _ => INSTRUCTION_FALLBACKS
                 .iter()
                 .map(|name| Value::String((*name).to_string()))
-                .collect()
-        });
+                .collect(),
+        },
+        Err(_) => Vec::new(),
+    };
     for fallback in fallbacks {
         let Some(name) = fallback.as_str() else { continue };
         let plain = !name.is_empty()

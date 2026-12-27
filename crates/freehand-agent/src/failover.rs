@@ -299,6 +299,14 @@ impl ModelClient for FailoverClient {
         }
     }
 
+    /// `agent.Agent.tools` (0.2.0): every route sends the same tool list, so the host's question schema goes to all
+    /// of them.
+    fn set_user_input(&self, spec: Option<Value>) {
+        for (_, client) in self.clients.values() {
+            client.set_user_input(spec.clone());
+        }
+    }
+
     fn anthropic_wire(&self) -> Option<Value> {
         self.active_client().anthropic_wire()
     }

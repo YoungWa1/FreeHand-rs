@@ -75,7 +75,9 @@ pub fn run<H: GetHost + ?Sized>(host: &H, params: &Params, cwd: &Path) -> Result
     let paths: Vec<String> = paths
         .iter()
         .map(|path| {
-            let absolute = inside(&root, path, false)?;
+            // `workbench.git` (0.2.0): a Git operation acts on the entry Git tracks — the link at the selected
+            // path, whose target may be gone or outside the repository.
+            let absolute = git_entry(&root, path)?;
             Ok::<String, ActionError>(relative(&absolute, &root))
         })
         .collect::<Result<_, _>>()?;

@@ -187,10 +187,13 @@ pub fn new_config_with(
         _ => Value::Null,
     };
     config.entry("context_window".to_string()).or_insert(fallback);
-    // (14) `session.new_config`: the effort has to be one this model's service publishes.
+    // (14) `session.new_config`: the effort has to be one this model's service publishes. A long-running mode is
+    // not refitted (`session.new_config`, 0.2.0).
     let effort = config.get("reasoning_effort").cloned().unwrap_or(Value::Null);
-    let fitted = fit_effort(&effort, &model_efforts_with(&config, None, cache));
-    config.insert("reasoning_effort".to_string(), fitted);
+    if effort.as_str() != Some("persistent") {
+        let fitted = fit_effort(&effort, &model_efforts_with(&config, None, cache));
+        config.insert("reasoning_effort".to_string(), fitted);
+    }
     // (15) `session.new_config`: last, once the address is settled — the provider's own key only goes to its own address.
     let provider_name = config
         .get("provider")

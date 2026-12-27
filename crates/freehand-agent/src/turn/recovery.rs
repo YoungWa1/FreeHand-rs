@@ -25,6 +25,17 @@ pub(super) fn schema_error_regex() -> &'static regex::Regex {
     })
 }
 
+/// `re.search(r"persistent|clock|reasoning_deadline", body, re.I)` (`agent.Agent.run_turn`, 0.2.0): the service named
+/// the Persistent clock while rejecting a request. Alternative substrings, not whole words — "not persistent" and
+/// "reasoning_deadline_exceeded" both hit.
+pub(super) fn persistent_rejection(body: &str) -> bool {
+    static RE: std::sync::OnceLock<regex::Regex> = std::sync::OnceLock::new();
+    RE.get_or_init(|| {
+        regex::Regex::new(r"(?i)persistent|clock|reasoning_deadline").expect("the persistent regex is valid")
+    })
+    .is_match(body)
+}
+
 /// `image_input_error(body)` (`agent.image_input_error`): some gateways report image validation as an HTTP 200 stream with
 /// an unknown error code, so the text is the only signal. Verbatim regex, `re.I`.
 pub(super) fn image_input_error(body: &str) -> bool {

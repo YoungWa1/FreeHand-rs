@@ -659,3 +659,57 @@ async fn a_silent_socket_stalls_at_the_limit() {
     assert!(text.contains("only keep-alives and no reply data"), "{text}");
     let _ = timeout(Duration::from_secs(5), server).await;
 }
+
+/// 0.2.0 (`providers._ResponseItems`): a `output_item.done` repeated for an index already reported replaces that
+/// item. Appending instead doubled the item in the chain output — and the agent ran the same tool call twice
+/// (#533/#570).
+#[tokio::test(flavor = "multi_thread")]
+async fn a_repeated_output_index_replaces_its_item_in_one_response() {
+    let (port, server) = serve(
+        None,
+        vec![
+            text(json!({"type": "response.created", "response": {"id": "resp_1"}})),
+            text(json!({"type": "response.output_item.done", "output_index": 0,
+                        "item": {"type": "function_call", "call_id": "c1", "name": "bash", "arguments": "{}"}})),
+            // The same index again: a replayed item, not a second call.
+            text(json!({"type": "response.output_item.done", "output_index": 0,
+                        "item": {"type": "function_call", "call_id": "c1", "name": "bash",
+                                 "arguments": "{\"cmd\":\"ls\"}"}})),
+            text(json!({"type": "response.output_item.done", "output_index": 1,
+                        "item": {"type": "message", "id": "m1"}})),
+            text(json!({"type": "response.completed",
+                        "response": {"id": "resp_1", "status": "completed",
+                                     "usage": {"input_tokens": 3, "output_tokens": 2}}})),
+            Step::Silence,
+        ],
+    )
+    .await;
+    let mut state = TransportState::new();
+    let mut http = FakeHttp::new();
+    let cancel = CancellationToken::new();
+    let out = call_over_socket(
+        &mut state,
+        Some(WsSetting::On),
+        true,
+        &request(http_url(port)),
+        &cancel,
+        &mut http,
+        &no_steer,
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(
+        out.reply.items.len(),
+        2,
+        "the repeat replaced index 0 instead of adding a third item"
+    );
+    let first: serde_json::Value = serde_json::from_str(&out.reply.items[0]).unwrap();
+    let second: serde_json::Value = serde_json::from_str(&out.reply.items[1]).unwrap();
+    assert_eq!(
+        first["arguments"], "{\"cmd\":\"ls\"}",
+        "the last event for the index wins"
+    );
+    assert_eq!(second, json!({"type": "message", "id": "m1"}));
+    let _ = timeout(Duration::from_secs(5), server).await;
+}

@@ -47,8 +47,62 @@ impl Drop for Guard {
 }
 
 /// `session/.state/session.lock`, the per-session mutual-exclusion file (`agent.Agent.tool_bash`).
+///
+/// The POSIX path. On Windows 0.2.0 moved the lock out of the session folder — see [`session_lock_path_in`], which a
+/// caller that knows the FreeHand home should use instead.
 pub fn session_lock_path(session: &Path) -> PathBuf {
     session.join(".state").join("session.lock")
+}
+
+/// `osutil.session_lock_path(session_dir, home)` (0.2.0): where a session's lock lives.
+///
+/// POSIX: inside the session, where it has always been. Windows cannot move a folder while a file in it is open, and a
+/// session is moved to the trash *under* its lock, so there the lock lives under `locks/` in FreeHand's home, named
+/// after the session and where it is: `<home>/locks/<session name>-<sha256(abspath)[..12]>.lock`. The hash is of the
+/// normalised absolute path, so two sessions with the same folder name in different projects do not share a lock.
+pub fn session_lock_path_in(session: &Path, home: &Path) -> PathBuf {
+    if !cfg!(windows) {
+        return session_lock_path(session);
+    }
+    let name = session
+        .file_name()
+        .map(|part| part.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let where_text = normalized_absolute(session);
+    let digest = {
+        use sha2::Digest as _;
+        let mut hasher = sha2::Sha256::new();
+        hasher.update(where_text.to_lowercase().replace('/', "\\").as_bytes());
+        hasher
+            .finalize()
+            .iter()
+            .take(6)
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<String>()
+    };
+    home.join("locks").join(format!("{name}-{digest}.lock"))
+}
+
+/// `os.path.abspath`: the path against the current directory, with `.` and `..` folded away.
+fn normalized_absolute(path: &Path) -> String {
+    let joined = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().unwrap_or_default().join(path)
+    };
+    let mut out = PathBuf::new();
+    for component in joined.components() {
+        match component {
+            std::path::Component::CurDir => {}
+            std::path::Component::ParentDir => {
+                if !out.pop() {
+                    out.push("..");
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    out.to_string_lossy().into_owned()
 }
 
 /// Take the session's lock, waiting at most `timeout_ms`.
@@ -807,5 +861,34 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let _config = acquire_ordered(LockKind::Config, &dir.join("config.lock"), DEFAULT_TIMEOUTS).unwrap();
         let _session = try_acquire_ordered(LockKind::Session, &dir.join("session.lock"));
+    }
+
+    /// 0.2.0 (`osutil.session_lock_path`): on Windows a session's lock lives under the FreeHand home, so the session
+    /// folder can be moved to the trash while its lock is held; everywhere else it stays inside the session.
+    #[test]
+    fn the_session_lock_lives_outside_the_session_on_windows_only() {
+        let home = scratch("lock-path-home");
+        std::fs::create_dir_all(&home).unwrap();
+        let session = home.join("project").join("abc123");
+        let path = session_lock_path_in(&session, &home);
+        if cfg!(windows) {
+            let name = path.file_name().unwrap().to_string_lossy().into_owned();
+            assert!(name.starts_with("abc123-"), "{name}");
+            assert!(name.ends_with(".lock"), "{name}");
+            assert_eq!(
+                name.len(),
+                "abc123-".len() + 12 + ".lock".len(),
+                "a twelve-hex-digit hash"
+            );
+            assert_eq!(path.parent(), Some(home.join("locks").as_path()));
+            // Two sessions of the same name in different folders get different lock files.
+            let other = session_lock_path_in(&home.join("other").join("abc123"), &home);
+            assert_ne!(path, other);
+            // The same path always hashes to the same lock file.
+            assert_eq!(path, session_lock_path_in(&session, &home));
+        } else {
+            assert_eq!(path, session.join(".state").join("session.lock"));
+        }
+        let _ = std::fs::remove_dir_all(&home);
     }
 }

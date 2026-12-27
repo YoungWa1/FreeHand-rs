@@ -1,9 +1,9 @@
 //! Human-side lifecycle hooks, configured only in `~/.freehand/config.json` (`hooks.py`).
 //!
 //! Hooks let the person wire notifications, audit logs or policy checks without changing the model's tools or
-//! prompt. Four events: `on_session_start`, `pre_bash`, `post_bash`, `post_turn`. A non-zero `pre_bash` **blocks the
-//! command** and its stderr (else stdout, else the exit status) becomes the reason the model sees; the other three
-//! are observational and never fail a turn.
+//! prompt. Five events (0.2.0 added `on_session_end`): `on_session_start`, `on_session_end`, `pre_bash`, `post_bash`,
+//! `post_turn`. A non-zero `pre_bash` **blocks the operation** and its stderr (else stdout, else the exit status)
+//! becomes the reason the model sees; the other four are observational and never fail a turn.
 //!
 //! Two details are contract, not style:
 //!
@@ -25,6 +25,16 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Map, Value};
 
 use crate::bash::kill_tree;
+
+/// `hooks.EVENTS` (0.2.0): the five names a `hooks` block in `config.json` may name. `on_session_end` is new; the
+/// order is upstream's, which is also the order a person reads them in.
+pub const EVENTS: [&str; 5] = [
+    "on_session_start",
+    "on_session_end",
+    "pre_bash",
+    "post_bash",
+    "post_turn",
+];
 
 /// `hooks.DEFAULT_TIMEOUT_S`.
 pub const DEFAULT_TIMEOUT_S: f64 = 15.0;
@@ -184,6 +194,13 @@ impl Hooks {
     /// `on_session_start`: observational, once at attach.
     pub fn on_session_start(&self) {
         let _ = self.run_event("on_session_start", Map::new(), false);
+    }
+
+    /// `on_session_end` (0.2.0, #544/#875): observational, once when the interface leaves the session
+    /// (`ui.Renderer.end_session`). Nothing inside the turn loop fires it: a headless run has no interface to end,
+    /// and the payload is the session identity every event already carries.
+    pub fn on_session_end(&self) {
+        let _ = self.run_event("on_session_end", Map::new(), false);
     }
 }
 

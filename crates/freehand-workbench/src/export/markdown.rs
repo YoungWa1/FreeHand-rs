@@ -158,15 +158,9 @@ fn fenced_code(lines: &[String], start: usize) -> Option<(String, usize)> {
     } else {
         format!("{joined}\n")
     };
-    let class = if info.is_empty() {
-        String::new()
-    } else {
-        format!(" class=\"language-{}\"", escape_html(&info))
-    };
-    Some((
-        format!("<pre><code{class}>{}</code></pre>\n", escape_html(&joined)),
-        index,
-    ))
+    // `export._fence` (0.2.0): the block is drawn as the app draws one — an optional language label and the code —
+    // instead of markdown-it's `<pre><code class="language-x">`.
+    Some((code_block_html(&info, &joined), index))
 }
 
 fn indented_code(lines: &[String], start: usize) -> Option<(String, usize)> {
@@ -192,7 +186,8 @@ fn indented_code(lines: &[String], start: usize) -> Option<(String, usize)> {
         body.pop();
     }
     let joined = format!("{}\n", body.join("\n"));
-    Some((format!("<pre><code>{}</code></pre>\n", escape_html(&joined)), index))
+    // `export._fence` is the render rule for `code_block` too: an indented block has no language, so no label.
+    Some((code_block_html("", &joined), index))
 }
 
 fn atx_heading(line: &str) -> Option<(usize, String)> {
@@ -854,8 +849,9 @@ fn autolink(chars: &[char], index: usize) -> Option<(usize, String)> {
                 .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '.' | '-'))
         {
             // The angle-bracket form is still a link. Run it through the same scheme allowlist as `[x](...)`, so
-            // `<javascript:...>` cannot bypass the check that protects ordinary Markdown links.
-            let url = safe_url(&body, false)?;
+            // `<javascript:...>` cannot bypass the check that protects ordinary Markdown links — and through
+            // `export._link`'s rule, which keeps only http(s), mailto and a page anchor.
+            let url = safe_url(&body, false).filter(|url| link_usable(url))?;
             return Some((
                 end + 1 - index,
                 format!("<a href=\"{}\">{}</a>", escape_html(&url), escape_html(&body)),
@@ -1010,6 +1006,13 @@ fn safe_url(url: &str, image: bool) -> Option<String> {
     }
 }
 
+/// `export._link`: a link to a file of the project leads nowhere from a page that was sent to someone, so only its
+/// words are kept. What stays clickable is `http:`, `https:`, `mailto:` and a `#` anchor into the page itself.
+fn link_usable(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    lower.starts_with("http:") || lower.starts_with("https:") || lower.starts_with("mailto:") || lower.starts_with('#')
+}
+
 fn link(chars: &[char], open: usize) -> Option<(usize, String)> {
     let close = label_end(chars, open)?;
     let target = parse_target(chars, close + 1)?;
@@ -1022,9 +1025,9 @@ fn link(chars: &[char], open: usize) -> Option<(usize, String)> {
         .unwrap_or_default();
     let consumed = close + 1 + target.length - open;
     let html = match safe_url(&target.url, false) {
-        Some(url) => format!("<a href=\"{}\"{title}>{inner}</a>", escape_html(&url)),
-        // An unsafe target keeps its words and loses the link: the text is still what the person wrote.
-        None => inner,
+        Some(url) if link_usable(&url) => format!("<a href=\"{}\"{title}>{inner}</a>", escape_html(&url)),
+        // An unsafe target — or a link to a file the reader does not have: the words stay, the link goes.
+        _ => inner,
     };
     Some((consumed, html))
 }

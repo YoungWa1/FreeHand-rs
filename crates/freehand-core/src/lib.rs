@@ -23,6 +23,7 @@ pub mod prompt;
 pub mod py;
 pub mod safepath;
 pub mod secrets;
+pub mod shellenv;
 pub mod text;
 pub mod tokens;
 pub mod tools;

@@ -474,3 +474,156 @@ fn headless_session_dir_uses_the_existing_directory_without_creating_a_home_sess
     assert_eq!(meta["status"], "idle");
     assert!(meta["input_tokens"].as_u64().unwrap_or(0) > 0);
 }
+
+// ----------------------------------------------------------------------------------------------------------------------
+// Start-up refusals: `-p --json` names the kind of problem in `error_code` (`cli.startup_error`, 0.2.0)
+
+/// The one `result` line a refused `-p --json` run prints: `type`, `status`, `error_code` and the sentence.
+fn startup_error_line(output: &Output) -> Value {
+    let text = stdout(output);
+    let lines: Vec<&str> = text.lines().collect();
+    assert_eq!(lines.len(), 1, "exactly one line on stdout: {lines:?}");
+    let value: Value = serde_json::from_str(lines[0]).expect("a JSON object");
+    assert_eq!(value["type"], "result");
+    assert_eq!(value["status"], "error");
+    assert_eq!(
+        key_set(&value),
+        set(&["type", "status", "error_code", "summary"]),
+        "the CLI's start-up line: no `schema`, no `session`"
+    );
+    assert_eq!(
+        value["summary"].as_str(),
+        Some(stderr(output).trim()),
+        "the summary is the sentence stderr carries"
+    );
+    value
+}
+
+#[test]
+fn an_empty_task_is_refused_with_empty_task() {
+    let sandbox = Sandbox::new("startup-empty-task");
+    let output = sandbox.run(&["-p", "   ", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let event = startup_error_line(&output);
+    assert_eq!(event["error_code"], "empty_task");
+    assert_eq!(
+        event["summary"],
+        "No task: give it after -p, or use `-p -` and write it to standard input."
+    );
+    assert!(sandbox.session_dirs().is_empty(), "nothing was created");
+}
+
+#[test]
+fn a_resume_id_that_matches_nothing_names_its_code() {
+    let sandbox = Sandbox::new("startup-no-session");
+    let output = sandbox.run(&["-p", "next", "--resume", "zzzz", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let event = startup_error_line(&output);
+    assert_eq!(event["error_code"], "session_not_found");
+    assert_eq!(
+        event["summary"],
+        "No single session matches 'zzzz' (see `freehand sessions --all`)."
+    );
+}
+
+/// Two sessions share the prefix: upstream tells "several matched" from "none matched" (`session.matching_sessions`).
+#[test]
+fn a_resume_id_that_matches_several_names_its_code() {
+    let sandbox = Sandbox::new("startup-two-sessions");
+    sandbox.make_session("20260101-000000-aaaaaa", &sandbox.work, 1_000.0, "One");
+    sandbox.make_session("20260101-000001-bbbbbb", &sandbox.work, 2_000.0, "Two");
+    let output = sandbox.run(&["-p", "next", "--resume", "20260101", "--json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let event = startup_error_line(&output);
+    assert_eq!(event["error_code"], "session_not_unique");
+    assert_eq!(
+        event["summary"],
+        "No single session matches '20260101' (see `freehand sessions --all`)."
+    );
+}
+
+#[test]
+fn an_unusable_config_json_is_refused_with_invalid_settings() {
+    let sandbox = Sandbox::new("startup-bad-settings");
+    std::fs::write(sandbox.home.join("config.json"), "[1, 2]").unwrap();
+    let output = sandbox.run(&["-p", "hello", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    let event = startup_error_line(&output);
+    assert_eq!(event["error_code"], "invalid_settings");
+    assert!(
+        stderr(&output).contains("must hold a JSON object"),
+        "{}",
+        stderr(&output)
+    );
+    assert!(sandbox.session_dirs().is_empty(), "nothing was created");
+}
+
+#[test]
+fn a_chat_provider_without_a_base_is_refused_with_invalid_request() {
+    let sandbox = Sandbox::new("startup-chat-needs-base");
+    let output = sandbox.run(&["-p", "hello", "--json", "--provider", "openai-chat"]);
+    assert_eq!(output.status.code(), Some(2));
+    let event = startup_error_line(&output);
+    assert_eq!(event["error_code"], "invalid_request");
+    assert!(
+        stderr(&output).starts_with("--provider openai-chat needs --api-base and --model"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+/// `--effort` the model does not take is also a request problem, and it is refused before a session is created.
+/// `gpt-5-pro` takes `high` only in the bundled table, so `max` is refused whatever else this machine has cached.
+#[test]
+fn an_effort_the_model_does_not_take_is_refused_with_invalid_request() {
+    let sandbox = Sandbox::new("startup-effort");
+    std::fs::write(
+        sandbox.home.join("config.json"),
+        serde_json::to_vec(&json!({"model": "gpt-5-pro"})).unwrap(),
+    )
+    .unwrap();
+    let output = sandbox.run(&["-p", "hello", "--json", "--effort", "max"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    let event = startup_error_line(&output);
+    assert_eq!(event["error_code"], "invalid_request");
+    assert_eq!(
+        event["summary"], "gpt-5-pro takes the reasoning effort high.",
+        "the sentence names the levels the model takes"
+    );
+    assert!(sandbox.session_dirs().is_empty(), "nothing was created");
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// `-p --fork`: the copy is what goes on (`cli.run_print`, 0.2.0)
+
+#[test]
+fn fork_in_a_headless_run_copies_the_session_and_goes_on_in_the_copy() {
+    let sandbox = Sandbox::new("print-fork");
+    let original = sandbox.make_session("20260101-000000-aaaaaa", &sandbox.work, 1_000.0, "Alpha");
+    // No credential in the sandbox: the run forks, then stops at the credential check with `credentials`.
+    let output = sandbox.run(&["-p", "next message", "--resume", "20260101-000000", "--fork", "--json"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    let err = stderr(&output);
+    let fork_line = err.lines().next().unwrap_or("");
+    assert!(fork_line.starts_with("Forked 20260101-000000-aaaaaa into "), "{err}");
+    assert!(err.contains("Not signed in"), "the credential sentence follows: {err}");
+    assert!(original.is_dir(), "the session that was picked stays as it was");
+    let dirs = sandbox.session_dirs();
+    assert_eq!(dirs.len(), 2, "the original and the copy: {dirs:?}");
+    // The resumed line carries the copy's path and its own code (`ui.run_headless`'s startup_error, 0.2.0).
+    let text = stdout(&output);
+    let events: Vec<&str> = text.lines().collect();
+    let result: Value = serde_json::from_str(events.last().unwrap()).unwrap();
+    assert_eq!(
+        key_set(&result),
+        set(&["type", "status", "summary", "session", "error_code"]),
+        "the resumed start-up line names the session"
+    );
+    assert_eq!(result["error_code"], "credentials");
+    let session = result["session"].as_str().unwrap().to_string();
+    let copy = fork_line.rsplit(" into ").next().unwrap_or("").trim_end_matches('.');
+    assert!(
+        session.ends_with(copy),
+        "the run went on in the copy ({copy}): {session}"
+    );
+}

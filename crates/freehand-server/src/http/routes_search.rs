@@ -40,8 +40,9 @@ use axum::response::Response;
 use serde_json::{json, Map, Value};
 
 use crate::control::{self, Controller, RouteError};
-use crate::http::auth::AllowedGet;
+use crate::http::auth::{AllowedGet, AllowedPost};
 use crate::http::blocking;
+use crate::http::body::JsonBody;
 use crate::http::reply;
 use crate::http::routes_settings::truthy;
 use crate::hub::Hub;
@@ -59,9 +60,27 @@ pub const Q_MAX: usize = 200;
 /// `found_projects(...)[:10]` (`server.Hub.search`).
 pub const PROJECTS_SHOWN: usize = 10;
 /// `PAGE_COMMANDS` (`server.PAGE_COMMANDS`): the page's own slash commands, which a file or skill may not take over.
-pub const PAGE_COMMANDS: [&str; 17] = [
-    "new", "model", "effort", "diff", "undo", "rewind", "context", "rename", "export", "copy", "mcp", "skills",
-    "login", "settings", "help", "pin", "archive",
+/// 0.2.0 adds `add-dir` and `remove-dir` (`session.set_additional_directory`'s two commands).
+pub const PAGE_COMMANDS: [&str; 19] = [
+    "new",
+    "model",
+    "effort",
+    "diff",
+    "undo",
+    "rewind",
+    "context",
+    "rename",
+    "export",
+    "copy",
+    "mcp",
+    "skills",
+    "login",
+    "settings",
+    "help",
+    "pin",
+    "archive",
+    "add-dir",
+    "remove-dir",
 ];
 /// `USERCOMMANDS.NAME` (`usercommands.NAME`): what a command file or a skill may be called.
 const COMMAND_NAME_MAX: usize = 40;
@@ -701,17 +720,141 @@ fn found_projects(hub: &Hub, q: &str, cwd: Option<&Path>) -> Vec<Value> {
         .collect()
 }
 
+/// `auth.home()` for the settings document this hub reads: `set_additional_directory` writes
+/// `<home>/config.json`, so it must be the folder of the settings file the same hub reads — a test hub injects
+/// `settings_path` without necessarily injecting `freehand_home`.
+fn settings_home(hub: &Hub) -> PathBuf {
+    hub.settings_path
+        .as_ref()
+        .and_then(|path| path.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| hub.freehand_home())
+}
+
+// ---- the sidebar page and the additional folders (0.2.0) ----------------------------------------------------------
+
+/// `GET /api/sidebar?kind=…` (`server.Handler.get`, `server.Hub.sidebar`, 0.2.0): one sidebar list, paged
+/// independently of the polled overview.
+///
+/// `kind=projects` answers the project rows of `hub.location(query)`; `kind=conversations` every live conversation
+/// with the pinned ones first; `kind=sessions&path=…` the same list of one project. Anything else is a **400**
+/// `Choose a sidebar list.` — the source raises before reading `q`, so a bad `kind` answers 400 even with a needle.
+pub(crate) async fn g_sidebar(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Result<Response, RouteError> {
+    let query = crate::server::query_first(&uri);
+    // Walking every session folder and asking git for each project is file work (X D8).
+    let sidebar_hub = Arc::clone(&hub);
+    let body = blocking::run(move || control::sidebar(&sidebar_hub, &query)).await?;
+    Ok(reply::json(StatusCode::OK, body))
+}
+
+/// `GET /api/additional-directories` (`server.Handler.get`, 0.2.0): the folders the person added for the `@` picker
+/// of this project, as full paths.
+///
+/// The project comes from `hub.file_search_location(query)`: a `?session=` names it through the session's
+/// `session.json`, else the folder is its own project. Without one the answer is `[]`.
+pub(crate) async fn g_additional_directories(
+    _: AllowedGet,
+    State(hub): State<Arc<Hub>>,
+    uri: Uri,
+) -> Result<Response, RouteError> {
+    let query = crate::server::query_first(&uri);
+    let sid = query.get("session").cloned();
+    let mut data = Map::new();
+    if let Some(cwd) = query.get("cwd") {
+        data.insert("cwd".to_string(), Value::String(cwd.clone()));
+    }
+    if query.get("no_project").map(String::as_str) == Some("1") {
+        data.insert("project".to_string(), Value::Null);
+    }
+    let lookup_hub = Arc::clone(&hub);
+    let (_, project) = blocking::run(move || control::file_search_location(&lookup_hub, sid.as_deref(), &data)).await?;
+    let settings = control::load_settings(hub.settings_path.as_deref());
+    let directories = match project {
+        Some(project) => freehand_session::settings::additional_directories(&settings, &project)
+            .into_iter()
+            .map(|path| Value::String(path.to_string_lossy().into_owned()))
+            .collect(),
+        None => Vec::new(),
+    };
+    Ok(reply::json(StatusCode::OK, json!({ "directories": directories })))
+}
+
+/// `POST /api/additional-directories` (`server.Handler.post`, 0.2.0): add or remove one folder of the `@` picker
+/// for a project. `{"session"|"cwd", "path", "remove"}` in, `{"directories": [str, …]}` out.
+///
+/// No project (`"project": null` or `no_project`) is a 400 `Open a project to manage additional folders.`, a `path`
+/// that is not a string or a `remove` that is not a boolean a 400 `Which folder?`, and every refusal out of
+/// `session.set_additional_directory` ("is not a folder.", "That is already the project folder.", …) its own 400.
+pub(crate) async fn p_additional_directories(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let sid = data.get("session").and_then(Value::as_str).map(str::to_string);
+    let lookup_hub = Arc::clone(&hub);
+    let location_data = data.clone();
+    let (cwd, project) = blocking::run(move || {
+        // `hub.file_search_location(data)`: the session's `cwd` and its project, else the folder and itself.
+        control::file_search_location(&lookup_hub, sid.as_deref(), &location_data)
+    })
+    .await?;
+    let (Some(cwd), Some(project)) = (cwd, project) else {
+        return Err(RouteError::api(
+            StatusCode::BAD_REQUEST,
+            "Open a project to manage additional folders.",
+        ));
+    };
+    let raw = data.get("path").and_then(Value::as_str).map(str::to_string);
+    let remove = match data.get("remove") {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
+        Some(_) => {
+            return Err(RouteError::api(StatusCode::BAD_REQUEST, "Which folder?"));
+        }
+    };
+    let Some(raw) = raw else {
+        return Err(RouteError::api(StatusCode::BAD_REQUEST, "Which folder?"));
+    };
+    let home = settings_home(&hub);
+    let directories = blocking::run(move || {
+        freehand_session::settings::set_additional_directory_under(&home, &project, &cwd, &raw, remove)
+            .map_err(|error| RouteError::api(StatusCode::BAD_REQUEST, error.to_string()))
+    })
+    .await?;
+    Ok(reply::json(
+        StatusCode::OK,
+        json!({
+            "directories": directories
+                .iter()
+                .map(|path| Value::String(path.to_string_lossy().into_owned()))
+                .collect::<Vec<_>>(),
+        }),
+    ))
+}
+
 // ---- G13: the `@` file list ---------------------------------------------------------------------------------------
 
 /// `GET /api/files?q=` (`server.Hub.files`) → `Hub.files` (`574-593`). Without a folder (No project) there is
 /// nothing to list, and the answer is `[]`, not a 400.
 pub(crate) async fn g_files(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Result<Response, RouteError> {
     let query = crate::server::query_first(&uri);
-    let location = query_location(&hub, &query)?;
+    // `hub.file_search_location(query)` (0.2.0): a session searches its own worktree and shares the extra folders
+    // of its *project*; a plain folder search is its own project.
+    let sid = query.get("session").cloned();
+    let mut data = Map::new();
+    if let Some(cwd) = query.get("cwd") {
+        data.insert("cwd".to_string(), Value::String(cwd.clone()));
+    }
+    if query.get("no_project").map(String::as_str) == Some("1") {
+        data.insert("project".to_string(), Value::Null);
+    }
+    let search_hub = Arc::clone(&hub);
+    let (cwd, project) =
+        blocking::run(move || control::file_search_location(&search_hub, sid.as_deref(), &data)).await?;
     let q = query.get("q").cloned().unwrap_or_default();
+    let settings = control::load_settings(hub.settings_path.as_deref());
     // `git ls-files` or a 20,000-entry walk: seconds on a big tree, so not on the reactor.
-    let files = match location {
-        Some(cwd) => blocking::run(move || Ok::<_, RouteError>(files_in(&cwd, &q)))
+    let files = match cwd {
+        Some(cwd) => blocking::run(move || Ok::<_, RouteError>(files_in(&cwd, &q, project.as_deref(), &settings)))
             .await
             .map_err(|_| reply::unexpected_error("the file-list worker failed"))?,
         None => Vec::new(),
@@ -719,27 +862,79 @@ pub(crate) async fn g_files(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri
     Ok(reply::json(StatusCode::OK, json!({ "files": files })))
 }
 
-/// `Hub.files` (`server.Hub.files`): git's own list where there is one, else a walk that stops at `FILES_MAX`
-/// entries; then the matches, best first, at most 30.
-fn files_in(cwd: &Path, q: &str) -> Vec<String> {
-    let names = match git_files(cwd) {
-        Some(names) => names,
+/// `Hub._files_in` (`server.Hub._files_in`, 0.2.0): every file of one folder — git's own list where there is one,
+/// else a walk that stops at `FILES_MAX` entries. Names are `/`-separated on every platform, as git spells them.
+fn files_in_root(cwd: &Path) -> Vec<String> {
+    match git_files(cwd) {
+        Some(names) => names.into_iter().take(FILES_MAX).collect(),
         None => walk_files(cwd, FILES_MAX),
-    };
+    }
+}
+
+/// `Hub.files` (`server.Hub.files`, 0.2.0): the matches of `q` over `cwd` and the folders the person added for the
+/// project, best first, at most 30.
+///
+/// A file of an added folder is shown by its full path (`C:/docs/a.md`) and matched by the name the person sees in
+/// the picker (`docs/a.md`), unless `q` is absolute, in which case the path itself is searched — that is what
+/// `session.file_search_roots` and this ranking were added for (#968). One file appears once, under the first
+/// spelling of its path (`os.path.normcase`).
+fn files_in(cwd: &Path, q: &str, project: Option<&Path>, settings: &Map<String, Value>) -> Vec<String> {
     let needle = q.to_lowercase();
-    let mut hits: Vec<String> = names
+    let absolute = Path::new(&needle).is_absolute();
+    // `names.setdefault(os.path.normcase(path), (shown, name))`: insertion-ordered, first spelling wins.
+    let mut seen: HashMap<String, usize> = HashMap::new();
+    let mut names: Vec<(String, String)> = Vec::new();
+    for root in freehand_session::settings::file_search_roots_with(settings, cwd, project) {
+        let outside = root != cwd;
+        let prefix = if outside {
+            format!(
+                "{}/",
+                root.file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            )
+        } else {
+            String::new()
+        };
+        // `root.as_posix().rstrip("/")`
+        let base = root.to_string_lossy().replace('\\', "/");
+        let base = base.trim_end_matches('/').to_string();
+        for name in files_in_root(&root) {
+            let path = format!("{base}/{name}");
+            let shown = if outside { path.clone() } else { name.clone() };
+            let matched = if absolute {
+                shown.clone()
+            } else {
+                format!("{prefix}{name}")
+            };
+            let key = normcase(&path);
+            if let std::collections::hash_map::Entry::Vacant(slot) = seen.entry(key) {
+                slot.insert(names.len());
+                names.push((shown, matched));
+            }
+        }
+    }
+    let mut hits: Vec<(String, String)> = names
         .into_iter()
-        .take(FILES_MAX)
-        .filter(|name| name.to_lowercase().contains(&needle))
+        .filter(|(_, name)| name.to_lowercase().contains(&needle))
         .collect();
     // `(q not in basename, not basename.startswith(q), len(name))`, stable: a shorter name wins a tie.
-    hits.sort_by(|left, right| {
-        let a = rank(left, &needle);
-        let b = rank(right, &needle);
-        a.cmp(&b)
-    });
+    hits.sort_by_key(|left| rank(&left.1, &needle));
     hits.truncate(FILES_SHOWN);
-    hits
+    hits.into_iter().map(|(shown, _)| shown).collect()
+}
+
+/// `os.path.normcase`: lowercase with `\` separators on Windows, unchanged elsewhere. Used only to fold two
+/// spellings of one path into one row.
+fn normcase(path: &str) -> String {
+    #[cfg(windows)]
+    {
+        path.replace('/', "\\").to_lowercase()
+    }
+    #[cfg(not(windows))]
+    {
+        path.to_string()
+    }
 }
 
 /// The three-part sort key of `server.Hub.sign_out`.
@@ -853,7 +1048,9 @@ fn walk_files(root: &Path, max: usize) -> Vec<String> {
         dirs.sort();
         for file in files {
             if let Ok(relative) = file.strip_prefix(root) {
-                names.push(relative.to_string_lossy().into_owned());
+                // `server.Hub.files` (0.2.0): `.replace(os.sep, "/")  # as git` — a walked name is spelled the way
+                // git spells it, so the `@` picker shows one form on every platform.
+                names.push(relative.to_string_lossy().replace(std::path::MAIN_SEPARATOR, "/"));
             }
             if names.len() > max {
                 return names;
@@ -982,7 +1179,7 @@ mod tests {
             fs::write(path, b"x").unwrap();
         }
         // No git in this folder? Either path must still rank `a.txt` and `b.txt` first (short, basename starts).
-        let hits = files_in(&root, "txt");
+        let hits = files_in(&root, "txt", None, &Map::new());
         if !hits.is_empty() {
             assert_eq!(&hits[..2], &["a.txt".to_string(), "b.txt".to_string()], "{hits:?}");
         }

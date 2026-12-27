@@ -3,52 +3,165 @@ use super::*;
 // ---------------------------------------------------------------------------------------------------------------
 // The HTML document (`export.store_image`).
 
-/// `export.store_image`: the stylesheet, byte for byte (a golden file in the tests).
-pub const CSS: &str = r#"
-:root { --bg:#ffffff; --fg:#1f2328; --dim:#6e7781; --card:#f6f8fa; --line:#d8dee4; --accent:#0e8a7e; --ok:#1a7f37;
-  --err:#cf222e; --add:#dafbe1; --del:#ffebe9; --code:#eff1f3; --you:#eef6f5; }
-@media (prefers-color-scheme: dark) { :root { --bg:#0d1117; --fg:#e6edf3; --dim:#8b949e; --card:#161b22; --line:#30363d;
-  --accent:#4fd1c5; --ok:#4eba65; --err:#ff6b6b; --add:#12301d; --del:#3d1a20; --code:#1f242c; --you:#122624; } }
-* { box-sizing:border-box; }
-body { margin:0; background:var(--bg); color:var(--fg); font:15px/1.6 -apple-system,BlinkMacSystemFont,"Segoe UI",
-  Helvetica,Arial,sans-serif; }
-main { max-width:880px; margin:0 auto; padding:40px 20px 80px; }
-header h1 { font-size:24px; line-height:1.3; margin:0 0 8px; }
-.meta { color:var(--dim); font-size:13px; }
-.stats { display:flex; flex-wrap:wrap; gap:8px; margin:16px 0 32px; }
-.stat { background:var(--card); border:1px solid var(--line); border-radius:8px; padding:6px 12px; font-size:13px; }
-.stat b { display:block; font-size:16px; }
-.entry { margin:18px 0; }
-.you { background:var(--you); border-left:3px solid var(--accent); border-radius:6px; padding:10px 14px;
+/// `export.LIGHT` / `export.DARK`: the page's colours are the app's (`web/app.css`), in upstream's order.
+///
+/// The palette is a list of pairs rather than a map so the custom properties come out in the same order on every
+/// build, exactly as the Python dict literal's insertion order does.
+pub const LIGHT: &[(&str, &str)] = &[
+    ("bg", "#ffffff"),
+    ("side", "#f7f7f8"),
+    ("ink", "#18181b"),
+    ("soft", "#3f3f46"),
+    ("muted", "#5c5c65"),
+    ("faint", "#6e6e77"),
+    ("hair", "#e4e4e7"),
+    ("codebg", "#f6f6f7"),
+    ("red", "#dc2626"),
+    ("ok", "#16803c"),
+    ("link", "#007387"),
+    ("syntax-keyword", "#a33b75"),
+    ("syntax-string", "#26734d"),
+    ("syntax-number", "#956218"),
+    ("syntax-function", "#6550ad"),
+    ("syntax-type", "#28618b"),
+];
+
+/// `export.DARK`.
+pub const DARK: &[(&str, &str)] = &[
+    ("bg", "#0f0f11"),
+    ("side", "#141417"),
+    ("ink", "#ededef"),
+    ("soft", "#c9c9cf"),
+    ("muted", "#a4a4ad"),
+    ("faint", "#84848f"),
+    ("hair", "#27272d"),
+    ("codebg", "#151518"),
+    ("red", "#f87171"),
+    ("ok", "#4ade80"),
+    ("link", "#0096af"),
+    ("syntax-keyword", "#e5a0cb"),
+    ("syntax-string", "#8bc7a3"),
+    ("syntax-number", "#d7b87a"),
+    ("syntax-function", "#baa7ed"),
+    ("syntax-type", "#89bddd"),
+];
+
+/// `export._vars`: one palette as the CSS custom properties a rule sets, space-separated.
+pub fn vars(palette: &[(&str, &str)]) -> String {
+    palette
+        .iter()
+        .map(|(name, value)| format!("--{name}:{value};"))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// `export.CSS`: the stylesheet, built from the two palettes and the rules below.
+pub fn css() -> String {
+    format!(
+        ":root {{ color-scheme:light dark; {} }}\n\
+         @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}\n{CSS_BODY}",
+        vars(LIGHT),
+        vars(DARK)
+    )
+}
+
+/// The rules of `export.CSS` after the two palettes (`docs/06-impl-extras.md` §1.9).
+const CSS_BODY: &str = r#"* { box-sizing:border-box; }
+body { margin:0; background:var(--bg); color:var(--ink); overflow-wrap:break-word; font:14px/1.65 -apple-system,
+  BlinkMacSystemFont,"Segoe UI","Helvetica Neue","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif; }
+main { max-width:808px; margin:0 auto; padding:48px 24px 64px; }
+a { color:var(--link); text-decoration:none; } a:hover { text-decoration:underline; text-underline-offset:2px; }
+header { padding-bottom:20px; margin-bottom:32px; border-bottom:1px solid var(--hair); }
+header h1 { font-size:20px; font-weight:600; line-height:1.35; letter-spacing:-.01em; margin:0 0 8px; }
+.meta { color:var(--muted); font-size:13px; line-height:1.6; font-variant-numeric:tabular-nums; }
+.meta + .meta { color:var(--faint); }
+.entry { margin:16px 0; }
+.mine { display:flex; flex-direction:column; align-items:flex-end; }
+.entry:not(.mine) + .mine { margin-top:40px; }
+.you { max-width:80%; background:color-mix(in srgb, var(--ink) 7%, var(--bg)); border-radius:16px; padding:8px 14px;
   white-space:pre-wrap; overflow-wrap:anywhere; }
-.label { font-size:12px; color:var(--dim); text-transform:uppercase; letter-spacing:.04em; margin-bottom:4px; }
+.you:empty { display:none; }
+.mine img.att { max-width:80%; }
+@media (max-width:600px) { .you, .mine img.att { max-width:92%; } }
+.label { font-size:12px; color:var(--faint); margin-bottom:4px; }
+code, pre { font-family:ui-monospace,"SF Mono",Menlo,Consolas,"Liberation Mono",monospace; }
 .reply > :first-child { margin-top:0; } .reply > :last-child { margin-bottom:0; }
-.reply pre, pre.out { background:var(--code); border-radius:6px; padding:10px 12px; overflow-x:auto; font-size:13px;
-  line-height:1.45; }
-code { font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace; font-size:.92em; }
-.reply :not(pre) > code { background:var(--code); padding:1px 5px; border-radius:4px; }
-.reply table { border-collapse:collapse; } .reply td, .reply th { border:1px solid var(--line); padding:4px 10px; }
-details.tool { border:1px solid var(--line); border-radius:8px; background:var(--card); }
-details.tool > summary { cursor:pointer; padding:8px 12px; list-style:none; display:flex; gap:8px; align-items:baseline;
-  font-size:14px; }
-details.tool > summary::-webkit-details-marker { display:none; }
-details.tool[open] > summary { border-bottom:1px solid var(--line); }
-.dot { color:var(--ok); } .bad .dot { color:var(--err); }
-.name { font-weight:600; } .arg { font-family:ui-monospace,Menlo,monospace; font-size:13px; overflow:hidden;
-  text-overflow:ellipsis; white-space:nowrap; flex:1; min-width:0; } .side { color:var(--dim); font-size:12px; white-space:nowrap; }
-details.tool .body { padding:4px 12px 12px; }
-pre.out { margin:8px 0 0; white-space:pre-wrap; overflow-wrap:anywhere; }
-.diff { font-family:ui-monospace,Menlo,monospace; font-size:13px; line-height:1.45; overflow-x:auto; margin-top:8px; }
-.diff div { white-space:pre; padding:0 8px; } .diff .a { background:var(--add); } .diff .d { background:var(--del); }
-.diff .f { color:var(--dim); padding-top:6px; }
-.note { color:var(--dim); font-size:13px; text-align:center; margin:22px 0; }
-.note::before, .note::after { content:"—"; margin:0 8px; color:var(--line); }
-.done { border-left:3px solid var(--ok); padding:2px 14px; }
-img.att { max-width:100%; border-radius:6px; border:1px solid var(--line); margin-top:8px; display:block; }
-footer { color:var(--dim); font-size:12px; margin-top:48px; text-align:center; }
+.reply :is(h1,h2,h3,h4) { font-weight:600; line-height:1.35; margin:20px 0 8px; }
+.reply h1 { font-size:1.4em; } .reply h2 { font-size:1.2em; } .reply h3 { font-size:1.08em; }
+.reply h4 { font-size:1em; }
+.reply p { margin:10px 0; } .reply :is(ul,ol) { margin:10px 0; padding-left:24px; } .reply li { margin:4px 0; }
+.reply blockquote { margin:10px 0; padding-left:14px; border-left:2px solid var(--hair); color:var(--muted); }
+.reply hr { border:0; border-top:1px solid var(--hair); margin:18px 0; }
+.reply :not(pre) > code { font-size:.88em; border-radius:6px; padding:1.5px 5px;
+  background:color-mix(in srgb, var(--ink) 6.5%, transparent); }
+.reply table { display:block; overflow-x:auto; border-collapse:collapse; font-size:13px; margin:12px 0; }
+.reply :is(th,td) { border-bottom:1px solid var(--hair); padding:6px 16px 6px 0; text-align:left; vertical-align:top; }
+.reply th { font-weight:600; color:var(--muted); font-size:12px; white-space:nowrap; }
+.code { margin:12px 0; border:1px solid var(--hair); border-radius:12px; background:var(--codebg); overflow:hidden; }
+.code .lang { padding:7px 14px 0; font-size:12px; color:var(--muted); }
+.code pre { margin:0; padding:10px 14px 12px; overflow-x:auto; font-size:13px; line-height:1.6; }
+.code .lang + pre { padding-top:4px; }
+summary { cursor:pointer; list-style:none; } summary::-webkit-details-marker { display:none; }
+summary::after { content:"›"; color:var(--faint); transition:transform .12s; }
+details[open] > summary::after { transform:rotate(90deg); }
+summary:focus-visible { outline:2px solid var(--link); outline-offset:2px; border-radius:6px; }
+.work > summary { display:inline-flex; gap:8px; font-size:13px; color:var(--muted); padding:2px 0; }
+.work > summary span + span::before { content:"·"; margin-right:8px; color:var(--faint); }
+.work > summary:hover, .tool > summary:hover { color:var(--ink); }
+.work > .steps { margin:8px 0 24px; padding-left:16px; border-left:1px solid var(--hair); }
+.work > .steps > .entry { margin:12px 0; } .work > .steps > .entry:has(> .tool) { margin:2px 0; }
+.tool > summary { display:flex; gap:8px; align-items:baseline; padding:3px 0; font-size:13px; color:var(--soft); }
+.tool .name { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; }
+.tool .name code { font-size:12px; }
+.tool .side { color:var(--faint); font-size:12px; white-space:nowrap; font-variant-numeric:tabular-nums; }
+.tool .side.bad { color:var(--red); }
+.tool .body { padding:4px 0 10px; }
+.tool .body pre.out:first-child { background:none; border-color:transparent; padding:0; color:var(--soft); }
+pre.out { margin:8px 0 0; padding:9px 12px; background:var(--codebg); border:1px solid var(--hair); border-radius:8px;
+  font-size:12px; line-height:1.55; white-space:pre-wrap; overflow-wrap:anywhere; color:var(--muted); }
+.diff { font:12px/1.6 ui-monospace,"SF Mono",Menlo,Consolas,monospace; overflow-x:auto; margin-top:8px; padding:6px 0;
+  border:1px solid var(--hair); border-radius:8px; }
+.diff div { white-space:pre; padding:0 12px; min-width:max-content; }
+.diff .a { background:color-mix(in srgb, var(--ok) 14%, transparent); }
+.diff .d { background:color-mix(in srgb, var(--red) 14%, transparent); }
+.diff .f { color:var(--faint); }
+.t-k { color:var(--syntax-keyword); } .t-s { color:var(--syntax-string); } .t-n { color:var(--syntax-number); }
+.t-f { color:var(--syntax-function); } .t-t { color:var(--syntax-type); }
+.t-c { color:var(--muted); font-style:italic; }
+.note { color:var(--faint); font-size:12px; margin:16px 0; }
+.done { border-left:2px solid var(--ok); padding-left:14px; }
+img.att { max-width:100%; border-radius:8px; border:1px solid var(--hair); margin-top:8px; display:block; }
+footer { color:var(--faint); font-size:12px; margin-top:56px; padding-top:16px; border-top:1px solid var(--hair); }
 "#;
 
-/// `export.CSS`: an attached image as a `data:` URI, or `""` when it cannot be shown.
+/// `export.HIGHLIGHT_LIMIT`: a pasted log is not worth a lexer's time (the lexer itself is a deviation, see
+/// [`code_html`]).
+pub const HIGHLIGHT_LIMIT: usize = 60_000;
+
+/// `export._code`: code as HTML, coloured by the same few roles the app colours.
+///
+/// Deliberate deviation (`docs/06-impl-extras.md` §1.9, `docs/18`): upstream colours with `pygments` (a
+/// third-party dependency this port does not take), so the text is escaped and no `t-*` span is written. The
+/// `.t-k`/`.t-c`/… rules stay in the stylesheet, and a page the Python runtime wrote still renders its colours.
+pub fn code_html(text: &str, _language: &str) -> String {
+    escape_html(text)
+}
+
+/// `export._fence`: a fenced or indented code block as the app draws one — an optional language label and the code.
+pub fn code_block_html(info: &str, content: &str) -> String {
+    let name = info.split_whitespace().next().unwrap_or("");
+    let label = if name.is_empty() {
+        String::new()
+    } else {
+        format!("<div class=\"lang\">{}</div>", escape_html(name))
+    };
+    format!(
+        "<div class=\"code\">{label}<pre><code>{}</code></pre></div>\n",
+        code_html(content.trim_end_matches('\n'), name)
+    )
+}
+
+/// `export._img`: a path as a `data:` URI, or `""` when it cannot be shown.
 pub fn image_tag(path: &Path) -> String {
     let Ok(data) = std::fs::read(path) else {
         return String::new();
@@ -68,17 +181,81 @@ pub fn image_tag(path: &Path) -> String {
     )
 }
 
-/// `export._img`: one `<details>` tool row.
-pub fn tool_row(class: &str, name: &str, arg: &str, side: &str, body: &str, open: bool) -> String {
+/// `export._tool`: one step — what it was for, or the command itself (`code`) when the model did not say.
+pub fn tool_step(name: &str, side: &str, body: &str, bad: bool, code: bool) -> String {
+    let words = if code {
+        format!("<code>{}</code>", escape_html(name))
+    } else {
+        escape_html(name)
+    };
     format!(
-        "<details class=\"tool {class}\"{}><summary><span class=\"dot\">●</span>\
-         <span class=\"name\">{}</span><span class=\"arg\">{}</span><span class=\"side\">{}</span></summary>\
-         <div class=\"body\">{body}</div></details>",
-        if open { " open" } else { "" },
-        escape_html(name),
-        escape_html(arg),
+        "<details class=\"tool\"><summary><span class=\"name\">{words}</span>\
+         <span class=\"side{}\">{}</span></summary><div class=\"body\">{body}</div></details>",
+        if bad { " bad" } else { "" },
         escape_html(side)
     )
+}
+
+/// One piece of a turn: how it is labelled in the fold, and its HTML (`export.export_html`'s `step`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TurnItem {
+    pub kind: &'static str,
+    pub html: String,
+}
+
+/// `export._folded`: a turn as the app shows it — everything up to its last step in one line, then the reply.
+///
+/// With no reply after the work, the work is all there is to read, and stays open.
+pub fn folded_turn(turn: &[TurnItem], took: f64) -> Vec<String> {
+    let last = turn.iter().rposition(|item| matches!(item.kind, "step" | "failed"));
+    let Some(last) = last else {
+        return turn.iter().map(|item| item.html.clone()).collect();
+    };
+    let steps = turn
+        .iter()
+        .filter(|item| matches!(item.kind, "step" | "failed"))
+        .count();
+    let failed = turn.iter().filter(|item| item.kind == "failed").count();
+    let open = if turn[last + 1..].iter().any(|item| item.kind == "reply") {
+        ""
+    } else {
+        " open"
+    };
+    let took_label = if took >= 1.0 {
+        format!("Worked for {}", duration(took))
+    } else {
+        "Worked".to_string()
+    };
+    let mut label = format!(
+        "<span>{took_label}</span><span>{steps} step{}</span>",
+        if steps == 1 { "" } else { "s" }
+    );
+    if failed > 0 {
+        label.push_str(&format!("<span>{failed} failed</span>"));
+    }
+    let inside: String = turn[..=last]
+        .iter()
+        .map(|item| item.html.clone())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let mut out = vec![format!(
+        "<details class=\"entry work\"{open}><summary>{label}</summary><div class=\"steps\">{inside}</div></details>"
+    )];
+    out.extend(turn[last + 1..].iter().map(|item| item.html.clone()));
+    out
+}
+
+/// `tui.duration`: whole seconds, then minutes and hours. The same call the app's own fold makes, so a turn's
+/// "Worked for" reads the same in the page as in the terminal.
+pub fn duration(seconds: f64) -> String {
+    let s = seconds as i64;
+    if s < 60 {
+        format!("{s}s")
+    } else if s < 3600 {
+        format!("{}m {:02}s", s / 60, s % 60)
+    } else {
+        format!("{}h {:02}m", s / 3600, s % 3600 / 60)
+    }
 }
 
 /// `export._tool`: a patch as coloured rows; a blank line keeps a space so the row has height.

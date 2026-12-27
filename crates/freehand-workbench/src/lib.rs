@@ -8,6 +8,7 @@
 pub mod catalog;
 pub mod export;
 pub mod gitflow;
+pub mod gitpaths;
 pub mod http_client;
 pub mod limits;
 pub mod mcp;
@@ -28,6 +29,29 @@ pub enum ExtrasError {
     /// 0.1.4 `SnapshotConflict`: someone changed the same lines a turn changed. Nothing was restored.
     #[error("{} changed after the agent edited them, in the same places. Nothing was restored, so those changes are kept.", .0.join(", "))]
     Conflict(Vec<String>),
+    /// 0.2.0 `SnapshotBlocked` (#1025/#1033): files that could not be put back afterwards sit where a file is to
+    /// return. Nothing was restored, forced or not: the person moves them away first.
+    #[error("{}", blocked_message(.0))]
+    Blocked(Vec<String>),
     #[error(transparent)]
     Io(#[from] std::io::Error),
+}
+
+/// `snapshots.SnapshotBlocked.__init__`: the sentence the page shows, with at most ten paths named.
+pub fn blocked_message(paths: &[String]) -> String {
+    let shown = paths.iter().take(10).cloned().collect::<Vec<_>>().join(", ");
+    let shown = if paths.len() > 10 {
+        format!("{shown} and {} more", paths.len() - 10)
+    } else {
+        shown
+    };
+    let many = paths.len() > 1;
+    format!(
+        "{shown} {} in the way of {} the agent removed, and {} files that could not be put back afterwards. \
+         Nothing was restored. Move {} somewhere else, then try again.",
+        if many { "are" } else { "is" },
+        if many { "files" } else { "a file" },
+        if many { "hold" } else { "holds" },
+        if many { "them" } else { "it" },
+    )
 }

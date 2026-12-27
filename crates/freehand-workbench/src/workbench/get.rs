@@ -15,10 +15,10 @@ use crate::metadata;
 use super::flow;
 use super::safe_path::SafePath;
 use super::{
-    all_records, config_of, disk_free, git_root, git_status, head_chars, inside, inventory, label, load_settings,
-    locked_session, provider_defaults, read_git, read_json, read_settings, ui_state_read, ui_state_size, which,
-    ActionError, GetHost, Params, SessionCtx, ADVANCED, CSV_BYTES_LIMIT, CSV_COLUMNS_LIMIT, CSV_ROWS_LIMIT,
-    DEFAULT_MODELS, DEFAULT_REASONING_EFFORT, FILES_LIMIT, PATCH_LIMIT, PLAN_SERVICES, PROVIDER_NAMES,
+    all_records, config_of, disk_free, git_entry, git_root, git_status, head_chars, inside, inventory, label,
+    load_settings, locked_session, provider_defaults, read_git, read_json, read_settings, ui_state_read, ui_state_size,
+    which, which_path, ActionError, GetHost, Params, SessionCtx, ADVANCED, CSV_BYTES_LIMIT, CSV_COLUMNS_LIMIT,
+    CSV_ROWS_LIMIT, DEFAULT_MODELS, DEFAULT_REASONING_EFFORT, FILES_LIMIT, PATCH_LIMIT, PLAN_SERVICES, PROVIDER_NAMES,
     RUN_TIMEOUT_SECS, SKILL_BYTES_LIMIT,
 };
 
@@ -96,7 +96,7 @@ pub fn handle<H: GetHost + ?Sized>(host: &H, action: &str, params: &Params) -> R
         }
         // `context()`: the rest need a conversation (`workbench.Workbench.context`).
         GetAction::Files => files(host, params),
-        GetAction::Git => Ok(git_status(&context(host, params)?.cwd)?),
+        GetAction::Git => git_detail(host, params),
         GetAction::GitCommit => git_commit(host, params),
         GetAction::GitDiff => git_diff(host, params),
         GetAction::Terminals => terminals(host, params),
@@ -1031,6 +1031,27 @@ fn files<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, Action
 }
 
 // ---------------------------------------------------------------------------------------------------------------
+// G13 git (`workbench.Workbench.get`)
+
+/// `workbench.Workbench.get`: the Git panel's whole state.
+///
+/// A folder outside any repository is an ordinary place to talk: the page says so with `{"repo": false}`, where
+/// Git's own "fatal: not a git repository" read as something broken that trying again might mend. A failure that is
+/// not that — Git missing, or a repository Git itself refused — is still an error.
+fn git_detail<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, ActionError> {
+    let ctx = context(host, params)?;
+    match git_status(&ctx.cwd) {
+        Ok(status) => Ok(status),
+        Err(error) => {
+            if which_path("git").is_none() || git_root(&ctx.cwd).is_ok() {
+                return Err(error);
+            }
+            Ok(json!({"repo": false}))
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------------------------------
 // G14 git-commit, G15 git-diff
 
 fn git_commit<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, ActionError> {
@@ -1057,15 +1078,25 @@ fn valid_revision(revision: &str) -> bool {
 fn git_diff<H: GetHost + ?Sized>(host: &H, params: &Params) -> Result<Value, ActionError> {
     let ctx = context(host, params)?;
     let root = git_root(&ctx.cwd)?;
-    let absolute = inside(&root, params.or_dot("path"), false)?;
-    let path = absolute
-        .strip_prefix(&root)
-        .unwrap_or(&absolute)
-        .to_string_lossy()
-        .into_owned();
+    // `workbench.git_entry` (0.2.0): Git tracks the link at the selected path, and its target may be missing or
+    // outside the repository — so the entry itself is not resolved, and `inside`'s symlink check does not apply.
+    let file = git_entry(&root, params.or_dot("path"))?;
+    let path = file.strip_prefix(&root).unwrap_or(&file).to_string_lossy().into_owned();
     let staged = params.is_one("staged");
-    let patch = if params.is_one("untracked") {
-        let file = inside(&root, &path, true)?;
+    // `file.is_symlink()` is an lstat: the entry itself, never what it points at.
+    let symlink = std::fs::symlink_metadata(&file)
+        .map(|meta| meta.file_type().is_symlink())
+        .unwrap_or(false);
+    let patch = if params.is_one("untracked") && symlink {
+        // A link that was changed is shown as the link it now is, not as its target's bytes.
+        match std::fs::read_link(&file) {
+            Ok(target) => format!("+{}", target.to_string_lossy()),
+            Err(error) => return Err(ActionError::unexpected(format!("{error}"))),
+        }
+    } else if params.is_one("untracked") {
+        if !file.exists() {
+            return Err(ActionError::not_found("That path no longer exists."));
+        }
         let meta = std::fs::metadata(&file).map_err(|error| ActionError::unexpected(format!("{error}")))?;
         if !meta.is_file() || meta.len() > 1_000_000 {
             return Err(ActionError::bad("This file is too large to show as a diff."));

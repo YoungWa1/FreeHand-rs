@@ -16,6 +16,7 @@ pub mod error;
 pub mod google;
 pub mod oauth;
 pub use freehand_core::jsonpy;
+pub mod persistent;
 pub mod provider;
 pub mod responses;
 pub mod responses_stream;

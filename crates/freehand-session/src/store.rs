@@ -545,6 +545,47 @@ pub fn for_cwd(root: &Path, cwd: &Path, interactive_only: bool) -> io::Result<Ve
     Ok(found)
 }
 
+/// `session.copy_journal` (0.2.0): *src*'s journal into *new*, whole lines only and written in one step.
+///
+/// Another process may be appending to the source journal, and a trailing line caught mid-write would otherwise join
+/// the next record written here onto itself.
+pub fn copy_journal(src: &Path, new: &Path) -> io::Result<()> {
+    let data = match fs::read(paths::journal_jsonl(src)) {
+        Ok(data) => data,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error),
+    };
+    // `data.rfind(b"\n") + 1`: a line without its newline is one still being written.
+    let Some(end) = data.iter().rposition(|byte| *byte == b'\n').map(|at| at + 1) else {
+        return Ok(());
+    };
+    let target = paths::journal_jsonl(new);
+    if let Some(parent) = target.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    freehand_core::fsutil::write_atomic_unique(&target, &data[..end])
+}
+
+/// `session.matching_sessions` (0.2.0): every session folder whose name starts with *prefix*, so that a caller can
+/// tell "one match" from "several" before it picks one.
+pub fn matching_sessions(root: &Path, prefix: &str) -> Vec<PathBuf> {
+    let Ok(entries) = fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<PathBuf> = entries
+        .flatten()
+        .map(|entry| entry.path())
+        .filter(|dir| dir.is_dir())
+        .filter(|dir| {
+            dir.file_name()
+                .map(|name| name.to_string_lossy().starts_with(prefix))
+                .unwrap_or(false)
+        })
+        .collect();
+    found.sort();
+    found
+}
+
 /// The one session whose name starts with `prefix`; none or several both give `None` (`session.for_cwd`).
 pub fn find(root: &Path, prefix: &str) -> io::Result<Option<Session>> {
     let entries = match fs::read_dir(root) {
@@ -699,10 +740,7 @@ pub fn fork_with(src: &Path, items: Option<Vec<Value>>, messages: Option<Value>)
             }
         }
         fs::create_dir_all(paths::log_dir(&new))?;
-        let journal = paths::journal_jsonl(src);
-        if journal.is_file() {
-            fs::copy(&journal, paths::journal_jsonl(&new))?;
-        }
+        copy_journal(src, &new)?;
 
         // The source's `.state/meta.json` carries the counters; the copy starts idle (`session.new_config`).
         let mut meta = read_value(&paths::meta_json(src)).unwrap_or_else(|| Value::Object(Map::new()));

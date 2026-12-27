@@ -89,6 +89,8 @@ fn session_routes() -> Router<Arc<Hub>> {
         .route("/api/sessions/:sid/events", get(sessions::g_events))
         .route("/api/projects", post(sessions::p_projects))
         .route("/api/trust", post(sessions::p_trust))
+        // 0.2.0 `POST /api/warm-snapshot`: prepare a project's shared snapshot store (`snapshots.warm_async`).
+        .route("/api/warm-snapshot", post(sessions::p_warm_snapshot))
         .route("/api/shutdown", post(sessions::p_shutdown))
         .route("/api/sessions/:sid/message", post(sessions::p_message))
         .route("/api/sessions/:sid/interrupt", post(sessions::p_interrupt))
@@ -111,6 +113,12 @@ fn listing_routes() -> Router<Arc<Hub>> {
         .route("/api/archived", get(search::g_archived))
         .route("/api/commands", get(search::g_commands))
         .route("/api/search", get(search::g_search))
+        // 0.2.0: one sidebar list, paged on its own (`server.Hub.sidebar`).
+        .route("/api/sidebar", get(search::g_sidebar))
+        .route(
+            "/api/additional-directories",
+            get(search::g_additional_directories).post(search::p_additional_directories),
+        )
         .route("/api/files", get(search::g_files))
         .route("/api/sessions/:sid/models", get(search::g_session_models))
         // `model-icons` and `POST /api/mcp` belong to `routes_misc`, which registers its own table and is folded in
@@ -161,6 +169,8 @@ fn session_action_routes() -> Router<Arc<Hub>> {
         .route("/api/sessions/:sid/suggestion", post(actions::p_suggestion))
         .route("/api/sessions/:sid/config", post(actions::p_config))
         .route("/api/sessions/:sid/title", post(extras::p_title))
+        // 0.2.0 `POST /api/sessions/{sid}/answer`: resolve one `request_user_input` request (`questions.py`).
+        .route("/api/sessions/:sid/answer", post(actions::p_answer))
 }
 
 /// `[p for p in path.split("/") if p]`, joined back: `/api/ping/` and `//api//ping` become `/api/ping`.
@@ -369,6 +379,10 @@ async fn fallback(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     };
     if !authorized {
         return if changing {
+            // `server.Handler._discard_refused_body` (0.2.0): closing with pending input can reset the socket on
+            // Windows before the client receives the 403. The body is discarded first — a bounded amount, without
+            // parsing it and without waiting for a slow sender — and only then is the refusal sent.
+            discard_refused_body(request).await;
             reply::json_with_close(
                 StatusCode::FORBIDDEN,
                 json!({ "error": auth::POST_DENIED, "code": "forbidden" }),
@@ -385,6 +399,32 @@ async fn fallback(State(hub): State<Arc<Hub>>, request: Request) -> Response {
         };
     }
     not_found()
+}
+
+/// `server.Handler._discard_refused_body` (0.2.0): reply first, then discard a bounded amount of the refused
+/// request's body — without parsing it and without waiting for a slow sender.
+///
+/// Closing a connection with pending input can reset the socket on Windows, so the client may see a connection error
+/// instead of the 403 the server sent. `Content-Length` bounds the read (at most 64 KiB) and 250 ms bounds the
+/// time; an invalid length, a timeout or a peer that has already gone are all fine — the connection will not be
+/// reused anyway.
+async fn discard_refused_body(request: Request) {
+    const MAX_BYTES: usize = 64 * 1024;
+    const MAX_WAIT: std::time::Duration = std::time::Duration::from_millis(250);
+    let declared = request
+        .headers()
+        .get(axum::http::header::CONTENT_LENGTH)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .unwrap_or(0);
+    let left = declared.min(MAX_BYTES);
+    if left == 0 {
+        return;
+    }
+    let body = request.into_body();
+    // `to_bytes` reads at most the declared, bounded amount; a body over the cap or a sender that goes away are both
+    // the same non-event (`except (OSError, ValueError): pass`).
+    let _ = tokio::time::timeout(MAX_WAIT, axum::body::to_bytes(body, left)).await;
 }
 
 /// `raise ApiError(404, "Not found.")` (`server.ApiError`). Deliberately not an SPA fallback: the desktop shell uses

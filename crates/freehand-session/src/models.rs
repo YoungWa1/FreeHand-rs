@@ -17,6 +17,7 @@
 //! Python's `or` chains are copied with truthiness, not `Option`: a cached `context_window: 0` is skipped, an
 //! effort of `""` means "cannot be set" and is *not* the same as `None` ("unknown").
 
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::Path;
@@ -253,21 +254,19 @@ pub fn fit_effort(effort: &Value, efforts: &[String]) -> Value {
         .as_str()
         .and_then(index)
         .unwrap_or_else(|| index("high").expect("LEVELS carries \"high\""));
-    let mut choices: Vec<(&str, usize)> = efforts
+    // A long-running mode is never a nearby level of fixed effort (`session.fit_effort`, 0.2.0).
+    let choices: Vec<(&str, usize)> = efforts
         .iter()
-        .filter(|level| level.as_str() != "none")
+        .filter(|level| !matches!(level.as_str(), "none" | "persistent"))
         .filter_map(|level| index(level).map(|position| (level.as_str(), position)))
         .collect();
     if choices.is_empty() {
-        choices = efforts
-            .iter()
-            .filter_map(|level| index(level).map(|position| (level.as_str(), position)))
-            .collect();
-    }
-    if choices.is_empty() {
-        // Upstream would raise `ValueError` on a level outside LEVELS; the tables cannot hold one, so answer the
-        // input rather than panic (a recorded difference for a hand-edited cache).
-        return effort.clone();
+        // Nothing fixed is on offer: thinking off if that is an option, else what was asked for.
+        return if efforts.iter().any(|level| level == "none") {
+            Value::String("none".to_string())
+        } else {
+            effort.clone()
+        };
     }
     // `min(choices, key=lambda e: (abs(index - at), -index))`: nearest, a higher level on a tie.
     let (level, _) = choices
@@ -431,11 +430,43 @@ pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<
         .cloned()
         .or_else(|| config.get("reasoning_effort").cloned())
         .unwrap_or(Value::Null);
+    // A deliberate model switch can refit the effort. Reopening the same configuration must not silently
+    // downgrade Persistent if the connection no longer supports it (`session.model_changes`, 0.2.0).
+    if effort.as_str() == Some("persistent") && model == config.get("model").map(py_str).unwrap_or_default().as_str() {
+        return changed;
+    }
     let fitted = fit_effort(&effort, &model_efforts_with(&merged, Some(model), cache));
     if fitted != effort {
         changed.insert("reasoning_effort".to_string(), fitted);
     }
     changed
+}
+
+/// `session.apply_run_overrides`: apply `--model` and `--effort` to a resumed session's config for this run.
+///
+/// A new model brings its own context window and output limits, as `/model` and a new session give it, so the
+/// context meter and compaction follow the model in use rather than the one the session was saved with. Repeating
+/// the saved model is not a model switch: the session's own settings (such as an explicit effort) stay. Only
+/// inherited settings are fitted to the model, not an explicit `--effort`.
+pub fn apply_run_overrides(config: &mut Map<String, Value>, overrides: &Map<String, Value>) {
+    if overrides.is_empty() {
+        return;
+    }
+    if let Some(model) = overrides.get("model").filter(|model| truthy(model)) {
+        let name = py_str(model);
+        if config.get("model").map(py_str).as_deref() != Some(name.as_str()) {
+            let mut merged = config.clone();
+            for (key, value) in overrides {
+                merged.insert(key.clone(), value.clone());
+            }
+            for (key, value) in model_changes_with(&merged, &name, &models_cache()) {
+                config.insert(key, value);
+            }
+        }
+    }
+    for (key, value) in overrides {
+        config.insert(key.clone(), value.clone());
+    }
 }
 
 fn ctx_or_null(model: &str, cache: &Map<String, Value>) -> Value {
@@ -525,8 +556,11 @@ pub fn merge_refreshed_models(previous: &Map<String, Value>, models: &[Value], f
     let mut cache = Map::new();
     cache.insert("fetched".to_string(), py_float(fetched));
     cache.insert("models".to_string(), Value::Object(known));
-    if let Some(efforts) = previous.get("efforts").filter(|efforts| truthy(efforts)) {
-        cache.insert("efforts".to_string(), efforts.clone());
+    // `for key in ("efforts", "catalog_synced", "catalog_tried")`: of the catalog, not of a service's list.
+    for key in ["efforts", "catalog_synced", "catalog_tried"] {
+        if let Some(value) = previous.get(key).filter(|value| truthy(value)) {
+            cache.insert(key.to_string(), value.clone());
+        }
     }
     cache
 }
@@ -543,62 +577,187 @@ pub fn catalog_updates(raw: &Map<String, Value>) -> (Map<String, Value>, Map<Str
     let mut updates = modelmetadata::build(raw);
     let efforts = modelmetadata::build_efforts(raw);
     for provider in raw.values() {
-        let Some(provider) = provider.as_object() else {
-            continue;
-        };
-        let Some(models) = provider.get("models").and_then(Value::as_object) else {
+        let Some(models) = provider
+            .as_object()
+            .and_then(|provider| provider.get("models"))
+            .and_then(Value::as_object)
+        else {
             continue;
         };
         for (slug, info) in models {
-            let Some(info) = info.as_object() else {
+            let Some(name) = info
+                .as_object()
+                .and_then(|info| info.get("name"))
+                .filter(|name| truthy(name))
+            else {
                 continue;
             };
-            let mut entry = Map::new();
-            if let Some(name) = info.get("name").filter(|name| truthy(name)) {
-                entry.insert("display_name".to_string(), Value::String(py_str(name)));
-            }
-            if let Some(cost) = info
-                .get("cost")
-                .and_then(Value::as_object)
-                .filter(|cost| !cost.is_empty())
-            {
-                if let (Some(input), Some(output)) = (number_like(cost.get("input")), number_like(cost.get("output"))) {
-                    let inp = input / 1e6;
-                    let out = output / 1e6;
-                    let cached_input = number_like(cost.get("cache_read")).unwrap_or(0.0) / 1e6;
-                    let cache_write = match number_like(cost.get("cache_write")) {
-                        Some(raw) => raw / 1e6,
-                        None => inp,
-                    };
-                    let mut pricing = Map::new();
-                    pricing.insert("input".to_string(), py_float(inp));
-                    pricing.insert("cached_input".to_string(), py_float(cached_input));
-                    pricing.insert("cache_write".to_string(), py_float(cache_write));
-                    pricing.insert("output".to_string(), py_float(out));
-                    entry.insert("pricing".to_string(), Value::Object(pricing));
-                }
-            }
-            if entry.is_empty() {
-                continue;
-            }
-            // `for key in dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1]))`
-            let bare = slug.rsplit('/').next().unwrap_or(slug);
-            for key in [slug.as_str(), bare] {
-                if key.is_empty() {
-                    continue;
-                }
-                let slot = updates
-                    .entry(key.to_string())
-                    .or_insert_with(|| Value::Object(Map::new()));
+            for key in catalog_keys(slug) {
+                let slot = updates.entry(key).or_insert_with(|| Value::Object(Map::new()));
                 if let Some(slot) = slot.as_object_mut() {
-                    for (field, value) in &entry {
-                        slot.insert(field.clone(), value.clone());
-                    }
+                    slot.insert("display_name".to_string(), Value::String(py_str(name)));
                 }
             }
         }
     }
+    for (key, price) in catalog_prices(raw) {
+        let slot = updates.entry(key).or_insert_with(|| Value::Object(Map::new()));
+        if let Some(slot) = slot.as_object_mut() {
+            slot.insert("pricing".to_string(), price);
+        }
+    }
     (updates, efforts)
+}
+
+/// `dict.fromkeys((str(slug), str(slug).rsplit("/", 1)[-1]))`: the exact id, then its bare alias.
+fn catalog_keys(slug: &str) -> Vec<String> {
+    let bare = slug.rsplit('/').next().unwrap_or(slug);
+    let mut keys: Vec<String> = Vec::new();
+    for key in [slug, bare] {
+        if !key.is_empty() && !keys.iter().any(|known| known == key) {
+            keys.push(key.to_string());
+        }
+    }
+    keys
+}
+
+/// `session._catalog_price`: one entry's per-token price, in dollars per token.
+///
+/// A request over a context size is billed at another rate throughout, as the built-in table has it ("long"): the
+/// catalog says so with a single `context` tier, which becomes `long` and `long_above`.
+fn catalog_price(cost: Option<&Value>, tiers: bool) -> Option<Map<String, Value>> {
+    let cost = cost?.as_object()?;
+    let input = number_like(cost.get("input"))?;
+    let output = number_like(cost.get("output"))?;
+    let inp = input / 1e6;
+    // Insertion order is the written order of `models.json`: `input`, `cached_input`, `cache_write`, `output`.
+    let mut price = Map::new();
+    price.insert("input".to_string(), py_float(inp));
+    price.insert(
+        "cached_input".to_string(),
+        py_float(number_like(cost.get("cache_read")).unwrap_or(0.0) / 1e6),
+    );
+    price.insert(
+        "cache_write".to_string(),
+        py_float(match number_like(cost.get("cache_write")) {
+            Some(write) => write / 1e6,
+            None => inp,
+        }),
+    );
+    price.insert("output".to_string(), py_float(output / 1e6));
+    let steps: Vec<&Value> = cost
+        .get("tiers")
+        .and_then(Value::as_array)
+        .map(|tiers| {
+            tiers
+                .iter()
+                .filter(|step| {
+                    step.as_object()
+                        .and_then(|step| step.get("tier"))
+                        .and_then(Value::as_object)
+                        .map(|tier| {
+                            tier.get("type").and_then(Value::as_str) == Some("context")
+                                && tier.get("size").and_then(Value::as_i64).is_some()
+                        })
+                        .unwrap_or(false)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    if tiers && steps.len() == 1 {
+        if let Some(long) = catalog_price(Some(steps[0]), false) {
+            let above = steps[0]
+                .get("tier")
+                .and_then(|tier| tier.get("size"))
+                .cloned()
+                .unwrap_or(Value::Null);
+            price.insert("long".to_string(), Value::Object(long));
+            price.insert("long_above".to_string(), above);
+        }
+    }
+    Some(price)
+}
+
+/// `session.catalog_prices`: one price for each model name in the catalog.
+///
+/// Hundreds of providers list the same name, resellers at prices of their own, so the last one read is not the
+/// answer: the maker's own listing is (the provider that the entry's `canonical_model_id` names), and where the
+/// maker lists no such name, the price most providers ask. Ties go to the price read first.
+pub fn catalog_prices(raw: &Map<String, Value>) -> Map<String, Value> {
+    let mut offers: Map<String, Value> = Map::new();
+    // (is the maker's own listing, one spelling of the price, the price itself)
+    let mut kept: BTreeMap<String, Vec<(bool, String, Map<String, Value>)>> = BTreeMap::new();
+    for (pid, provider) in raw {
+        let Some(models) = provider
+            .as_object()
+            .and_then(|provider| provider.get("models"))
+            .and_then(Value::as_object)
+        else {
+            continue;
+        };
+        for (slug, info) in models {
+            let Some(price) = catalog_price(info.as_object().and_then(|info| info.get("cost")), true) else {
+                continue;
+            };
+            // `str(info.get("canonical_model_id") or "").partition("/")[0] == str(pid)`
+            let canonical = info
+                .as_object()
+                .and_then(|info| info.get("canonical_model_id"))
+                .map(py_str)
+                .unwrap_or_default();
+            let maker = canonical.split('/').next().unwrap_or_default() == pid.as_str();
+            let text = sorted_json(&Value::Object(price.clone()));
+            for key in catalog_keys(slug) {
+                kept.entry(key).or_default().push((maker, text.clone(), price.clone()));
+            }
+        }
+    }
+    for (key, found) in kept {
+        let mut asked: Vec<&(bool, String, Map<String, Value>)> = found.iter().filter(|(maker, _, _)| *maker).collect();
+        if asked.is_empty() {
+            asked = found.iter().collect();
+        }
+        // `max(dict.fromkeys(asked), key=asked.count)`: the price asked most often, the first of those on a tie.
+        let mut best: Option<(&String, usize)> = None;
+        for (_, text, _) in &asked {
+            let count = asked.iter().filter(|(_, other, _)| other == text).count();
+            if best.as_ref().is_none_or(|(_, most)| count > *most) {
+                best = Some((text, count));
+            }
+        }
+        if let Some((text, _)) = best {
+            if let Some((_, _, price)) = asked.iter().find(|(_, other, _)| other == text) {
+                offers.insert(key, Value::Object(price.clone()));
+            }
+        }
+    }
+    offers
+}
+
+/// `json.dumps(value, sort_keys=True)`: one spelling for the same price, whatever order it was built in.
+fn sorted_json(value: &Value) -> String {
+    match value {
+        Value::Object(map) => {
+            let mut keys: Vec<&String> = map.keys().collect();
+            keys.sort();
+            let mut out = String::from("{");
+            for (index, key) in keys.iter().enumerate() {
+                if index > 0 {
+                    out.push_str(", ");
+                }
+                out.push_str(&serde_json::to_string(key).unwrap_or_default());
+                out.push_str(": ");
+                out.push_str(&sorted_json(&map[*key]));
+            }
+            out.push('}');
+            out
+        }
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(sorted_json).collect();
+            format!("[{}]", parts.join(", "))
+        }
+        other => serde_json::to_string(other).unwrap_or_default(),
+    }
 }
 
 /// `float(x)` for the JSON scalars `isinstance(x, (int, float))` accepts: numbers, and booleans as 1/0.
@@ -638,7 +797,11 @@ pub fn merge_catalog_cache(
         known.insert(slug.clone(), Value::Object(merged));
     }
     let mut cache = Map::new();
-    cache.insert("fetched".to_string(), py_float(now));
+    // `"fetched"` is when a service last listed its models: the catalog does not stand in for that list
+    // (`session.sync_catalog`, 0.2.0).
+    if let Some(fetched) = previous.get("fetched").filter(|fetched| truthy(fetched)) {
+        cache.insert("fetched".to_string(), fetched.clone());
+    }
     cache.insert("catalog_synced".to_string(), py_float(now));
     cache.insert("models".to_string(), Value::Object(known));
     let efforts_value = if efforts.is_empty() {
@@ -686,6 +849,39 @@ pub fn sync_catalog_from_json(
     }
     let count = updates.len();
     Some((count, merge_catalog_cache(previous, &updates, &efforts, now)))
+}
+
+/// `CATALOG_TTL_S` (`session.CATALOG_TTL_S`, #1039): prices and windows of new models arrive within a day.
+pub const CATALOG_TTL_S: f64 = 24.0 * 3600.0;
+/// `CATALOG_RETRY_S` (`session.CATALOG_RETRY_S`): offline or blocked, the catalog is not asked again at every start.
+pub const CATALOG_RETRY_S: f64 = 3600.0;
+
+/// `session.catalog_due`: whether the catalog is to be read again — it is set (`model_catalog_url` null turns it
+/// off), the copy is a day old, and the last attempt that failed is an hour ago.
+///
+/// The caller that fetches it (`sync_catalog_later`) does so in the background: it never holds up a start, and a
+/// failure is silent because the built-in table and the last copy stay in use. A sync that updates nothing
+/// records `catalog_tried` so the same failure is not retried at every start.
+pub fn catalog_due_with(settings: &Map<String, Value>, cache: &Map<String, Value>, now: f64) -> bool {
+    if catalog_url(None, settings).is_none() {
+        return false;
+    }
+    let since = |key: &str| -> f64 {
+        match cache.get(key).and_then(Value::as_f64) {
+            Some(stamp) if truthy(cache.get(key).unwrap_or(&Value::Null)) => now - stamp,
+            _ => now,
+        }
+    };
+    since("catalog_synced") > CATALOG_TTL_S && since("catalog_tried") > CATALOG_RETRY_S
+}
+
+/// [`catalog_due_with`] for the machine's own settings and cache.
+pub fn catalog_due() -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs_f64())
+        .unwrap_or(0.0);
+    catalog_due_with(&crate::settings::load_settings(), &models_cache(), now)
 }
 
 #[cfg(test)]

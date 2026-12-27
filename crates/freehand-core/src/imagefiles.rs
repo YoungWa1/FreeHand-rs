@@ -178,8 +178,12 @@ fn absolute(path: &Path) -> PathBuf {
     out
 }
 
-/// `imagefiles.local_data`: the bytes of a local image named in a user message, within the allowed roots.
-pub fn local_data(raw: &str, workdir: &Path, home: Option<&Path>, limit: usize) -> Result<Vec<u8>, String> {
+/// `imagefiles._local_path`: the path a local image reference names, in the form the filesystem wants.
+///
+/// 0.2.0: a `file:` URL of a Windows path arrives as `/C:/…` (`urlsplit` keeps the leading slash), which Windows does
+/// not accept as a drive path — the slash is dropped there. A UNC path (`\\host\share`) is refused outright: it
+/// reaches another machine's share, which is never one of the allowed roots.
+fn local_path(raw: &str) -> Result<String, String> {
     let mut raw = raw.to_string();
     if raw.to_ascii_lowercase().starts_with("file:") {
         let rest = &raw[5..];
@@ -195,10 +199,28 @@ pub fn local_data(raw: &str, workdir: &Path, home: Option<&Path>, limit: usize) 
             return Err("not a local file URL.".to_string());
         }
         raw = percent_decode(&path_part)?;
+        if cfg!(windows) && has_windows_drive(&raw[1.min(raw.len())..]) && raw.starts_with('/') {
+            raw = raw[1..].to_string();
+        }
+    }
+    if cfg!(windows) && raw.replace('\\', "/").starts_with("//") {
+        return Err("not a local file path.".to_string());
     }
     if raw.contains('\0') {
         return Err("local image path contains a NUL byte.".to_string());
     }
+    Ok(raw)
+}
+
+/// `^[A-Za-z]:/` — a Windows drive path, which `file:` URLs spell with a leading slash.
+fn has_windows_drive(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && bytes[2] == b'/'
+}
+
+/// `imagefiles.local_data`: the bytes of a local image named in a user message, within the allowed roots.
+pub fn local_data(raw: &str, workdir: &Path, home: Option<&Path>, limit: usize) -> Result<Vec<u8>, String> {
+    let raw = local_path(raw)?;
     let expanded = PathBuf::from(expanduser(&raw));
     let combined = if expanded.is_absolute() {
         expanded
@@ -210,7 +232,11 @@ pub fn local_data(raw: &str, workdir: &Path, home: Option<&Path>, limit: usize) 
         PathBuf::from(crate::paths::strip_verbatim(&text))
     };
     let resolved = clean(fs::canonicalize(&combined).unwrap_or_else(|_| absolute(&combined)));
-    let mut roots = vec![workdir.to_path_buf(), std::env::temp_dir(), PathBuf::from("/tmp")];
+    // 0.2.0: `/tmp` is a POSIX root; on Windows it is not a directory at all.
+    let mut roots = vec![workdir.to_path_buf(), std::env::temp_dir()];
+    if !cfg!(windows) {
+        roots.push(PathBuf::from("/tmp"));
+    }
     if let Some(home) = home {
         let images = home.join("images");
         if !fs::symlink_metadata(&images).is_ok_and(|meta| crate::safepath::is_link(&meta)) {
@@ -368,6 +394,7 @@ fn replace_content(
     provider: &str,
     block: &Value,
     convert: &mut dyn FnMut(&str) -> Result<Option<String>, String>,
+    inline: bool,
 ) -> Value {
     let Some(map) = block.as_object() else {
         return block.clone();
@@ -376,7 +403,7 @@ fn replace_content(
         if let Some(Value::Array(content)) = map.get("content") {
             let replaced: Vec<Value> = content
                 .iter()
-                .map(|part| replace_content(provider, part, convert))
+                .map(|part| replace_content(provider, part, convert, inline))
                 .collect();
             let changed = content.iter().zip(replaced.iter()).any(|(old, new)| old != new);
             if !changed {
@@ -387,7 +414,23 @@ fn replace_content(
             return Value::Object(next);
         }
     }
-    let Some(url) = block_url(map) else {
+    let mut url = block_url(map);
+    // `inline` (`imagefiles.capture(pending=…)`): an attachment the person just added arrives as an Anthropic
+    // `image` block whose base64 source is inline, not as a URL — the data URL is what gets frozen into a snapshot.
+    if inline && map.get("type").and_then(Value::as_str) == Some("image") {
+        if let Some(source) = map.get("source").and_then(Value::as_object) {
+            if source.get("type").and_then(Value::as_str) == Some("base64") {
+                let media = source.get("media_type").unwrap_or(&Value::Null);
+                let data = source.get("data").unwrap_or(&Value::Null);
+                url = Some(format!(
+                    "data:{};base64,{}",
+                    crate::py::py_str(media),
+                    crate::py::py_str(data)
+                ));
+            }
+        }
+    }
+    let Some(url) = url else {
         return block.clone();
     };
     let cache = map.get("cache_control");
@@ -410,6 +453,15 @@ fn replace_items(
     items: &[Value],
     convert: &mut dyn FnMut(&str) -> Result<Option<String>, String>,
 ) -> Vec<Value> {
+    replace_items_inline(provider, items, convert, false)
+}
+
+fn replace_items_inline(
+    provider: &str,
+    items: &[Value],
+    convert: &mut dyn FnMut(&str) -> Result<Option<String>, String>,
+    inline: bool,
+) -> Vec<Value> {
     items
         .iter()
         .map(|item| {
@@ -424,7 +476,7 @@ fn replace_items(
             };
             let replaced: Vec<Value> = content
                 .iter()
-                .map(|part| replace_content(provider, part, convert))
+                .map(|part| replace_content(provider, part, convert, inline))
                 .collect();
             if content.iter().zip(replaced.iter()).all(|(old, new)| old == new) {
                 return item.clone();
@@ -436,26 +488,61 @@ fn replace_items(
         .collect()
 }
 
-/// `imagefiles.capture`: freeze local file references in the transcript into session snapshots.
-pub fn capture_items(items: &[Value], provider: &str, workdir: &Path, home: &Path, limit: usize) -> Vec<Value> {
-    let mut freeze = |url: &str| -> Result<Option<String>, String> {
-        let lower = url.to_ascii_lowercase();
-        if !lower.starts_with("file:") {
-            if let Some(colon) = url.find(':') {
-                let scheme = &url[..colon];
-                if scheme.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic())
-                    && scheme
-                        .chars()
-                        .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
-                {
-                    return Ok(None);
-                }
+/// `^[A-Za-z]:[/\\]` — a Windows drive path, which is a local path and not a URL scheme.
+fn is_windows_drive(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && matches!(bytes[2], b'/' | b'\\')
+}
+
+/// `freeze` of `imagefiles.capture` for a local reference: the snapshot reference, or `None` for a URL that is not a
+/// local file at all.
+fn freeze_local(url: &str, workdir: &Path, home: &Path, limit: usize) -> Result<Option<String>, String> {
+    let lower = url.to_ascii_lowercase();
+    let drive = cfg!(windows) && is_windows_drive(url);
+    if !drive && !lower.starts_with("file:") {
+        if let Some(colon) = url.find(':') {
+            let scheme = &url[..colon];
+            if scheme.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+            {
+                return Ok(None);
             }
         }
-        let data = local_data(url, workdir, Some(home), limit)?;
-        store(home, &data).map(Some)
-    };
+    }
+    let data = local_data(url, workdir, Some(home), limit)?;
+    store(home, &data).map(Some)
+}
+
+/// `imagefiles.capture`: freeze local file references in the transcript into session snapshots.
+pub fn capture_items(items: &[Value], provider: &str, workdir: &Path, home: &Path, limit: usize) -> Vec<Value> {
+    let mut freeze = |url: &str| -> Result<Option<String>, String> { freeze_local(url, workdir, home, limit) };
     replace_items(provider, items, &mut freeze)
+}
+
+/// `imagefiles.capture(agent, pending)` (0.2.0): freeze one attachment the person just added, before it enters the
+/// transcript.
+///
+/// An inline base64 image — how a paste or an attach arrives — is decoded, checked for completeness and stored, so the
+/// transcript holds a snapshot reference and never a second copy of the bytes; a local path in the same message is
+/// frozen as it is for a transcript. The result is the one-item list `_replace([pending], …)` returns.
+pub fn capture_pending(pending: &Value, provider: &str, workdir: &Path, home: &Path, limit: usize) -> Vec<Value> {
+    let mut freeze = |url: &str| -> Result<Option<String>, String> {
+        if url.starts_with("data:image/") {
+            if let Some((_, encoded)) = url.split_once(";base64,") {
+                let data = base64::engine::general_purpose::STANDARD
+                    .decode(encoded)
+                    .map_err(|_| "invalid or oversized image attachment.".to_string())?;
+                if data.len() > MAX_BYTES || !looks_complete(&data) {
+                    return Err("invalid or oversized image attachment.".to_string());
+                }
+                return store(home, &data).map(Some);
+            }
+        }
+        freeze_local(url, workdir, home, limit)
+    };
+    replace_items_inline(provider, std::slice::from_ref(pending), &mut freeze, true)
 }
 
 /// `imagefiles.outgoing`: expand `freehand-image:` references for one request.
@@ -593,6 +680,118 @@ mod tests {
         early_gif_trailer.extend_from_slice(b"\x00;"); // `\x00` at 23 == frame + 10, `;` at frame + 11
         assert_eq!(early_gif_trailer.len(), 25);
         assert!(!looks_complete(&early_gif_trailer));
+    }
+
+    /// 0.2.0 (`imagefiles._local_path`): a `file:` URL of a Windows path keeps its leading slash through `urlsplit`
+    /// and has to lose it; a UNC path is refused outright.
+    #[test]
+    fn a_windows_file_url_loses_its_leading_slash_and_a_unc_path_is_refused() {
+        if cfg!(windows) {
+            assert_eq!(
+                local_path("file:///C:/Users/person/shot.png").expect("a drive path is local"),
+                "C:/Users/person/shot.png"
+            );
+            assert_eq!(
+                local_path("file://localhost/D:/img/a%20b.png").expect("a drive path is local"),
+                "D:/img/a b.png"
+            );
+            assert!(local_path("file:/C:/shot.png").is_ok());
+            for unc in ["//server/share/shot.png", "\\\\server\\share\\shot.png"] {
+                let error = local_path(unc).expect_err("a UNC path reaches another machine");
+                assert_eq!(error, "not a local file path.");
+            }
+            // A POSIX-looking path stays as it is: the rule is the drive letter, not the leading slash.
+            assert_eq!(local_path("/tmp/a.png").expect("a path"), "/tmp/a.png");
+        } else {
+            assert_eq!(
+                local_path("file:///C:/Users/person/shot.png").expect("a path"),
+                "/C:/Users/person/shot.png"
+            );
+            assert_eq!(
+                local_path("//server/share/shot.png").expect("a path"),
+                "//server/share/shot.png"
+            );
+        }
+        // Unchanged on every platform: another host in a `file:` URL, and a NUL byte.
+        assert_eq!(
+            local_path("file://example.com/a.png").expect_err("another host"),
+            "not a local file URL."
+        );
+        assert_eq!(
+            local_path("a\0b.png").expect_err("a NUL byte"),
+            "local image path contains a NUL byte."
+        );
+    }
+
+    /// 0.2.0 (`imagefiles.capture(agent, pending=…)`): an attachment that arrives as an inline base64 `image` block
+    /// is stored as a snapshot, so the transcript holds `freehand-image:<sha256>` and not a second copy of the bytes.
+    /// An incomplete or oversized one is refused rather than snapshotted.
+    #[test]
+    fn a_pending_inline_attachment_becomes_a_snapshot() {
+        let home = std::env::temp_dir().join(format!("freehand-imagefiles-pending-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let data = valid_png();
+        let encoded = base64::engine::general_purpose::STANDARD.encode(&data);
+        let pending = json!({
+            "role": "user",
+            "content": [
+                {"type": "text", "text": "look at this"},
+                {"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": encoded}},
+            ],
+        });
+        let workdir = std::env::temp_dir();
+        let captured = capture_pending(&pending, "anthropic", &workdir, &home, MAX_BYTES);
+        let block = &captured[0]["content"][1];
+        assert_eq!(block["type"], "image");
+        let url = block["source"]["url"].as_str().expect("the source is a reference now");
+        assert!(url.starts_with(PREFIX), "{url}");
+        let digest = url.strip_prefix(PREFIX).unwrap();
+        assert_eq!(digest, sha256_hex(&data));
+        assert_eq!(fs::read(home.join(DIRECTORY).join(digest)).unwrap(), data);
+        // The text part beside it is untouched.
+        assert_eq!(captured[0]["content"][0]["text"], "look at this");
+
+        // A truncated PNG is not a complete image: the part becomes the harness marker, not a snapshot.
+        let mut cut = data.clone();
+        cut.truncate(data.len() - 6);
+        let broken = json!({
+            "role": "user",
+            "content": [{"type": "image", "source": {
+                "type": "base64", "media_type": "image/png",
+                "data": base64::engine::general_purpose::STANDARD.encode(&cut),
+            }}],
+        });
+        let refused = capture_pending(&broken, "openai-responses", &workdir, &home, MAX_BYTES);
+        assert!(refused[0]["content"][0]["text"]
+            .as_str()
+            .unwrap()
+            .contains("image not sent: invalid or oversized image attachment."));
+
+        // The transcript path (`capture_items`) is not inline: an inline base64 block there is left alone.
+        let kept = capture_items(std::slice::from_ref(&pending), "anthropic", &workdir, &home, MAX_BYTES);
+        assert_eq!(kept[0]["content"][1]["source"]["type"], "base64");
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    /// 0.2.0: a Windows drive path (`C:\…`) in a transcript is a local file, not a URL scheme — before this it was
+    /// read as `c:` scheme and left unfrozen.
+    #[cfg(windows)]
+    #[test]
+    fn a_windows_drive_path_in_a_transcript_is_frozen() {
+        let home = std::env::temp_dir().join(format!("freehand-imagefiles-drive-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let shot = home.join("shot.png");
+        fs::write(&shot, valid_png()).unwrap();
+        let items = vec![json!({
+            "role": "user",
+            "content": [{"type": "input_image", "image_url": shot.to_string_lossy()}],
+        })];
+        let captured = capture_items(&items, "openai-responses", &home, &home, MAX_BYTES);
+        let url = captured[0]["content"][0]["image_url"].as_str().unwrap();
+        assert!(url.starts_with(PREFIX), "{url}");
+        let _ = fs::remove_dir_all(&home);
     }
 
     #[test]

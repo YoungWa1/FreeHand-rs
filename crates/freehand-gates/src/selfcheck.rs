@@ -391,7 +391,7 @@ fn check_source_refs(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<St
     let files = upstream_py_files(root);
     if files.is_empty() {
         problems.push(
-            "[source-ref] upstream baseline (vendor/freehand-0.1.6) is missing; source references cannot be checked"
+            "[source-ref] upstream baseline (vendor/freehand-<UPSTREAM.lock version>) is missing; source references cannot be checked"
                 .to_string(),
         );
         return;
@@ -452,7 +452,7 @@ fn check_source_refs(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<St
 fn check_upstream_lock(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<String>) {
     let Some(up) = upstream_root(root) else {
         problems.push(
-            "[upstream] baseline checkout (vendor/freehand-0.1.6) is missing; UPSTREAM.lock cannot be checked"
+            "[upstream] baseline checkout (vendor/freehand-<UPSTREAM.lock version>) is missing; UPSTREAM.lock cannot be checked"
                 .to_string(),
         );
         return;

@@ -39,7 +39,7 @@ fn reply_from_reads_usage_from_the_terminal_response() {
         r#"{"output":[{"type":"message","id":"m1"}],"usage":{"input_tokens":11.0,"output_tokens":1e1}}"#,
     )
     .unwrap();
-    let reply = reply_from(Some(&response), &[]);
+    let reply = reply_from(Some(&response), &crate::responses_stream::ResponseItems::new());
     assert_eq!(
         reply.usage,
         Usage {
@@ -49,6 +49,9 @@ fn reply_from_reads_usage_from_the_terminal_response() {
     );
     assert_eq!(reply.items.len(), 1);
     // An absent usage object is zero, not a parse failure.
-    let empty = reply_from(Some(&json!({"output": []})), &[]);
+    let empty = reply_from(
+        Some(&json!({"output": []})),
+        &crate::responses_stream::ResponseItems::new(),
+    );
     assert_eq!(empty.usage, Usage::default());
 }

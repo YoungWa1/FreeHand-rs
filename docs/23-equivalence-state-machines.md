@@ -3,7 +3,7 @@
 > 目的：把"等价"从**文件级覆盖**推进到**控制流级对照**。`docs/audit/Q` 的 A/B 矩阵能说明"有落点"，
 > 但看不见 `continue`/`return`/等待点这类分支差异；本表逐条列出来。
 >
-> 基准：`vendor/freehand-0.1.6`（仓库内，`UPSTREAM.lock` 校验；2026-12-21 由 0.1.5 升级，新增/变更分支见 `docs/audit/upstream-update-0.1.6.md`）。历史行号是 0.1.5 的；
+> 基准：`vendor/freehand-0.2.0`（仓库内，`UPSTREAM.lock` 校验；2026-12-27 由 0.1.6 升级，差异见 `docs/audit/upstream-update-0.2.0.md`、`docs/18` L-124）。历史行号是 0.1.5 的；
 > 漂移时以符号名为准，先跑 `python tools/reanchor.py` 再更新本表。
 >
 > 两天重构的总背景（批次、原则、教训）见 [`24-refactoring-rationale.md`](24-refactoring-rationale.md)；

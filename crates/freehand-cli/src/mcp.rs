@@ -74,6 +74,24 @@ pub fn run(action: McpAction) -> Result<i32, String> {
             argv,
         } => add(&home, &mut settings, &raw, &name, url, header, env, persistent, argv),
         McpAction::Remove { name } => remove(&home, &mut settings, &raw, &name),
+        McpAction::Login {
+            name,
+            no_browser,
+            port,
+            timeout,
+        } => login(&home, &known, &name, no_browser, port, timeout),
+        McpAction::Logout { name } => {
+            // `cli.cmd_mcp`: signing out needs no server entry — a removed server can still have a token.
+            println!(
+                "{}",
+                if crate::mcp_oauth::forget(&home, &name) {
+                    format!("Signed out of {name}.")
+                } else {
+                    format!("Not signed in to {name}.")
+                }
+            );
+            Ok(0)
+        }
         McpAction::Tools {
             name,
             tool,
@@ -212,12 +230,19 @@ fn serve_one(client: &mut Client, stream: std::net::TcpStream, token: &str) -> s
 // `mcp list` (`cli.pick_session`)
 
 fn list(known: &Map<String, Value>) -> Result<i32, String> {
+    let home = freehand_session::home();
     for (name, spec) in known {
-        let tag = if truthy(spec.get("persistent")) {
-            " (persistent)"
+        let mut tag: String = if truthy(spec.get("persistent")) {
+            " (persistent)".to_string()
         } else {
-            ""
+            String::new()
         };
+        // `cli.cmd_mcp`: a server with a saved OAuth sign-in says so (`mcp_oauth.entry`, 0.2.0).
+        if let Some(url) = spec.get("url").map(py_str) {
+            if crate::mcp_oauth::entry(&home, name, &url).is_some() {
+                tag.push_str(" (signed in)");
+            }
+        }
         println!("{name}  {}{tag}", describe(spec));
     }
     if known.is_empty() {
@@ -320,8 +345,74 @@ fn remove(home: &Path, settings: &mut Map<String, Value>, raw: &Map<String, Valu
         .map(|(known, spec)| (known.clone(), spec.clone()))
         .collect();
     save(home, settings, Value::Object(kept))?;
+    // `cli.cmd_mcp`: the token goes with the server it was made for.
+    crate::mcp_oauth::forget(home, name);
     println!("Removed {name}.");
     Ok(0)
+}
+
+// ----------------------------------------------------------------------------------------------------------------------
+// `mcp login` (`cli.cmd_mcp`)
+
+/// `cli.cmd_mcp`'s `login` action (`mcp_oauth.login`, 0.2.0): the browser sign-in, then one line saying whether the
+/// token renews itself.
+fn login(
+    home: &Path,
+    known: &Map<String, Value>,
+    name: &str,
+    no_browser: bool,
+    port: u16,
+    timeout: f64,
+) -> Result<i32, String> {
+    let Some(spec) = known.get(name) else {
+        eprintln!("{}", unknown_server(name, known));
+        return Ok(2);
+    };
+    // Only a server reached over HTTP with no `_acp_socket` can ask for a sign-in; an ACP session server's address
+    // is the client's own.
+    let url = spec.get("url").map(py_str).filter(|url| !url.is_empty());
+    if url.is_none() || spec.get("_acp_socket").is_some_and(|value| truthy(Some(value))) {
+        eprintln!("{name} is not reached over HTTP, so there is nothing to sign in to.");
+        return Ok(2);
+    }
+    // A header of the person's own is used instead of a sign-in, so a sign-in would never be read.
+    let has_authorization = spec
+        .get("headers")
+        .and_then(Value::as_object)
+        .map(|headers| headers.keys().any(|key| key.eq_ignore_ascii_case("authorization")))
+        .unwrap_or(false);
+    if has_authorization {
+        eprintln!("{name} has an Authorization header in config.json, which is used instead of a sign-in.");
+        return Ok(2);
+    }
+    let say = |text: &str| println!("{text}");
+    let done = crate::mcp_oauth::login(
+        home,
+        name,
+        spec,
+        &crate::mcp_oauth::LoginOptions {
+            open_browser: !no_browser,
+            port,
+            timeout,
+            say: &say,
+            header: None,
+        },
+    );
+    match done {
+        Ok(done) => {
+            let left = if done.refreshable {
+                "; it is renewed by itself"
+            } else {
+                "; sign in again when it stops working"
+            };
+            println!("Signed in to {name}{left}.\n`freehand mcp tools {name}` checks that it answers.");
+            Ok(0)
+        }
+        Err(error) => {
+            eprintln!("{name}: {}", error.message());
+            Ok(1)
+        }
+    }
 }
 
 // ----------------------------------------------------------------------------------------------------------------------

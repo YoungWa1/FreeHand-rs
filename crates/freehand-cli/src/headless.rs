@@ -106,12 +106,9 @@ pub async fn run(options: Options) -> Result<i32, String> {
         task = text;
     }
     if task.trim().is_empty() {
-        eprintln!("{NO_TASK}");
-        return Ok(2);
+        return Ok(startup_error(NO_TASK, "empty_task", options.json));
     }
     let task = task.trim().to_string();
-    // `--fork` belongs to the interactive path (`cli.run_print`); `run_print` never reads it, so neither does this.
-    let _fork = options.fork;
     let cwd = std::env::current_dir().map_err(|error| format!("could not read the working directory: {error}"))?;
     let overrides = overrides(&options);
 
@@ -121,11 +118,65 @@ pub async fn run(options: Options) -> Result<i32, String> {
     }
 
     match select_session(&options, &cwd)? {
-        Selected::Found(dir) => resume_session(&dir, &task, &overrides, &options).await,
+        Selected::Found(dir) => {
+            // `cli.run_print`: `--fork` goes on in a copy; the session picked stays as it was. The fork happens
+            // before the "Ignored for a resumed session" line, as upstream's `run_print` orders the two.
+            let dir = if options.fork { fork_session(&dir)? } else { dir };
+            resume_session(&dir, &task, &overrides, &options).await
+        }
         Selected::StartNew => new_session(&cwd, &task, &overrides, &options).await,
         // `cli._tool_outputs`: an unknown id is a usage error, not a quiet new session.
-        Selected::Stop => Ok(2),
+        Selected::Stop(code) => Ok(code),
     }
+}
+
+/// `cli.startup_error`: what refuses to start prints the sentence on stderr and, with `-p --json`, the one `result`
+/// line a script reads. Both the `error_code` and the `2` are the contract (0.2.0).
+pub(crate) fn startup_error(problem: &str, code: &str, as_json: bool) -> i32 {
+    eprintln!("{problem}");
+    if as_json {
+        println!(
+            "{}",
+            json!({"type": "result", "status": "error", "error_code": code, "summary": problem})
+        );
+        let _ = std::io::stdout().flush();
+    }
+    2
+}
+
+/// `ui.run_headless`'s `startup_error`: the same line with the `session` a resumed run names, and `error_code` last
+/// (0.2.0 gave that line a code too, plus `session_busy` for a session another process holds).
+fn resume_startup_error(dir: &Path, problem: &str, code: &str, as_json: bool) -> i32 {
+    eprintln!("{problem}");
+    if as_json {
+        let absolute = absolute_text(dir);
+        println!(
+            "{}",
+            json!({
+                "type": "result",
+                "status": "error",
+                "summary": problem,
+                "session": absolute,
+                "error_code": code,
+            })
+        );
+        let _ = std::io::stdout().flush();
+    }
+    2
+}
+
+/// `cli.run_print`'s `--fork`: `d = session.fork(d)` after the pick, with the one stderr line that names the copy.
+fn fork_session(dir: &Path) -> Result<PathBuf, String> {
+    let copy = store::fork(dir).map_err(|error| format!("the session could not be forked: {error}"))?;
+    eprintln!("Forked {} into {}.", directory_name(dir), directory_name(&copy.dir));
+    Ok(copy.dir)
+}
+
+/// `d.name`: the session directory's own name, which is its id.
+fn directory_name(dir: &Path) -> String {
+    dir.file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 /// What `-c`/`--resume` resolved to.
@@ -133,8 +184,8 @@ enum Selected {
     Found(PathBuf),
     /// No session to continue (or none was asked for): start a new one.
     StartNew,
-    /// The id matched nothing: print the sentence and return `2` without creating anything.
-    Stop,
+    /// The id matched nothing (or several did): the sentence is already printed and this is the exit code.
+    Stop(i32),
 }
 
 /// The `--model/--effort/--provider/--api-base/--api-key-env` overrides, keyed as `config.json` spells them.
@@ -161,13 +212,22 @@ fn select_session(options: &Options, cwd: &Path) -> Result<Selected, String> {
     let root = freehand_session::sessions_dir();
     let resume = options.resume.as_deref();
     if let Some(wanted) = resume.filter(|wanted| !wanted.is_empty()) {
-        return match store::find(&root, wanted).map_err(|error| error.to_string())? {
-            Some(session) => Ok(Selected::Found(session.dir)),
-            None => {
-                eprintln!("No single session matches '{wanted}' (see `freehand sessions --all`).");
-                Ok(Selected::Stop)
-            }
-        };
+        // `cli.run_print`: one match, or a code that says whether nothing matched or several did
+        // (`session.matching_sessions`, 0.2.0).
+        let matches = store::matching_sessions(&root, wanted);
+        if matches.len() != 1 {
+            let problem = format!(
+                "No single session matches {} (see `freehand sessions --all`).",
+                crate::python_repr(wanted)
+            );
+            let code = if matches.is_empty() {
+                "session_not_found"
+            } else {
+                "session_not_unique"
+            };
+            return Ok(Selected::Stop(startup_error(&problem, code, options.json)));
+        }
+        return Ok(Selected::Found(matches[0].clone()));
     }
     if options.cont || resume.is_some() {
         let found = store::for_cwd(&root, cwd, false).map_err(|error| error.to_string())?;
@@ -225,14 +285,9 @@ async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, opt
         // `cli.cmd_check`: the session is removed again before a request that could only come back 401.
         let _ = std::fs::remove_dir_all(&dir);
         let _ = std::fs::remove_dir_all(calltrace::trace_dir(&dir));
-        eprintln!("{problem}");
-        if options.json {
-            // The CLI's own fallback line, not `run_headless`'s: three fields, no `schema`
-            // (`docs/06-impl-cli.md` §2.1).
-            println!("{}", json!({"type": "result", "status": "error", "summary": problem}));
-            let _ = std::io::stdout().flush();
-        }
-        return Ok(2);
+        // `cli.run_print`'s own fallback line, not `run_headless`'s: three fields plus the `error_code`, no `schema`
+        // (`docs/06-impl-cli.md` §2.1).
+        return Ok(startup_error(&problem, "credentials", options.json));
     }
 
     // `cli.run_print`: a slash command that is a message (the person's, a trusted project's, a skill, `/init`,
@@ -303,21 +358,7 @@ async fn resume_session(
     // `run_headless`' message branch checks the credential before `submit()` and answers `2` without a turn
     // (`ui.run_headless`). The `result` line here carries `session`, which the start-up fallback line does not.
     if let Some(problem) = credentials_problem(&cfg, &freehand_session::paths::auth_json()) {
-        eprintln!("{problem}");
-        if options.json {
-            let absolute = absolute_text(dir);
-            println!(
-                "{}",
-                json!({
-                    "type": "result",
-                    "status": "error",
-                    "summary": problem,
-                    "session": absolute,
-                })
-            );
-            let _ = std::io::stdout().flush();
-        }
-        return Ok(2);
+        return Ok(resume_startup_error(dir, &problem, "credentials", options.json));
     }
     let mut agent =
         Agent::open(dir, Value::Object(cfg.clone())).map_err(|error| format!("could not open the session: {error}"))?;
@@ -407,7 +448,20 @@ async fn drive_turn(
     } else {
         client
     };
-    let _session_lock = agent.lock_session().map_err(|error| format!("not started: {error}"))?;
+    // `ui.run_headless`: a session another process is running a turn of is a start-up refusal with its own code
+    // (`SessionBusy`, 0.2.0), not a crash.
+    let _session_lock = match agent.lock_session() {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+            return Ok(resume_startup_error(
+                &dir,
+                &error.to_string(),
+                "session_busy",
+                options.json,
+            ));
+        }
+        Err(error) => return Err(format!("not started: {error}")),
+    };
     if interactive {
         agent.client = Some(Arc::clone(&client));
         agent
@@ -950,7 +1004,9 @@ pub(crate) async fn run_check_agent(dir: &Path) -> Result<CheckRun, String> {
     agent
         .finish(&outcome, &summary)
         .map_err(|error| format!("could not settle the check session: {error}"))?;
-    let meta = std::fs::read_to_string(freehand_agent::meta_path(dir))
+    // `cli.cmd_check` (0.2.0): `meta.json` and the transcript are read through `osutil.read_text`, which waits out
+    // the Windows window in which another process is replacing the file (`freehand_core::fsutil::read_text`).
+    let meta = freehand_core::fsutil::read_text(&freehand_agent::meta_path(dir))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())

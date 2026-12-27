@@ -178,13 +178,31 @@ pub struct Terminal {
 impl Terminal {
     /// `Terminal.__init__` (`terminals.Terminal.__init__`) plus `TerminalRead` (`67-71`).
     fn spawn(cwd: &Path, owner: &str, name: &str, rows: u16, cols: u16) -> std::io::Result<Arc<Self>> {
+        let (program, args) = shell();
+        Self::spawn_with(&program, &args, cwd, owner, name, rows, cols)
+    }
+
+    /// [`Terminal::spawn`] with the shell named explicitly.
+    ///
+    /// Production always goes through [`shell`] (`terminals.windows_shell`); this exists so a test that probes the
+    /// shell's process tree can pin the interpreter its probe script is written for, instead of depending on the
+    /// ambient `$SHELL`/`PATH` of whoever runs the suite.
+    fn spawn_with(
+        program: &Path,
+        args: &[std::ffi::OsString],
+        cwd: &Path,
+        owner: &str,
+        name: &str,
+        rows: u16,
+        cols: u16,
+    ) -> std::io::Result<Arc<Self>> {
         let started = SystemTime::now()
             .duration_since(UNIX_EPOCH)
             .map(|span| span.as_secs_f64())
             .unwrap_or(0.0);
         let id = terminal_id();
         let buffer = Arc::new(Mutex::new(Buffer::new()));
-        let process = imp::spawn(&shell(), cwd, rows, cols, Arc::clone(&buffer))?;
+        let process = imp::spawn(program, args, cwd, rows, cols, Arc::clone(&buffer))?;
         Ok(Arc::new(Self {
             id,
             owner: owner.to_string(),
@@ -488,25 +506,50 @@ fn terminal_id() -> String {
     id
 }
 
-/// What the Windows shell is: `%COMSPEC%`, else `cmd.exe`.
+/// `terminals.windows_shell` (0.2.0): the shell of a terminal the person opens on Windows.
 ///
-/// The source's terminal only exists on POSIX (`terminals.Terminal.__init__`, `$SHELL` or `/bin/bash`). ConPTY needs a
-/// console application, and `cmd` is the one Windows guarantees; `$SHELL`/`$SHELL`-like variables are not how a
-/// Windows terminal is chosen. The Unix path keeps the source's rule.
-fn shell() -> PathBuf {
+/// `$SHELL` when it names a program — Git Bash sets it for what is started from it, so a person who works in Git
+/// Bash gets Git Bash, with `--login -i` for the three shells that take them — else PowerShell as the system's own
+/// terminal starts it (`-NoLogo`), else `cmd`. The Unix path keeps the source's rule (`$SHELL` or `/bin/bash`).
+fn shell() -> (PathBuf, Vec<std::ffi::OsString>) {
     #[cfg(windows)]
     {
-        std::env::var_os("COMSPEC")
+        let named = std::env::var_os("SHELL").filter(|value| !value.is_empty());
+        if let Some(named) = named {
+            let path = PathBuf::from(&named);
+            if path.is_file() {
+                let stem = path
+                    .file_stem()
+                    .map(|stem| stem.to_string_lossy().to_lowercase())
+                    .unwrap_or_default();
+                // `Path(named).stem.lower() in ("bash", "zsh", "sh")`: the arguments only, never the program again.
+                let mut argv: Vec<std::ffi::OsString> = Vec::new();
+                if matches!(stem.as_str(), "bash" | "zsh" | "sh") {
+                    argv.push("--login".into());
+                    argv.push("-i".into());
+                }
+                return (path, argv);
+            }
+        }
+        for name in ["pwsh", "powershell"] {
+            if let Some(found) = freehand_workbench::workbench::which_path(name) {
+                return (found, vec!["-NoLogo".into()]);
+            }
+        }
+        let fallback = std::env::var_os("COMSPEC")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("cmd.exe"))
+            .unwrap_or_else(|| PathBuf::from("cmd.exe"));
+        (fallback, Vec::new())
     }
     #[cfg(unix)]
     {
-        std::env::var_os("SHELL")
+        let program = std::env::var_os("SHELL")
             .filter(|value| !value.is_empty())
             .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("/bin/bash"))
+            .unwrap_or_else(|| PathBuf::from("/bin/bash"));
+        // The source's terminal runs an interactive shell (`terminals.Terminal.__init__`).
+        (program, vec!["-i".into()])
     }
 }
 
@@ -807,9 +850,11 @@ mod imp {
         }
     }
 
-    /// Start `shell` in a PTY of that size, reading its output into `buffer`.
+    /// Start `shell` (with the arguments `terminals.windows_shell` chose) in a PTY of that size, reading its output
+    /// into `buffer`.
     pub fn spawn(
         shell: &Path,
+        args: &[std::ffi::OsString],
         cwd: &Path,
         rows: u16,
         cols: u16,
@@ -826,12 +871,20 @@ mod imp {
         }
         let mut command = CommandBuilder::new(shell);
         command.cwd(cwd);
-        #[cfg(unix)]
+        for arg in args {
+            command.arg(arg);
+        }
         {
-            // The source's terminal runs an interactive shell (`terminals.Terminal.__init__`) with this colour contract.
-            command.arg("-i");
+            // The colour contract of the source's terminal (`terminals.Terminal.__init__`): the terminal it opens is
+            // an xterm-256color with truecolor, on Windows too (0.2.0 passes both into the ConPTY child env).
             command.env("TERM", "xterm-256color");
             command.env("COLORTERM", "truecolor");
+        }
+        #[cfg(windows)]
+        {
+            // `terminals.Terminal.__init__` (0.2.0): Git Bash's login profile otherwise changes directory to the
+            // user's home, so a terminal opened on a session's folder starts somewhere else.
+            command.env("CHERE_INVOKING", "1");
         }
         let pty_system = native_pty_system();
         let pair = pty_system

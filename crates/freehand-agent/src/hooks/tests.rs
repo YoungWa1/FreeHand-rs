@@ -328,3 +328,36 @@ fn status_line_manager_runs_asynchronously_and_clears_on_failure() {
     manager.close();
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// 0.2.0 (#544/#875): `on_session_end` is the fifth event, and it is observational like `post_turn`: its exit
+/// status never reaches the caller who is leaving the session.
+#[test]
+fn on_session_end_is_a_configured_observational_event() {
+    assert_eq!(
+        EVENTS,
+        [
+            "on_session_start",
+            "on_session_end",
+            "pre_bash",
+            "post_bash",
+            "post_turn"
+        ]
+    );
+    let dir = temp_dir("session-end");
+    let marker = dir.join("ended.txt");
+    let command = if cfg!(windows) {
+        "type nul > ended.txt & exit /b 3".to_string()
+    } else {
+        "touch ended.txt; exit 3".to_string()
+    };
+    let path = settings(&dir, json!({ "on_session_end": [command] }));
+    let hooks = Hooks {
+        settings_path: path,
+        session: "sid".into(),
+        cwd: dir.clone(),
+    };
+    assert_eq!(hooks.configured("on_session_end").len(), 1);
+    hooks.on_session_end();
+    assert!(marker.is_file(), "the end-of-session hook ran even though it exits 3");
+    let _ = std::fs::remove_dir_all(&dir);
+}

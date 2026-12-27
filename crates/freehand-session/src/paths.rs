@@ -43,7 +43,7 @@ where
 ///
 /// A host with none of them falls back to `.` instead of raising as Python does; the tree is only created under a
 /// directory the person can name, and a missing home is not recoverable by guessing.
-fn user_home() -> PathBuf {
+pub fn user_home() -> PathBuf {
     let nonempty = |name: &str| env::var_os(name).filter(|value| !value.is_empty());
     // Python `Path.home()` on Windows is `USERPROFILE` (then `HOMEDRIVE`+`HOMEPATH`, with `HOME` taking over
     // only in that branch); on Unix it is `HOME` (F29). Checking `HOME` first on Windows split from the Python

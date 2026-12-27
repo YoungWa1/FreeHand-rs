@@ -86,6 +86,10 @@ impl PostHost for FakeHost {
         *self.count.lock().unwrap()
     }
 
+    fn forget_pending_return(&self, sid: &str, return_id: &str) {
+        self.events.lock().unwrap().push(format!("forget:{sid}:{return_id}"));
+    }
+
     fn terminal_start(&self, _cwd: &Path, owner: &str, command: Option<&str>, name: &str) -> Value {
         let id = format!("term-{}", *self.count.lock().unwrap() + 1);
         *self.count.lock().unwrap() += 1;
@@ -348,6 +352,50 @@ fn state_patches_sqlite_and_drops_stale_revisions() {
         call(&host, "state", json!({"changes": {"theme": 1}, "seq": 0})),
         400,
         "UI state is too large or invalid.",
+    );
+}
+
+#[test]
+fn state_forgets_the_follow_up_events_it_saved_and_keeps_them_when_the_save_fails() {
+    let scratch = Scratch::new("state-returns");
+    let host = FakeHost::new(scratch.dir("home"));
+    call(
+        &host,
+        "state",
+        json!({
+            "changes": {"theme": "dark"},
+            "client": "tab",
+            "seq": 1,
+            "returns": {"return-1": "s1", "return-2": "s2", "return-3": null}
+        }),
+    )
+    .expect("saved");
+    let events = host.events();
+    assert!(
+        events.contains(&"forget:s1:return-1".to_string()) && events.contains(&"forget:s2:return-2".to_string()),
+        "each follow-up the page saved is forgotten with its session: {events:?}"
+    );
+    assert_eq!(
+        events.iter().filter(|event| event.starts_with("forget:")).count(),
+        2,
+        "a session that is not a string is not looked up: {events:?}"
+    );
+
+    // A save that fails must leave the follow-up available for the next open.
+    *host.events.lock().unwrap() = Vec::new();
+    assert_refused(
+        call(
+            &host,
+            "state",
+            json!({"changes": {"nope": 1}, "seq": 1, "returns": {"return-9": "s1"}}),
+        ),
+        400,
+        "Unknown UI state key.",
+    );
+    assert!(
+        !host.events().iter().any(|event| event.starts_with("forget:")),
+        "nothing is forgotten when the state was not saved: {:?}",
+        host.events()
     );
 }
 
@@ -819,22 +867,71 @@ fn open_folder_and_editor_build_the_upstream_argv() {
         .iter()
         .any(|event| event == &format!("open:{}", cwd.display())));
 
-    call(&host, "editor", json!({"session": "s1", "path": "a.txt", "line": 0})).expect("editor file");
-    assert!(host
-        .events()
-        .iter()
-        .any(|event| event == &format!("run:code --goto {}:1", cwd.join("a.txt").display())));
+    if cfg!(windows) {
+        // `workbench.windows_editor_command` (0.2.0): on Windows the editor is looked up on PATH first and the
+        // command is refused when it is not there, so this branch depends on the machine the test runs on.
+        match freehand_workbench::workbench::which_path("code") {
+            Some(program) => {
+                call(&host, "editor", json!({"session": "s1", "path": "a.txt", "line": 0})).expect("editor file");
+                assert!(
+                    host.events().iter().any(|event| event
+                        == &format!(
+                            "run:{} --goto {}:1",
+                            program.to_string_lossy(),
+                            cwd.join("a.txt").display()
+                        )),
+                    "{:?}",
+                    host.events()
+                );
+            }
+            None => {
+                assert_refused(
+                    call(&host, "editor", json!({"session": "s1", "path": "a.txt"})),
+                    409,
+                    "The code command was not found. Add it to PATH and restart Freehand.",
+                );
+            }
+        }
+    } else {
+        call(&host, "editor", json!({"session": "s1", "path": "a.txt", "line": 0})).expect("editor file");
+        assert!(host
+            .events()
+            .iter()
+            .any(|event| event == &format!("run:code --goto {}:1", cwd.join("a.txt").display())));
+    }
 
-    call(
-        &host,
-        "editor",
-        json!({"session": "s1", "path": "a.txt", "editor": "zed"}),
-    )
-    .expect("zed");
-    assert!(host
-        .events()
-        .iter()
-        .any(|event| event == &format!("run:zed {}", cwd.join("a.txt").display())));
+    if cfg!(windows) && freehand_workbench::workbench::which_path("zed").is_none() {
+        assert_refused(
+            call(
+                &host,
+                "editor",
+                json!({"session": "s1", "path": "a.txt", "editor": "zed"}),
+            ),
+            409,
+            "The zed command was not found. Add it to PATH and restart Freehand.",
+        );
+    } else {
+        call(
+            &host,
+            "editor",
+            json!({"session": "s1", "path": "a.txt", "editor": "zed"}),
+        )
+        .expect("zed");
+        let program = if cfg!(windows) {
+            freehand_workbench::workbench::which_path("zed")
+                .map(|path| path.to_string_lossy().into_owned())
+                .unwrap_or_else(|| "zed".to_string())
+        } else {
+            "zed".to_string()
+        };
+        assert!(
+            host.events()
+                .iter()
+                .any(|event| event == &format!("run:{program} {}", cwd.join("a.txt").display())),
+            "{:?}",
+            host.events()
+        );
+    }
 
     assert_refused(
         call(&host, "editor", json!({"session": "s1", "editor": "vim"})),
@@ -1504,4 +1601,97 @@ fn advanced_accepts_and_validates_image_max_bytes() {
         400,
         "Invalid image byte limit.",
     );
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// 0.2.0: `workbench.windows_editor_command`, and the model a connection picks from the grouped picker.
+
+#[test]
+fn a_windows_editor_command_refuses_what_cmd_cannot_take_and_keeps_goto_for_files() {
+    use freehand_workbench::workbench::post::windows_editor_argv;
+
+    // A `.cmd` editor (`code.cmd` on Windows) cannot carry `%` or a quote: the name is refused, not mangled.
+    for bad in ["100%.txt", "a\"b.txt"] {
+        let error =
+            failure(windows_editor_argv("C:\\bin\\code.cmd", "code", Path::new(bad), Some(3)).map(|_| Value::Null));
+        assert_eq!(error.status, 415, "{bad}");
+        assert_eq!(
+            error.message,
+            "This name cannot be passed to the editor on Windows. Use Copy path instead."
+        );
+    }
+    // An ordinary path goes through with `--goto path:line`, the line never below one.
+    assert_eq!(
+        windows_editor_argv("C:\\bin\\code.cmd", "code", Path::new("src\\a.rs"), Some(0)).unwrap(),
+        vec![
+            "C:\\bin\\code.cmd".to_string(),
+            "--goto".to_string(),
+            "src\\a.rs:1".to_string()
+        ]
+    );
+    // With no line — a folder, or `zed` — there is no `--goto`.
+    assert_eq!(
+        windows_editor_argv("C:\\bin\\code.cmd", "code", Path::new("src"), None).unwrap(),
+        vec!["C:\\bin\\code.cmd".to_string(), "src".to_string()]
+    );
+    assert_eq!(
+        windows_editor_argv("C:\\bin\\zed.cmd", "zed", Path::new("a.rs"), Some(7)).unwrap(),
+        vec!["C:\\bin\\zed.cmd".to_string(), "a.rs".to_string()],
+        "zed has no --goto form here"
+    );
+    // An `.exe` editor is started directly, so `%` in the name is harmless and the line is kept.
+    assert_eq!(
+        windows_editor_argv("C:\\bin\\code.exe", "code", Path::new("100%.txt"), Some(5)).unwrap(),
+        vec![
+            "C:\\bin\\code.exe".to_string(),
+            "--goto".to_string(),
+            "100%.txt:5".to_string()
+        ]
+    );
+}
+
+#[test]
+fn a_model_pick_from_the_grouped_picker_accepts_up_to_a_thousand_characters() {
+    let scratch = Scratch::new("picker-model");
+    let home = scratch.dir("home");
+    let mut host = FakeHost::new(home.clone());
+    host.models_ok = true;
+    let saved = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "name": "C1",
+               "config": {"provider": "openai-chat", "api_base": "https://api.example.com/v1"}}),
+    )
+    .expect("save a connection with no default model");
+    let id = saved["id"].as_str().expect("id").to_string();
+
+    // `connections.mutate` (0.2.0): the model goes through `clean_models`, so a long ID is accepted where the old
+    // 200-character rule refused it.
+    let long = "m".repeat(400);
+    call(
+        &host,
+        "connection",
+        json!({"operation": "activate", "id": id, "model": long}),
+    )
+    .expect("a 400-character model ID");
+    let stored = freehand_workbench::workbench::read_settings(&home).expect("read the settings");
+    let model = stored["connections"][id.as_str()]["config"]["model"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string();
+    assert_eq!(model.chars().count(), 400);
+
+    // A value that is not one model ID — empty, blank, or a control character — is still refused with the new
+    // sentence.
+    for bad in [json!(""), json!("   "), json!("a\nb"), json!(7)] {
+        assert_refused(
+            call(
+                &host,
+                "connection",
+                json!({"operation": "activate", "id": id, "model": bad}),
+            ),
+            400,
+            "Choose a model (1–1000 characters).",
+        );
+    }
 }

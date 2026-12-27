@@ -334,7 +334,7 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-27 实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；46 条实判的构成见下方 §8.1。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
+**自动化进展（2026-12-27 上游 0.2.0 同步后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **45 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 1 manual（A-M9-06） / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。`A-M9-06` 因 `UPSTREAM.lock` 升到 0.2.0 而 0.1.6 的 parity 报告（`parity-0.1.6-2026-12-21.json`）来源版本不再匹配，回退为 manual，需用 0.2.0 上游重录 parity 后才恢复 auto-pass（见 `docs/17`、`parity/reports/README.md`）。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；46 条实判的构成见下方 §8.1。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`crates/freehand-gates/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 
@@ -348,7 +348,7 @@ M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；
 * **真实 web 服务**（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实
   SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
 
-汇总口径：**46 auto-pass（实判）/ 73 existence / 0 auto-fail**（119）。46 = 原有 25 条（18 static + 7 runtime）+ 新增 21 条 runtime；`acceptance_gate_passes` 用例耗时由约 7 s 升到约 10 s。
+汇总口径（0.2.0 同步后）：**45 auto-pass（实判）/ 73 existence / 0 auto-fail / 1 manual（A-M9-06，parity 需用 0.2.0 重录）**（119）。45 = 原有 25 条（18 static + 7 runtime）+ 新增 21 条 runtime − A-M9-06（回退 manual）；`acceptance_gate_passes` 用例耗时约 10 s。
 
 **仍然留在 `existence` 档的 73 条，以及为什么**（不硬凑）：
 

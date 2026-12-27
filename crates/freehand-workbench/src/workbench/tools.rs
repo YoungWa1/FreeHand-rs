@@ -50,6 +50,50 @@ pub fn inside(root: &Path, raw: &str, exists: bool) -> Result<PathBuf, ActionErr
     Ok(path.into_path_buf())
 }
 
+/// `workbench.git_entry`: a path Git is about to act on, from the path the person selected.
+///
+/// Git tracks the link at the selected path, so its target may be missing or outside the repository: the entry
+/// itself is therefore never resolved, and only the folder it sits in is. `..` is refused outright rather than
+/// folded, and the entry must be inside *root* by Python's comparison (case and separator spelling ignored).
+pub fn git_entry(root: &Path, raw: &str) -> Result<PathBuf, ActionError> {
+    if raw.chars().any(|c| (c as u32) < 32) {
+        return Err(ActionError::bad("Invalid path."));
+    }
+    let root = safe_path::SafePath::resolve(root);
+    // `root / raw`: an absolute `raw` replaces the root, as `Path.__truediv__` does.
+    let path = root.as_path().join(raw);
+    let outside = || ActionError {
+        status: 403,
+        message: "That path is outside this working folder.".to_string(),
+        code: "workbench",
+    };
+    // `path.is_relative_to(root) and ".." not in path.parts`
+    let below = path.strip_prefix(root.as_path()).is_ok_and(|rest| {
+        !rest
+            .to_string_lossy()
+            .replace('\\', "/")
+            .split('/')
+            .any(|part| part == "..")
+    });
+    if !below {
+        return Err(outside());
+    }
+    // `path == root or path.parent.resolve() == path.parent`: a folder that is itself a link is not one Git will
+    // walk through to reach the entry.
+    let is_root = freehand_core::paths::compare_key(&path.to_string_lossy()) == root.key();
+    if !is_root {
+        let parent = path.parent().unwrap_or(root.as_path());
+        if safe_path::SafePath::resolve(parent).key() != freehand_core::paths::compare_key(&parent.to_string_lossy()) {
+            return Err(ActionError {
+                status: 403,
+                message: "Git does not traverse symbolic links.".to_string(),
+                code: "workbench",
+            });
+        }
+    }
+    Ok(path)
+}
+
 /// `workbench.inside`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Inventory {

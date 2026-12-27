@@ -170,8 +170,32 @@ fn copy_uses_clip_exe_last_before_osc52() {
     assert!(written.is_empty(), "clip.exe took the text, so no OSC 52");
     assert_eq!(env.calls().len(), 1);
     assert_eq!(env.calls()[0].argv, vec!["clip"]);
-    assert_eq!(env.calls()[0].input.as_deref(), Some(b"hello".as_ref()));
+    // `clip.exe` reads the console's code page unless the text starts with a UTF-16 byte order mark, so on Windows it
+    // is fed UTF-16 (`tui.copy_to_clipboard`'s `text.encode("utf-16" if windows else "utf-8")`).
+    assert_eq!(
+        env.calls()[0].input.as_deref(),
+        Some(helper_input("clip", "hello", cfg!(windows)).as_slice())
+    );
     assert_eq!(env.calls()[0].timeout, COPY_TIMEOUT);
+}
+
+#[test]
+fn clip_is_fed_utf16_with_a_byte_order_mark_and_the_others_utf8() {
+    // `"hi".encode("utf-16")` in Python: the BOM, then each UTF-16 little-endian code unit — so `你好` survives the
+    // console's code page.
+    assert_eq!(
+        helper_input("clip", "hi", true),
+        vec![0xFF, 0xFE, b'h', 0x00, b'i', 0x00]
+    );
+    assert_eq!(
+        helper_input("clip", "你", true),
+        vec![0xFF, 0xFE, 0x60, 0x4F],
+        "one wide character is one UTF-16 unit"
+    );
+    // Outside Windows nothing changes: every helper takes the UTF-8 bytes of the text.
+    assert_eq!(helper_input("clip", "你", false), "你".as_bytes());
+    assert_eq!(helper_input("pbcopy", "你", true), "你".as_bytes());
+    assert_eq!(helper_input("wl-copy", "hi", true), b"hi".to_vec());
 }
 
 #[test]

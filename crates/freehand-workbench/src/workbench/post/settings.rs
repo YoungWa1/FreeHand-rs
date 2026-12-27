@@ -105,6 +105,16 @@ pub(crate) fn state<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<V
         params.body.get("client"),
         params.body.get("seq"),
     )?;
+    // `workbench.Workbench._post` (0.2.0): the follow-up events (`returned`) the page saved with this state are
+    // forgotten now that the save went through. A failed save must leave them available on the next open, which is
+    // why this runs only after the patch returned.
+    if let Some(Value::Object(receipts)) = params.body.get("returns") {
+        for (return_id, sid) in receipts {
+            if let Some(sid) = sid.as_str() {
+                host.forget_pending_return(sid, return_id);
+            }
+        }
+    }
     Ok(json!({"ok": true}))
 }
 

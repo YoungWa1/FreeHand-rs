@@ -120,7 +120,9 @@ pub(crate) fn collect_freehand(since: f64, home: &Path, by: &mut Vec<(String, To
         if session.meta.updated < since {
             continue;
         }
-        let config = fs::read_to_string(paths::config_json(&session.dir))
+        // `stats.py` (0.2.0): `osutil.read_text` for `config.json`, so a file another process is replacing is waited
+        // for rather than counted as a session with no model.
+        let config = freehand_core::fsutil::read_text(&paths::config_json(&session.dir))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);

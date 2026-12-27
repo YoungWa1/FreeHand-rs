@@ -131,10 +131,17 @@ pub fn save_setting(path: &Path, key: &str, value: Value) -> Result<(), RouteErr
 /// `session.trust`: `true`/`false` once decided, else `None` — an edited value of any other
 /// shape is asked about again.
 pub fn trust_for(cwd: &Path, settings: &Map<String, Value>) -> Option<bool> {
+    trust_at(&project_key(cwd), settings)
+}
+
+/// `session.trust(cwd, project)` (0.2.0): the same answer with the project key already worked out. `overview`
+/// computes it once — `git_root` is a subprocess, and asking it three times on every sidebar refresh was the
+/// Windows slowdown #1083.
+pub fn trust_at(project: &str, settings: &Map<String, Value>) -> Option<bool> {
     let level = settings
         .get("projects")
         .and_then(Value::as_object)
-        .and_then(|projects| projects.get(&project_key(cwd)))
+        .and_then(|projects| projects.get(project))
         .and_then(Value::as_str);
     match level {
         Some("trusted") => Some(true),

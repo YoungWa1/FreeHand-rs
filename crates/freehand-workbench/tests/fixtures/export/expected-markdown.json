@@ -13,11 +13,11 @@
  },
  {
   "source": "```py\nprint(1)\n```\n\nafter",
-  "html": "<pre><code class=\"language-py\">print(1)\n</code></pre>\n<p>after</p>\n"
+  "html": "<div class=\"code\"><div class=\"lang\">py</div><pre><code>print(1)</code></pre></div>\n<p>after</p>\n"
  },
  {
   "source": "~~~\nraw <x>\n~~~",
-  "html": "<pre><code>raw &lt;x&gt;\n</code></pre>\n"
+  "html": "<div class=\"code\"><pre><code>raw &lt;x&gt;</code></pre></div>\n"
  },
  {
   "source": "# H1\n## H2\n### H3",
@@ -69,7 +69,7 @@
  },
  {
   "source": "[t](u \"title\")",
-  "html": "<p><a href=\"u\" title=\"title\">t</a></p>\n"
+  "html": "<p>t</p>\n"
  },
  {
   "source": "![alt](x.png)",
@@ -101,7 +101,7 @@
  },
  {
   "source": "    code <x>\n    line2",
-  "html": "<pre><code>code &lt;x&gt;\nline2\n</code></pre>\n"
+  "html": "<div class=\"code\"><pre><code>code &lt;x&gt;\nline2</code></pre></div>\n"
  },
  {
   "source": "Title\n=====\n\nSub\n---",
@@ -153,7 +153,7 @@
  },
  {
   "source": "```rust,ignore\nx\n```",
-  "html": "<pre><code class=\"language-rust,ignore\">x\n</code></pre>\n"
+  "html": "<div class=\"code\"><div class=\"lang\">rust,ignore</div><pre><code>x</code></pre></div>\n"
  },
  {
   "source": "`code with \"quotes\" and <tags>`",
@@ -165,6 +165,6 @@
  },
  {
   "source": "- item\n\n  ```js\n  x\n  ```",
-  "html": "<ul>\n<li>\n<p>item</p>\n<pre><code class=\"language-js\">x\n</code></pre>\n</li>\n</ul>\n"
+  "html": "<ul>\n<li>\n<p>item</p>\n<div class=\"code\"><div class=\"lang\">js</div><pre><code>x</code></pre></div>\n</li>\n</ul>\n"
  }
 ]

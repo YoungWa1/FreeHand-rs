@@ -27,6 +27,21 @@ function lineOf(text) {
   return found;
 }
 
+// Split a selector list on its top-level commas: those inside a functional pseudo-class (`:not(.live, .part)`)
+// belong to it, not to the list.
+function splitSelectors(selector) {
+  const parts = [];
+  let depth = 0, from = 0;
+  for (let i = 0; i < selector.length; i++) {
+    const c = selector[i];
+    if (c === "(") depth++;
+    else if (c === ")") depth--;
+    else if (c === "," && depth === 0) { parts.push(selector.slice(from, i)); from = i + 1; }
+  }
+  parts.push(selector.slice(from));
+  return parts;
+}
+
 class ClassList {
   constructor(node) { this.node = node; }
   set() { return new Set(this.node.className.split(/\s+/).filter(Boolean)); }
@@ -109,7 +124,9 @@ class Element {
     this.append(...nodes);
   }
   matches(selector) {
-    return selector.split(",").some((part) => {
+    // Commas inside a functional pseudo-class (`:not(.live, .part)`, as foldRun and foldTurn write it) separate
+    // alternatives inside it, not selectors of the list.
+    return splitSelectors(selector).some((part) => {
       let sel = part.trim();
       const negations = [...sel.matchAll(/:not\(([^)]+)\)/g)].map((m) => m[1]);
       if (negations.some((neg) => this.matches(neg))) return false;

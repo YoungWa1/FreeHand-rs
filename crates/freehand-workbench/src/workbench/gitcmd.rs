@@ -274,9 +274,26 @@ pub fn status_rows(root: &Path, names: &[String]) -> Result<Vec<Value>, ActionEr
             .iter()
             .map(|row| row["path"].as_str().unwrap_or("").to_string())
             .collect();
-        for chunk in paths.chunks(200) {
+        // `gitpaths.batches`: a working folder's whole path list does not fit one Windows command line
+        // (`workbench.status_rows`, 0.2.0). The prefix is the one `read_git` builds around `check-attr`.
+        let mut prefix: Vec<String> = GIT_PREFIX.iter().map(|part| (*part).to_string()).collect();
+        prefix.push("--no-optional-locks".into());
+        prefix.push("-c".into());
+        prefix.push(format!("core.hooksPath={DEV_NULL}"));
+        prefix.push("-c".into());
+        prefix.push("log.showSignature=false".into());
+        prefix.extend(no_filters(names));
+        prefix.extend([
+            "check-attr".to_string(),
+            "-z".to_string(),
+            "filter".to_string(),
+            "--".to_string(),
+        ]);
+        let groups = crate::gitpaths::batches(&prefix, &paths)
+            .map_err(|too_long| ActionError::conflict(too_long.to_string()))?;
+        for group in groups {
             let mut args: Vec<&str> = vec!["check-attr", "-z", "filter", "--"];
-            args.extend(chunk.iter().map(String::as_str));
+            args.extend(group.iter().map(String::as_str));
             let out = read_git(root, &args, Duration::from_secs(RUN_TIMEOUT_SECS), Some(names))?;
             let parts: Vec<&str> = out.split('\0').collect();
             let mut j = 0usize;

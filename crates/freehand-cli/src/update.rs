@@ -72,6 +72,13 @@ pub fn run() -> Result<i32, String> {
     }
 }
 
+/// `cli.update_command(...) is not None` (`updates.enabled`): whether this build has an installer to run at all. A
+/// source checkout has none — `git pull` is its upgrade, and `update` only says so — so the daily release check is
+/// off for one.
+pub fn has_update_path() -> bool {
+    !matches!(plan(), Ok(Plan::SourceCheckout(_)))
+}
+
 fn plan() -> Result<Plan, String> {
     let exe = std::env::current_exe().map_err(|error| format!("could not find this executable: {error}"))?;
     Ok(plan_for(&exe, source_checkout()))

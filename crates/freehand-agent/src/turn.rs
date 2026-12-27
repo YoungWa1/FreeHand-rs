@@ -38,7 +38,7 @@ use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::PendingMessage;
-use crate::transcript::{self, Edited, TranscriptStore};
+use crate::transcript::{self, TranscriptStore};
 use crate::{bash, compaction, journal, meta, progress, statusline};
 use freehand_core::py::truthy as py_truthy;
 
@@ -417,6 +417,11 @@ pub trait ModelClient: Send + Sync {
     /// schema; interactive runs keep it.
     fn set_interactive(&self, _interactive: bool) {}
 
+    /// `Agent.tools` (`agent.Agent.tools`, 0.2.0): the `request_user_input` schema, appended to the interactive tool
+    /// list only while the host can collect answers. `None` removes it again — a session that turned headless, or a
+    /// host whose questions went away.
+    fn set_user_input(&self, _spec: Option<Value>) {}
+
     /// The exact Anthropic wire body of the last call, when cache keep-alive may refresh it (0.1.6).
     fn anthropic_wire(&self) -> Option<Value> {
         None
@@ -566,6 +571,13 @@ pub struct TurnIo<'a> {
     /// `self.pre_bash_hook`/`post_bash_hook` (`agent.Agent.__init__`): the session's hooks, when an interface attached
     /// them. `None` runs no hook at all — the default for fixtures and temporary agents.
     pub hooks: Option<Arc<crate::hooks::Hooks>>,
+    /// `agent.Agent._interactive` (0.2.0): a session can move between an interactive interface and a headless script,
+    /// and `request_user_input` is an interactive host's tool only. [`run_turn`] reads it to decide whether a
+    /// `request_user_input` call runs or comes back as `unknown tool`.
+    pub interactive: bool,
+    /// `self.user_input` (`agent.Agent.__init__`, 0.2.0): only interfaces that can collect answers install this
+    /// tool. `None` — a headless run, a fixture, a host that cannot ask — leaves the call unanswered.
+    pub user_input: Option<Arc<crate::questions::Questions>>,
 }
 
 /// The state a turn accumulates and rewrites: the transcript, its counters, the queued notes and the request
@@ -601,6 +613,10 @@ pub struct TurnState<'a> {
     pub keepalive_wire: Option<Value>,
     pub keepalive_t0: Option<f64>,
     pub keepalive_tokens: u64,
+    /// `self._summary_key` (`agent.Agent.__init__`, 0.2.0): the fingerprint of the summary request that produced the
+    /// compaction in effect. A service that rejects the compacted history gets it written to
+    /// `meta["rejected_compaction"]`, so the same summary is never paid for twice.
+    pub summary_key: String,
 }
 
 /// Where a turn runs: its directory, the config it obeys, the model client it asks, and the queue of messages typed
@@ -656,6 +672,7 @@ impl<'a> TurnCtx<'a> {
                 keepalive_wire: None,
                 keepalive_t0: None,
                 keepalive_tokens: 0,
+                summary_key: String::new(),
             },
             env: TurnEnv {
                 dir,
@@ -672,6 +689,8 @@ impl<'a> TurnCtx<'a> {
                 jitter: None,
                 tools_gate: None,
                 hooks: None,
+                interactive: true,
+                user_input: None,
             },
         }
     }
@@ -743,6 +762,15 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
     let mut overflow_compacted = false;
     // `rollback` (0.1.6): the pre-compaction items and edit flag while a summary is in effect.
     let mut rollback: Option<(Vec<Value>, bool)> = None;
+    // `agent.Agent.run_turn` (0.2.0): Persistent reasoning keeps a deadline item in the transcript. A *headless* run
+    // pins the one it started with — there is nobody to restore it if an edit dropped it — while an interactive run
+    // re-reads it after every response, because the service may hand out a new one.
+    let persistent = crate::agent::persistent_requested(ctx.env.cfg);
+    let mut deadline = if persistent && !ctx.io.interactive {
+        crate::agent::latest_deadline(&ctx.state.store.items)
+    } else {
+        None
+    };
     'turn: loop {
         // `agent.Agent.start` — the stop conditions are checked *before* the turn counter moves, and the turn
         // limit compares against this run's first turn, not the session's.
@@ -757,6 +785,13 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
         // `agent.Agent.run_turn` — another process or the person may have edited the transcript between turns.
         adopt_edits(ctx, "before the call")?;
+        // `agent.Agent.run_turn` (0.2.0): the Persistent clock rides in the transcript, so an edit that dropped it
+        // (or replaced it) would make every later request fail at the service. Stop instead of paying for that.
+        if deadline.is_some() && crate::agent::latest_deadline(&ctx.state.store.items) != deadline {
+            return Err(ModelFailure::new(
+                "The edited transcript changed the Persistent deadline. Restore it to continue.",
+            ));
+        }
         // Older histories and offline edits may still refer to local files. Freeze them before the first send.
         let frozen = crate::agent::capture_transcript_images(ctx.env.cfg, ctx.env.dir, &ctx.state.store.items);
         if frozen != ctx.state.store.items {
@@ -766,7 +801,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         // `agent.Agent.run_turn`: notes belong *before* the coming request, never after it.
         flush_notes(ctx);
         // `agent.Agent.run_turn`: queued/steered messages enter the transcript here, before the counter moves.
-        consume_pending(ctx)?;
+        consume_pending(ctx, rollback.as_mut().map(|(items, _)| items))?;
         bump(ctx.state.meta, meta::TURN, 1);
         publish_live(ctx);
 
@@ -808,6 +843,25 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             Ok(reply) => reply,
             Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
             Err(RunErr::Failed(failure)) => {
+                // `agent.Agent.run_turn` (0.2.0): the Persistent clock is not something a recovery branch can repair.
+                if persistent && failure.code.as_deref() == Some("reasoning_deadline_exceeded") {
+                    return Err(ModelFailure::new(crate::agent::DEADLINE_EXPIRED));
+                }
+                if persistent && matches!(failure.status, 200 | 400 | 422) && persistent_rejection(&failure.body) {
+                    // `self.failure_text(exc)`: the status is 200/400/422, so the sign-in hint this call needs for a
+                    // 401 is never reached.
+                    let provider = crate::compaction::provider_name(ctx.env.cfg);
+                    let rendered = crate::failure_text::failure_text(
+                        &failure,
+                        ctx.env.cfg,
+                        &provider,
+                        ctx.state.meta.get(meta::AUTH).and_then(Value::as_str),
+                        crate::failure_text::LOGIN_HINT,
+                    );
+                    return Err(ModelFailure::new(format!(
+                        "Persistent reasoning was rejected: {rendered}"
+                    )));
+                }
                 // The recovery table is a value: [`classify_recovery`] decides *which* branches apply and in which
                 // order (`agent.Agent.run_turn`); this loop only performs them. A branch that changes nothing falls
                 // through to the next candidate, which is how the original if-chain behaved.
@@ -817,32 +871,9 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                         edited_pending: ctx.state.store.edited_pending,
                         last_good_exists: TranscriptStore::last_good_path(ctx.env.dir).exists(),
                         overflow_compacted,
+                        rollback: rollback.is_some(),
                     },
                 );
-                // 0.1.6: the service rejected the compacted history; restoring the original avoids paying for the
-                // same summary again.
-                if rollback.is_some() && failure.rejects_transcript_edit() {
-                    let (items, edited) = rollback.take().unwrap();
-                    ctx.state.store.items = items;
-                    ctx.state.store.edited_pending = edited;
-                    ctx.state.context_est = Some(compaction::context_tokens_with(
-                        ctx.env.cfg,
-                        &ctx.state.store.items,
-                        ctx.state.meta,
-                        &compaction::provider_name(ctx.env.cfg),
-                    ));
-                    journal_event(
-                        ctx,
-                        "transcript_revert",
-                        json!({"reason": "compaction", "error": truncate_chars(&failure.body, 1500)}),
-                    );
-                    save_transcript_now(ctx, true)?;
-                    save_meta_now(ctx)?;
-                    return Err(ModelFailure::new(format!(
-                        "The service rejected the compacted conversation. Restored the original and stopped to avoid repeated summary charges. {}",
-                        failure.message
-                    )));
-                }
                 for recovery in candidates {
                     match recovery {
                         // `agent.Agent.run_turn`: an effort validation error cannot be repaired by rewriting.
@@ -933,15 +964,62 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                         Recovery::UsageLimit => return Ok(TurnEnd::StoppedUsageLimit),
                         // `agent.Agent.run_turn`: an explicit context-length error is `context_full`.
                         Recovery::ContextLength => return Ok(TurnEnd::ContextFull(context_full_message(ctx))),
-                        Recovery::Report => return Err(failure),
+                        // Nothing recognised: report the failure. It leaves the loop rather than returning, so the
+                        // compaction revert below still gets its turn (0.2.0 tries every repair first).
+                        Recovery::Report => break,
+                    }
+                }
+                // `agent.Agent.run_turn` (0.2.0): the service rejected the compacted history. Restoring the original
+                // avoids paying for the same summary again, so the paid summary request is remembered as rejected
+                // and the run stops. This sits *after* every repair branch: a compacted tail may only have needed
+                // the same image, tool-pair or reasoning repair as any other request.
+                if failure.rejects_transcript_edit() {
+                    if let Some((items, edited)) = rollback.take() {
+                        if let Some(map) = ctx.state.meta.as_object_mut() {
+                            map.insert(
+                                "rejected_compaction".to_string(),
+                                Value::String(ctx.state.summary_key.clone()),
+                            );
+                        }
+                        ctx.state.store.items = items;
+                        ctx.state.store.edited_pending = edited;
+                        // `if not self.edited_pending: self._edit_tail.clear()` (0.2.0): the restored history is the
+                        // one without a pending edit, so there is nothing left for a tail to preserve.
+                        if !edited {
+                            set_edit_tail(ctx.state.meta, None);
+                        }
+                        ctx.state.context_est = Some(compaction::context_tokens_with(
+                            ctx.env.cfg,
+                            &ctx.state.store.items,
+                            ctx.state.meta,
+                            &compaction::provider_name(ctx.env.cfg),
+                        ));
+                        journal_event(
+                            ctx,
+                            "transcript_revert",
+                            json!({"reason": "compaction", "error": truncate_chars(&failure.body, 1500)}),
+                        );
+                        save_transcript_now(ctx, true)?;
+                        save_meta_now(ctx)?;
+                        return Err(ModelFailure::new(format!(
+                            "The service rejected the compacted conversation. Restored the original and stopped to avoid repeated summary charges. {}",
+                            failure.message
+                        )));
                     }
                 }
                 return Err(failure);
             }
         };
 
+        // `agent.Agent.run_turn` (0.2.0): the request was accepted, so the last rejected-summary fingerprint no
+        // longer applies — a later compaction may try again.
+        if let Some(map) = ctx.state.meta.as_object_mut() {
+            map.remove("rejected_compaction");
+        }
         // `agent.Agent.run_turn`: the API accepted what we sent, so an edit is no longer "pending".
         ctx.state.store.edited_pending = false;
+        // `self._edit_tail.clear()` (0.2.0): what the tail was there for — a rejected edit — can no longer happen.
+        set_edit_tail(ctx.state.meta, None);
         account(ctx, &reply);
         prepare_keepalive(ctx, &reply);
         rollback = None;
@@ -992,21 +1070,46 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             )));
         }
 
-        let keep_reasoning = py_bool(ctx.env.cfg.get("keep_reasoning_items"), true);
+        // `agent.Agent.run_turn` (0.2.0): an expired Persistent clock ends the run before the response is digested —
+        // nothing from it can be sent back.
+        if persistent
+            && reply
+                .incomplete_details
+                .as_ref()
+                .and_then(|details| details.get("reason"))
+                .and_then(Value::as_str)
+                == Some("reasoning_deadline_exceeded")
+        {
+            return Err(ModelFailure::new(crate::agent::DEADLINE_EXPIRED));
+        }
+        // `keep_reasoning = persistent or bool(cfg.get("keep_reasoning_items", True))`: the encrypted reasoning *is*
+        // the Persistent conversation, so it is never dropped for a persistent session.
+        let keep_reasoning = persistent || py_bool(ctx.env.cfg.get("keep_reasoning_items"), true);
         let Digest {
             items: new_items,
             calls,
             reply: text,
         } = ctx.env.client.digest(&reply, keep_reasoning);
+        if persistent {
+            // `latest_deadline(new_items) or deadline`: the service may hand out a new clock on any response.
+            deadline = crate::agent::latest_deadline(&new_items).or(deadline);
+            if deadline.is_none() {
+                return Err(ModelFailure::new(
+                    "No Persistent deadline returned. Check whether this connection supports it.",
+                ));
+            }
+        }
 
         // `agent.Agent.run_turn`: a completed response with no answer is retried without adding empty assistant
         // turns; three in a row end the run.
         if calls.is_empty() && text.trim().is_empty() && reply.status != "incomplete" {
             empty_replies += 1;
+            // `kept_new = [item for item in new_items if persistent or item.get("role") == "user"]`: a Persistent
+            // session's reasoning items belong to the retry as much as the user items do.
             ctx.state.store.items.extend(
                 new_items
                     .iter()
-                    .filter(|item| item.get("role").and_then(Value::as_str) == Some("user"))
+                    .filter(|item| persistent || item.get("role").and_then(Value::as_str) == Some("user"))
                     .cloned(),
             );
             save_transcript_now(ctx, true)?;
@@ -1363,6 +1466,9 @@ struct RecoveryInputs {
     last_good_exists: bool,
     /// The forced compaction after an overflow already ran this turn.
     overflow_compacted: bool,
+    /// A compaction is in effect (`rollback` is held). 0.2.0: only a *manual* edit reverts immediately; a compacted
+    /// tail gets the repair branches first, so the summary is not paid for twice.
+    rollback: bool,
 }
 
 /// The ordered candidates for repairing `failure` (`agent.Agent.interrupted`).
@@ -1382,8 +1488,9 @@ fn classify_recovery(failure: &ModelFailure, inputs: RecoveryInputs) -> Vec<Reco
         });
     }
     // `agent.Agent.run_turn` — A-M3-08 / R-10: only an *edited* transcript whose failure rejects the edit and whose
-    // last good copy exists can be rolled back.
-    if inputs.edited_pending && failure.rejects_transcript_edit() && inputs.last_good_exists {
+    // last good copy exists can be rolled back. 0.2.0: a compaction in effect (`rollback`) is not a manual edit, so
+    // it goes to the compaction revert instead, after every repair has had its turn.
+    if inputs.edited_pending && !inputs.rollback && failure.rejects_transcript_edit() && inputs.last_good_exists {
         candidates.push(Recovery::RollBack);
     }
     // `agent.Agent.run_turn`: the API found calls without results.
@@ -1500,6 +1607,12 @@ fn default_jitter() -> f64 {
 /// there is no move-out/move-back: the loop reads the list in place and the state stays where it is.
 async fn call_model(ctx: &mut TurnCtx<'_>) -> Result<ModelReply, RunErr> {
     let cfg = ctx.env.cfg;
+    // `agent.Agent.call_model` (0.2.0): `persistent` needs a supported model and an OpenAI Responses API key. The
+    // check happens before the first request is built, so an unsupported connection fails once with the sentence
+    // instead of retrying a 400 the account can never make work.
+    if crate::agent::persistent_requested(cfg) && !crate::agent::supports_persistent(cfg) {
+        return Err(RunErr::Failed(ModelFailure::new(crate::agent::PERSISTENT_UNAVAILABLE)));
+    }
     let observer = ctx.io.observer.clone();
     call_model_with(ctx, CallItems::Turn, cfg, observer).await
 }
@@ -1758,7 +1871,7 @@ fn context_window(cfg: &Value) -> u64 {
 ///
 /// Journal and observer differ on purpose: the journal records the image *count* (`images=len(images)`), the
 /// observer the image parts themselves, because the interface redraws them.
-fn consume_pending(ctx: &mut TurnCtx<'_>) -> Result<(), ModelFailure> {
+fn consume_pending(ctx: &mut TurnCtx<'_>, rollback: Option<&mut Vec<Value>>) -> Result<(), ModelFailure> {
     let Some(inbox) = ctx.env.inbox else {
         return Ok(());
     };
@@ -1766,9 +1879,25 @@ fn consume_pending(ctx: &mut TurnCtx<'_>) -> Result<(), ModelFailure> {
         let mut guard = inbox.lock().unwrap_or_else(|error| error.into_inner());
         std::mem::take(&mut *guard)
     };
-    for message in pending {
-        let item = ctx.env.client.user_parts(&message.text, &message.images);
-        ctx.state.store.items.push(item);
+    if pending.is_empty() {
+        return Ok(());
+    }
+    let mut rollback = rollback;
+    for message in &pending {
+        let item = append_user(ctx, &message.text, &message.images);
+        if let Some(items) = rollback.as_deref_mut() {
+            // `rollback[0].append(message.copy())` (0.2.0): a message that arrived while the forced summary was
+            // running belongs to the history a rejected compaction puts back.
+            items.push(item);
+        }
+    }
+    // `if pending and self.edited_pending: self.save_transcript(); self.save_meta()` (0.2.0): a message that arrived
+    // while an edit was pending is part of the tail a rejection would restore, so it must be on disk too.
+    if ctx.state.store.edited_pending {
+        save_transcript_now(ctx, true)?;
+        save_meta_now(ctx)?;
+    }
+    for message in &pending {
         journal_event(
             ctx,
             "user",
@@ -1781,6 +1910,31 @@ fn consume_pending(ctx: &mut TurnCtx<'_>) -> Result<(), ModelFailure> {
         );
     }
     Ok(())
+}
+
+/// `_append_user(text, images)` (`agent.Agent._append_user`, 0.2.0): the user message every path appends.
+///
+/// Two things make it more than an append: while an edit is pending, the item joins the edit tail (so a rejected
+/// edit restores it), and an image it carries is captured first, so the transcript and the tail share the snapshot
+/// rather than the inline attachment.
+fn append_user(ctx: &mut TurnCtx<'_>, text: &str, images: &[Value]) -> Value {
+    let mut item = ctx.env.client.user_parts(text, images);
+    if ctx.state.store.edited_pending && !images.is_empty() {
+        if let Some(captured) =
+            crate::agent::capture_transcript_images(ctx.env.cfg, ctx.env.dir, std::slice::from_ref(&item))
+                .into_iter()
+                .next()
+        {
+            item = captured;
+        }
+    }
+    ctx.state.store.items.push(item.clone());
+    if ctx.state.store.edited_pending {
+        let mut tail = edit_tail(ctx.state.meta);
+        tail.push(item.clone());
+        set_edit_tail(ctx.state.meta, Some(&tail));
+    }
+    item
 }
 
 /// `agent.Agent.run_turn`: the message patterns the API uses for a context that no longer fits.
@@ -1864,6 +2018,14 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     if is_cancelled(ctx) {
         return Err(RunErr::Cancelled);
     }
+    // `agent.Agent.compact_context` (0.2.0): a follow-up may change the retained tail without changing the paid summary
+    // request at all, so the fingerprint is taken over the requests themselves. A compaction the service already
+    // rejected is not paid for twice.
+    let request = compaction::summary_request(&ctx.state.store.items, &plan);
+    let summary_key = compaction::fingerprint(request.get("requests").unwrap_or(&Value::Null));
+    if ctx.state.meta.get("rejected_compaction").and_then(Value::as_str) == Some(summary_key.as_str()) {
+        return Ok(false);
+    }
 
     let before = plan.tokens_before;
     let original_sha = ctx.state.store.transcript_sha.clone();
@@ -1881,7 +2043,7 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
     // move-back dance bought nothing and is gone. Nothing else can observe the list mid-summary either — the loop
     // is the only holder of `&mut TurnCtx` and it is awaiting here.
     ctx.state.compacting = true;
-    let outcome = summarize(ctx, &plan).await;
+    let outcome = summarize(ctx, &request).await;
     ctx.state.compacting = false;
 
     // `finally` (`agent.Agent.cancel`): restore the real counters and save `meta` on success, failure and cancel
@@ -1903,11 +2065,26 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
 
     // `agent.Agent.compact_context`: a summary that is empty or does not shrink the context must not be kept.
     let mut replacement_items = compaction::apply(&ctx.state.store.items, &summary, &plan);
-    if compaction::provider_name(ctx.env.cfg) == "anthropic" && replacement_items.len() > 1 {
-        // Thinking is bound to the old prefix; strip it only on the replacement copies.
+    // 0.2.0: signed thinking (Anthropic) and encrypted reasoning (Responses) belong to the prefix the summary
+    // replaced, so both providers lose it here. `apply` clones what it keeps, so the rollback history and the
+    // archive still hold the original items.
+    let strip_reasoning = matches!(
+        compaction::provider_name(ctx.env.cfg).as_str(),
+        "anthropic" | freehand_providers::RESPONSES
+    );
+    if strip_reasoning && replacement_items.len() > 1 {
         let mut kept: Vec<Value> = replacement_items.split_off(1);
         ctx.env.client.strip_reasoning(&mut kept);
         replacement_items.extend(kept);
+    }
+    // `agent.Agent.compact_context` (0.2.0): a Persistent session's clock item is part of the conversation, so the
+    // newest deadline goes back right after the summary even when the summarized head held it.
+    if crate::agent::persistent_requested(ctx.env.cfg) {
+        if let Some(deadline) = crate::agent::latest_deadline(&ctx.state.store.items) {
+            if !replacement_items.contains(&deadline) {
+                replacement_items.insert(1.min(replacement_items.len()), deadline);
+            }
+        }
     }
     let replacement = Value::Array(replacement_items);
     let original = Value::Array(ctx.state.store.items.clone());
@@ -1964,6 +2141,8 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
         &replacements,
     );
     let new_items = replacements.len();
+    // `agent.Agent.compact_context`: remember which paid request produced this summary, for the rejection path.
+    ctx.state.summary_key = summary_key;
     ctx.state.store.items = replacements;
     // `agent.Agent.compact_context`: the summary is not accepted by the API yet, so the next save must not promote it to
     // `last_good`; the stale usage anchor and the old context estimate go with the old items.
@@ -2004,14 +2183,14 @@ async fn compact_context(ctx: &mut TurnCtx<'_>, force: bool) -> Result<bool, Run
 ///
 /// Each request is `{items, cfg, max_output_tokens}` from [`compaction::summary_request`]; the early-messages split
 /// is the second request and carries its own heading (`## Current Task (Early Messages)`), exactly as upstream.
-async fn summarize(ctx: &mut TurnCtx<'_>, plan: &compaction::Plan) -> Result<String, RunErr> {
-    // `summary_request` clones what it needs and returns an owned body, so the borrow of the turn's transcript ends
-    // here — which is why the transcript can stay in `state.store` instead of being moved out for the summary.
-    let request = compaction::summary_request(&ctx.state.store.items, plan);
+///
+/// The requests are built by the caller (0.2.0): `compact_context` fingerprints them before anything is sent, so a
+/// summary the service already refused is not paid for again.
+async fn summarize(ctx: &mut TurnCtx<'_>, request: &Value) -> Result<String, RunErr> {
     if let Some(error) = request.get("error").and_then(Value::as_str) {
         return Err(RunErr::Failed(ModelFailure::new(error.to_string())));
     }
-    let requests = request
+    let requests: Vec<Value> = request
         .get("requests")
         .and_then(Value::as_array)
         .cloned()
@@ -2178,6 +2357,52 @@ async fn run_one_call(
             },
             (true, None) => "subtask: the sub-agent could not be started".to_string(),
         },
+        // `agent.Agent.run_turn` (0.2.0): the interactive host's tool. A headless run, or a host that installed no
+        // `Questions`, answers exactly as it did before the tool existed: `unknown tool request_user_input`.
+        None if name == "request_user_input" && ctx.io.interactive && ctx.io.user_input.is_some() => {
+            let questions = Arc::clone(ctx.io.user_input.as_ref().expect("checked above"));
+            let question_args = args.clone();
+            let cancel = ctx.io.cancel.clone();
+            // `self._check_cancel`: the stop button is a question, so the blocked call can keep asking it.
+            let cancelled: Arc<dyn Fn() -> bool + Send + Sync> =
+                Arc::new(move || cancel.as_ref().is_some_and(|token| token.is_cancelled()));
+            let checked = Arc::clone(&cancelled);
+            // A `wait` call blocks until a person answers, so it never runs on the runtime's thread.
+            let outcome = tokio::task::spawn_blocking(move || questions.call(&question_args, &*checked)).await;
+            match outcome {
+                Ok(Ok(result)) => {
+                    journal_event(ctx, "tool_result", json!({"tool": name, "result": result}));
+                    result
+                }
+                Ok(Err(crate::questions::QuestionError::Cancelled)) => {
+                    observe(
+                        ctx,
+                        "tool_end",
+                        json!({"name": name, "args": args, "result": "", "stopped": true}),
+                    );
+                    return Err(RunErr::Cancelled);
+                }
+                // `agent.Agent.run_turn`: a tool that raises is the model's to see, not a crash.
+                Ok(Err(crate::questions::QuestionError::Invalid(message))) => {
+                    let text = format!("{name}: the tool call failed (ValueError: {message})");
+                    journal_event(
+                        ctx,
+                        "tool_error",
+                        json!({"tool": name, "error": truncate_chars(&text, 3000)}),
+                    );
+                    text
+                }
+                Err(error) => {
+                    let text = format!("{name}: the tool call failed (RuntimeError: {error})");
+                    journal_event(
+                        ctx,
+                        "tool_error",
+                        json!({"tool": name, "error": truncate_chars(&text, 3000)}),
+                    );
+                    text
+                }
+            }
+        }
         None => format!("unknown tool {name}"),
     };
 
@@ -2781,17 +3006,214 @@ fn rates_from(map: &Map<String, Value>) -> Rates {
     }
 }
 
+/// `_image_message(item)` (`agent._image_message`, 0.2.0): a user message holding images and nothing but images and
+/// text — the shape the prompt tells the model to use when it views a file, and the only shape an append-only edit
+/// may add (`agent.Agent.load_transcript_if_edited`).
+///
+/// The walk is upstream's `_edit_tokens` narrowed to the two token kinds that matter: an image part, a text part, or
+/// anything else (which disqualifies the message). `freehand_core::tokens`' own walk is private, and the predicate is
+/// about the *kinds* only, not about image data.
+fn image_message(item: &Value) -> bool {
+    if item.get("role").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    // `item.get("type") not in (None, "message")`: a non-string type is neither.
+    let kind = item.get("type");
+    if !matches!(kind, None | Some(Value::Null) | Some(Value::String(_)))
+        || matches!(kind.and_then(Value::as_str), Some(kind) if kind != "message")
+    {
+        return false;
+    }
+    let mut images = false;
+    fn walk(value: &Value, images: &mut bool) -> bool {
+        match value {
+            Value::String(_) | Value::Null => true,
+            // A bare number or boolean in a message's content is not a text part and not an image part.
+            Value::Bool(_) | Value::Number(_) => false,
+            Value::Array(items) => items.iter().all(|item| walk(item, images)),
+            Value::Object(map) => {
+                let kind = map.get("type").and_then(Value::as_str);
+                if kind.is_some_and(|kind| freehand_core::tokens::IMAGE_TYPES.contains(&kind)) {
+                    *images = true;
+                    return true;
+                }
+                // A text part: `value.get("type") in TEXT_TYPES and isinstance(value.get("text"), str)`. A part
+                // with no `type` is text only when it carries no `content` of its own (it would be a message).
+                let is_text = match kind {
+                    None => true,
+                    Some(kind) => matches!(kind, "text" | "input_text" | "output_text"),
+                };
+                is_text && map.get("text").is_some_and(Value::is_string) && !map.contains_key("content")
+            }
+        }
+    }
+    let content = item.get("content").unwrap_or(&Value::Null);
+    walk(content, &mut images) && images
+}
+
+/// `data["items"] if isinstance(data, dict) else data`, plus the "list of dicts" check of
+/// `agent.Agent._transcript_items`.
+fn transcript_items_from(raw: &[u8]) -> Result<Vec<Value>, String> {
+    let data: Value = serde_json::from_slice(raw).map_err(|error| error.to_string())?;
+    let candidate = match data {
+        Value::Object(mut map) => map
+            .remove("items")
+            .ok_or_else(|| "expected {\"items\": [ {...}, ... ]}".to_string())?,
+        other => other,
+    };
+    let Value::Array(items) = candidate else {
+        return Err("expected {\"items\": [ {...}, ... ]}".to_string());
+    };
+    if !items.iter().all(Value::is_object) {
+        return Err("expected {\"items\": [ {...}, ... ]}".to_string());
+    }
+    Ok(items)
+}
+
+/// `self._edit_tail` (0.2.0): the current turn's items that are not part of the provisional (edited) transcript.
+///
+/// Upstream keeps this in memory and mirrors it into `meta["transcript_edit_tail"]` on every `save_transcript`, so a
+/// crash between the edit and the next save can still put those items back. This port keeps one copy — in `meta`,
+/// which is saved the same way and read back by `load_state` — so the two can never disagree.
+pub(crate) fn edit_tail(meta: &Value) -> Vec<Value> {
+    meta.get("transcript_edit_tail")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default()
+}
+
+/// [`edit_tail`]'s writer. `None` removes the key, which is what upstream does when the edit is no longer pending or
+/// the tail is empty.
+pub(crate) fn set_edit_tail(meta: &mut Value, tail: Option<&[Value]>) {
+    let Some(map) = meta.as_object_mut() else { return };
+    match tail {
+        Some(tail) if !tail.is_empty() => {
+            map.insert("transcript_edit_tail".to_string(), Value::Array(tail.to_vec()));
+        }
+        _ => {
+            map.remove("transcript_edit_tail");
+        }
+    }
+}
+
+/// `Agent.save_transcript`'s `transcript_edit_tail` half (0.2.0): kept while an edit is pending and there is a tail,
+/// dropped otherwise. Called right after the store's own save, which knows nothing about the tail.
+pub(crate) fn sync_edit_tail(meta: &mut Value, edited_pending: bool) {
+    let tail = edit_tail(meta);
+    set_edit_tail(meta, (edited_pending && !tail.is_empty()).then_some(tail.as_slice()));
+}
+
+/// An adopted edit, as `agent.Agent.load_transcript_if_edited` reports it to the journal and the observer.
+struct Adopted {
+    when: String,
+    old: Vec<Value>,
+    edited: Vec<Value>,
+    items_before: usize,
+    items_after: usize,
+    tail: usize,
+    bytes_before: usize,
+    bytes_after: usize,
+}
+
+/// `load_transcript_if_edited(when)` (`agent.Agent.load_transcript_if_edited`, 0.2.0): adopt an edited
+/// `transcript.json` and keep the current turn's unsaved output.
+///
+/// 0.2.0 changed two things here, and both are about not losing work:
+///
+/// * an **append-only image edit** (`append_view`) follows the current turn's output instead of preceding it, so the
+///   prefix reasoning was already generated for stays intact (`#470`/`#966`…);
+/// * the tail is remembered in `meta["transcript_edit_tail"]` while `edited_pending`, so a rejected edit still has
+///   what the turn produced.
+///
+/// Unlike 0.1.6 this *does* move `saved_len`/`saved_bytes` — to what the file now holds — so a second edit before the
+/// next save takes only the items added after it. `save_transcript` is still the only other writer of those fields.
+fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option<Adopted>, ModelFailure> {
+    let path = ctx.env.dir.join(crate::TRANSCRIPT);
+    let raw = match std::fs::read(&path) {
+        Ok(raw) => raw,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(io_failure("read transcript.json", error)),
+    };
+    let disk_sha = freehand_core::hash::sha256_hex(&raw);
+    if disk_sha == ctx.state.store.transcript_sha {
+        return Ok(None);
+    }
+    let tail_start = ctx.state.store.saved_len.min(ctx.state.store.items.len());
+    let tail: Vec<Value> = ctx.state.store.items[tail_start..].to_vec();
+    let items = match transcript_items_from(&raw) {
+        Ok(items) => items,
+        Err(error) => {
+            ctx.state.notes.push(format!(
+                "[harness] transcript.json was edited but could not be loaded ({error}); the previous transcript is used."
+            ));
+            // Adopt the hash anyway: the same broken file must not warn on every turn.
+            ctx.state.store.transcript_sha = disk_sha;
+            return Ok(None);
+        }
+    };
+
+    let before = ctx.state.store.saved_len;
+    let bytes_before = ctx.state.store.saved_bytes;
+    let old: Vec<Value> = ctx.state.store.items[..tail_start].to_vec();
+    let head = &items[..before.min(items.len())];
+    let extra: Vec<Value> = items[before.min(items.len())..].to_vec();
+    // `self.items = self.items + extra if append_view else items + tail`
+    let append_view =
+        when == "mid-turn" && !extra.is_empty() && head == old.as_slice() && extra.iter().all(image_message);
+    if !ctx.state.store.edited_pending {
+        set_edit_tail(ctx.state.meta, Some(&tail));
+    }
+    ctx.state.store.items = if append_view {
+        let mut merged = ctx.state.store.items.clone();
+        merged.extend(extra);
+        merged
+    } else {
+        let mut merged = items.clone();
+        merged.extend(tail.clone());
+        merged
+    };
+    ctx.state.store.transcript_sha = disk_sha;
+    if !append_view {
+        // What the file now holds, so that a second edit before the next save takes only the items added after it.
+        ctx.state.store.saved_len = items.len();
+        ctx.state.store.saved_bytes = raw.len();
+    }
+    ctx.state.store.edited_pending = true;
+    if let Some(map) = ctx.state.meta.as_object_mut() {
+        let next = map.get("transcript_edits").and_then(Value::as_i64).unwrap_or(0) + 1;
+        map.insert("transcript_edits".to_string(), Value::from(next));
+    }
+    let kept = if !tail.is_empty() && !append_view {
+        format!(
+            "; the {} items of the current turn were appended after them",
+            tail.len()
+        )
+    } else {
+        String::new()
+    };
+    ctx.state.notes.push(format!(
+        "[harness] loaded your edited transcript.json ({before} -> {} items{kept}).",
+        items.len()
+    ));
+    Ok(Some(Adopted {
+        when: when.to_string(),
+        old,
+        edited: items.clone(),
+        items_before: before,
+        items_after: items.len(),
+        tail: tail.len(),
+        bytes_before,
+        bytes_after: raw.len(),
+    }))
+}
+
 /// `load_transcript_if_edited(when)` plus the journal/observe around it (`agent.Agent.load_transcript_if_edited`).
 ///
 /// The crucial part is what this function does *not* do: it never touches `saved_len`. Only `save_transcript` may
-/// move it (`docs/06-impl-agentloop.md` §5.2, A-M3-07).
+/// move it (`docs/06-impl-agentloop.md` §5.2, A-M3-07). (0.2.0: an adopted *edit* does move it, because the file
+/// itself moved — see [`load_transcript_if_edited`].)
 pub(crate) fn adopt_edits(ctx: &mut TurnCtx<'_>, when: &str) -> Result<(), ModelFailure> {
-    let edited = ctx
-        .state
-        .store
-        .load_transcript_if_edited(ctx.env.dir, ctx.state.meta, ctx.state.notes, when)
-        .map_err(|error| io_failure("load transcript", error))?;
-    let Edited::Adopted(edit) = edited else {
+    let Some(edit) = load_transcript_if_edited(ctx, when)? else {
         return Ok(());
     };
 
@@ -2864,11 +3286,16 @@ fn roll_back_to_last_good(ctx: &mut TurnCtx<'_>, failure: &ModelFailure) -> Resu
     let raw = std::fs::read(&path).map_err(|error| io_failure("read transcript.last_good.json", error))?;
     let data: Value = serde_json::from_slice(&raw)
         .map_err(|error| ModelFailure::new(format!("transcript.last_good.json: {error}")))?;
-    let items = data
+    let mut items = data
         .get("items")
         .and_then(Value::as_array)
         .cloned()
         .ok_or_else(|| ModelFailure::new("transcript.last_good.json has no items list"))?;
+    // `self.items = json.loads(last_good)["items"] + self._edit_tail; self._edit_tail = []` (0.2.0): the items the
+    // turn produced after the rejected edit are kept — the message the person just sent, its attachments and any
+    // tool results are not what the service rejected.
+    items.extend(edit_tail(ctx.state.meta));
+    set_edit_tail(ctx.state.meta, None);
 
     let body = truncate_chars(&failure.body, 1500);
     ctx.state.store.items = items;
@@ -2996,8 +3423,12 @@ fn save_transcript_now(ctx: &mut TurnCtx<'_>, good: bool) -> Result<(), ModelFai
     if captured != ctx.state.store.items {
         ctx.state.store.items = captured;
     }
+    let edited_pending = ctx.state.store.edited_pending;
     transcript::save_transcript(ctx.state.store, ctx.env.dir, ctx.state.meta, good)
-        .map_err(|error| io_failure("save transcript", error))
+        .map_err(|error| io_failure("save transcript", error))?;
+    // `Agent.save_transcript` (0.2.0): the provisional edit's tail rides in `meta` beside `transcript_edit_pending`.
+    sync_edit_tail(ctx.state.meta, edited_pending);
+    Ok(())
 }
 
 fn save_meta_now(ctx: &mut TurnCtx<'_>) -> Result<(), ModelFailure> {
@@ -3640,6 +4071,7 @@ mod tests {
             edited_pending: false,
             last_good_exists: false,
             overflow_compacted: false,
+            rollback: false,
         };
 
         // `agent.Agent.interrupted`: an effort validation error is final, before anything may rewrite the transcript.
@@ -3673,6 +4105,7 @@ mod tests {
                     edited_pending: true,
                     last_good_exists: true,
                     overflow_compacted: false,
+                    rollback: false,
                 }
             ),
             vec![Recovery::RollBack, Recovery::Report]
@@ -3685,6 +4118,7 @@ mod tests {
                     edited_pending: true,
                     last_good_exists: false,
                     overflow_compacted: false,
+                    rollback: false,
                 }
             ),
             vec![Recovery::Report]

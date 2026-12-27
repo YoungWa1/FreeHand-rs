@@ -368,14 +368,15 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
             // only the model on the stored profile, never a config snapshot from the client (edits made elsewhere
             // survive).
             if let Some(model) = params.body.get("model") {
-                let text = model
-                    .as_str()
-                    .map(str::trim)
-                    .filter(|text| !text.is_empty() && text.chars().count() <= 200);
-                let Some(text) = text else {
-                    return Err(py_bad("Choose a model (1–200 characters)."));
+                // `connections.mutate` (0.2.0): the model goes through `clean_models`, so a pick up to 1000
+                // characters is accepted and a control character or a non-string is refused the same way the
+                // `models` list refuses it.
+                let models = clean_models(Some(&Value::Array(vec![model.clone()])))
+                    .map_err(|_| py_bad("Choose a model (1–1000 characters)."))?;
+                let Some(text) = models.first().cloned() else {
+                    return Err(py_bad("Choose a model (1–1000 characters)."));
                 };
-                config.insert("model".into(), Value::String(text.to_string()));
+                config.insert("model".into(), Value::String(text.clone()));
                 if let Some(profiles) = data.get_mut("connections").and_then(Value::as_object_mut) {
                     if let Some(profile) = profiles.get_mut(id).and_then(Value::as_object_mut) {
                         let mut stored = profile
@@ -383,7 +384,7 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
                             .and_then(Value::as_object)
                             .cloned()
                             .unwrap_or_default();
-                        stored.insert("model".into(), Value::String(text.to_string()));
+                        stored.insert("model".into(), Value::String(text));
                         profile.insert("config".into(), Value::Object(stored));
                     }
                 }

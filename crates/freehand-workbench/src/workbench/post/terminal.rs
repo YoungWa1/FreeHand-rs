@@ -1,4 +1,5 @@
 use super::*;
+use crate::workbench::which_path;
 
 // ---------------------------------------------------------------------------------------------------------------
 // P12 `terminal` (`workbench.save_scripts`).
@@ -230,6 +231,60 @@ pub(crate) fn open_folder<H: PostHost + ?Sized>(host: &H, params: &Params) -> Re
 // ---------------------------------------------------------------------------------------------------------------
 // P14 `editor` (`workbench.Workbench._post`).
 
+/// `workbench.windows_editor_command`: how to start an editor's command on Windows, where it is a `.cmd` file
+/// (`code.cmd`) that `cmd.exe` runs.
+///
+/// `cmd.exe` reads `& | < > ^` in an unquoted argument as its own syntax, so the path is always quoted; a quote
+/// cannot occur in a Windows file name, and `%` (which is expanded even inside quotes) is refused.
+pub fn windows_editor_command(editor: &str, path: &Path, line: Option<i64>) -> Result<Vec<String>, ActionError> {
+    let program = which_path(editor).ok_or_else(|| ActionError {
+        status: 409,
+        message: format!("The {editor} command was not found. Add it to PATH and restart Freehand."),
+        code: "workbench",
+    })?;
+    windows_editor_argv(&program.to_string_lossy(), editor, path, line)
+}
+
+/// [`windows_editor_command`] once the program has been found: the arguments, without the PATH lookup.
+///
+/// Split out so the two refusals and the `--goto` rule can be pinned without a machine that has the editor
+/// installed.
+pub fn windows_editor_argv(
+    program: &str,
+    editor: &str,
+    path: &Path,
+    line: Option<i64>,
+) -> Result<Vec<String>, ActionError> {
+    let goto = line.is_some() && editor != "zed";
+    let target = match line {
+        Some(line) if goto => format!("{}:{}", path.to_string_lossy(), line.max(1)),
+        _ => path.to_string_lossy().into_owned(),
+    };
+    let lower = program.to_ascii_lowercase();
+    if !lower.ends_with(".cmd") && !lower.ends_with(".bat") {
+        return Ok(if goto {
+            vec![program.to_string(), "--goto".to_string(), target]
+        } else {
+            vec![program.to_string(), target]
+        });
+    }
+    // A `.cmd` goes through `cmd.exe`: the command runner quotes each argument as it writes the command line, and
+    // the two refusals below are what it cannot make safe.
+    let shown = path.to_string_lossy();
+    if shown.contains('%') || shown.contains('"') {
+        return Err(ActionError {
+            status: 415,
+            message: "This name cannot be passed to the editor on Windows. Use Copy path instead.".to_string(),
+            code: "workbench",
+        });
+    }
+    Ok(if goto {
+        vec![program.to_string(), "--goto".to_string(), target]
+    } else {
+        vec![program.to_string(), target]
+    })
+}
+
 pub(crate) fn editor<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<Value, ActionError> {
     let ctx = context(host, params)?;
     let chosen = match params.body.get("editor") {
@@ -256,7 +311,11 @@ pub(crate) fn editor<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
         Some(value) => int_or(Some(value), 1)?,
     };
     let target_text = target.to_string_lossy().into_owned();
-    let argv = if target.is_file() && chosen != "zed" {
+    let argv = if cfg!(windows) {
+        // `workbench.Workbench._post` (0.2.0): on Windows the editor is a `.cmd` that `cmd.exe` runs, which needs
+        // the path quoted and cannot take `%`. `line` is given only for a file, as upstream does.
+        windows_editor_command(&chosen, &target, target.is_file().then_some(line))?
+    } else if target.is_file() && chosen != "zed" {
         vec![chosen, "--goto".to_string(), format!("{target_text}:{}", line.max(1))]
     } else {
         vec![chosen, target_text]

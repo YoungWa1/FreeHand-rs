@@ -113,6 +113,11 @@ pub trait PostHost: GetHost {
         })
     }
 
+    /// `workbench.Workbench._post` (`state`, 0.2.0): the page has saved its UI state and the follow-up events it
+    /// carried, so the controller may forget them (`control.Controller.pending_returns`). A host that keeps no
+    /// pending returns has nothing to do.
+    fn forget_pending_return(&self, _sid: &str, _return_id: &str) {}
+
     fn terminal_count(&self) -> usize {
         0
     }
@@ -177,5 +182,7 @@ mod advanced;
 pub(crate) use advanced::*;
 mod terminal;
 pub(crate) use terminal::*;
+// `workbench.windows_editor_command` is a public helper upstream too, and the tests pin its two refusals directly.
+pub use terminal::{windows_editor_argv, windows_editor_command};
 mod connections;
 pub(crate) use connections::*;

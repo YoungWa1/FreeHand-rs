@@ -251,16 +251,22 @@ fn check_web(root: &Path) -> Vec<String> {
         }
     }
     let registry_path = root.join("patches/web-ui.json");
-    let vendor = root.join("vendor/freehand-0.1.6/src/freehand/web");
+    // The baseline directory follows `UPSTREAM.lock` (vendor/freehand-<version>), so an upgrade never leaves a
+    // stale version string baked into the gate.
+    let vendor_rel = std::fs::read_to_string(root.join("UPSTREAM.lock"))
+        .ok()
+        .and_then(|text| serde_json::from_str::<serde_json::Value>(&text).ok())
+        .and_then(|lock| lock.get("version").and_then(|v| v.as_str()).map(str::to_string))
+        .unwrap_or_else(|| "0.2.0".to_string());
+    let vendor = root.join(format!("vendor/freehand-{vendor_rel}/src/freehand/web"));
     if !registry_path.is_file() {
         problems.push("patches/web-ui.json is missing; the web patch registry cannot be verified".to_string());
         return problems;
     }
     if !vendor.is_dir() {
-        problems.push(
-            "vendor/freehand-0.1.6/src/freehand/web is missing; the upstream web baseline cannot be verified"
-                .to_string(),
-        );
+        problems.push(format!(
+            "vendor/freehand-{vendor_rel}/src/freehand/web is missing; the upstream web baseline cannot be verified"
+        ));
         return problems;
     }
     let Ok(registry) =

@@ -279,9 +279,15 @@ pub enum TimelineEntry {
         queued: bool,
         images: usize,
         ts: Value,
+        /// `export._with_pictures`: the files this message carried, in order. Empty unless the caller asked for the
+        /// pictures (`image_offset`), because binding them needs the images/ folder.
+        pictures: Vec<PathBuf>,
     },
     Shared {
         text: String,
+        /// A shared `!command` output carries attachments too: its number still counts for the messages after it
+        /// (`export._with_pictures`).
+        images: usize,
     },
     Assistant {
         text: String,
@@ -345,16 +351,159 @@ pub enum TimelineEntry {
     },
 }
 
-/// `export.timeline`: the entries a rewind (Esc Esc) left behind. `Vec`, because a rewind truncates it.
+/// `export._timeline`'s output: rendered entries with the rewind markers still among them.
+///
+/// A rewind has to be applied *after* the pictures are bound (`export.timeline` binds them first): the message it
+/// takes back still counts for the numbering, or the attachments of every message after it would shift.
+#[allow(clippy::large_enum_variant)] // a page timeline holds a few hundred of these; boxing would only add indirection
+enum Folded {
+    Entry(TimelineEntry),
+    /// `export._timeline`: `{"kind": "rewind", "users": n}`.
+    Rewind {
+        users: i64,
+    },
+}
+
+/// `export.timeline`: the entries a rewind (Esc Esc) left behind.
 pub fn timeline(dir: &Path) -> Vec<TimelineEntry> {
-    timeline_with(dir, &journal(dir), 0)
+    timeline_full(dir, None, 0, None)
 }
 
 /// `export.timeline(d, events, first)`: the timeline fold over a slice of journal records, with the person's
 /// message numbering starting at *first*. Only old clipped entries read `transcript.json`, lazily.
 pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<TimelineEntry> {
-    let mut known: Option<Map<String, Value>> = None;
+    timeline_full(dir, Some(events), first, None)
+}
+
+/// `export.timeline(d, events, first, image_offset)`: with an *image_offset* (the number of images before this page)
+/// each message also carries the files it attached.
+pub fn timeline_full(
+    dir: &Path,
+    events: Option<&[Value]>,
+    first: usize,
+    image_offset: Option<usize>,
+) -> Vec<TimelineEntry> {
+    let owned;
+    let events: &[Value] = match events {
+        Some(events) => events,
+        None => {
+            owned = journal(dir);
+            &owned
+        }
+    };
+    let folded = fold_timeline(dir, events);
+    let folded = match image_offset {
+        Some(offset) => with_pictures(dir, folded, offset),
+        None => folded,
+    };
+    after_rewinds_entries(folded, first)
+}
+
+/// `export.after_rewinds(entries, first)` over raw journal records: the same turn boundaries applied to the
+/// journal itself, which is what `session.export_markdown` reads.
+///
+/// A message the person rewound (Esc Esc) is gone from the conversation, so it is gone from the export too.
+pub fn after_rewinds(events: &[Value], first: usize) -> Vec<Value> {
+    let mut out: Vec<Value> = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
+    for event in events {
+        let kind = event.get("kind").and_then(Value::as_str).unwrap_or_default();
+        if kind == "rewind" {
+            let n = (int_or_zero(event.get("users")) - first as i64).max(0) as usize;
+            if n < starts.len() {
+                out.truncate(starts[n]);
+                starts.truncate(n);
+            }
+            continue;
+        }
+        if kind == "user" && !py_truthy(event.get("queued")) && !py_truthy(event.get("context_only")) {
+            starts.push(out.len());
+        }
+        out.push(event.clone());
+    }
+    out
+}
+
+/// `export.after_rewinds(entries, first)` over the folded entries: everything from the n-th message the person
+/// sent on is taken back, and the markers themselves are dropped.
+///
+/// A rewind naming more messages than this page holds takes nothing back (0.2.0); it used to empty the page.
+fn after_rewinds_entries(entries: Vec<Folded>, first: usize) -> Vec<TimelineEntry> {
     let mut out: Vec<TimelineEntry> = Vec::new();
+    let mut starts: Vec<usize> = Vec::new();
+    for item in entries {
+        match item {
+            Folded::Rewind { users } => {
+                let n = (users - first as i64).max(0) as usize;
+                if n < starts.len() {
+                    out.truncate(starts[n]);
+                    starts.truncate(n);
+                }
+            }
+            Folded::Entry(entry) => {
+                if matches!(&entry, TimelineEntry::User { queued: false, .. }) {
+                    starts.push(out.len());
+                }
+                out.push(entry);
+            }
+        }
+    }
+    out
+}
+
+/// `export._with_pictures`: bind each message to the files it attached, by number.
+///
+/// A rewind keeps the original files, so the files are matched by number before the rewound messages are dropped;
+/// and a missing file must not shift another message's attachment into its place, which is why the count advances
+/// by what the message *said* it had.
+fn with_pictures(dir: &Path, entries: Vec<Folded>, image_offset: usize) -> Vec<Folded> {
+    let mut images: std::collections::BTreeMap<usize, PathBuf> = std::collections::BTreeMap::new();
+    for path in stored_images(dir) {
+        let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) else {
+            continue;
+        };
+        if stem.is_empty() || !stem.chars().all(|ch| ch.is_ascii_digit()) {
+            continue;
+        }
+        if let Ok(number) = stem.parse::<usize>() {
+            images.insert(number, path);
+        }
+    }
+    let mut number = image_offset + 1;
+    entries
+        .into_iter()
+        .map(|item| match item {
+            Folded::Entry(TimelineEntry::User {
+                text,
+                queued,
+                images: count,
+                ts,
+                ..
+            }) => {
+                let end = number + count;
+                let pictures: Vec<PathBuf> = (number..end).filter_map(|at| images.get(&at).cloned()).collect();
+                number = end;
+                Folded::Entry(TimelineEntry::User {
+                    text,
+                    queued,
+                    images: count,
+                    ts,
+                    pictures,
+                })
+            }
+            Folded::Entry(TimelineEntry::Shared { text, images: count }) => {
+                number += count;
+                Folded::Entry(TimelineEntry::Shared { text, images: count })
+            }
+            other => other,
+        })
+        .collect()
+}
+
+/// `export._timeline`: the journal (or any slice of it) folded into the entries an interface renders.
+fn fold_timeline(dir: &Path, events: &[Value]) -> Vec<Folded> {
+    let mut known: Option<Map<String, Value>> = None;
+    let mut out: Vec<Folded> = Vec::new();
     let mut pending: Option<TimelineEntry> = None;
     for event in events {
         let kind = event.get("kind").and_then(Value::as_str).unwrap_or_default();
@@ -364,21 +513,23 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                 if let TimelineEntry::Tool { stopped, .. } = &mut entry {
                     *stopped = kind == "interrupt";
                 }
-                out.push(entry);
+                out.push(Folded::Entry(entry));
             }
         }
         match kind {
             "user" => {
                 let body = py_str_or(event.get("text"), "");
+                let images = int_or_zero(event.get("images")).max(0) as usize;
                 if py_truthy(event.get("context_only")) {
-                    out.push(TimelineEntry::Shared { text: body });
+                    out.push(Folded::Entry(TimelineEntry::Shared { text: body, images }));
                 } else {
-                    out.push(TimelineEntry::User {
+                    out.push(Folded::Entry(TimelineEntry::User {
                         text: user_text(&body),
                         queued: py_truthy(event.get("queued")),
-                        images: int_or_zero(event.get("images")).max(0) as usize,
+                        images,
                         ts: event.get("ts").cloned().unwrap_or(Value::Null),
-                    });
+                        pictures: Vec::new(),
+                    }));
                 }
             }
             "assistant" => {
@@ -396,7 +547,7 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                         .map(str::to_string);
                 }
                 // `export.timeline`: an old reply cut at 4000 characters is replaced by the transcript's copy.
-                out.push(match whole {
+                out.push(Folded::Entry(match whole {
                     Some(whole) => TimelineEntry::Assistant {
                         text: whole,
                         partial: false,
@@ -407,12 +558,12 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                         partial: body.chars().count() == OLD_TEXT_CUT,
                         ts,
                     },
-                });
+                }));
             }
             "tool_call" => {
                 // `export.timeline`: a previous call is emitted before this one starts.
                 if let Some(entry) = pending.take() {
-                    out.push(entry);
+                    out.push(Folded::Entry(entry));
                 }
                 let tool = py_str_required(event.get("tool"));
                 let raw_args = py_str_or(event.get("args"), "");
@@ -422,11 +573,11 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                 let empty = Map::new();
                 let args = tool_args(&raw_args, known.as_ref().unwrap_or(&empty));
                 if tool == "finish" {
-                    out.push(TimelineEntry::Finish {
+                    out.push(Folded::Entry(TimelineEntry::Finish {
                         summary: py_str_or(args.get("summary"), ""),
                         partial: py_truthy(args.get("_partial")),
                         ts: event.get("ts").cloned().unwrap_or(Value::Null),
-                    });
+                    }));
                 } else {
                     pending = Some(TimelineEntry::Tool {
                         kind: tool,
@@ -442,14 +593,14 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                     if kind == &tool {
                         *result = event.as_object().cloned();
                         if let Some(entry) = pending.take() {
-                            out.push(entry);
+                            out.push(Folded::Entry(entry));
                         }
                     }
                 }
             }
             "transcript_edit" => {
                 let viewed = event.get("viewed").cloned().filter(|value| py_truthy(Some(value)));
-                out.push(TimelineEntry::Edit {
+                out.push(Folded::Entry(TimelineEntry::Edit {
                     you: event.get("when").and_then(Value::as_str) == Some("between turns"),
                     before: event.get("items_before").cloned().unwrap_or(Value::Null),
                     after: event.get("items_after").cloned().unwrap_or(Value::Null),
@@ -458,24 +609,24 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                     images_before: event.get("images_before").cloned().unwrap_or(Value::Null),
                     images_after: event.get("images_after").cloned().unwrap_or(Value::Null),
                     viewed,
-                });
+                }));
             }
-            "compaction" | "compaction_failed" => out.push(TimelineEntry::Compaction {
+            "compaction" | "compaction_failed" => out.push(Folded::Entry(TimelineEntry::Compaction {
                 failed: kind == "compaction_failed",
                 tokens_before: event.get("tokens_before").cloned().unwrap_or(Value::Null),
                 estimated_tokens_after: event.get("estimated_tokens_after").cloned().unwrap_or(Value::Null),
                 error: event.get("error").cloned().unwrap_or(Value::Null),
                 archive: event.get("archive").cloned().unwrap_or(Value::Null),
                 fallback: py_truthy(event.get("fallback")),
-            }),
-            "interrupt" => out.push(TimelineEntry::Interrupt {
+            })),
+            "interrupt" => out.push(Folded::Entry(TimelineEntry::Interrupt {
                 ts: event.get("ts").cloned().unwrap_or(Value::Null),
-            }),
-            "reasoning" => out.push(TimelineEntry::Reasoning {
+            })),
+            "reasoning" => out.push(Folded::Entry(TimelineEntry::Reasoning {
                 text: py_str_or(event.get("text"), ""),
                 ts: event.get("ts").cloned().unwrap_or(Value::Null),
-            }),
-            "changes" => out.push(TimelineEntry::Changes {
+            })),
+            "changes" => out.push(Folded::Entry(TimelineEntry::Changes {
                 files: event
                     .get("files")
                     .cloned()
@@ -483,39 +634,29 @@ pub fn timeline_with(dir: &Path, events: &[Value], first: usize) -> Vec<Timeline
                     .unwrap_or_else(|| Value::Array(Vec::new())),
                 commit: event.get("commit").cloned().unwrap_or(Value::Null),
                 to: event.get("to").cloned().unwrap_or(Value::Null),
-            }),
-            "refusal" => out.push(TimelineEntry::Refusal {
+            })),
+            "refusal" => out.push(Folded::Entry(TimelineEntry::Refusal {
                 details: event.get("details").cloned().unwrap_or(Value::Null),
-            }),
-            "turn_end" => out.push(TimelineEntry::TurnEnd {
+            })),
+            "turn_end" => out.push(Folded::Entry(TimelineEntry::TurnEnd {
                 status: event.get("status").cloned().unwrap_or(Value::Null),
                 summary: py_str_or(event.get("summary"), ""),
                 ts: event.get("ts").cloned().unwrap_or(Value::Null),
-            }),
-            "model_call" => out.push(TimelineEntry::Step {
+            })),
+            "model_call" => out.push(Folded::Entry(TimelineEntry::Step {
                 model: event.get("model").cloned().unwrap_or(Value::Null),
                 input_tokens: event.get("input_tokens").cloned().unwrap_or(Value::Null),
                 cached_tokens: event.get("cached_tokens").cloned().unwrap_or(Value::Null),
                 output_tokens: event.get("output_tokens").cloned().unwrap_or(Value::Null),
+            })),
+            "rewind" => out.push(Folded::Rewind {
+                users: int_or_zero(event.get("users")).max(0),
             }),
-            "rewind" => {
-                // `export.timeline`: the entries before the n-th non-queued user start are taken back.
-                let starts: Vec<usize> = out
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| matches!(entry, TimelineEntry::User { queued: false, .. }))
-                    .map(|(index, _)| index)
-                    .collect();
-                let wanted = int_or_zero(event.get("users")).max(0) as usize;
-                let n = wanted.saturating_sub(first);
-                let cut = starts.get(n).copied().unwrap_or(out.len());
-                out.truncate(cut);
-            }
             _ => {}
         }
     }
     if let Some(entry) = pending {
-        out.push(entry);
+        out.push(Folded::Entry(entry));
     }
     out
 }

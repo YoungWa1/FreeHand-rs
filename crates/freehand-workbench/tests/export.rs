@@ -189,9 +189,9 @@ fn the_stylesheet_is_the_upstream_stylesheet() {
     let start = want.find("<style>").expect("the style element") + "<style>".len();
     let end = want.find("</style>").expect("the style close tag");
     assert_eq!(
-        export::CSS,
+        export::css(),
         &want[start..end],
-        "the CSS constant drifted from `export.CSS`"
+        "the stylesheet drifted from `export.CSS`"
     );
 }
 
@@ -380,9 +380,11 @@ fn kind_name(entry: &export::TimelineEntry) -> String {
 fn an_empty_session_still_returns_a_document_and_a_name() {
     let copy = Copy::new("empty-check", "empty", "session");
     let (body, name) = export::render_at(&copy.session(), "html", NOW).expect("render the empty session");
+    // `export.export_html` (0.2.0): the counts are one line of the header, so a session with no `meta.json` simply
+    // has no second line — the chips' always-written `<div class="stats"></div>` wrapper is gone.
     assert!(
-        body.contains("<div class=\"stats\"></div>"),
-        "no stats block when `meta.json` is absent"
+        !body.contains("class=\"stats\""),
+        "no stats line when `meta.json` is absent"
     );
     assert!(!body.contains("<div class=\"entry\""), "no entries in an empty journal");
     assert!(
@@ -465,15 +467,16 @@ fn a_link_with_a_script_scheme_is_plain_text_and_images_keep_only_safe_sources()
     assert!(!html.contains("src="), "{html}");
     assert!(html.contains('x'), "the alt text stays: {html}");
 
-    for ok in [
-        "https://example.com/x",
-        "mailto:a@b.c",
-        "/docs/x",
-        "#frag",
-        "notes/a.md",
-    ] {
+    for ok in ["https://example.com/x", "mailto:a@b.c", "#frag"] {
         let html = export::markdown_to_html(&format!("[x]({ok})"));
         assert!(html.contains("href="), "{ok}: {html}");
+    }
+    // `export._link` (0.2.0): a link to a file of the project leads nowhere from a page that was sent to someone,
+    // so only its words are kept — a relative path is no longer clickable.
+    for dropped in ["/docs/x", "notes/a.md", "./a.md", "file:///C:/notes/x.md"] {
+        let html = export::markdown_to_html(&format!("[x]({dropped})"));
+        assert!(!html.contains("href="), "{dropped} is not a link any more: {html}");
+        assert!(html.contains("<p>x</p>"), "the words stay for {dropped}: {html}");
     }
     // A data image is how an attached picture is embedded; it must survive.
     let html = export::markdown_to_html("![x](data:image/png;base64,AA==)");
@@ -507,16 +510,13 @@ fn explicit_file_links_reject_host_and_unc_forms() {
         "file://attacker/share/x",
         "file:////attacker/share/x",
         "file://localhost/C:/x",
+        // `export._link` (0.2.0): every `file:` link is dropped, host or not — a local file the reader does not
+        // have leads nowhere from a page that was sent to them.
+        "file:///C:/notes/x.md",
+        "file:/tmp/x.md",
     ] {
         let html = export::markdown_to_html(&format!("[x]({target})"));
-        assert!(
-            !html.contains("href="),
-            "{target} must not become a file/UNC link: {html}"
-        );
-    }
-    for target in ["file:///C:/notes/x.md", "file:/tmp/x.md"] {
-        let html = export::markdown_to_html(&format!("[x]({target})"));
-        assert!(html.contains("href="), "{target} is a local file reference: {html}");
+        assert!(!html.contains("href="), "{target} must not become a link: {html}");
     }
 }
 

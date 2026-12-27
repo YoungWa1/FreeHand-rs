@@ -626,11 +626,16 @@ fn a_m4_08_json_event_stream_is_ndjson_with_session_then_result() {
     let event: Value = serde_json::from_str(lines[0]).expect("a JSON object");
     assert_eq!(
         key_set(&event),
-        set(&["type", "status", "summary"]),
-        "the fallback result line has three fields, no schema"
+        set(&["type", "status", "summary", "error_code"]),
+        "the fallback result line: three fields plus its code, no schema"
     );
     assert_eq!(event.get("type").and_then(Value::as_str), Some("result"));
     assert_eq!(event.get("status").and_then(Value::as_str), Some("error"));
+    assert_eq!(
+        event.get("error_code").and_then(Value::as_str),
+        Some("credentials"),
+        "`cli.startup_error(problem, \"credentials\", as_json)` (0.2.0)"
+    );
     assert_eq!(
         event.get("summary").and_then(Value::as_str),
         Some(stderr(&output).trim()),

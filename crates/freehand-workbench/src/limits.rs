@@ -117,25 +117,45 @@ fn py_realpath(path: &Path) -> PathBuf {
     std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
+/// `_program` (`limits._program`, 0.2.0): the file npm installs for a command — a `.cmd` on Windows (the file
+/// without a suffix beside it is a shell script that Windows cannot start).
+fn program(name: &str) -> String {
+    if cfg!(windows) {
+        format!("{name}.cmd")
+    } else {
+        name.to_string()
+    }
+}
+
 /// `find_codex` (`limits.find_codex`): `PATH`, then the directory `node` lives in (npm's global programs, which a
-/// desktop-launched server's short `PATH` misses), then `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin`.
+/// desktop-launched server's short `PATH` misses), then `~/.local/bin`, `/opt/homebrew/bin`, `/usr/local/bin` —
+/// or `%APPDATA%/npm` on Windows, where npm installs its `.cmd` shims.
 pub fn find_codex() -> Option<PathBuf> {
     if let Some(found) = which_path("codex") {
         return Some(found);
     }
     let mut places: Vec<PathBuf> = Vec::new();
-    if let Some(home) = user_home() {
-        places.push(home.join(".local").join("bin"));
+    if cfg!(windows) {
+        let appdata = std::env::var_os("APPDATA")
+            .filter(|value| !value.is_empty())
+            .map(PathBuf::from)
+            .or_else(|| user_home().map(|home| home.join("AppData").join("Roaming")))
+            .unwrap_or_default();
+        places.push(appdata.join("npm"));
+    } else {
+        if let Some(home) = user_home() {
+            places.push(home.join(".local").join("bin"));
+        }
+        places.push(PathBuf::from("/opt/homebrew/bin"));
+        places.push(PathBuf::from("/usr/local/bin"));
     }
-    places.push(PathBuf::from("/opt/homebrew/bin"));
-    places.push(PathBuf::from("/usr/local/bin"));
     if let Some(node) = which_path("node") {
         if let Some(parent) = py_realpath(&node).parent() {
             places.insert(0, parent.to_path_buf());
         }
     }
     for place in places {
-        let candidate = place.join("codex");
+        let candidate = place.join(program("codex"));
         if is_executable(&candidate) {
             return Some(candidate);
         }
@@ -149,7 +169,7 @@ pub fn find_npm() -> Option<PathBuf> {
         return Some(found);
     }
     let node = which_path("node")?;
-    let beside = py_realpath(&node).parent()?.join("npm");
+    let beside = py_realpath(&node).parent()?.join(program("npm"));
     is_executable(&beside).then_some(beside)
 }
 

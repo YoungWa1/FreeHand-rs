@@ -70,11 +70,13 @@ pub(crate) async fn p_undo(
     ))
 }
 
-/// `POST /api/sessions/{sid}/put-back` (0.1.4, `server.Hub.files`): restore the files a forced rewind replaced.
+/// `POST /api/sessions/{sid}/put-back` (0.1.4, `server.Hub.files`): restore the files a forced rewind replaced —
+/// or, with `recovery`, the files one single-file `revert-files` replaced (`control.Controller.put_back`, 0.2.0).
 pub(crate) async fn p_put_back(
     _: AllowedPost,
     AxumPath(sid): AxumPath<String>,
     State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
     let session = controller.dir().to_path_buf();
@@ -84,12 +86,20 @@ pub(crate) async fn p_put_back(
         return Err(control_error(message));
     }
     idle_folder(&hub, &workdir).await?;
+    // `str(data["recovery"]) if "recovery" in data else None`: the key's *presence* is what asks for a file
+    // recovery, so a `recovery: null` is the text `None` and is refused as an unknown recovery rather than falling
+    // back to the forced rewind's own slot.
+    let recovery: Option<String> = data.get("recovery").map(|value| match value {
+        Value::String(text) => text.clone(),
+        Value::Null => "None".to_string(),
+        other => other.to_string(),
+    });
     let home = hub.freehand_home();
     let store_dir = workdir.clone();
     let store_session = session.clone();
     let store = blocking::run(move || open_store(&home, &store_dir, &store_session).map_err(refusal)).await?;
     let put_controller = Arc::clone(&controller);
-    let done = blocking::run(move || put_controller.put_back(&store)).await?;
+    let done = blocking::run(move || put_controller.put_back(&store, recovery.as_deref())).await?;
     Ok(reply::json(
         StatusCode::OK,
         merge(done, json!({ "state": controller.state() })),
@@ -98,8 +108,10 @@ pub(crate) async fn p_put_back(
 
 /// `POST /api/sessions/{sid}/revert-files` (P15, `server.Hub.files`, `control.Controller.changes`).
 ///
-/// `{"paths": [str, …]}` in, `{label, files}` out — no `state`, exactly as the source. `paths` that is not a
-/// non-empty array of strings is a **400** with `Choose the files to put back.`; the rest of the refusals are 409.
+/// `{"paths": [str, …], "commit": str, "to": str}` in, `{label, files, recovery}` out — no `state`, exactly as the
+/// source. `paths` that is not a non-empty array of strings is a **400** with `Choose the files to put back.`; a
+/// `to` that is not a 40–64 digit lowercase hex commit is a 400 `That is not a checkpoint.`; the rest of the
+/// refusals are 409.
 pub(crate) async fn p_revert_files(
     _: AllowedPost,
     AxumPath(sid): AxumPath<String>,
@@ -121,12 +133,37 @@ pub(crate) async fn p_revert_files(
     };
     let session = controller.dir().to_path_buf();
     let workdir = control::session_workdir(&session, controller.cwd());
+    // 0.2.0: another conversation in this folder refuses before anything is restored, the same check `undo` makes.
+    idle_folder(&hub, &workdir).await?;
+    // `to`: the snapshot the person reviewed. `re.fullmatch(r"[0-9a-f]{40,64}", to)` — anything else is not a
+    // checkpoint, and a caller that sends one gets a 400 before the store is even opened.
+    let to: Option<String> = match data.get("to") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) if is_checkpoint_name(text) => Some(text.clone()),
+        Some(_) => return Err(RouteError::api(StatusCode::BAD_REQUEST, "That is not a checkpoint.")),
+    };
+    // `data.get("commit")`: the checkpoint the review was made from. Upstream compares it with the newest one as it
+    // is, so a value that is not a string is a mismatch and not a silent "no commit".
+    let commit: Option<String> = match data.get("commit") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(text)) => Some(text.clone()),
+        Some(_) => {
+            return Err(control_error(
+                "The checkpoint changed. Review the latest changes and try again.",
+            ))
+        }
+    };
     let home = hub.freehand_home();
     let store_dir = workdir.clone();
     let store_session = session.clone();
     let store = blocking::run(move || open_store(&home, &store_dir, &store_session).map_err(refusal)).await?;
-    let done = blocking::run(move || controller.revert_files(&store, &paths)).await?;
+    let done = blocking::run(move || controller.revert_files(&store, &paths, commit.as_deref(), to.as_deref())).await?;
     Ok(reply::json(StatusCode::OK, done))
+}
+
+/// `re.fullmatch(r"[0-9a-f]{40,64}", text)`: a git object name (SHA-1 or SHA-256), as `revert-files`'s `to` must be.
+fn is_checkpoint_name(text: &str) -> bool {
+    (40..=64).contains(&text.len()) && text.bytes().all(|byte| matches!(byte, b'0'..=b'9' | b'a'..=b'f'))
 }
 
 /// `POST /api/sessions/{sid}/rewind` (P17, `server.Handler.events`, `control.Controller.rewind`).

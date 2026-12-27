@@ -144,6 +144,22 @@ pub enum Action {
     Suspend,
     /// Say this in the footer hint (`tui.Host.activity`, `tui.Host.activity`).
     Flash(&'static str),
+    /// F2 while nothing is answering: open the first pending question (`tui.InputArea._bindings`).
+    OpenQuestion,
+    /// F2 or Esc while answering: back to the message (`tui.InputArea._close_question`).
+    CloseQuestion,
+    /// F3 while answering: give the whole request up (`tui.InputArea._bindings`).
+    SkipQuestion,
+    /// Enter in the answer box: take this answer, or send them all (`tui.InputArea._bindings`).
+    AnswerConfirm,
+    /// Up in the answer box: the option before the typed one (`tui.InputArea._bindings`).
+    AnswerPrev,
+    /// Down in the answer box: the option after the typed one (`tui.InputArea._bindings`).
+    AnswerNext,
+    /// Tab or Right in a picker with several lists: the next list (`tui.select`).
+    NextList,
+    /// Shift-Tab or Left in a picker with several lists: the list before (`tui.select`).
+    PrevList,
 }
 
 /// One key press, described the way the terminal reports it.
@@ -333,6 +349,11 @@ pub struct Context<'a> {
     pub ctrl_x_pending: bool,
     /// Which interface this is; decides the Ctrl-F / Ctrl-O degradation.
     pub mode: Mode,
+    /// A picker is open, so its own keys apply: Left/Right and Tab walk its lists (`tui.select`).
+    pub modal: bool,
+    /// A question's answer box is open (`tui.InputArea.question`): it owns the keys the message input would take
+    /// (`answering` in `tui.InputArea._bindings`, which makes `typing` false).
+    pub answering: bool,
 }
 
 impl<'a> Default for Context<'a> {
@@ -359,6 +380,8 @@ impl<'a> Default for Context<'a> {
             ctrl_d_idle: false,
             ctrl_x_pending: false,
             mode: Mode::FullScreen,
+            modal: false,
+            answering: false,
         }
     }
 }
@@ -440,6 +463,18 @@ impl<'a> Context<'a> {
         self
     }
 
+    /// A picker is open: Left/Right and Tab walk its lists instead of moving the cursor and completing.
+    pub fn with_modal(mut self) -> Self {
+        self.modal = true;
+        self
+    }
+
+    /// A question's answer box is open: it owns the keys the message input would take.
+    pub fn with_answering(mut self) -> Self {
+        self.answering = true;
+        self
+    }
+
     /// Whether the cursor touches a placeholder on either side.
     pub fn with_placeholder(mut self, before: bool, after: bool) -> Self {
         self.placeholder_before = before;
@@ -509,11 +544,11 @@ pub fn accepts_keys(mode: Mode) -> bool {
 
 /// A bracketed paste, normalised the way `InputArea` does it (`tui.InputArea`).
 ///
-/// In the search box every newline becomes a space and nothing else is touched; elsewhere CRLF and CR become LF
-/// before `host.on_paste` sees them. Placeholders and images are the host's business, so the text is returned as it
-/// stands for it to decide.
+/// In the search box and in a question's answer box every newline becomes a space and nothing else is touched;
+/// elsewhere CRLF and CR become LF before `host.on_paste` sees them. Placeholders and images are the host's
+/// business, so the text is returned as it stands for it to decide.
 pub fn bracketed_paste(data: &str, ctx: &Context<'_>) -> Action {
-    if ctx.finding.is_active() {
+    if ctx.finding.is_active() || ctx.answering {
         Action::Paste(data.replace('\n', " "))
     } else {
         Action::Paste(data.replace("\r\n", "\n").replace('\r', "\n"))
@@ -639,6 +674,59 @@ pub fn action_for_ctx(key: &Key, ctx: &Context<'_>) -> Option<Action> {
             }
         }
         return None;
+    }
+
+    // ---- a pending question's answer box owns the keys the message input would take (`answering` in
+    // `tui.InputArea._bindings`: `typing = ~finding & ~answering`, and its own f2/f3/enter/up/down bindings) --------
+    if ctx.answering {
+        if is_plain(key, "esc") || is_plain(key, "f2") {
+            return Some(Action::CloseQuestion);
+        }
+        if is_plain(key, "f3") {
+            return Some(Action::SkipQuestion);
+        }
+        if is_plain(key, "enter") {
+            return Some(Action::AnswerConfirm);
+        }
+        if is_plain(key, "up") {
+            return Some(Action::AnswerPrev);
+        }
+        if is_plain(key, "down") {
+            return Some(Action::AnswerNext);
+        }
+        if is_plain(key, "backspace") {
+            return Some(Action::Backspace);
+        }
+        if is_plain(key, "delete") {
+            return Some(Action::Delete);
+        }
+        // The rest of the buffer's own keys, and then nothing else: Ctrl-R, Ctrl-G, Alt-P, Ctrl-V, Ctrl-F, Ctrl-D and
+        // `?` are all bound with `typing` upstream, so they do nothing while a question is being answered.
+        if is_plain(key, "left") {
+            return Some(Action::MoveLeft);
+        }
+        if is_plain(key, "right") {
+            return Some(Action::MoveRight);
+        }
+        if is_plain(key, "home") {
+            return Some(Action::MoveHome);
+        }
+        return printable(key).map(|c| Action::Insert(c.to_string()));
+    }
+
+    // ---- a picker with several lists takes Left/Right and Tab for its lists (tui.select's own bindings) ----------
+    if ctx.modal {
+        if is_plain(key, "tab") || is_plain(key, "right") {
+            return Some(Action::NextList);
+        }
+        if is_shifted(key, "tab") || is_plain(key, "left") {
+            return Some(Action::PrevList);
+        }
+    }
+
+    // ---- F2 opens the first pending question once it is waiting (tui.InputArea._bindings, filter=typing) ---------
+    if is_plain(key, "f2") {
+        return Some(Action::OpenQuestion);
     }
 
     // ---- Ctrl-F starts the search, on the full screen only (tui.ScreenLog.search, 1182) --------------------------------
@@ -896,7 +984,9 @@ fn menu_enter(ctx: &Context<'_>) -> Action {
 
 /// Ctrl-C, whose meaning depends on state and on the 1.5 s window (`tui.ScreenLog.window`).
 fn ctrl_c(ctx: &Context<'_>) -> Action {
-    if ctx.has_selection {
+    if ctx.answering {
+        Action::CloseQuestion
+    } else if ctx.has_selection {
         Action::CopySelection
     } else if ctx.finding.is_active() {
         Action::EndSearch
@@ -1084,6 +1174,60 @@ mod tests {
         assert_eq!(detect_mode(false, true, true), Mode::FullScreen);
         assert!(accepts_keys(Mode::FullScreen));
         assert!(!accepts_keys(Mode::Pipe));
+    }
+
+    #[test]
+    fn a_picker_walks_its_lists_with_left_right_and_tab() {
+        let ctx = Context::new("").with_modal();
+        let action = |spec: &str| action_for_ctx(&Key::parse(spec), &ctx);
+        assert_eq!(action("right"), Some(Action::NextList));
+        assert_eq!(action("tab"), Some(Action::NextList));
+        assert_eq!(action("left"), Some(Action::PrevList));
+        assert_eq!(action("shift+tab"), Some(Action::PrevList));
+        // Without a picker those keys are the buffer's own: ←/→ move the cursor, Tab does nothing here.
+        let typing = Context::new("hi");
+        assert_eq!(action_for_ctx(&Key::parse("right"), &typing), Some(Action::MoveRight));
+        assert_eq!(
+            action_for_ctx(&Key::parse("shift+tab"), &typing),
+            None,
+            "Tab completes only with the menu open"
+        );
+    }
+
+    #[test]
+    fn an_answer_box_owns_the_keys_the_message_input_would_take() {
+        let ctx = Context::new("").with_answering();
+        let action = |spec: &str| action_for_ctx(&Key::parse(spec), &ctx);
+        assert_eq!(action("f3"), Some(Action::SkipQuestion));
+        assert_eq!(action("enter"), Some(Action::AnswerConfirm));
+        assert_eq!(action("up"), Some(Action::AnswerPrev));
+        assert_eq!(action("down"), Some(Action::AnswerNext));
+        assert_eq!(action("esc"), Some(Action::CloseQuestion));
+        assert_eq!(action("f2"), Some(Action::CloseQuestion));
+        assert_eq!(action("ctrl+c"), Some(Action::CloseQuestion));
+        assert_eq!(action("y"), Some(Action::Insert("y".to_string())));
+        // Ctrl-F, Ctrl-R, Ctrl-G, Ctrl-V, Alt-P and Ctrl-D are bound with `typing` upstream, so they do nothing
+        // while a question is being answered — even with the model busy, which is when a question usually waits.
+        let busy = Context::new("").with_answering().with_busy();
+        for spec in ["ctrl+f", "ctrl+r", "ctrl+g", "ctrl+v", "alt+p", "ctrl+d"] {
+            assert_eq!(
+                action_for_ctx(&Key::parse(spec), &busy),
+                None,
+                "{spec} must not fire while answering"
+            );
+        }
+        // `?` toggles the shortcut panel with `filter=empty & typing`, so here it is only a character of the answer.
+        assert_eq!(
+            action_for_ctx(&Key::parse("?"), &busy),
+            Some(Action::Insert("?".to_string()))
+        );
+        // F2 opens the first pending question when nothing is being answered yet (`filter=typing`).
+        assert_eq!(
+            action_for_ctx(&Key::parse("f2"), &Context::new("hi")),
+            Some(Action::OpenQuestion)
+        );
+        // A paste keeps its spaces: the answer is one line (`data.replace("\n", " ")`).
+        assert_eq!(bracketed_paste("a\nb", &ctx), Action::Paste("a b".to_string()));
     }
 
     #[test]

@@ -739,9 +739,23 @@ fn entry_tui_runs_in_a_conpty_and_restores_the_screen() {
         tail(&session_screen)
     );
     // The shell prompt is back after the goodbye line, which is what "restored" means at the terminal level.
-    let after_goodbye = session_screen.split("Session saved").nth(1).unwrap_or("");
+    // 0.2.0 (`terminals.windows_shell`): on Windows the shell is `$SHELL` when it is bash/zsh/sh, so the prompt
+    // is Git Bash's `$ ` there and cmd's `>` only when no other shell is configured. Give the shell the same
+    // polling window as the goodbye line: after a `$SHELL` switch the prompt can take a few hundred milliseconds
+    // to come back, and asserting on the first frame that holds the goodbye line raced it.
+    let prompt_back = |screen: &str| {
+        let after = screen.split("Session saved").nth(1).unwrap_or("");
+        after.contains('>') || after.contains('$')
+    };
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !prompt_back(&session_screen) && Instant::now() < deadline {
+        std::thread::sleep(Duration::from_millis(100));
+        poll = poll_terminals(port, &token, cursor);
+        session_screen.push_str(&screen_text(&poll));
+        cursor = poll["items"][0]["cursor"].as_i64().unwrap_or(cursor);
+    }
     assert!(
-        after_goodbye.contains('>'),
+        prompt_back(&session_screen),
         "the shell prompt follows the restored screen; screen: {:?}",
         tail(&session_screen)
     );

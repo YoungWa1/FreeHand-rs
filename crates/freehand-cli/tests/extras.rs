@@ -805,3 +805,107 @@ fn persistent_daemon_exits_promptly_when_child_dies_while_idle() {
     }
     kill_pid(daemon as u32);
 }
+
+// ----------------------------------------------------------------------------------------------------------------------
+// `mcp login` / `mcp logout` (`cli.cmd_mcp`, `mcp_oauth.py`, 0.2.0)
+
+#[test]
+fn mcp_login_refuses_a_server_that_is_not_reached_over_http() {
+    let sandbox = Sandbox::new("mcp-login-stdio");
+    sandbox.write_config(json!({"mcp_servers": {"local": {"command": "npx", "args": ["-y", "server"]}}}));
+    let output = sandbox.run(&["mcp", "login", "local"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stderr(&output),
+        "local is not reached over HTTP, so there is nothing to sign in to.\n"
+    );
+}
+
+#[test]
+fn mcp_login_defers_to_a_configured_authorization_header() {
+    let sandbox = Sandbox::new("mcp-login-header");
+    sandbox.write_config(json!({
+        "mcp_servers": {"docs": {"url": "https://docs.example/mcp", "headers": {"Authorization": "Bearer x"}}}
+    }));
+    let output = sandbox.run(&["mcp", "login", "docs"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stderr(&output),
+        "docs has an Authorization header in config.json, which is used instead of a sign-in.\n"
+    );
+}
+
+#[test]
+fn mcp_login_and_logout_name_an_unknown_server() {
+    let sandbox = Sandbox::new("mcp-login-unknown");
+    let output = sandbox.run(&["mcp", "login", "nope"]);
+    assert_eq!(output.status.code(), Some(2), "stderr: {}", stderr(&output));
+    assert!(
+        stderr(&output).starts_with("No MCP server is called 'nope'"),
+        "{}",
+        stderr(&output)
+    );
+    // Signing out needs no server entry: a server that was removed can still have a token.
+    let output = sandbox.run(&["mcp", "logout", "nope"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "Not signed in to nope.\n");
+}
+
+/// `mcp_oauth.entry`: a saved sign-in makes `mcp list` say ` (signed in)` for the server whose URL it was made for,
+/// and `mcp logout` forgets it — leaving the server itself in `config.json`.
+#[test]
+fn mcp_list_marks_a_signed_in_server_and_logout_forgets_it() {
+    let sandbox = Sandbox::new("mcp-list-signed-in");
+    sandbox.write_config(json!({
+        "mcp_servers": {
+            "docs": {"url": "https://docs.example/mcp"},
+            "other": {"url": "https://other.example/mcp"},
+        }
+    }));
+    // The token file `freehand mcp login` writes, as `mcp_oauth._save` leaves it.
+    let store = sandbox.home.join("mcp-oauth.json");
+    let mut tokens = serde_json::Map::new();
+    tokens.insert(
+        "docs".to_string(),
+        json!({
+            "url": "https://docs.example/mcp",
+            "client_id": "cid",
+            "token_endpoint": "https://docs.example/token",
+            "scope": "mcp",
+            "access_token": "access-1",
+            "refresh_token": null,
+            "expires_at": null,
+        }),
+    );
+    // A sign-in made for an address the server no longer has: `other` moved, so its token is not offered.
+    tokens.insert(
+        "other".to_string(),
+        json!({"url": "https://old.example/mcp", "access_token": "stale"}),
+    );
+    fs::write(&store, serde_json::to_string(&Value::Object(tokens.clone())).unwrap()).unwrap();
+
+    let output = sandbox.run(&["mcp", "list"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(
+        stdout(&output),
+        "docs  https://docs.example/mcp (signed in)\nother  https://other.example/mcp\n"
+    );
+
+    let output = sandbox.run(&["mcp", "logout", "docs"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    assert_eq!(stdout(&output), "Signed out of docs.\n");
+    let output = sandbox.run(&["mcp", "logout", "docs"]);
+    assert_eq!(stdout(&output), "Not signed in to docs.\n");
+    let output = sandbox.run(&["mcp", "list"]);
+    assert_eq!(
+        stdout(&output),
+        "docs  https://docs.example/mcp\nother  https://other.example/mcp\n"
+    );
+
+    // Removing a server takes its token with it.
+    fs::write(&store, serde_json::to_string(&Value::Object(tokens)).unwrap()).unwrap();
+    let output = sandbox.run(&["mcp", "remove", "docs"]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let left: Value = serde_json::from_str(&fs::read_to_string(&store).unwrap()).unwrap();
+    assert!(left.get("docs").is_none(), "the token went with the server: {left}");
+}

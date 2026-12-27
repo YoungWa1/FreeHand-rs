@@ -667,8 +667,9 @@ async fn test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mentio
         .await,
     )
     .await;
-    let cart = Path::new("src").join("cart.py").to_string_lossy().into_owned();
-    assert_eq!(found["files"], json!(["cartoon.txt", cart]), "{found}");
+    // 0.2.0 (`Hub._files_in`): the walk fallback joins with `/` on every platform, so the answer is the same
+    // on Windows as on POSIX (`tests/test_server.py` writes `src/cart.py` literally).
+    assert_eq!(found["files"], json!(["cartoon.txt", "src/cart.py"]), "{found}");
 
     let titled = send(
         &app,

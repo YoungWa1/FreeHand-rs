@@ -28,7 +28,7 @@ function harness({ text = "Worked for 12.3s", excluded = false, attributes = {} 
     hasAttribute: (key) => attrs.has(key),
     removeAttribute: (key) => attrs.delete(key),
   };
-  const root = { querySelectorAll: () => [attrNode] };
+  const root = { isConnected: true, querySelectorAll: () => [attrNode] };
   const document = {
     documentElement: { lang: "en" },
     body: {},
@@ -50,6 +50,8 @@ function harness({ text = "Worked for 12.3s", excluded = false, attributes = {} 
   const window = {};
   class MutationObserver {
     observe() {}
+    // update() asks for the records its own writes queued, so the next pass only sees the page's changes.
+    takeRecords() { return []; }
   }
   const context = {
     window,

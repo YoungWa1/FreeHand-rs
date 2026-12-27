@@ -1,21 +1,20 @@
 /* Suggestions are not drafts. Only accepting one writes to the editor; nothing here ever sends a message. */
 (() => {
   const hint = $("next-question"), words = $("next-question-text");
-  let savedPlaceholder: any = null;
-  let job: any = null, navigating = false;
+  let job: any = null, navigating = false, inComposition = false;
 
   const attachments = () => view.images.length || view.files.length || pendingAttachments().length;
   const empty = () => !input.value && !attachments();
   const current = (item: any) => item?.session === view.session && item?.turn === view.state?.suggestion_turn
     && view.state?.next_question && !atWork(view.state);
-  const restorable: any = () => job?.accepted && !job.dismissed && current(job) && !attachments();
+  // Editing only hides an already-paid-for suggestion; pending requests still get cancelled.
+  const restorable: any = () => job?.text && !job.dismissed && current(job) && !attachments();
   const eligible = () => view.session && view.state?.next_question && view.state?.suggestion_turn
-    && !atWork(view.state) && !view.popupItems.length && !fileSuggestPending && empty();
+    && !atWork(view.state) && !inComposition && !view.popupItems.length && !fileSuggestPending && empty();
   const matches: any = (item: any) => item === job && item.session === view.session
     && item.turn === view.state?.suggestion_turn && eligible();
   const hide: any = () => {
     hint.hidden = true;
-    if (savedPlaceholder !== null) { input.placeholder = savedPlaceholder; savedPlaceholder = null; }
     input.removeAttribute("aria-describedby");
   };
   const display: any = (result: any, item = job) => {
@@ -25,8 +24,6 @@
     words.textContent = result.text;
     words.title = result.text;
     hint.hidden = false;
-    if (savedPlaceholder === null) savedPlaceholder = input.placeholder;
-    input.placeholder = "";
     input.setAttribute("aria-describedby", "next-question-text");
   };
   const cancel: any = () => {
@@ -68,11 +65,7 @@
   const resume = () => { navigating = false; sync(); };
   const accept: any = () => {
     if (hint.hidden || !job?.text || !matches(job) || job.dismissed) return false;
-    const text = job.text;
-    // Acceptance is not dismissal: clearing this draft may restore the same already-paid-for suggestion.
-    job.accepted = true;
-    hide();
-    setInput(text);
+    setInput(job.text);
     grow();
     return true;
   };
@@ -84,7 +77,8 @@
     } else if (!empty()) cancel();
   };
   window.freehandSuggestions = {sync, cancel, accept, display, draftChanged, editing, leave, resume};
-  input.addEventListener("compositionstart", cancel);
+  input.addEventListener("compositionstart", () => { inComposition = true; editing(); });
+  input.addEventListener("compositionend", () => { inComposition = false; draftChanged(); });
   addEventListener("freehand-state", sync);
   addEventListener("pagehide", leave);
   addEventListener("pageshow", resume);

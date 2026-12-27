@@ -292,6 +292,9 @@ impl Parser {
                 4 | 8 => Step::Done(consumed, Some(Incoming::Key(Key::new("end")))),
                 5 => Step::Done(consumed, Some(Incoming::Key(Key::new("pageup")))),
                 6 => Step::Done(consumed, Some(Incoming::Key(Key::new("pagedown")))),
+                // F2 opens and closes a pending question's answer box, F3 skips the request (`tui.InputArea._bindings`).
+                12 => Step::Done(consumed, Some(Incoming::Key(Key::new("f2")))),
+                13 => Step::Done(consumed, Some(Incoming::Key(Key::new("f3")))),
                 200 => {
                     self.paste = Some(String::new());
                     Step::Done(consumed, None)

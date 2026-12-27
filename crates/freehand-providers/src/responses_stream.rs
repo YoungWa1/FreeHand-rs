@@ -89,6 +89,73 @@ impl std::error::Error for ResponsesStreamError {}
 /// The message upstream raises at `providers.read_stream`, character for character.
 const INTERRUPTED: &str = "the stream ended before response.completed";
 
+/// `providers._ResponseItems` (0.2.0): the output items of one response, keyed so a replayed `output_item.done`
+/// replaces the item at that index instead of adding a second copy.
+///
+/// Two things key it: a continuation re-emits items it already reported, and a chain of responses reuses index 0, so
+/// appending by arrival order doubled the items — and made the same tool call run twice (#533/#570). An event with no
+/// `output_index` has no identity to replace, so it is appended in arrival order, and a positional key never collides
+/// with an indexed one.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct ResponseItems {
+    /// `(output_index, came_from_an_index)` → item, in insertion order. `finish` sorts by the index only and stably,
+    /// which is what Python's `sorted(self.items, key=lambda k: k[0])` does over a dict's insertion order.
+    entries: Vec<((i64, bool), Value)>,
+}
+
+impl ResponseItems {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// `add(event)`: keep `event["item"]` under its `output_index`. A missing (or null) index uses the number of
+    /// items held so far, exactly as `len(self.items) if index is None` does.
+    pub fn add(&mut self, event: &Value) {
+        let Some(item) = event.get("item").filter(|value| value.is_object()) else {
+            return;
+        };
+        let index = event.get("output_index").filter(|value| !value.is_null());
+        let (position, keyed) = match index {
+            // `int(index)`: a numeric string, a float literal and a bool count too (`py_int`). A value Python would
+            // reject falls back to the count here rather than panicking.
+            Some(value) => (
+                freehand_core::py::py_int(value).unwrap_or(self.entries.len() as i64),
+                true,
+            ),
+            None => (self.entries.len() as i64, false),
+        };
+        let key = (position, keyed);
+        match self.entries.iter_mut().find(|(existing, _)| *existing == key) {
+            Some(slot) => slot.1 = item.clone(),
+            None => self.entries.push((key, item.clone())),
+        }
+    }
+
+    /// The items in index order (`[it for _, it in sorted(items, key=lambda p: p[0])]`).
+    pub fn ordered(&self) -> Vec<Value> {
+        let mut sorted = self.entries.clone();
+        sorted.sort_by_key(|(key, _)| key.0);
+        sorted.into_iter().map(|(_, item)| item).collect()
+    }
+
+    /// `finish(event)`: the final `response` object, with the collected items as its `output` when there are any.
+    pub fn finish(&self, event: &Value) -> Map<String, Value> {
+        let mut response: Map<String, Value> = event
+            .get("response")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if !self.entries.is_empty() {
+            response.insert("output".into(), Value::Array(self.ordered()));
+        }
+        response
+    }
+}
+
 /// Assemble the stream, telling a service-reported failure apart from a cut connection.
 ///
 /// This is the precise form of [`assemble_stream`]; prefer it when the caller's retry policy depends on the
@@ -110,7 +177,7 @@ pub fn assemble(events: impl Iterator<Item = SseEvent>) -> Result<Reply, Respons
 /// the port's single largest avoidable cost on a long reply. This lets a caller do all three in one pass and feed the
 /// payload it already parsed.
 pub struct Assembler {
-    items: Vec<(i64, Value)>,
+    items: ResponseItems,
 }
 
 impl Default for Assembler {
@@ -121,7 +188,9 @@ impl Default for Assembler {
 
 impl Assembler {
     pub fn new() -> Self {
-        Self { items: Vec::new() }
+        Self {
+            items: ResponseItems::new(),
+        }
     }
 
     /// Feed one event, parsing its payload. `None` means "keep reading"; `Some` is the stream's outcome.
@@ -145,20 +214,8 @@ impl Assembler {
         };
 
         match kind.as_str() {
-            // `providers.read_stream` — the only source of output items.
-            "response.output_item.done" => {
-                if let Some(item) = payload.get("item").filter(|value| value.is_object()) {
-                    // `int(d.get("output_index", len(items)))`: the default is the running count, and Python's
-                    // `int()` also accepts a numeric string, a float literal and a bool. The shared core
-                    // `py_int` is that conversion; a value Python would reject (null, an object) falls back to
-                    // the count here rather than panicking.
-                    let index = payload
-                        .get("output_index")
-                        .and_then(freehand_core::py::py_int)
-                        .unwrap_or(self.items.len() as i64);
-                    self.items.push((index, item.clone()));
-                }
-            }
+            // `providers.read_stream` — the only source of output items. 0.2.0: a repeated index replaces its item.
+            "response.output_item.done" => self.items.add(payload),
 
             // `providers.read_stream` — a finished call, whether it completed or was cut by the service's own limit.
             "response.completed" | "response.incomplete" => {
@@ -211,21 +268,8 @@ pub fn assemble_stream(events: impl Iterator<Item = SseEvent>) -> Result<Reply, 
 }
 
 /// `final = dict(d.get("response") or {})`, with the collected items as its `output` (`providers.get`).
-fn assemble_reply(payload: &Value, mut items: Vec<(i64, Value)>) -> Reply {
-    let mut response: Map<String, Value> = payload
-        .get("response")
-        .and_then(Value::as_object)
-        .cloned()
-        .unwrap_or_default();
-
-    if !items.is_empty() {
-        // `sorted(items, key=lambda p: p[0])` is stable, and Rust's `sort_by_key` is too.
-        items.sort_by_key(|pair| pair.0);
-        response.insert(
-            "output".into(),
-            Value::Array(items.into_iter().map(|pair| pair.1).collect()),
-        );
-    }
+fn assemble_reply(payload: &Value, items: ResponseItems) -> Reply {
+    let response = items.finish(payload);
 
     // The response object's `output` when no `response.output_item.done` arrived: a service may repeat the whole
     // message in the final event. A non-list value has no `Vec<Value>` form, so it reads as no items.
@@ -297,6 +341,7 @@ fn python_str(value: &Value) -> String {
 mod tests {
     use super::*;
     use crate::sse::iter_sse;
+    use serde_json::json;
 
     fn body() -> &'static str {
         "event: response.created\ndata: {\"type\":\"response.created\",\"response\":{\"id\":\"r1\"}}\n\n\
@@ -344,5 +389,47 @@ mod tests {
             error,
             ResponsesStreamError::Interrupted(StreamInterrupted(INTERRUPTED.to_string()))
         );
+    }
+
+    /// 0.2.0 (`providers._ResponseItems`): a `output_item.done` for an index already seen replaces that item rather
+    /// than adding a second copy — the repeat that made one steered response run the same tool call twice.
+    #[test]
+    fn a_repeated_output_index_replaces_its_item_instead_of_adding_one() {
+        let body = "data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"bash\",\"arguments\":\"{}\"}}\n\n\
+                    data: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"message\",\"role\":\"assistant\",\"content\":[]}}\n\n\
+                    data: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"function_call\",\"call_id\":\"c1\",\"name\":\"bash\",\"arguments\":\"{\\\"new\\\":true}\"}}\n\n\
+                    data: {\"type\":\"response.completed\",\"response\":{\"status\":\"completed\",\"usage\":{}}}\n\n";
+        let reply = assemble(iter_sse(body).into_iter()).expect("the fixture completes");
+        assert_eq!(reply.items.len(), 2, "the repeated index replaces, it does not append");
+        assert_eq!(reply.items[0]["arguments"], "{\"new\":true}");
+        assert_eq!(reply.items[1]["type"], "message");
+
+        // An event with no `output_index` has no identity: it appends in arrival order, after the indexed items.
+        let mut items = ResponseItems::new();
+        items.add(&json!({"item": {"type": "message", "content": []}}));
+        items.add(&json!({"item": {"type": "message", "content": [1]}}));
+        assert_eq!(items.ordered().len(), 2);
+        assert_eq!(items.ordered()[0]["content"], json!([]));
+        assert_eq!(items.ordered()[1]["content"], json!([1]));
+        // A null index is a missing index (`index is not None`), not index 0.
+        items.add(&json!({"output_index": null, "item": {"type": "message", "content": [2]}}));
+        assert_eq!(items.ordered().len(), 3);
+    }
+
+    /// `finish`: an empty collection leaves the final event's own `output` alone; a non-empty one replaces it, in
+    /// index order.
+    #[test]
+    fn finish_keeps_the_final_output_only_when_no_item_arrived() {
+        let items = ResponseItems::new();
+        let finished = items.finish(&json!({"response": {"output": [{"type": "message"}], "status": "completed"}}));
+        assert_eq!(finished["output"], json!([{"type": "message"}]));
+
+        let mut items = ResponseItems::new();
+        items.add(&json!({"output_index": 1, "item": {"type": "message", "id": "b"}}));
+        items.add(&json!({"output_index": 0, "item": {"type": "message", "id": "a"}}));
+        let finished = items.finish(&json!({"response": {"output": [], "status": "completed"}}));
+        assert_eq!(finished["output"][0]["id"], "a");
+        assert_eq!(finished["output"][1]["id"], "b");
+        assert_eq!(finished["status"], "completed");
     }
 }

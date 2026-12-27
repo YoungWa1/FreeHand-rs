@@ -68,6 +68,10 @@ pub struct Asking {
     pub selected: usize,
     /// What has been typed into a filterable list, or the hidden text of a secret.
     pub filter: String,
+    /// The list in view when the rows are several lists (`tui.select`'s `state["tab"]`), else 0.
+    pub tab: usize,
+    /// Where each list was left, to come back to (`left` in `tui.select`).
+    pub left: Vec<Option<usize>>,
 }
 
 /// What a session switch puts on the cleared screen (`start_over`, `ui.Interactive.start_over`).
@@ -81,6 +85,21 @@ pub struct ScreenReset {
     pub banner: Vec<String>,
     /// A line after the history, e.g. `Resumed · 3 model calls so far`.
     pub notice: Option<String>,
+}
+
+/// A pending `request_user_input` request being answered (`tui.InputArea.question` / `answers` / `answer`).
+///
+/// Upstream keeps the request, the answers taken so far and a one-line `Buffer` for what is typed; the buffer is
+/// append-only here (Backspace removes the last character, the cursor keys do nothing), which is what answering a
+/// one-line question needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Answering {
+    /// The request as `questions.Questions.snapshot` gives it: `{"id", "wait", "questions": [{"title", "options"}]}`.
+    pub request: Value,
+    /// The answers given so far, one per question of the request, in the order they were asked.
+    pub answers: Vec<String>,
+    /// What has been typed for the question on screen.
+    pub text: String,
 }
 
 /// A command line stopped at a picker and is re-run each time an answer arrives.
@@ -211,6 +230,11 @@ pub struct App {
     pub finding: Finding,
     /// The modal question on screen; keys go to it until it is answered (`tui.select`).
     pub asking: Option<Asking>,
+    /// The `request_user_input` box the runtime asks its questions through (`ui.Interactive.question_boxes`), when
+    /// the driver installed one. The interface reads its pending list and answers through it.
+    pub questions: Option<Arc<freehand_agent::questions::Questions>>,
+    /// The pending question being answered, once F2 opened its answer box (`tui.InputArea.question`).
+    pub answering: Option<Answering>,
     /// Images pasted into the input, in the order their `[Image #n]` tokens were inserted (`ui.Interactive.select`).
     pub images: Vec<Image>,
     /// Large pastes collapsed to `[Pasted text #n +m lines]` until the message is sent (`ui.Interactive.select`).
@@ -308,6 +332,8 @@ impl App {
             last_output: None,
             finding: Finding::None,
             asking: None,
+            questions: None,
+            answering: None,
             images: Vec::new(),
             pastes: std::collections::BTreeMap::new(),
             next_paste_id: 1,
@@ -389,6 +415,8 @@ impl App {
             ctrl_d_idle: self.busy_since.is_some_and(|t| t.elapsed() > CTRL_D_WINDOW),
             ctrl_x_pending: self.ctrl_x_pending,
             mode: self.mode,
+            modal: self.asking.is_some(),
+            answering: self.answering.is_some(),
         }
     }
 
@@ -425,6 +453,8 @@ impl App {
         self.menu_selected = 0;
         self.menu_dismissed = false;
         self.finding = Finding::None;
+        // The questions belong to the session that was open: a switch leaves its answer box behind.
+        self.answering = None;
         self.command = None;
         self.interaction = None;
         if !reset.banner.is_empty() {
@@ -448,9 +478,31 @@ impl App {
         let mut out = vec![format!(" {}", asking.question.title())];
         match &asking.question {
             Question::Select {
-                subtitle, filterable, ..
+                subtitle,
+                filterable,
+                tabs,
+                empty,
+                ..
             } => {
-                for line in subtitle.lines().filter(|line| !line.trim().is_empty()) {
+                // Several lists: the one in view on a band, or what the search across them all covers
+                // (`picker_body(tabs=)`).
+                let searching = !asking.filter.trim().is_empty();
+                if let Some(tabs) = tabs {
+                    if searching {
+                        out.push(format!("   {}", tabs.across));
+                    } else {
+                        out.push(format!(
+                            " {}",
+                            crate::layout::tab_line(&tabs.names, asking.tab, self.layout.width)
+                        ));
+                    }
+                }
+                // `subtitle` is one per list (and one more for the search) when there are tabs.
+                let about = match tabs {
+                    Some(tabs) => tabs.subtitle(asking.tab, searching),
+                    None => subtitle.clone(),
+                };
+                for line in about.lines().filter(|line| !line.trim().is_empty()) {
                     out.push(format!(" {line}"));
                 }
                 let matches = self.question_matches();
@@ -475,13 +527,37 @@ impl App {
                     };
                     out.push(format!("{mark}{}{detail}", choice.label));
                 }
+                if total == 0 {
+                    // `empty` is said of a list without rows (`select(empty=)`), else upstream's own sentence.
+                    out.push(format!(
+                        "   {}",
+                        if empty.is_empty() {
+                            "nothing matches".to_string()
+                        } else {
+                            empty.clone()
+                        }
+                    ));
+                }
                 if total > PICKER_ROWS {
                     out.push(format!("   {} of {} · ↑↓ for more", asking.selected + 1, total));
                 }
                 if *filterable && !asking.filter.is_empty() {
                     out.push(format!(" ⌕ {}", asking.filter));
                 }
-                out.push("   ↑↓ choose · enter select · esc cancel".to_string());
+                let mut hint = "   ↑↓ choose · enter select · esc cancel".to_string();
+                if tabs.is_some() {
+                    hint.push_str(" · ←→ connection");
+                }
+                if *filterable {
+                    hint.push_str(if searching {
+                        ""
+                    } else if tabs.is_some() {
+                        " · type to search all"
+                    } else {
+                        " · type to filter"
+                    });
+                }
+                out.push(hint);
             }
             Question::Secret { detail, .. } => {
                 if !detail.is_empty() {
@@ -513,6 +589,12 @@ impl App {
         // A modal question owns every key while it is open (`tui.select`), and Esc cancels it instead of the model.
         if self.asking.is_some() {
             return self.question_key(action);
+        }
+        // A pending question's answer box owns the keys the message input would take (`answering` upstream).
+        if self.answering.is_some() {
+            if let Some(result) = self.answer_key(&action) {
+                return result;
+            }
         }
         // Every key except the arming ones breaks the Esc / Ctrl-C chains (`tui.select`, `tui.select`).
         let arming = matches!(
@@ -905,7 +987,12 @@ impl App {
                         }
                     }
                     Some(_) => {}
-                    None => self.flash("No image on the clipboard (Cmd+V pastes text)"),
+                    // `ui.Interactive.paste_image`: only macOS is told about Cmd+V; elsewhere it would be wrong.
+                    None => self.flash(if cfg!(target_os = "macos") {
+                        "No image on the clipboard (Cmd+V pastes text)"
+                    } else {
+                        "No image on the clipboard"
+                    }),
                 }
                 None
             }
@@ -963,6 +1050,19 @@ impl App {
                 self.flash(text);
                 None
             }
+            // F2 with nothing answered yet: open the first pending question (`tui.InputArea._bindings`).
+            Action::OpenQuestion => {
+                self.open_question();
+                None
+            }
+            // The rest belong to the answer box, which `answer_key` took them for.
+            Action::CloseQuestion
+            | Action::SkipQuestion
+            | Action::AnswerConfirm
+            | Action::AnswerPrev
+            | Action::AnswerNext => None,
+            // ←/→ and Tab mean the picker's lists only while a picker is open; elsewhere Tab completes.
+            Action::NextList | Action::PrevList => None,
         }
     }
 
@@ -1132,10 +1232,17 @@ impl App {
             Question::Text { initial, .. } => initial.clone(),
             _ => String::new(),
         };
+        // `state["tab"] = tab if tabs else 0`: the list in view when the rows are several lists.
+        let (tab, lists) = match &question {
+            Question::Select { tabs: Some(tabs), .. } => (tabs.start.min(tabs.names.len() - 1), tabs.names.len()),
+            _ => (0, 0),
+        };
         self.asking = Some(Asking {
             question,
             selected: initial,
             filter,
+            tab,
+            left: vec![None; lists],
         });
     }
 
@@ -1144,24 +1251,317 @@ impl App {
         self.asking.as_ref()
     }
 
-    /// The row indices still listed after the typed filter (`tui.select`'s filter).
+    /// The row indices still listed after the typed filter (`tui.select`'s `shown`).
+    ///
+    /// With tabs the rows of the list in view are shown while nothing is typed, and a query searches every list at
+    /// once — on the label, the detail, and the name of the list the row is in.
     pub fn question_matches(&self) -> Vec<usize> {
         let Some(asking) = self.asking.as_ref() else {
             return Vec::new();
         };
         let Question::Select {
-            choices, filterable, ..
+            choices,
+            filterable,
+            tabs,
+            ..
         } = &asking.question
         else {
             return Vec::new();
         };
-        let needle = asking.filter.trim().to_lowercase();
+        let needle = asking.filter.to_lowercase();
+        let searching = !needle.trim().is_empty();
         choices
             .iter()
             .enumerate()
-            .filter(|(_, choice)| !*filterable || needle.is_empty() || choice.label.to_lowercase().contains(&needle))
+            .filter(|(index, choice)| {
+                if !*filterable {
+                    return true;
+                }
+                if !searching {
+                    // `if tabs and not q: found = [i for i in range(len(rows)) if here(i)]`
+                    return tabs
+                        .as_ref()
+                        .is_none_or(|tabs| tabs.of.get(*index) == Some(&asking.tab));
+                }
+                if choice.label.to_lowercase().contains(&needle) || choice.detail.to_lowercase().contains(&needle) {
+                    return true;
+                }
+                // `q in tabs[tab_of[i]].lower()`: a query names a list, and every model of it is found.
+                tabs.as_ref().is_some_and(|tabs| {
+                    tabs.of
+                        .get(*index)
+                        .and_then(|at| tabs.names.get(*at))
+                        .is_some_and(|name| name.to_lowercase().contains(&needle))
+                })
+            })
             .map(|(index, _)| index)
             .collect()
+    }
+
+    /// Move to another of the picker's lists (`tui.select`'s `turn`): Left/Right or Tab.
+    ///
+    /// Each list remembers where it was left, the query is dropped (it was a search of every list, and this is one of
+    /// them), and the row goes back to where that list was.
+    fn question_turn(&mut self, step: isize) {
+        let Some(asking) = self.asking.as_mut() else {
+            return;
+        };
+        let lists = match &asking.question {
+            Question::Select { tabs: Some(tabs), .. } => tabs.names.len(),
+            _ => 0,
+        };
+        if lists == 0 {
+            return;
+        }
+        if asking.filter.is_empty() {
+            if let Some(slot) = asking.left.get_mut(asking.tab) {
+                *slot = Some(asking.selected);
+            }
+        }
+        asking.filter.clear();
+        asking.tab = ((asking.tab as isize + step).rem_euclid(lists as isize)) as usize;
+        let remembered = asking.left.get(asking.tab).copied().flatten();
+        let first = self.question_matches().first().copied().unwrap_or(0);
+        if let Some(asking) = self.asking.as_mut() {
+            asking.selected = remembered.unwrap_or(first);
+        }
+        self.question_clamp();
+    }
+
+    /// Keep the selected row inside the list in view: `state["at"]` may point at a row of another list after a
+    /// search of all of them was dropped (`tui.select`'s `backspace`).
+    fn question_clamp(&mut self) {
+        let matches = self.question_matches();
+        let Some(asking) = self.asking.as_mut() else {
+            return;
+        };
+        if !matches.is_empty() && asking.selected >= matches.len() {
+            asking.selected = matches.len() - 1;
+        }
+    }
+
+    // ---- the model's own questions (`request_user_input`, `questions.py`) --------------------------------------- //
+
+    /// Hand the interface the box the runtime asks its questions through
+    /// (`ui.Interactive.question_boxes[session_dir]`, `Agent.user_input`). Without one the interface still shows the
+    /// question, and answering it has nothing to hand the answer to.
+    pub fn attach_questions(&mut self, questions: Arc<freehand_agent::questions::Questions>) {
+        self.questions = Some(questions);
+    }
+
+    /// `tui.InputArea._pending_questions`: the open requests, the ones that do not block the model first.
+    pub fn pending_questions(&self) -> Vec<Value> {
+        self.questions
+            .as_ref()
+            .map(|questions| questions.snapshot())
+            .unwrap_or_default()
+    }
+
+    /// `tui.InputArea._question_text`: the line above the input area while a question waits, and the options and keys
+    /// of the one being answered.
+    ///
+    /// Without an answer box open it shows the first request and says how to open one; with it open, the question of
+    /// `answers.len()`, its options (the typed one marked) and the keys that end it.
+    pub fn question_prompt(&self) -> Vec<String> {
+        let pending = self.pending_questions();
+        if pending.is_empty() {
+            return Vec::new();
+        }
+        let answering = self.answering.as_ref();
+        let request = match answering {
+            Some(answering) => &answering.request,
+            None => &pending[0],
+        };
+        let index = answering.map_or(0, |answering| answering.answers.len());
+        let questions = request
+            .get("questions")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        let Some(question) = questions.get(index) else {
+            return Vec::new();
+        };
+        let number = if questions.len() > 1 {
+            format!(" {}/{}", index + 1, questions.len())
+        } else {
+            String::new()
+        };
+        let heading = if request.get("wait").and_then(Value::as_bool).unwrap_or(false) {
+            "Waiting for your answer"
+        } else {
+            "Question for you"
+        };
+        let title = question.get("title").and_then(Value::as_str).unwrap_or("");
+        let mut out = vec![format!(" ◆ {heading}{number}  {title}")];
+        let Some(answering) = answering else {
+            out.push("   F2 to answer".to_string());
+            return out;
+        };
+        let options: Vec<String> = question
+            .get("options")
+            .and_then(Value::as_array)
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(|option| option.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        for option in &options {
+            let active = &answering.text == option;
+            out.push(format!("   {} {option}", if active { "●" } else { "○" }));
+        }
+        let hint = if options.is_empty() {
+            "Type your answer"
+        } else {
+            "↑↓ select or type"
+        };
+        out.push(format!("   {hint} · Enter confirm · F3 skip request · Esc back"));
+        out
+    }
+
+    /// F2: open the first pending request's answer box (`tui.InputArea._bindings`, filter=typing).
+    fn open_question(&mut self) {
+        let Some(request) = self.pending_questions().into_iter().next() else {
+            return;
+        };
+        self.answering = Some(Answering {
+            request,
+            answers: Vec::new(),
+            text: String::new(),
+        });
+    }
+
+    /// `tui.InputArea._close_question`: back to the message input.
+    fn close_question(&mut self) {
+        self.answering = None;
+    }
+
+    /// ↑ / ↓ in the answer box: the option before or after the one typed, wrapping round (`tui.InputArea._bindings`).
+    fn answer_option(&mut self, step: isize) {
+        let Some(answering) = self.answering.as_mut() else {
+            return;
+        };
+        let options: Vec<String> = answering
+            .request
+            .get("questions")
+            .and_then(Value::as_array)
+            .and_then(|questions| questions.get(answering.answers.len()))
+            .and_then(|question| question.get("options"))
+            .and_then(Value::as_array)
+            .map(|options| {
+                options
+                    .iter()
+                    .filter_map(|option| option.as_str().map(str::to_string))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if options.is_empty() {
+            return;
+        }
+        // Nothing typed yet: ↓ starts at the first option, ↑ at the last (`pos = -1 if step == 1 else 0`).
+        let pos = match options.iter().position(|option| *option == answering.text) {
+            Some(at) => at as isize,
+            None if step == 1 => -1,
+            None => 0,
+        };
+        let next = (pos + step).rem_euclid(options.len() as isize) as usize;
+        answering.text = options[next].clone();
+    }
+
+    /// Enter (take this answer) or F3 (skip the whole request) in the answer box (`tui.InputArea._bindings`).
+    ///
+    /// A request with several questions keeps the box open, showing the next one, until every question has an
+    /// answer. The answers then go back through the box, which sends them as a message or hands them to the call
+    /// that is waiting.
+    fn confirm_answer(&mut self, skip: bool) {
+        let Some(answering) = self.answering.as_mut() else {
+            return;
+        };
+        if !skip {
+            let text = answering.text.trim().to_string();
+            if text.is_empty() {
+                return;
+            }
+            answering.answers.push(text);
+            answering.text.clear();
+            let count = answering
+                .request
+                .get("questions")
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            if answering.answers.len() < count {
+                return;
+            }
+        }
+        let id = answering
+            .request
+            .get("id")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        let answers = answering.answers.clone();
+        let outcome = match self.questions.as_ref() {
+            Some(questions) => questions.answer(&id, if skip { None } else { Some(&answers) }),
+            None => Ok(()),
+        };
+        if let Err(reason) = outcome {
+            // `Questions.answer` raises when the request went away or an answer was empty: it is said, not fatal.
+            self.flash(reason);
+        }
+        self.close_question();
+    }
+
+    /// The message typed into the answer box (`tui.InputArea.answer.insert_text`).
+    fn answer_insert(&mut self, text: &str) {
+        if let Some(answering) = self.answering.as_mut() {
+            answering.text.push_str(text);
+        }
+    }
+
+    /// Keys while the answer box is open. `Some` when the action belonged to the box, `None` for the keys upstream
+    /// leaves ungated (Ctrl-O, Ctrl-L, PgUp/PgDn, a redraw), which the message loop still answers.
+    fn answer_key(&mut self, action: &Action) -> Option<Option<i32>> {
+        match action {
+            Action::Insert(text) => {
+                self.answer_insert(text);
+                Some(None)
+            }
+            // A bracketed paste into the answer box loses its line breaks, as upstream's does (`data.replace("\n", " ")`).
+            Action::Paste(text) => {
+                self.answer_insert(&text.replace('\n', " "));
+                Some(None)
+            }
+            Action::Backspace => {
+                if let Some(answering) = self.answering.as_mut() {
+                    answering.text.pop();
+                }
+                Some(None)
+            }
+            // The answer is one line and the cursor is at its end: Delete, ←/→ and Home/End do nothing.
+            Action::Delete | Action::MoveLeft | Action::MoveRight | Action::MoveHome | Action::MoveEnd => Some(None),
+            Action::AnswerConfirm => {
+                self.confirm_answer(false);
+                Some(None)
+            }
+            Action::SkipQuestion => {
+                self.confirm_answer(true);
+                Some(None)
+            }
+            Action::AnswerPrev => {
+                self.answer_option(-1);
+                Some(None)
+            }
+            Action::AnswerNext => {
+                self.answer_option(1);
+                Some(None)
+            }
+            Action::CloseQuestion | Action::OpenQuestion => {
+                self.close_question();
+                Some(None)
+            }
+            _ => None,
+        }
     }
 
     /// Hand the answer to a question programmatically, as a test or a non-terminal driver does.
@@ -1187,6 +1587,19 @@ impl App {
                     asking.filter.pop();
                     asking.selected = 0;
                 }
+                // Back in one list after a search of every one of them: the row goes back to where that list was
+                // left (`if idx and state["at"] not in idx: state["at"] = left.get(state["tab"], idx[0])`).
+                let empty = self.asking.as_ref().is_some_and(|asking| asking.filter.is_empty());
+                let remembered = self
+                    .asking
+                    .as_ref()
+                    .and_then(|asking| asking.left.get(asking.tab).copied().flatten());
+                if empty {
+                    if let (Some(at), Some(asking)) = (remembered, self.asking.as_mut()) {
+                        asking.selected = at;
+                    }
+                }
+                self.question_clamp();
             }
             Action::HistoryPrev | Action::MenuPrev | Action::PageUp | Action::HelpPrev => {
                 self.question_move(-1, 1);
@@ -1194,6 +1607,9 @@ impl App {
             Action::HistoryNext | Action::MenuNext | Action::PageDown | Action::HelpNext => {
                 self.question_move(1, 1);
             }
+            // ←/→ and Tab walk the picker's lists (`tui.select`'s own bindings), when it has more than one.
+            Action::NextList => self.question_turn(1),
+            Action::PrevList => self.question_turn(-1),
             Action::Submit | Action::MenuCompleteAndSubmit => self.question_choose(),
             // Esc, Ctrl-C and Ctrl-D give the question up (`tui.select.offered`, `tui.select`).
             Action::ArmEsc { .. }
@@ -1358,6 +1774,11 @@ impl App {
         // Upstream cancels the agent first and then finishes the turn, so the runtime has stopped before the screen
         // says it did (`ui.Interactive.send.stopped`).
         self.turn.interrupt();
+        // A question the turn was blocked on is given up with it (`questions.Questions.clear`).
+        if let Some(questions) = self.questions.as_ref() {
+            questions.clear();
+        }
+        self.answering = None;
         self.finish_turn(&json!({"type": "interrupt"}));
     }
 
@@ -1670,10 +2091,24 @@ impl App {
             Vec::new()
         };
         let question = self.question_lines();
+        // The pending `request_user_input` question sits above the input area (`_question_text`'s window). A picker
+        // takes the whole area's place, so nothing of it is drawn while one is open.
+        let prompt = if asking { Vec::new() } else { self.question_prompt() };
+        let answering = self.answering.is_some();
         let mut typed = Vec::new();
         let mut input_cursor_at: Option<(usize, usize)> = None;
         self.input_cursor = None;
-        if !asking && input::accepts_keys(self.mode) {
+        if answering {
+            // `ConditionalContainer(answer, filter=answering)`: the answer box takes the input's row while it is open.
+            let text = self
+                .answering
+                .as_ref()
+                .map(|answering| answering.text.clone())
+                .unwrap_or_default();
+            let cursor_col = 3 + crate::log::cells(&text);
+            typed.push(format!(" › {text}"));
+            input_cursor_at = Some((0, cursor_col.min(width.saturating_sub(1))));
+        } else if !asking && input::accepts_keys(self.mode) {
             let selection = self
                 .input_anchor
                 .map(|anchor| (anchor.min(self.cursor), anchor.max(self.cursor)));
@@ -1717,7 +2152,7 @@ impl App {
         } else {
             self.input_scroll = 0;
         }
-        if !asking && input::accepts_keys(self.mode) && self.input.is_empty() {
+        if !asking && !answering && input::accepts_keys(self.mode) && self.input.is_empty() {
             // `tui.InputArea._layout.placeholder`: the empty input says what /, @ and ! do.
             typed.clear();
             typed.push(" › Ask anything · / commands · @ files".to_string());
@@ -1745,13 +2180,20 @@ impl App {
             let _ = self.log.push(vec![line]);
         }
         footer_state.staging = !stage_lines.is_empty();
-        let chrome = 1 + stage_lines.len() + menu.len() + help.len() + typed.len() + question.len() + status.len();
+        let chrome = 1
+            + stage_lines.len()
+            + menu.len()
+            + help.len()
+            + prompt.len()
+            + typed.len()
+            + question.len()
+            + status.len();
         let log_height = self.layout.height.saturating_sub(chrome);
         let view = self.log.view(log_height);
         let mut lines = self.painted_lines(view);
         if let Some((typed_row, col)) = input_cursor_at {
             // The input is drawn after the log, menu, help panel and before modal questions/footer.
-            let row = lines.len() + menu.len() + help.len() + stage_lines.len() + typed_row;
+            let row = lines.len() + menu.len() + help.len() + stage_lines.len() + prompt.len() + typed_row;
             if row < self.layout.height {
                 self.input_cursor = Some((row, col));
             }
@@ -1771,6 +2213,7 @@ impl App {
         lines.extend(menu);
         lines.extend(help);
         lines.extend(stage_lines);
+        lines.extend(prompt);
         lines.extend(self.painted_lines(typed));
         lines.extend(question);
         lines.extend(status);
@@ -1802,7 +2245,10 @@ impl App {
             status.model.clone()
         };
         let mut state = FooterState::new(model, self.session.effort());
-        state.hint = if self.busy {
+        state.hint = if self.answering.is_some() {
+            // `tui.InputArea._hints`: an answer box says what Enter does, before anything else it could say.
+            Hint::answering()
+        } else if self.busy {
             Hint::busy()
         } else if self.finding.is_active() {
             Hint::finding(false, 0, 0)

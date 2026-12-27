@@ -18,6 +18,62 @@ use std::sync::Mutex;
 
 use crate::commands::Choice;
 
+/// `tui.select`'s tabs: the rows are several lists and one is in view at a time.
+///
+/// ←/→ or Tab move between the lists, so a long list elsewhere is never scrolled through; typing searches all of
+/// them at once and names each row's list. Mirrors `select(tabs=, tab_of=, tab=, across=, subtitle=[...])`: a list
+/// is only worth tabs when there is more than one, so [`Tabs::new`] returns `None` for a single list.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct Tabs {
+    /// The name of each list, in order (`tabs=`).
+    pub names: Vec<String>,
+    /// Which list each choice is in (`tab_of=`), one entry per choice.
+    pub of: Vec<usize>,
+    /// The list in view first (`tab=`).
+    pub start: usize,
+    /// What to say while every list is searched at once (`across=`).
+    pub across: String,
+    /// One subtitle per list, plus one more for the search across them all (`subtitle=[...]`).
+    pub subtitles: Vec<String>,
+}
+
+impl Tabs {
+    /// `tabs if tabs and tab_of and len(tabs) > 1 else None`: one list is not a set of tabs.
+    pub fn new(names: Vec<String>, of: Vec<usize>, start: usize, across: impl Into<String>) -> Option<Tabs> {
+        if names.len() <= 1 || of.is_empty() {
+            return None;
+        }
+        Some(Tabs {
+            start: start.min(names.len() - 1),
+            names,
+            of,
+            across: across.into(),
+            subtitles: Vec::new(),
+        })
+    }
+
+    /// `select(subtitle=[...])`: one subtitle per list, and one more for a search of them all.
+    pub fn with_subtitles(mut self, subtitles: Vec<String>) -> Tabs {
+        self.subtitles = subtitles;
+        self
+    }
+
+    /// The subtitle for a state: while searching across every list the last one, else the one in view
+    /// (`about = subtitle[-1] if searching else subtitle[state["tab"]]`).
+    pub fn subtitle(&self, at: usize, searching: bool) -> String {
+        if self.subtitles.is_empty() {
+            return String::new();
+        }
+        if searching && self.subtitles.len() > self.names.len() {
+            return self.subtitles[self.subtitles.len() - 1].clone();
+        }
+        self.subtitles
+            .get(at)
+            .cloned()
+            .unwrap_or_else(|| self.subtitles[0].clone())
+    }
+}
+
 /// What a command needs from the person (`tui.select`, `tui.secret`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Question {
@@ -30,6 +86,11 @@ pub enum Question {
         initial: usize,
         /// `/resume`, `/undo` and `/effort` pass `filterable=False`; `/model` filters (`ui.py`).
         filterable: bool,
+        /// Several lists, one in view at a time (`tui.select`'s `tabs`/`tab_of`), when the rows are more than one
+        /// list: `/model` groups a connection's models under one tab each.
+        tabs: Option<Tabs>,
+        /// What a list with no rows says (`select(empty=)`); empty means upstream's `nothing matches`.
+        empty: String,
     },
     /// One line typed without being shown (`tui.secret`), for an API key (`ui.Interactive.secret`).
     Secret {
@@ -54,6 +115,8 @@ impl Question {
             choices: choices.to_vec(),
             initial: 0,
             filterable: true,
+            tabs: None,
+            empty: String::new(),
         }
     }
 
@@ -70,6 +133,8 @@ impl Question {
             choices: choices.to_vec(),
             initial,
             filterable: true,
+            tabs: None,
+            empty: String::new(),
         }
     }
 
@@ -81,6 +146,29 @@ impl Question {
             choices: choices.to_vec(),
             initial: 0,
             filterable: false,
+            tabs: None,
+            empty: String::new(),
+        }
+    }
+
+    /// `/model`'s list: one tab per connection, each list's own subtitle, and the search across all of them
+    /// (`ui.Interactive.command`'s `self.select("Model", rows, subtitle=[...], tabs=..., across=...)`).
+    pub fn select_tabs(
+        title: impl Into<String>,
+        subtitle: impl Into<String>,
+        choices: &[Choice],
+        initial: usize,
+        tabs: Option<Tabs>,
+        empty: impl Into<String>,
+    ) -> Question {
+        Question::Select {
+            title: title.into(),
+            subtitle: subtitle.into(),
+            choices: choices.to_vec(),
+            initial,
+            filterable: true,
+            tabs,
+            empty: empty.into(),
         }
     }
 

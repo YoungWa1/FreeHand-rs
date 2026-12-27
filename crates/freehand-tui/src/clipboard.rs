@@ -129,7 +129,8 @@ pub fn copy_to_clipboard(text: &str, env: &mut dyn ClipboardEnv, out: &mut dyn W
             if !env.which(argv[0]) {
                 continue;
             }
-            match env.run(argv, Some(text.as_bytes()), COPY_TIMEOUT) {
+            let payload = helper_input(argv[0], text, cfg!(windows));
+            match env.run(argv, Some(&payload), COPY_TIMEOUT) {
                 Ok(output) if output.success => return Ok(()),
                 // A non-zero exit, a spawn failure or the timeout all stop the chain, as upstream's `break` does.
                 _ => break,
@@ -138,6 +139,27 @@ pub fn copy_to_clipboard(text: &str, env: &mut dyn ClipboardEnv, out: &mut dyn W
     }
     out.write_all(&osc52(text))?;
     out.flush()
+}
+
+/// What a helper is fed on stdin (`text.encode("utf-16" if windows else "utf-8")` in `tui.copy_to_clipboard`).
+///
+/// `clip.exe` reads the console's code page unless the text starts with a UTF-16 byte order mark, so on Windows it
+/// gets UTF-16 with one; every other helper takes UTF-8. The other three are macOS/X11 programs and never Windows'.
+pub fn helper_input(program: &str, text: &str, windows: bool) -> Vec<u8> {
+    if windows && program == "clip" {
+        return utf16_with_bom(text);
+    }
+    text.as_bytes().to_vec()
+}
+
+/// `text.encode("utf-16")`: a byte order mark, then the UTF-16 little-endian units.
+fn utf16_with_bom(text: &str) -> Vec<u8> {
+    let mut out = Vec::with_capacity(2 + text.len() * 2);
+    out.extend_from_slice(&[0xFF, 0xFE]);
+    for unit in text.encode_utf16() {
+        out.extend_from_slice(&unit.to_le_bytes());
+    }
+    out
 }
 
 /// The OSC 52 escape (`tui.OSC`): `ESC ] 52 ; c ; <base64 of the UTF-8 text> BEL`.

@@ -7,7 +7,7 @@
 use std::fmt;
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
 
@@ -171,6 +171,206 @@ pub fn write_settings(data: &Map<String, Value>) -> io::Result<()> {
 
 pub fn write_settings_under(home: &Path, data: &Map<String, Value>) -> io::Result<()> {
     store::atomic_write_json(&paths::settings_path_under(home), &Value::Object(data.clone()))
+}
+
+/// `session.additional_directories` (#968): folders the person added for file completion in this project,
+/// including any that are missing now. `settings` is the loaded settings when the caller has them already.
+pub fn additional_directories(settings: &Map<String, Value>, project: &Path) -> Vec<PathBuf> {
+    let key = project.resolve_self();
+    let saved = settings
+        .get("additional_directories")
+        .and_then(Value::as_object)
+        .and_then(|saved| saved.get(&key))
+        .and_then(Value::as_array);
+    let Some(list) = saved else {
+        return Vec::new();
+    };
+    let mut out: Vec<PathBuf> = Vec::new();
+    for item in list {
+        let Some(text) = item.as_str() else { continue };
+        let path = PathBuf::from(text);
+        // `Path(p).is_absolute()`: a relative entry is ignored, so the picker cannot be moved by a bad edit.
+        if path.is_absolute() && !out.contains(&path) {
+            out.push(path);
+        }
+    }
+    out
+}
+
+/// `session.set_additional_directory`: change the person's file picker without loading configuration from the
+/// added folder. Returns the project's folders after the change.
+///
+/// `raw` is what the person typed: `~` is the home directory, a matching pair of quotes is removed, and the path is
+/// taken relative to `cwd`. Removing is allowed for a folder that is gone; adding needs one that is there.
+pub fn set_additional_directory(
+    project: &Path,
+    cwd: &Path,
+    raw: &str,
+    remove: bool,
+) -> Result<Vec<PathBuf>, SettingsError> {
+    set_additional_directory_under(&paths::home(), project, cwd, raw, remove)
+}
+
+/// [`set_additional_directory`] with FreeHand's home injected, so the write can be tested without touching the
+/// person's settings.
+pub fn set_additional_directory_under(
+    home: &Path,
+    project: &Path,
+    cwd: &Path,
+    raw: &str,
+    remove: bool,
+) -> Result<Vec<PathBuf>, SettingsError> {
+    let mut raw = raw.trim().to_string();
+    if raw.chars().count() >= 2 {
+        let first = raw.chars().next().unwrap_or_default();
+        let last = raw.chars().last().unwrap_or_default();
+        if first == last && (first == '"' || first == '\'') {
+            raw = raw[1..raw.len() - 1].to_string();
+        }
+    }
+    if raw.is_empty() {
+        return Err(SettingsError("Which folder?".to_string()));
+    }
+    let expanded = expand_home(&raw);
+    let joined = if expanded.is_absolute() {
+        expanded.clone()
+    } else {
+        cwd.join(&expanded)
+    };
+    let path =
+        normalize(&joined).ok_or_else(|| SettingsError(format!("Cannot resolve {raw}: the path cannot be read.")))?;
+    let target = match resolve(&path) {
+        Ok(target) => target,
+        Err(error) => {
+            if !remove {
+                return Err(SettingsError(format!("Cannot resolve {raw}: {error}")));
+            }
+            path.clone()
+        }
+    };
+    if !remove && !target.is_dir() {
+        return Err(SettingsError(format!("{} is not a folder.", target.display())));
+    }
+    // `target == project.resolve()`
+    let project_key = project.resolve_self();
+    if !remove && target.to_string_lossy() == project_key {
+        return Err(SettingsError("That is already the project folder.".to_string()));
+    }
+    let mut outcome: Vec<PathBuf> = Vec::new();
+    update_settings_under(home, |data| {
+        let mut saved = data
+            .get("additional_directories")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        let mut paths = additional_directories(data, project);
+        if remove {
+            // A saved folder may now be a link to another entry. Prefer the exact saved path.
+            let entry = if paths.contains(&path) { &path } else { &target };
+            if let Some(index) = paths.iter().position(|known| known == entry) {
+                paths.remove(index);
+            }
+        } else if !paths.contains(&target) {
+            paths.push(target.clone());
+        }
+        let key = project.resolve_self();
+        if paths.is_empty() {
+            saved.remove(&key);
+        } else {
+            saved.insert(
+                key,
+                Value::Array(
+                    paths
+                        .iter()
+                        .map(|path| Value::String(path.to_string_lossy().into_owned()))
+                        .collect(),
+                ),
+            );
+        }
+        data.insert("additional_directories".to_string(), Value::Object(saved));
+        outcome = paths;
+    })
+    .map_err(|error| SettingsError(format!("{error}")))?;
+    Ok(outcome)
+}
+
+/// `session.file_search_roots`: `cwd`, then the folders the person added for this project.
+///
+/// A deleted folder, or one replaced with a link, is left out rather than silently pointing the picker somewhere
+/// else: `path.resolve() == path` is the test the reference uses.
+pub fn file_search_roots(cwd: &Path, project: Option<&Path>) -> Vec<PathBuf> {
+    file_search_roots_with(&load_settings(), cwd, project)
+}
+
+/// [`file_search_roots`] with the settings injected, so the rule is a pure function of its inputs.
+pub fn file_search_roots_with(settings: &Map<String, Value>, cwd: &Path, project: Option<&Path>) -> Vec<PathBuf> {
+    let mut roots = vec![cwd.to_path_buf()];
+    let Some(project) = project else {
+        return roots;
+    };
+    for path in additional_directories(settings, project) {
+        let usable = path.is_dir() && resolve(&path).map(|target| target == path).unwrap_or(false);
+        if usable && !roots.contains(&path) {
+            roots.push(path);
+        }
+    }
+    roots
+}
+
+/// `Path.resolve()` as these keys use it: the canonical path without the `\\?\` prefix Windows adds.
+fn resolve(path: &Path) -> io::Result<PathBuf> {
+    let resolved = path.canonicalize()?;
+    let text = resolved.to_string_lossy().into_owned();
+    Ok(match text.strip_prefix(r"\\?\") {
+        Some(stripped) => PathBuf::from(stripped),
+        None => resolved,
+    })
+}
+
+/// `project.resolve()` for a key: [`resolve`], or the path itself when it does not exist yet.
+trait ResolveSelf {
+    fn resolve_self(&self) -> String;
+}
+
+impl ResolveSelf for Path {
+    fn resolve_self(&self) -> String {
+        resolve(self)
+            .unwrap_or_else(|_| self.to_path_buf())
+            .to_string_lossy()
+            .into_owned()
+    }
+}
+
+/// `Path.expanduser()`: a leading `~` or `~/` is the home directory.
+fn expand_home(raw: &str) -> PathBuf {
+    if raw == "~" {
+        return paths::user_home();
+    }
+    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
+        return paths::user_home().join(rest);
+    }
+    PathBuf::from(raw)
+}
+
+/// `os.path.abspath`: make the path absolute and fold `.` and `..` away without touching the disk.
+fn normalize(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    if !path.is_absolute() {
+        return None;
+    }
+    let mut out = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if !out.pop() {
+                    return None;
+                }
+            }
+            other => out.push(other.as_os_str()),
+        }
+    }
+    Some(out)
 }
 
 /// `type(data).__name__` for the "must hold a JSON object" sentence.

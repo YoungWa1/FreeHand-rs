@@ -69,7 +69,7 @@ type SseEventType =
   | "shared" | "title" | "shell_start" | "shell" | "model_call" | "text" | "assistant" | "reasoning"
   | "thought" | "block_end" | "tool_start" | "tool_output" | "tool_end" | "tool" | "compaction_start"
   | "compaction" | "context_edit" | "finish" | "changes" | "external" | "flags" | "interrupt" | "stopping"
-  | "retry" | "retry_end" | "transport_fallback" | "turn_end";
+  | "retry" | "retry_end" | "transport_fallback" | "turn_end" | "questions_changed";
 
 /**
  * One event of the stream, as app.ts show()/showEvent() read it. The server sends a flat JSON object per event and
@@ -117,6 +117,8 @@ interface SseEvent {
   files?: { added?: number; deleted?: number; [key: string]: unknown }[];
   /** `user` / `returned`: attachments; the count on some events is a number instead (see above, hence any). */
   images?: any;
+  /** `returned`: the id of the queued message coming back to the input (ackReturns in state.ts). */
+  return_id?: string;
   pics?: string[];
   pictures?: string[];
   returned_images?: unknown[];
@@ -128,6 +130,8 @@ interface SseEvent {
   snapshot?: Record<string, unknown>;
   resumed?: boolean;
   history?: SseEvent[];
+  /** `turn_end`: the journal snapshot could not be written beside the turn's end. */
+  snapshot_warning?: string;
 }
 
 // ---- the desktop shell's preload bridge (desktop/src/preload.ts -> window.freehandDesktop) ------------------------
@@ -214,6 +218,10 @@ type FreehandWelcomeMotion = (box: Element) => boolean;
 interface FreehandStorage {
   /** Send what is pending; false while it cannot be saved (see `error`). */
   flush(leaving?: boolean): Promise<boolean>;
+  /** A queued message came back to the input: keep the draft and tell the service the return arrived (state.ts). */
+  ackReturns(sid: string | null, ids: string[], draft: Record<string, unknown>): void;
+  /** Whether this browser's stored draft is what the page just imported, so the return may be skipped for it. */
+  importedReturn(id: string | undefined, key: string, sid: string | null, current: unknown): boolean;
   readonly error: string;
 }
 

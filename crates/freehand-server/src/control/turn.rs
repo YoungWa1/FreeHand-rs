@@ -2,6 +2,21 @@
 
 use super::*;
 
+/// `osutil.NO_BASH`: why a turn cannot start on Windows without Git Bash. Same sentence `cli.windows_problem`
+/// prints (`freehand-cli`); duplicated because that crate's copy is private.
+pub const NO_BASH: &str = "no bash was found. Install Git for Windows (https://gitforwindows.org), which brings Git \
+                           Bash, or set FREEHAND_BASH to the full path of bash.exe";
+
+/// `osutil.find_bash()`: whether the model's commands have a shell to run in. On Windows that is Git Bash
+/// (`FREEHAND_BASH`, then Git for Windows' install directories, then `PATH`); elsewhere the bash tool has its own
+/// fallbacks and the check is not made at all (`control.Controller.send` only asks on Windows).
+fn has_bash() -> bool {
+    if !cfg!(windows) {
+        return true;
+    }
+    freehand_agent::bash::locate_bash(&|name| std::env::var_os(name), &|path| path.is_file()).is_some()
+}
+
 impl Controller {
     /// `control.Controller.turn`: start a turn, or queue the message behind the running one.
     ///
@@ -85,6 +100,13 @@ impl Controller {
                     "The model is working on this session in another Freehand window or terminal. \
                      Your message stays in the input: send it once that turn is done.",
                 ))
+            } else if cfg!(windows) && !has_bash() {
+                // `control.Controller.send` (0.2.0): `if osutil.WINDOWS and not osutil.find_bash(): raise
+                // ControlError(f"Freehand needs Git Bash: {osutil.NO_BASH}. Then restart Freehand and send again.")`
+                // — the model's commands run in Git Bash, so a turn with no shell would only fail at its first tool.
+                Decision::Refused(control_error(format!(
+                    "Freehand needs Git Bash: {NO_BASH}. Then restart Freehand and send again."
+                )))
             } else if let Some(failure) = runtime.failure.clone() {
                 Decision::Refused(agent_error(failure))
             } else if let Some(mut agent) = runtime.agent.take() {
@@ -246,6 +268,13 @@ impl Controller {
             runtime.stopping = true;
             first
         };
+        // `control.Controller.interrupt` (0.2.0): stopping drops every open question — an answer to one of them
+        // would otherwise queue a message behind a turn that is ending. Done after the runtime lock is released:
+        // clearing notifies the page, which re-reads `state()` and so takes that lock again (upstream's `RLock`
+        // is reentrant; this one is not).
+        if let Some(questions) = self.questions.get() {
+            questions.clear();
+        }
         if first {
             self.emit(json!({ "type": "stopping" }));
         }
@@ -738,7 +767,10 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
     let mut next = Some((text, images, Vec::<Value>::new()));
     while let Some((message, message_images, pending_parts)) = next.take() {
-        let _session_lock = match agent.lock_session() {
+        // Dropped before `finish_work` on the early-return paths below: `finish_work` makes the controller idle,
+        // and a `send` that arrives at that moment must not see the lock still held by this (finished) turn —
+        // upstream's lock lives inside `submit()`, so it is released before `work` goes idle (0.2.0).
+        let session_lock = match agent.lock_session() {
             Ok(lock) => lock,
             Err(error) => {
                 this.emit(json!({
@@ -886,6 +918,12 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
             "status": status,
             "summary": summary,
             "elapsed_s": elapsed_s,
+            // `control.Controller.turn` (0.2.0): `"snapshot_warning": self.snaps.disabled if gate.expired else
+            // None` — the page warns that undo is off for this turn when its command waited out the snapshot's
+            // budget. The `expired` flag lives on `snapshots.CheckpointGate` in `freehand-workbench`; the agent's
+            // tool gate is `freehand_agent::agent::ToolsGate`, which has none, so this port cannot report an
+            // expiry and always answers `null` (recorded as a divergence in the report).
+            "snapshot_warning": Value::Null,
         }));
         // `control.Controller.work`: after `turn_end`, observational only.
         if let Some(hooks) = agent.hooks.as_ref() {
@@ -903,13 +941,36 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
         if status == "error" {
             break;
         }
+        // `control.Controller.work` (0.2.0): a model or effort chosen while this turn ran is applied **before** the
+        // next follow-up is taken, so a switch that cannot be made hands that follow-up back unsent instead of
+        // running it under a model the person no longer has.
+        let changed = {
+            let runtime = this.lock_runtime();
+            !runtime.pending.is_empty()
+        };
+        if changed {
+            if let Some(problem) = this.apply_pending() {
+                // `finished = True; self._finish_work(problem); return`: the follow-up the person queued stays
+                // unsent and goes back to the input with the reason in `idle`'s `problem`.
+                drop(session_lock);
+                finish_work(&this, agent, Some(problem));
+                return;
+            }
+        }
         if let Some((text, images, mode, parts)) = take_queued_next(&this, &agent) {
-            emit_queued_user(&this, &text, &images, &parts, &mode);
+            emit_queued_user(&this, &text, &images, &parts, &mode, changed);
             next = Some((text, images, parts));
+        } else {
+            // `control.Controller.work` (0.2.0): no gap for a reply to queue between the last drain and going idle.
+            drop(session_lock);
+            finish_work(&this, agent, None);
+            return;
         }
     }
     this.mark_journal();
-    finish_turn(&this, agent);
+    // `finally: if not finished: with self.lock: self._finish_work()` — the loop only falls out of a `break` here
+    // (a failed, cancelled or unsendable turn); every other exit above already finished the work and returned.
+    finish_work(&this, agent, None);
 }
 
 /// `control.Controller.work`: the next message after a turn ends — a steered message still in the inbox first (the
@@ -945,8 +1006,22 @@ fn take_queued_next(
 }
 
 /// The `user` event that starts a turn whose message waited in the queue (`control.Controller.work`).
-fn emit_queued_user(this: &Arc<Controller>, text: &str, images: &[(String, Vec<u8>)], parts: &[Value], mode: &str) {
+///
+/// `changed` is whether a mid-turn model/effort choice was just applied: the source emits `queue_changed` before the
+/// `user` event so the page's chips and its pending choice are redrawn together (`control.Controller.work`, 0.2.0).
+fn emit_queued_user(
+    this: &Arc<Controller>,
+    text: &str,
+    images: &[(String, Vec<u8>)],
+    parts: &[Value],
+    mode: &str,
+    changed: bool,
+) {
     let entry = this.forget_waiting(text, mode);
+    if changed {
+        let state = this.state();
+        this.emit(json!({ "type": "queue_changed", "state": state }));
+    }
     this.emit(json!({
         "type": "user",
         "text": text,
@@ -973,55 +1048,29 @@ fn parts_to_images(parts: &[Value]) -> Vec<(String, Vec<u8>)> {
         .collect()
 }
 
-/// `work`'s `finally` (`control.Controller.follow_output.read`). The order is the source's: put the agent back, clear the flags, emit
-/// `returned` (read before the clear), then the interrupt receipt, then `idle`.
-pub fn finish_turn(this: &Arc<Controller>, agent: Agent) {
-    // The snapshot wait and `report_changes` run in `work` before its last queue check (2026-12-18 fix), so the
-    // `take_pending` below only has to cover the instant between that check and this lock.
+/// `work`'s `finally` → `_finish_work(problem)` (`control.Controller._finish_work`, 0.2.0). The order is the
+/// source's: a stopping turn drops its questions, the agent goes back, the flags and the queues clear, the un-sent
+/// messages are returned (read before the clear), then the interrupt receipt, then `idle`.
+pub fn finish_work(this: &Arc<Controller>, agent: Agent, problem: Option<String>) {
+    // `if self.stopping: self.questions.clear()` — read under the lock, cleared after it is released: clearing
+    // notifies the page, whose `state()` reads the runtime again (upstream's `RLock` is reentrant, this one is not).
+    if this.lock_runtime().stopping {
+        if let Some(questions) = this.questions.get() {
+            questions.clear();
+        }
+    }
+    // `self.mine()`: this process's own journal writes are not another process's (`watch_once`).
+    this.mark_journal();
     let (returned, interrupted) = {
         let mut runtime = this.lock_runtime();
-        // Taken under the same lock that clears `busy`: a message that raced the very end of the turn goes back to
-        // the input with the deferred queue, instead of staying in the inbox to be delivered (duplicated) by the
-        // next user message.
-        let leftover = agent.take_pending();
+        // `return_waiting()` runs before the queues are cleared and before the agent goes back. It needs the agent
+        // to withdraw the browser's steers from its inbox, so it is handed the one this worker still owns.
+        let returned = return_waiting(&mut runtime, &agent);
         // Put the agent back *before* clearing `busy`: a reader that sees `busy == false` then finds it here.
         runtime.agent = Some(agent);
         runtime.steer = None;
         runtime.busy = false;
         runtime.stopping = false;
-        let mut texts: Vec<String> = runtime.deferred.iter().map(|(text, _, _)| text.clone()).collect();
-        let mut images: Vec<Value> = runtime
-            .deferred
-            .iter()
-            .flat_map(|(_, images, _)| images.iter())
-            .map(|(name, data)| {
-                json!({
-                    "name": name,
-                    "data": base64::engine::general_purpose::STANDARD.encode(data),
-                    "url": Value::Null,
-                })
-            })
-            .collect();
-        for message in leftover {
-            if !texts.contains(&message.text) {
-                texts.push(message.text);
-            }
-            for part in &message.images {
-                if let Some((name, data)) = parts_to_images(std::slice::from_ref(part)).into_iter().next() {
-                    images.push(json!({
-                        "name": name,
-                        "data": base64::engine::general_purpose::STANDARD.encode(data),
-                        "url": Value::Null,
-                    }));
-                }
-            }
-        }
-        let returned = if texts.is_empty() && images.is_empty() {
-            None
-        } else {
-            Some(json!({ "type": "returned", "texts": texts, "images": images }))
-        };
-        // `control.Controller.follow_output.read`: the clear happens after `returned` read what it needed.
         runtime.queued.clear();
         runtime.waiting.clear();
         runtime.deferred.clear();
@@ -1032,8 +1081,9 @@ pub fn finish_turn(this: &Arc<Controller>, agent: Agent) {
     if let Some(event) = returned {
         this.emit(event);
     }
-    // `control.Controller.turn`: what could not be set now that the turn is over is said in `idle`'s `problem`.
-    let problem = this.apply_pending();
+    // `control.Controller.apply_pending`: what could not be set now that the turn is over is said in `idle`'s
+    // `problem`; a problem the caller already has wins (`problem or self.apply_pending()`).
+    let problem = problem.or_else(|| this.apply_pending());
     let state = this.state();
     if let Some(event) = interrupted {
         this.emit(with_state(event, state.clone()));
@@ -1047,6 +1097,77 @@ pub fn finish_turn(this: &Arc<Controller>, agent: Agent) {
     this.emit(idle);
 }
 
+/// `control.Controller.return_waiting` (0.2.0): withdraw the browser's un-sent messages and hand them back to the
+/// input as one `returned` event.
+///
+/// Only the entries still on `waiting` are withdrawn, one per entry: the agent's inbox can also hold the output of a
+/// shared `!command`, which is not a message to give back and must survive for the next call. Withdrawal takes the
+/// newest match, so the walk goes backwards and the draft gets the messages in their original order.
+///
+/// This build's `deferred` also carries steer-mode messages the live socket did not take (upstream's holds queue-mode
+/// ones only), so the newest *queue* entry is the one popped, never a steer.
+fn return_waiting(runtime: &mut Runtime, agent: &Agent) -> Option<Value> {
+    let mut unsent: Vec<(String, Vec<Value>)> = Vec::new();
+    let waiting: Vec<Value> = runtime.waiting.iter().rev().cloned().collect();
+    for entry in waiting {
+        let text: String;
+        let images: Vec<Value>;
+        if entry.get("mode").and_then(Value::as_str) == Some("queue") {
+            // `if not self.deferred: continue` — Stop already returned the follow-ups.
+            let Some(index) = runtime.deferred.iter().rposition(|(_, _, mode)| mode == "queue") else {
+                continue;
+            };
+            let (queued_text, files, _) = runtime.deferred.remove(index);
+            text = queued_text;
+            images = files
+                .iter()
+                .map(|(name, data)| {
+                    let url = freehand_core::tokens::image_part(data)
+                        .and_then(|part| part.get("image_url").cloned())
+                        .unwrap_or(Value::Null);
+                    json!({
+                        "name": name,
+                        "data": base64::engine::general_purpose::STANDARD.encode(data),
+                        "url": url,
+                    })
+                })
+                .collect();
+        } else {
+            text = entry.get("text").and_then(Value::as_str).unwrap_or("").to_string();
+            // `self.agent.withdraw_pending(text)`: `None` when the running call already took it.
+            let Some(parts) = agent.withdraw_pending(&text) else {
+                continue;
+            };
+            let stored = entry
+                .get("images")
+                .and_then(Value::as_array)
+                .cloned()
+                .unwrap_or_default();
+            images = stored
+                .iter()
+                .zip(parts.iter())
+                .map(|(image, part)| {
+                    let url = part.get("image_url").and_then(Value::as_str).unwrap_or("");
+                    json!({
+                        "name": image.get("name").cloned().unwrap_or_else(|| json!("image")),
+                        "data": url.split_once(',').map(|(_, data)| data).unwrap_or(""),
+                        "url": url,
+                    })
+                })
+                .collect();
+        }
+        unsent.insert(0, (text, images));
+    }
+    if unsent.is_empty() {
+        return None;
+    }
+    Some(json!({
+        "type": "returned",
+        "texts": unsent.iter().map(|(text, _)| Value::String(text.clone())).collect::<Vec<_>>(),
+        "images": unsent.iter().flat_map(|(_, images)| images.iter().cloned()).collect::<Vec<_>>(),
+    }))
+}
+
 impl Controller {
     /// `apply_pending` (`control.Controller.apply_pending`): the model or effort chosen while the turn ran, set now that it is
     /// over. The first refusal stops the rest and is reported as `idle`'s `problem`, exactly as the source.
@@ -1055,9 +1176,16 @@ impl Controller {
             let mut runtime = self.lock_runtime();
             std::mem::take(&mut runtime.pending)
         };
+        // `control.Controller.apply_pending` (0.2.0): `connection = pending.pop("connection", None)` — the saved
+        // connection the model chosen mid-turn belongs to. It is not a setting of its own; it travels with "model".
+        let mut pending = pending;
+        let connection = pending
+            .iter()
+            .position(|(key, _)| key == "connection")
+            .map(|index| pending.remove(index).1)
+            .and_then(|value| value.as_str().map(str::to_string));
         // `control.Controller.apply_pending`: `sorted(pending.items(), key=lambda kv: kv[0] != "model")` — the model goes first because
         // the effort is the model's.
-        let mut pending = pending;
         pending.sort_by_key(|(key, _)| key != "model");
         let settings = self.settings_path.clone();
         for (key, mut value) in pending {
@@ -1069,7 +1197,10 @@ impl Controller {
                 let offered = freehand_session::models::model_efforts_with(&config, None, &cache);
                 value = freehand_session::models::fit_effort(&value, &offered);
             }
-            if let Err(error) = self.configure(&key, value, settings.as_deref()) {
+            // `self.configure(key, value, connection if key == "model" else None, between_turns=True)`: the value is
+            // set now, while the worker still holds `busy`.
+            let with_connection = connection.as_deref().filter(|_| key == "model");
+            if let Err(error) = self.configure(&key, value, with_connection, true, settings.as_deref()) {
                 return Some(match error {
                     RouteError::Api { payload, .. } => {
                         payload.get("error").and_then(Value::as_str).unwrap_or("").to_string()
@@ -1298,17 +1429,30 @@ pub fn observed_event(kind: &str, data: &Value) -> Option<Value> {
             "args": data.get("args").cloned().unwrap_or(Value::Null),
         })),
         "tool_end" => {
+            let name = data.get("name").cloned().unwrap_or(Value::Null);
             let output = match data.get("result") {
                 Some(Value::String(text)) => text.clone(),
                 Some(other) => serde_json::to_string(other).unwrap_or_default(),
                 None => String::new(),
             };
+            let mut ok = true;
+            let mut status = String::new();
+            let mut output = output;
+            if name.as_str() == Some("request_user_input") {
+                // `control.Controller.observe` (0.2.0): `questions.receipt(output)` — the label and the body the page
+                // shows for a `request_user_input` result, and `ok = bool(status)`, so a result with no label (an
+                // unknown tool, a validation refusal) is drawn as a failure.
+                let (label, body) = freehand_agent::questions::receipt(&output);
+                ok = !label.is_empty();
+                status = label;
+                output = body;
+            }
             Some(json!({
                 "type": "tool_end",
-                "name": data.get("name").cloned().unwrap_or(Value::Null),
+                "name": name,
                 "output": clip(&output),
-                "ok": true,
-                "status": "",
+                "ok": ok,
+                "status": status,
             }))
         }
         // A subtask child's streamed activity becomes live output on the running subtask tool call.
@@ -1447,5 +1591,49 @@ mod tests {
             .unwrap_or_default();
         apply_live_context_prompt(&mut cfg, &settings);
         assert_eq!(cfg, Value::Null);
+    }
+
+    /// `control.Controller.observe` (0.2.0): a `request_user_input` result is shown through `questions.receipt`,
+    /// and `ok` is false when the receipt has no label (an unknown tool, a validation refusal).
+    #[test]
+    fn a_request_user_input_tool_end_carries_its_receipt() {
+        let waiting = observed_event(
+            "tool_end",
+            &json!({
+                "name": "request_user_input",
+                "result": "{\"status\":\"pending\",\"request_id\":\"abc123\"}",
+            }),
+        )
+        .expect("tool_end");
+        assert_eq!(waiting["type"], "tool_end");
+        assert_eq!(waiting["status"], "Asked");
+        assert_eq!(waiting["output"], "Sent to the conversation");
+        assert_eq!(waiting["ok"], true, "a labelled receipt is a success");
+
+        let answered = observed_event(
+            "tool_end",
+            &json!({
+                "name": "request_user_input",
+                "result": "{\"status\":\"answered\",\"answers\":[{\"question\":\"Which?\",\"answer\":\"B\"}]}",
+            }),
+        )
+        .expect("tool_end");
+        assert_eq!(answered["status"], "Answered");
+        assert_eq!(answered["output"], "Which? → B");
+
+        // `ok = bool(status)`: no label means the call produced no usable result.
+        let unknown = observed_event(
+            "tool_end",
+            &json!({ "name": "request_user_input", "result": "unknown tool request_user_input" }),
+        )
+        .expect("tool_end");
+        assert_eq!(unknown["status"], "");
+        assert_eq!(unknown["output"], "unknown tool request_user_input");
+        assert_eq!(unknown["ok"], false);
+
+        // Any other tool keeps the plain shape this build always had.
+        let bash = observed_event("tool_end", &json!({ "name": "bash", "result": "out" })).expect("tool_end");
+        assert_eq!(bash["ok"], true);
+        assert_eq!(bash["status"], "");
     }
 }

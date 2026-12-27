@@ -46,26 +46,45 @@ fn home_dir() -> Option<PathBuf> {
 /// `auth.google_credentials_file()` (`auth.google_credentials_file`).
 ///
 /// `GOOGLE_APPLICATION_CREDENTIALS` wins wherever it is set (the path is returned even when it does not exist, so
-/// [`problem`] can name it). Otherwise Windows reads `%APPDATA%\gcloud\application_default_credentials.json` and every
-/// other platform `$CLOUDSDK_CONFIG` or `~/.config/gcloud/...`; the file is returned only when it is a file, which is
-/// `found if found.is_file() else None` upstream.
+/// [`problem`] can name it). Otherwise `$CLOUDSDK_CONFIG` names the directory — on Windows too, as google-auth reads
+/// it (0.2.0) — and with neither set Windows reads `%APPDATA%\gcloud\...` while every other platform reads
+/// `~/.config/gcloud/...`. The file is returned only when it is a file, which is `found if found.is_file() else None`
+/// upstream.
 pub fn credentials_file() -> Option<PathBuf> {
     if let Some(named) = std::env::var_os("GOOGLE_APPLICATION_CREDENTIALS").filter(|value| !value.is_empty()) {
         return Some(expand_user(&named.to_string_lossy()));
     }
-    let root = if cfg!(windows) {
-        match std::env::var_os("APPDATA").filter(|value| !value.is_empty()) {
-            Some(appdata) => PathBuf::from(appdata).join("gcloud"),
-            None => home_dir()?.join("AppData").join("Roaming").join("gcloud"),
-        }
-    } else {
-        match std::env::var_os("CLOUDSDK_CONFIG").filter(|value| !value.is_empty()) {
-            Some(config) => PathBuf::from(config),
-            None => home_dir()?.join(".config").join("gcloud"),
-        }
-    };
+    let root = credentials_root(
+        std::env::var_os("CLOUDSDK_CONFIG").filter(|value| !value.is_empty()),
+        std::env::var_os("APPDATA").filter(|value| !value.is_empty()),
+        home_dir(),
+        cfg!(windows),
+    )?;
     let found = root.join("application_default_credentials.json");
     found.is_file().then_some(found)
+}
+
+/// The directory [`credentials_file`] looks in, as a function of the environment so the precedence is testable.
+///
+/// Upstream's order is the same everywhere now: `$CLOUDSDK_CONFIG`, then the platform's default (`%APPDATA%\gcloud` on
+/// Windows, `~/.config/gcloud` elsewhere). Before 0.2.0 Windows ignored `CLOUDSDK_CONFIG`, which sent a person who had
+/// pointed gcloud elsewhere to the wrong credentials file.
+fn credentials_root(
+    cloudsdk_config: Option<std::ffi::OsString>,
+    appdata: Option<std::ffi::OsString>,
+    home: Option<PathBuf>,
+    windows: bool,
+) -> Option<PathBuf> {
+    if let Some(config) = cloudsdk_config {
+        return Some(PathBuf::from(config));
+    }
+    if windows {
+        return match appdata {
+            Some(appdata) => Some(PathBuf::from(appdata).join("gcloud")),
+            None => Some(home?.join("AppData").join("Roaming").join("gcloud")),
+        };
+    }
+    Some(home?.join(".config").join("gcloud"))
 }
 
 /// `google.auth._get_application_default_credential_from_file` 的轻量校验：解析 JSON 对象并核对 `type` 与其必填
@@ -145,5 +164,38 @@ mod tests {
         let home = home_dir().expect("HOME or USERPROFILE is set in tests");
         assert_eq!(expanded, home.join("gcloud").join("credentials.json"));
         assert_eq!(expand_user("~someone/creds"), PathBuf::from("~someone/creds"));
+    }
+
+    /// 0.2.0 (`#912`/`#913`'s sibling in auth.py): `$CLOUDSDK_CONFIG` names the gcloud directory on Windows too, as
+    /// google-auth reads it. The platform default is used only when it is not set.
+    #[test]
+    fn cloudsdk_config_wins_over_the_platform_default_everywhere() {
+        let home = PathBuf::from("/home/person");
+        let appdata = std::ffi::OsString::from("C:\\Users\\person\\AppData\\Roaming");
+        let config = std::ffi::OsString::from("D:\\gcloud-config");
+        // Windows: CLOUDSDK_CONFIG first, %APPDATA%\gcloud otherwise, then the home fallback.
+        assert_eq!(
+            credentials_root(Some(config.clone()), Some(appdata.clone()), Some(home.clone()), true),
+            Some(PathBuf::from("D:\\gcloud-config"))
+        );
+        assert_eq!(
+            credentials_root(None, Some(appdata.clone()), Some(home.clone()), true),
+            Some(PathBuf::from("C:\\Users\\person\\AppData\\Roaming").join("gcloud"))
+        );
+        assert_eq!(
+            credentials_root(None, None, Some(home.clone()), true),
+            Some(home.join("AppData").join("Roaming").join("gcloud"))
+        );
+        // POSIX: unchanged — CLOUDSDK_CONFIG, else ~/.config/gcloud.
+        assert_eq!(
+            credentials_root(Some(config), Some(appdata), Some(home.clone()), false),
+            Some(PathBuf::from("D:\\gcloud-config"))
+        );
+        assert_eq!(
+            credentials_root(None, None, Some(home.clone()), false),
+            Some(home.join(".config").join("gcloud"))
+        );
+        // Nothing to build a path from: no directory, so no credentials file.
+        assert_eq!(credentials_root(None, None, None, true), None);
     }
 }

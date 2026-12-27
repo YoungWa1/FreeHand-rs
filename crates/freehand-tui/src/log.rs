@@ -430,6 +430,64 @@ pub fn cell_width(ch: char) -> usize {
     ch.width().unwrap_or(0)
 }
 
+/// A styled line: `(style, text)` pairs, as `prompt_toolkit` gives them (`tui.Fragments`).
+pub type Fragments = Vec<(String, String)>;
+
+/// Cell offsets of the non-overlapping matches of *query* in the already-lowercased *text* (`tui.match_cells`).
+///
+/// The whole point of the function, and the reason 0.2.0 added it, is that each gap between two matches is measured
+/// once: the search used to call `get_cwidth(text[:at])` for every hit, which is quadratic in a long line, and the
+/// screen holds every line of the conversation.
+pub fn match_cells(text: &str, query: &str) -> Vec<usize> {
+    let mut starts = Vec::new();
+    if query.is_empty() {
+        return starts;
+    }
+    let width = cells(query);
+    let (mut pos, mut col) = (0usize, 0usize);
+    while let Some(found) = text[pos..].find(query) {
+        let at = pos + found;
+        col += cells(&text[pos..at]);
+        starts.push(col);
+        col += width;
+        pos = at + query.len();
+    }
+    starts
+}
+
+/// Mark the matches [`match_cells`] found, walking the styled line once (`tui.highlight_matches`).
+///
+/// *current* is the cell offset of the match the search is standing on, which is drawn with its own class; the rest
+/// get `class:search`. The style names are upstream's, so a caller that maps them onto ANSI keeps the same shape.
+pub fn highlight_matches(
+    frags: &[(String, String)],
+    starts: &[usize],
+    width: usize,
+    current: Option<usize>,
+) -> Fragments {
+    let mut out: Fragments = Vec::new();
+    let (mut col, mut i) = (0usize, 0usize);
+    for (style, text) in frags {
+        for ch in text.chars() {
+            while i < starts.len() && col >= starts[i] + width {
+                i += 1;
+            }
+            let mark = if i < starts.len() && col >= starts[i] {
+                if Some(starts[i]) == current {
+                    " class:search.current"
+                } else {
+                    " class:search"
+                }
+            } else {
+                ""
+            };
+            out.push((format!("{style}{mark}"), ch.to_string()));
+            col += cell_width(ch);
+        }
+    }
+    out
+}
+
 /// Fold logical lines to `width` cells, keeping a gutter out of the text's share (`ui.gutter`).
 ///
 /// The logical lines carry no prefix. `gutter()` in the original renders the body into `width - mark.cell_len` and
@@ -629,6 +687,66 @@ fn rstrip_end(line: &str, width: usize) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn match_cells_measures_each_gap_once_and_skips_overlaps() {
+        // Two hits: cells 0 and 12 (`hello world hello`).
+        assert_eq!(match_cells("hello world hello", "hello"), vec![0, 12]);
+        // Non-overlapping: `aaaa` holds two `aa`, not three.
+        assert_eq!(match_cells("aaaa", "aa"), vec![0, 2]);
+        // Wide characters count as two cells, so the offset is a cell offset and not a character index.
+        assert_eq!(match_cells("中文abc中文", "abc"), vec![4]);
+        assert_eq!(match_cells("中文中文", "中文"), vec![0, 4]);
+        // Nothing to find, and an empty query (upstream returns before searching).
+        assert_eq!(match_cells("hello", "zzz"), Vec::<usize>::new());
+        assert_eq!(match_cells("hello", ""), Vec::<usize>::new());
+        assert_eq!(match_cells("", "x"), Vec::<usize>::new());
+    }
+
+    #[test]
+    fn highlight_matches_marks_every_match_and_the_one_in_view_apart() {
+        let frags = vec![("class:x".to_string(), "ab cd ab".to_string())];
+        let starts = match_cells("ab cd ab", "ab");
+        assert_eq!(starts, vec![0, 6]);
+        let out = highlight_matches(&frags, &starts, cells("ab"), Some(6));
+        let text: String = out.iter().map(|(_, text)| text.as_str()).collect();
+        assert_eq!(text, "ab cd ab", "the words are untouched");
+        // One fragment per cell, and the two `a`/`b` pairs carry the search classes: the second is `current`.
+        let marked: Vec<(String, String)> = out
+            .iter()
+            .filter(|(style, _)| style.contains("search"))
+            .map(|(style, text)| (style.clone(), text.clone()))
+            .collect();
+        assert_eq!(
+            marked,
+            vec![
+                ("class:x class:search".to_string(), "a".to_string()),
+                ("class:x class:search".to_string(), "b".to_string()),
+                ("class:x class:search.current".to_string(), "a".to_string()),
+                ("class:x class:search.current".to_string(), "b".to_string()),
+            ]
+        );
+        // A styled line split across fragments is walked once, in display order.
+        let split = vec![("a".to_string(), "x".to_string()), ("b".to_string(), "ab".to_string())];
+        let out = highlight_matches(&split, &match_cells("xab", "ab"), 2, None);
+        assert_eq!(
+            out,
+            vec![
+                ("a".to_string(), "x".to_string()),
+                ("b class:search".to_string(), "a".to_string()),
+                ("b class:search".to_string(), "b".to_string()),
+            ]
+        );
+        // No matches: every cell keeps its own style and gains nothing.
+        let plain = vec![("class:x".to_string(), "ab".to_string())];
+        assert_eq!(
+            highlight_matches(&plain, &[], 2, None),
+            vec![
+                ("class:x".to_string(), "a".to_string()),
+                ("class:x".to_string(), "b".to_string()),
+            ]
+        );
+    }
 
     #[test]
     fn terminal_control_sequences_never_reach_the_screen() {

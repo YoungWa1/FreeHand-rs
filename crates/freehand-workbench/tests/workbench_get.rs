@@ -1420,3 +1420,112 @@ fn params_is_true_requires_a_real_boolean() {
     };
     assert!(yes.is_true("confirm"));
 }
+
+// ---------------------------------------------------------------------------------------------------------------
+// 0.2.0: `workbench.git_entry`, the untracked link as a patch, and a folder outside any repository.
+
+#[test]
+fn a_folder_outside_any_repository_answers_that_there_is_none() {
+    if !git_available() {
+        return;
+    }
+    let scratch = Scratch::new("norepo");
+    let home = scratch.dir("home");
+    let plain = scratch.dir("plain");
+    let mut host = FakeHost::new(home);
+    session_at(&mut host, &plain);
+    let value = call(&host, "git", &[("session", "s1")]).expect("no repository is not an error");
+    assert_eq!(value, json!({"repo": false}));
+    // Inside a repository the panel's state is what it always was.
+    let repo = git_repo(&scratch, "repo");
+    let mut host = FakeHost::new(scratch.dir("home2"));
+    session_at(&mut host, &repo);
+    let value = call(&host, "git", &[("session", "s1")]).expect("git status");
+    assert!(value.get("repo").is_none(), "{value}");
+    assert!(value["files"].is_array(), "{value}");
+}
+
+#[test]
+fn git_entry_keeps_the_link_and_refuses_what_is_not_inside_the_repository() {
+    let scratch = Scratch::new("entry");
+    let root = scratch.dir("repo");
+    // A plain path inside is returned as it stands, and so is the root itself.
+    let inside_entry = freehand_workbench::workbench::git_entry(&root, "src/main.rs").expect("inside");
+    assert!(
+        inside_entry.ends_with("src/main.rs") || inside_entry.ends_with("src\\main.rs"),
+        "{inside_entry:?}"
+    );
+    assert!(
+        freehand_workbench::workbench::git_entry(&root, ".").is_ok(),
+        "the root itself"
+    );
+    // A link's target may be missing or outside the repository: the entry is never resolved.
+    assert!(
+        freehand_workbench::workbench::git_entry(&root, "dangling-link").is_ok(),
+        "a dangling link is still an entry Git tracks"
+    );
+
+    for refused in ["../outside", "a/../../b"] {
+        let error = failure(freehand_workbench::workbench::git_entry(&root, refused).map(|_| Value::Null));
+        assert_eq!(error.status, 403, "{refused}");
+        assert_eq!(error.message, "That path is outside this working folder.", "{refused}");
+    }
+    // An absolute path outside the root replaces it, as `Path.__truediv__` does.
+    let outside = scratch.dir("elsewhere").join("x.txt");
+    let error =
+        failure(freehand_workbench::workbench::git_entry(&root, &outside.to_string_lossy()).map(|_| Value::Null));
+    assert_eq!(error.status, 403, "{outside:?}");
+    // A control character is not a path at all.
+    let error = failure(freehand_workbench::workbench::git_entry(&root, "a\u{1}b").map(|_| Value::Null));
+    assert_eq!(error.status, 400);
+    assert_eq!(error.message, "Invalid path.");
+}
+
+#[cfg(unix)]
+#[test]
+fn git_entry_refuses_a_folder_that_is_itself_a_link() {
+    let scratch = Scratch::new("entrylink");
+    let root = scratch.dir("repo");
+    let outside = scratch.dir("elsewhere");
+    let link = root.join("linked");
+    std::os::unix::fs::symlink(&outside, &link).expect("symlink");
+    let error = failure(freehand_workbench::workbench::git_entry(&root, "linked/file.txt").map(|_| Value::Null));
+    assert_eq!(error.status, 403);
+    assert_eq!(error.message, "Git does not traverse symbolic links.");
+}
+
+#[test]
+fn a_changed_link_is_shown_as_the_link_and_not_as_its_target() {
+    if !git_available() {
+        return;
+    }
+    let scratch = Scratch::new("linkdiff");
+    let home = scratch.dir("home");
+    let repo = git_repo(&scratch, "repo");
+    let link = repo.join("shortcut");
+    if !make_symlink(Path::new("tracked.txt"), &link) {
+        return; // a platform that will not create one has nothing to show here
+    }
+    let mut host = FakeHost::new(home);
+    session_at(&mut host, &repo);
+    let value = call(
+        &host,
+        "git-diff",
+        &[("session", "s1"), ("path", "shortcut"), ("untracked", "1")],
+    )
+    .expect("the link as a diff");
+    assert_eq!(value["patch"], json!("+tracked.txt"), "{value}");
+    assert_eq!(value["path"], json!("shortcut"));
+}
+
+/// Create a link to *target* at *link*, or answer `false` where the account may not (`docs/06` X E5).
+fn make_symlink(target: &Path, link: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        std::os::unix::fs::symlink(target, link).is_ok()
+    }
+    #[cfg(windows)]
+    {
+        std::os::windows::fs::symlink_file(target, link).is_ok()
+    }
+}

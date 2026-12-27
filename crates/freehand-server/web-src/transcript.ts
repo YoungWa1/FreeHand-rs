@@ -39,7 +39,12 @@ interface ViewState {
   sent: any[];
   files: any[];
   commands: any[];
-  projectsShown: number;
+  /** The sidebar's own page (a project's sessions, all projects, all conversations), or null for the tree. */
+  sidebar?: any;
+  /** The project being opened, so a second choice can wait for the first (loadOverview in sessions-panel.ts). */
+  going?: any;
+  /** The events of the journal on screen, as the last history snapshot described them (appendHistory in app.ts). */
+  replayed?: any;
   busyIds: Set<string> | null;
   changes: any;
   retry: any;
@@ -51,7 +56,6 @@ interface ViewState {
   sendMode: string;
   folded: Set<string>;
   sectionsFolded: Set<string>;
-  unfolded: Set<any>;
   next: any;
   replaying: boolean;
   clock: number;

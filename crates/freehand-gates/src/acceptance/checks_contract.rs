@@ -358,7 +358,7 @@ pub(super) fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
     let web = repo.root.join("crates/freehand-server/web");
     let Some(up) = upstream_root(root) else {
         return bad(
-            "上游 baseline（vendor/freehand-0.1.6）缺失，无法比对 vendored web/ 与上游的 SHA256",
+            "上游 baseline（vendor/freehand-<UPSTREAM.lock version>）缺失，无法比对 vendored web/ 与上游的 SHA256",
             "static",
         );
     };

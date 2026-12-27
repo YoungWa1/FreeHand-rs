@@ -15,6 +15,14 @@ use freehand_tui::layout::Layout;
 use freehand_tui::log::cells;
 use serde_json::{json, Value};
 
+/// What Ctrl-V says with nothing on the clipboard (`ui.Interactive.paste_image`): only macOS is told about Cmd+V.
+/// 0.2.0 dropped that aside everywhere else, where the modifier is Ctrl and the sentence would be wrong.
+const NO_IMAGE: &str = if cfg!(target_os = "macos") {
+    "No image on the clipboard (Cmd+V pastes text)"
+} else {
+    "No image on the clipboard"
+};
+
 /// A turn whose events the test pushes by hand, in order.
 #[derive(Clone, Default)]
 struct Script {
@@ -539,10 +547,7 @@ fn ctrl_v_inserts_the_token_the_driver_read_from_the_clipboard() {
 
     // A second Ctrl-V with nothing left on the clipboard falls back to the upstream sentence.
     app.key(Action::PasteImage);
-    assert_eq!(
-        app.flash.as_ref().expect("a flash is set").0,
-        "No image on the clipboard (Cmd+V pastes text)"
-    );
+    assert_eq!(app.flash.as_ref().expect("a flash is set").0, NO_IMAGE);
     assert_eq!(
         app.input, "[Image #1] ",
         "the input is unchanged when there is no image"
@@ -557,7 +562,7 @@ fn ctrl_v_says_the_upstream_sentence_when_there_is_no_image() {
     assert_eq!(app.input, "before ", "a refused paste leaves the message alone");
     assert_eq!(
         app.flash.as_ref().expect("a flash is set").0,
-        "No image on the clipboard (Cmd+V pastes text)",
+        NO_IMAGE,
         "the wording is `ui.Interactive.activity`"
     );
 }

@@ -39,7 +39,7 @@ use std::io::{self, Read as _, Seek as _};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use axum::http::StatusCode;
@@ -49,6 +49,7 @@ use serde_json::{json, Map, Value};
 use sha2::{Digest, Sha256};
 
 use freehand_agent::agent::{tools_gate_after, Agent, Control, RunOutcome, SteerHandle, ToolsGate};
+use freehand_agent::questions::Questions;
 use freehand_agent::send_client::credentials_problem;
 use freehand_agent::transcript::{py_dumps_indent, save_meta, save_transcript};
 use freehand_agent::turn::ModelClient;
@@ -353,6 +354,22 @@ pub struct Controller {
     /// The turn engine's [`ModelClient`] (H1): built on the first turn and reused by the later ones, as long as the
     /// config that shapes a client does not change (see [`Controller::turn_client`]).
     turn_client: Mutex<Option<(String, Arc<dyn ModelClient>)>>,
+    /// `self.questions` (`control.Controller.__init__`, 0.2.0): the host's `request_user_input` collector.
+    ///
+    /// Created by [`Controller::install_user_input`] rather than in a constructor because its two callbacks
+    /// (`questions_changed` and `send`) need an `Arc<Controller>`: upstream's `threading.RLock` and its bound methods
+    /// come for free there, while a Rust value cannot hold a strong reference to itself. A controller no interface
+    /// installed it on (ACP, or a test) answers `questions: []` in [`Controller::state`], which is what an upstream
+    /// collector with nothing pending answers too.
+    questions: OnceLock<Arc<Questions>>,
+    /// `self.pending_returns` (`control.Controller.__init__`, 0.2.0): the `returned` events the page may not have
+    /// seen yet. A tab can leave before a follow-up is returned, so the next page load hands them back with its
+    /// cursor (`opening_history`).
+    pending_returns: Mutex<Vec<Value>>,
+    /// `self._file_reverts` (`control.Controller.__init__`, 0.2.0): `before` snapshot -> `(expected, paths)` for
+    /// `put_back(recovery)`. Several single-file reverts can be visible at once; the forced rewind's own recovery
+    /// slot (`snapshots.overwritten`) is never used for them. Insertion-ordered and capped at 16, like the source.
+    file_reverts: Mutex<Vec<(String, (String, Vec<String>))>>,
 }
 
 #[derive(Debug, Default)]
@@ -460,6 +477,9 @@ impl Controller {
             fresh: AtomicBool::new(fresh),
             mcp_names: Mutex::new(None),
             mcp_refresh: Mutex::new(None),
+            questions: OnceLock::new(),
+            pending_returns: Mutex::new(Vec::new()),
+            file_reverts: Mutex::new(Vec::new()),
         };
         controller.mark_journal();
         controller
@@ -497,6 +517,9 @@ impl Controller {
             fresh: AtomicBool::new(true),
             mcp_names: Mutex::new(None),
             mcp_refresh: Mutex::new(None),
+            questions: OnceLock::new(),
+            pending_returns: Mutex::new(Vec::new()),
+            file_reverts: Mutex::new(Vec::new()),
         }
     }
 
@@ -531,6 +554,9 @@ impl Controller {
             fresh: AtomicBool::new(true),
             mcp_names: Mutex::new(None),
             mcp_refresh: Mutex::new(None),
+            questions: OnceLock::new(),
+            pending_returns: Mutex::new(Vec::new()),
+            file_reverts: Mutex::new(Vec::new()),
         }
     }
 
@@ -593,6 +619,88 @@ impl Controller {
     /// `control.Controller.mcp_refresh`: ACP's note when a loaded session's MCP list changed.
     pub fn set_mcp_refresh(&self, text: Option<String>) {
         *self.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner) = text;
+    }
+
+    /// `Controller.__init__(user_input=True)` (`control.Controller.__init__`, 0.2.0): install the host's question
+    /// collector, so a `request_user_input` call reaches this interface and an answer becomes a user message.
+    ///
+    /// Takes `&Arc<Self>` because the collector's two callbacks (`questions_changed`, and `send` for a late answer)
+    /// call back into this controller. Only an interface that can collect answers installs it: the web hub does
+    /// (`server.Hub.controller`, `server.Hub.create`), ACP does not.
+    pub fn install_user_input(self: &Arc<Self>) {
+        if self.questions.get().is_some() {
+            return;
+        }
+        let changed = {
+            let weak = Arc::downgrade(self);
+            move || {
+                if let Some(controller) = weak.upgrade() {
+                    controller.questions_changed();
+                }
+            }
+        };
+        let send = {
+            let weak = Arc::downgrade(self);
+            move |text: &str| match weak.upgrade() {
+                // `self.send(text, [], "steer")`: a late answer is a new user message, not a second tool result.
+                Some(controller) => {
+                    controller
+                        .send(text, Vec::new(), "steer")
+                        .map(|_| ())
+                        .map_err(|error| match error {
+                            RouteError::Api { payload, .. } => payload
+                                .get("error")
+                                .and_then(Value::as_str)
+                                .unwrap_or("The reply could not be sent.")
+                                .to_string(),
+                            RouteError::Settings { message } => message,
+                        })
+                }
+                None => Err("This session is no longer open.".to_string()),
+            }
+        };
+        let questions = Arc::new(Questions::new(changed, send));
+        // `self.agent.user_input = self.questions`: the tool is offered only when an interface can answer it.
+        {
+            let mut runtime = self.lock_runtime();
+            if let Some(agent) = runtime.agent.as_mut() {
+                agent.install_user_input(Arc::clone(&questions));
+            }
+        }
+        let _ = self.questions.set(questions);
+    }
+
+    /// `self.questions.snapshot()`: the open `request_user_input` requests, the ones that do not block first.
+    pub fn questions(&self) -> Vec<Value> {
+        self.questions
+            .get()
+            .map(|questions| questions.snapshot())
+            .unwrap_or_default()
+    }
+
+    /// `control.Controller.questions_changed` (0.2.0): the pending list changed, so the page re-reads the whole
+    /// state (`{"type": "questions_changed", "state": …}`).
+    pub fn questions_changed(&self) {
+        let state = self.state();
+        self.emit(json!({ "type": "questions_changed", "state": state }));
+    }
+
+    /// `control.Controller.answer` (0.2.0): resolve one `request_user_input` request. `None` is an explicit skip;
+    /// `Some` must answer every question of the request, with no blank.
+    ///
+    /// The state check and the answer are in one critical section upstream (its `RLock` is reentrant, so `send`
+    /// inside `answer` can take it again). Here the runtime mutex is not reentrant and [`Controller::send`] takes it,
+    /// so the `stopping` check is made under the lock and released before the answer.
+    pub fn answer(&self, key: &str, answers: Option<&[String]>) -> Result<(), RouteError> {
+        if self.lock_runtime().stopping {
+            return Err(control_error("This turn is stopping."));
+        }
+        let Some(questions) = self.questions.get() else {
+            // No collector installed: the request cannot exist, which is the source's "no longer pending" answer.
+            return Err(control_error("This question is no longer pending."));
+        };
+        // `questions.answer` raises `ValueError`, which the source turns into a `ControlError`.
+        questions.answer(key, answers).map_err(control_error)
     }
 
     /// `control.Controller.fresh`.
@@ -674,6 +782,10 @@ impl Controller {
                 map.insert("stopping".to_string(), json!(runtime.stopping));
                 map.insert("queued".to_string(), json!(runtime.queued));
                 map.insert("queued_messages".to_string(), json!(runtime.waiting));
+                // `control.Controller.state` (0.2.0): `"questions": self.questions.snapshot()` — the open
+                // `request_user_input` requests the page draws above the input. Read before the runtime lock is
+                // dropped: the collector has its own lock and never calls back while holding it.
+                map.insert("questions".to_string(), Value::Array(self.questions()));
                 // `control.Controller.turn`: `"pending": dict(self.pending)` — a model chosen mid-turn, not yet applied.
                 let mut pending = Map::new();
                 for (key, item) in &runtime.pending {
@@ -698,10 +810,23 @@ impl Controller {
     pub fn emit(&self, event: Value) -> u64 {
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         let incremental = matches!(kind.as_str(), "text" | "reasoning" | "stream" | "tool_output");
+        // `control.Controller.emit` (0.2.0): a `returned` event gets an id and is kept, because a tab can leave
+        // before a follow-up is returned; `opening_history` hands the ones the page never saw back with the cursor.
+        let event = if kind == "returned" {
+            let mut event = event;
+            let return_id = random_hex();
+            if let Value::Object(map) = &mut event {
+                map.insert("return_id".to_string(), Value::String(return_id));
+            }
+            event
+        } else {
+            event
+        };
         let seq;
         {
             // Same lock as `snapshot_cursor_and_history`: a page loading history observes a cut between whole events.
             let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
+            let returned = kind == "returned";
             match kind.as_str() {
                 "text" => {
                     if let Some(delta) = event.get("delta").and_then(Value::as_str) {
@@ -735,7 +860,17 @@ impl Controller {
                 let path = self.dir.join(".state").join("workbench.json");
                 let _ = write_json_atomic(&path, &marker);
             }
+            let kept = if returned { Some(event.clone()) } else { None };
             seq = self.log.emit(event);
+            if let Some(kept) = kept {
+                // `self.pending_returns[event["return_id"]] = event`: the stored copy is the one that was emitted,
+                // `seq` included, so a page that later loads it can tell it apart from the replay buffer.
+                let mut kept = kept;
+                if let Value::Object(map) = &mut kept {
+                    map.insert("seq".to_string(), json!(seq));
+                }
+                lock_or_recover(&self.pending_returns).push(kept);
+            }
         }
         // H-2（2026-12-24）：`text`/`reasoning`/`stream`/`tool_output` 是增量事件，不改变 state() 的会话汇总；
         // 跳过每个 delta 的全量 refresh_state 读盘（只在状态边界事件后刷新），并把文件 I/O 移出 snapshot_order 锁。
@@ -915,10 +1050,17 @@ impl Controller {
             } else {
                 json!({ "history": crate::control::history(&self.dir) })
             };
-            let (said, start, seq) = {
+            let (said, start, seq, returned) = {
                 let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
                 let reply = lock_or_recover(&self.reply);
-                (reply.said.clone(), reply.reply_start, self.log.seq())
+                // `control.Controller.opening_history` (0.2.0): `returned = list(self.pending_returns.values())` —
+                // follow-ups a tab that has left never saw, handed back with the cursor of the page that replaces it.
+                (
+                    reply.said.clone(),
+                    reply.reply_start,
+                    self.log.seq(),
+                    lock_or_recover(&self.pending_returns).clone(),
+                )
             };
             let said = if !said.is_empty() && self.reply_written(start, size) {
                 String::new()
@@ -929,6 +1071,7 @@ impl Controller {
                 if let Value::Object(map) = &mut page {
                     map.insert("said".to_string(), Value::String(said));
                     map.insert("seq".to_string(), json!(seq));
+                    map.insert("returned".to_string(), Value::Array(returned));
                 }
                 return Some(page);
             }
@@ -1475,6 +1618,12 @@ fn setting_identity(config: &Value) -> (String, String, String, String, Value) {
 /// The files that differ between `commit` and the folder now (`changes_since`, `snapshots.Snapshots.changes_since`), as the
 /// rewind lists them before restoring.
 fn changes_of(store: &snapshots::Store, commit: &str) -> Vec<Change> {
+    // `control.Controller.rewind` (0.2.0): `... and self.snaps.has_checkpoint(record["commit"])`. The message record
+    // outlives its checkpoint after an undo, and reading an unknown commit as "everything changed since it" would
+    // show — and restore — files nobody asked about.
+    if !store.has_checkpoint(commit).unwrap_or(false) {
+        return Vec::new();
+    }
     let Ok(report) = snapshots::changes(store, Some(commit), None) else {
         return Vec::new();
     };
@@ -1593,6 +1742,14 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
             }
         }
     }
+    // `Hub.overview` (0.2.0): `git is asked once where the folder's repository is` (#1083). Its trust, its key
+    // (`project`) and `git` below used to ask three times, and a `git` subprocess is slow to start on Windows.
+    let root = cwd.and_then(|path| git_root(&resolve_path(path)));
+    let project_key = cwd.map(|path| {
+        root.clone()
+            .map(|root| root.to_string_lossy().into_owned())
+            .unwrap_or_else(|| resolve_path(path).to_string_lossy().into_owned())
+    });
     json!({
         "version": hub.version,
         "message_modes": ["steer", "queue"],
@@ -1615,14 +1772,14 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
         "projects": projects,
         "projects_total": total,
         "pinned": pinned,
-        "trust": cwd.and_then(|path| trust_for(path, &settings)),
-        "project": cwd.map(project_key),
+        "trust": project_key.as_deref().and_then(|project| trust_at(project, &settings)),
+        "project": project_key,
         "efforts": efforts,
         "default_efforts": EFFORTS,
         "theme": theme,
         "show_thinking": show_thinking,
         "ready": ready(hub, &settings, &fresh_map),
-        "git": cwd.map(|path| git_root(path).is_some()).unwrap_or(false),
+        "git": root.is_some(),
     })
 }
 

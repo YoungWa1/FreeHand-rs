@@ -343,23 +343,6 @@ fn setup_failure(message: String) -> BashFailure {
     BashFailure::Tool(format!("bash: the tool call failed ({message})"))
 }
 
-/// `CORE_ENV` of `shellenv.CORE_ENV`: the variables `inherit="core"` keeps.
-const CORE_ENV: &[&str] = &[
-    "HOME",
-    "LANG",
-    "LC_ALL",
-    "LC_CTYPE",
-    "LOGNAME",
-    "PATH",
-    "SHELL",
-    "TERM",
-    "TMPDIR",
-    "USER",
-    "TZ",
-    "FREEHAND_HOME",
-    "FREEHAND_SESSION",
-];
-
 /// `DEFAULT_ENV_EXCLUDES` of `shellenv.DEFAULT_ENV_EXCLUDES`: dropped by default (IT-10, `docs/18` L-108); only an explicit `ignore_default_excludes: true` keeps them.
 const DEFAULT_ENV_EXCLUDES: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*"];
 
@@ -434,9 +417,10 @@ fn filter_env(env: Vec<(OsString, OsString)>, policy: Option<&Value>) -> Vec<(Os
         .to_ascii_lowercase();
     let mut out: Vec<(OsString, OsString)> = match inherit.as_str() {
         "none" => Vec::new(),
+        // `CORE_ENV` (+ `WINDOWS_CORE_ENV` on Windows, without case there): `shellenv.filter_env`, 0.2.0.
         "core" => env
             .into_iter()
-            .filter(|(key, _)| CORE_ENV.contains(&key.to_string_lossy().as_ref()))
+            .filter(|(key, _)| freehand_core::shellenv::is_core_env(&key.to_string_lossy()))
             .collect(),
         _ => env,
     };

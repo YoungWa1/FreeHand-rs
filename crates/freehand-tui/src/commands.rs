@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::Arc;
 
-use crate::ask::{Answer, Interaction, Question};
+use crate::ask::{Answer, Interaction, Question, Tabs};
 
 /// A command as the parser sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -357,6 +357,18 @@ impl Choice {
     }
 }
 
+/// One model of another saved connection (`ui.Interactive.other_connection_models`'s `(cid, name, model)`), which
+/// `/model` puts under that connection's tab.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ConnectionModel {
+    /// The connection's id in the saved settings.
+    pub connection: String,
+    /// The connection's name: its tab in `/model`.
+    pub name: String,
+    /// The model that connection lists.
+    pub model: String,
+}
+
 /// One file in `/diff`: its status (`A`/`M`/`D`, as `snapshots.diff` gives it), its path, and its line counts
 /// (`None` for a binary file, which `/diff` prints as `binary`, `ui.Interactive.status`).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -631,6 +643,37 @@ pub trait Session {
     /// The models the service lists; empty when it cannot be asked (`ui.Interactive.models`).
     fn models(&self) -> Vec<String> {
         Vec::new()
+    }
+
+    /// `ui.Interactive.other_connection_models`: the models the *other* saved connections list, each with the id and
+    /// the name of the connection it belongs to. Empty when this build cannot reach another connection, which leaves
+    /// `/model` the one list it always was.
+    fn other_connection_models(&self) -> Vec<ConnectionModel> {
+        Vec::new()
+    }
+
+    /// The name of the connection this session is on, which `/model` draws as its first tab
+    /// (`session.load_settings()["connections"][connection_id]["name"]`). Empty means "This connection".
+    fn connection_name(&self) -> String {
+        String::new()
+    }
+
+    /// `session.models_cache().get("models")`: the synced catalog, read once per picker for the reference prices
+    /// `/model` prints beside each name. `None` when nothing was synced, which leaves the rows without a price.
+    fn model_catalog(&self) -> Option<serde_json::Map<String, serde_json::Value>> {
+        None
+    }
+
+    /// `ui.Interactive.switch_connection`: start this session — which must not have been used yet — on another saved
+    /// connection's model. `Ok` is the lines to print, `Err` the sentence to show.
+    fn switch_connection(&mut self, _connection: &str, _model: &str) -> Result<Vec<String>, String> {
+        Err("This build cannot switch to another connection.".to_string())
+    }
+
+    /// `ui.Interactive.move_connection`: continue this conversation on another saved connection's model, leaving the
+    /// default for new sessions alone. `Ok` is the lines to print, `Err` the sentence to show.
+    fn move_connection(&mut self, _connection: &str, _name: &str, _model: &str) -> Result<Vec<String>, String> {
+        Err("This build cannot switch to another connection.".to_string())
     }
 
     /// Switch APIs for a gateway (`Agent.switch_api`, `ui.Interactive.models`): the API's name when it did, `Err` with
@@ -970,6 +1013,8 @@ fn select_unfiltered(
             choices: choices.to_vec(),
             initial,
             filterable: false,
+            tabs: None,
+            empty: String::new(),
         },
     )
 }

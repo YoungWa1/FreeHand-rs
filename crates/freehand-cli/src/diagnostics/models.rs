@@ -255,8 +255,24 @@ pub(crate) fn live_models(provider: Option<&str>) -> Result<Vec<crate::auth::Mod
     if key.is_none() && base.trim_end_matches('/') == prov.api_base().trim_end_matches('/') {
         return Err(credentials_problem(&settings, &store).unwrap_or_else(|| format!("Set {env}.")));
     }
+    // `cli.cmd_models` (#912/#913): the Anthropic SDK falls back to ANTHROPIC_API_KEY or ANTHROPIC_AUTH_TOKEN on its
+    // own, so an address that names no key of its own would send the environment's Anthropic key to it. Refuse
+    // instead of asking a service with someone else's credential.
+    if name == freehand_providers::ANTHROPIC && key.is_none() {
+        return Err(anthropic_key_problem(&env));
+    }
     crate::auth::list_models(key.as_deref().unwrap_or(""), &base, &name)
         .map_err(|error| crate::auth::discovery_message(&error))
+}
+
+/// `cli.cmd_models`'s Anthropic guard: the sentence for an address with no key of its own. With a named variable
+/// (`api_key_env`) the answer is that variable; without one, config.json has to name it.
+pub(crate) fn anthropic_key_problem(env: &str) -> String {
+    if env.is_empty() {
+        "Name the variable that holds the key for this address (\"api_key_env\" in config.json).".to_string()
+    } else {
+        format!("Set {env}.")
+    }
 }
 
 /// `Synced {count} model entries into {path}.` (`cli.login_copilot.notify`).

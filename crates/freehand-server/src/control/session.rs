@@ -1050,6 +1050,17 @@ pub fn history_records(dir: &Path, records: &[Value], first: usize, image_offset
                             let args_map = tool.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
                             let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
                             tool["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
+                        } else if tool.get("name").and_then(Value::as_str) == Some("request_user_input") {
+                            // `control.history` (0.2.0) for the `tool_call`/`tool_result` journal shape: the same
+                            // `questions.receipt` label and body the kind-per-call shape gets below.
+                            let receipt = result
+                                .get("result")
+                                .map(|value| string_of(Some(value)))
+                                .unwrap_or_default();
+                            let (status, output) = freehand_agent::questions::receipt(&receipt);
+                            tool["status"] = json!(status);
+                            tool["output"] = json!(output);
+                            tool["ok"] = json!(true);
                         } else {
                             tool["ok"] = json!(true);
                         }
@@ -1058,7 +1069,7 @@ pub fn history_records(dir: &Path, records: &[Value], first: usize, image_offset
                     out.push(tool);
                 }
             }
-            "bash" | "apply_patch" | "view_image" => {
+            "bash" | "apply_patch" | "view_image" | "request_user_input" => {
                 let result = event.get("result").cloned().unwrap_or(Value::Null);
                 let done = result.is_object() && !result.as_object().map(Map::is_empty).unwrap_or(true);
                 let args = event.get("args").cloned().unwrap_or_else(|| json!({}));
@@ -1088,6 +1099,16 @@ pub fn history_records(dir: &Path, records: &[Value], first: usize, image_offset
                     let args_map = args.as_object().cloned().unwrap_or_default();
                     let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
                     entry["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
+                } else if kind == "request_user_input" && done {
+                    // `control.history` (0.2.0): `entry["status"], entry["output"] = questions.receipt(r["result"])`
+                    // — the label and the body a `request_user_input` result is replayed with.
+                    let receipt = result
+                        .get("result")
+                        .map(|value| string_of(Some(value)))
+                        .unwrap_or_default();
+                    let (status, output) = freehand_agent::questions::receipt(&receipt);
+                    entry["status"] = json!(status);
+                    entry["output"] = json!(output);
                 } else if !done {
                     entry["ok"] = json!(false);
                     entry["status"] = json!(if truthy(event.get("stopped")) {

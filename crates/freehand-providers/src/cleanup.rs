@@ -51,6 +51,15 @@ impl Cleanup {
         }
     }
 
+    /// `prune_transformations(items, entries, keep_ids)` (0.2.0). Only the Responses API reports
+    /// `input_transformations`, so another API leaves the transcript alone and returns zero.
+    pub fn prune_transformations(self, items: &mut Vec<Value>, entries: &[Value], keep_ids: &[String]) -> usize {
+        match self.api {
+            Api::Responses => prune_transformations(items, entries, keep_ids),
+            Api::Chat | Api::Anthropic => 0,
+        }
+    }
+
     /// `open_calls(items)` — Responses `:252-254`, Chat `:813-816`, Anthropic `:1184-1188`. Call IDs with no result
     /// yet, in transcript order. A call whose ID is absent yields `null`, as upstream's `it.get("call_id")` does.
     pub fn open_calls(self, items: &[Value]) -> Vec<Value> {
@@ -194,6 +203,42 @@ pub struct Digest {
     pub text: String,
 }
 
+/// `providers.Responses.prune_transformations` (0.2.0): drop the reasoning items the service reports it already
+/// removed from the request (`input_transformations`, a prefix or organization mismatch).
+///
+/// Kept in the transcript they make every later request carry the reasoning the service already refused; dropped
+/// without a trace the response's own items would go too. `keep_ids` names the reasoning this response just added:
+/// those stay even when the service says an item with that id was removed, because the retry must honour the removal
+/// without losing the answer it just received. Returns how many items were dropped.
+pub fn prune_transformations(items: &mut Vec<Value>, entries: &[Value], keep_ids: &[String]) -> usize {
+    let mut removed_ids: Vec<&str> = entries
+        .iter()
+        .filter(|entry| {
+            entry.is_object()
+                && entry.get("type").and_then(Value::as_str) == Some("reasoning")
+                && entry.get("action").and_then(Value::as_str) == Some("removed")
+                && entry.get("id").and_then(Value::as_str).is_some_and(|id| !id.is_empty())
+        })
+        .filter_map(|entry| entry.get("id").and_then(Value::as_str))
+        .collect();
+    if !keep_ids.is_empty() {
+        removed_ids.retain(|id| !keep_ids.iter().any(|keep| keep == id));
+    }
+    if removed_ids.is_empty() {
+        return 0;
+    }
+    let before = items.len();
+    items.retain(|item| {
+        !(item.is_object()
+            && item.get("type").and_then(Value::as_str) == Some("reasoning")
+            && item
+                .get("id")
+                .and_then(Value::as_str)
+                .is_some_and(|id| removed_ids.contains(&id)))
+    });
+    before - items.len()
+}
+
 // --------------------------------------------------------------------------------------------------------------- //
 // Responses — `providers.Responses`
 // --------------------------------------------------------------------------------------------------------------- //
@@ -237,6 +282,14 @@ fn responses_digest(resp: &Value, keep_reasoning: bool) -> Digest {
                 );
                 out.insert("id".into(), item.get("id").cloned().unwrap_or(Value::Null));
                 out.insert("content".into(), content);
+                // 0.2.0: a non-empty string `phase` travels with the message (the Responses API's own field).
+                if let Some(phase) = item
+                    .get("phase")
+                    .and_then(Value::as_str)
+                    .filter(|phase| !phase.is_empty())
+                {
+                    out.insert("phase".into(), Value::String(phase.to_string()));
+                }
                 kept.push(Value::Object(out));
             }
             Some("function_call") => {
@@ -698,5 +751,75 @@ mod tests {
         assert!(!py_truthy(&json!(0)));
         assert!(py_truthy(&json!("0")));
         assert!(py_truthy(&json!([0])));
+    }
+
+    /// 0.2.0 (`providers.Responses.digest`): a non-empty `phase` on an assistant message is carried into the
+    /// transcript; an empty, absent or non-string one is not written at all.
+    #[test]
+    fn digest_keeps_a_non_empty_message_phase() {
+        let resp = json!({"output": [
+            {"type": "message", "role": "assistant", "id": "m1", "phase": "final_answer",
+             "content": [{"type": "output_text", "text": "done"}]},
+            {"type": "message", "role": "assistant", "id": "m2", "phase": "",
+             "content": [{"type": "output_text", "text": "x"}]},
+            {"type": "message", "role": "assistant", "id": "m3", "phase": 7,
+             "content": [{"type": "output_text", "text": "y"}]},
+        ]});
+        let digest = Cleanup::new(Api::Responses).digest(&resp, true);
+        assert_eq!(digest.items[0]["phase"], json!("final_answer"));
+        assert!(digest.items[1].get("phase").is_none(), "an empty phase is no phase");
+        assert!(digest.items[2].get("phase").is_none(), "a non-string phase is ignored");
+        // The key order stays upstream's: `phase` comes after `content`.
+        let keys: Vec<&str> = digest.items[0]
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        assert_eq!(keys, ["type", "role", "id", "content", "phase"]);
+    }
+
+    /// 0.2.0 (`providers.Responses.prune_transformations`): the reasoning items the service says it already removed
+    /// leave the transcript; a reasoning item the response itself just added stays when `keep_ids` names it, and
+    /// everything that is not a removed reasoning item is untouched.
+    #[test]
+    fn prune_transformations_drops_only_the_reasoning_the_service_removed() {
+        let entries = vec![
+            json!({"type": "reasoning", "action": "removed", "id": "r1"}),
+            json!({"type": "reasoning", "action": "kept", "id": "r2"}),
+            json!({"type": "reasoning", "action": "removed", "id": ""}),
+            json!({"type": "message", "action": "removed", "id": "m1"}),
+            json!("not an object"),
+        ];
+        let mut items = vec![
+            json!({"type": "reasoning", "id": "r1", "encrypted_content": "a"}),
+            json!({"type": "reasoning", "id": "r2", "encrypted_content": "b"}),
+            json!({"type": "message", "id": "m1", "role": "user", "content": []}),
+        ];
+        assert_eq!(prune_transformations(&mut items, &entries, &[]), 1);
+        assert_eq!(items.len(), 2);
+        assert_eq!(items[0]["id"], "r2");
+        assert_eq!(items[1]["id"], "m1");
+
+        // A retry must honour the removal without dropping the reasoning this response just added.
+        let mut items = vec![
+            json!({"type": "reasoning", "id": "r1"}),
+            json!({"type": "reasoning", "id": "r3"}),
+        ];
+        assert_eq!(
+            prune_transformations(&mut items, &entries, &["r1".to_string()]),
+            0,
+            "the kept id is the one that stays"
+        );
+        assert_eq!(items.len(), 2);
+
+        // Nothing removed: no change, and the count is zero.
+        let mut untouched = vec![json!({"type": "reasoning", "id": "r9"})];
+        assert_eq!(prune_transformations(&mut untouched, &[], &[]), 0);
+        assert_eq!(
+            prune_transformations(&mut untouched, &[json!({"type": "reasoning"})], &[]),
+            0
+        );
+        assert_eq!(untouched.len(), 1);
     }
 }

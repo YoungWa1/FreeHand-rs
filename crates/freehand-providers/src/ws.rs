@@ -15,7 +15,6 @@
 
 use crate::error::ModelError;
 use freehand_core::jsonnum;
-use freehand_core::py::py_int;
 
 /// The two transports a model call can take, as `agent._last_transport` spells them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1318,7 +1317,9 @@ async fn drive(
     steer_source: &dyn Fn() -> Vec<String>,
 ) -> Result<(), DriveError> {
     let mut steer = SteerState::new();
-    let mut items: Vec<(i64, Value)> = Vec::new();
+    // `items = _ResponseItems()` (`providers.Responses.send_ws`, 0.2.0): one response's items, keyed by
+    // `output_index`, so a repeated event replaces its item instead of adding a second copy.
+    let mut items = crate::responses_stream::ResponseItems::new();
     // The response chain's output in order (F9): earlier continuations' items and the steered user messages
     // stay in the transcript; only the last response decides status and usage.
     let mut output: Vec<Value> = Vec::new();
@@ -1393,25 +1394,17 @@ async fn drive(
                             }
                         }
                     }
-                    items.clear();
+                    items = crate::responses_stream::ResponseItems::new();
                     streaming = true;
                 }
-                "response.output_item.done" => {
-                    if let Some(item) = object.get("item").cloned() {
-                        let index = object
-                            .get("output_index")
-                            .and_then(py_int)
-                            .unwrap_or(items.len() as i64);
-                        items.push((index, item));
-                    }
-                }
+                "response.output_item.done" => items.add(&data),
                 "response.completed" | "response.incomplete" => {
-                    let mut final_response = object.get("response").cloned().unwrap_or(Value::Null);
-                    if !items.is_empty() {
-                        let mut sorted = items.clone();
-                        sorted.sort_by_key(|(index, _)| *index);
-                        output.extend(sorted.into_iter().map(|(_, item)| item));
+                    // `final = items.finish(d)`; `output.extend(final.get("output") or [])`.
+                    let finished = items.finish(&data);
+                    if let Some(chain) = finished.get("output").and_then(Value::as_array) {
+                        output.extend(chain.iter().cloned());
                     }
+                    let mut final_response = object.get("response").cloned().unwrap_or(Value::Null);
                     if let Some(map) = final_response.as_object_mut() {
                         map.insert("output".to_string(), Value::Array(output.clone()));
                     }
@@ -1472,17 +1465,13 @@ async fn drive(
 }
 
 /// The reply's items and usage, from the last response of the chain (`providers.Chat.usage`, `providers.Chat.usage`).
-fn reply_from(last: Option<&Value>, items: &[(i64, Value)]) -> Reply {
+fn reply_from(last: Option<&Value>, items: &crate::responses_stream::ResponseItems) -> Reply {
     let ordered: Vec<Value> = match last
         .and_then(|response| response.get("output"))
         .and_then(Value::as_array)
     {
         Some(output) => output.clone(),
-        None => {
-            let mut sorted = items.to_vec();
-            sorted.sort_by_key(|(index, _)| *index);
-            sorted.into_iter().map(|(_, item)| item).collect()
-        }
+        None => items.ordered(),
     };
     let usage = last.and_then(|response| response.get("usage"));
     Reply {

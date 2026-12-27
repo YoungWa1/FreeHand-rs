@@ -138,6 +138,14 @@ impl Hint {
         }
     }
 
+    /// A question's answer box is open: Enter confirms it (`tui.InputArea._hints`).
+    pub fn answering() -> Self {
+        Hint {
+            text: "enter confirms answer".to_string(),
+            search: false,
+        }
+    }
+
     /// Ctrl-F: what the search has found so far. `typed` is false before the first key.
     pub fn finding(typed: bool, which: usize, count: usize) -> Self {
         let got = if !typed {
@@ -692,6 +700,47 @@ pub fn fit(text: &str, width: usize) -> String {
     out
 }
 
+/// `tui.tab_line`: the lists a picker moves between — the one in view, and as many of its neighbours as fit, with a
+/// mark at an edge that hides more.
+///
+/// The band is one line: `‹`/`›` say there is a list that way, and each name is padded to its own width. Upstream
+/// returns styled fragments; this port draws plain text, so the styles (`class:band` on the list in view) are the
+/// caller's business.
+pub fn tab_line(names: &[String], at: usize, width: usize) -> String {
+    if names.is_empty() {
+        return String::new();
+    }
+    let at = at.min(names.len() - 1);
+    let room = width.saturating_sub(6).max(8);
+    let cells: Vec<String> = names
+        .iter()
+        .map(|name| format!(" {} ", fit(name, room.saturating_sub(2))))
+        .collect();
+    let (mut lo, mut hi) = (at, at);
+    let mut used = cw(&cells[at]);
+    loop {
+        // The list after this band first, then the one before it, each only while there is room for its cell and the
+        // space that follows it: `used + width + 1 <= room` upstream, which is `used + width < room`.
+        let more = [Some(hi + 1), lo.checked_sub(1)]
+            .into_iter()
+            .flatten()
+            .find(|i| *i < cells.len() && used + cw(&cells[*i]) < room);
+        let Some(next) = more else { break };
+        used += cw(&cells[next]) + 1;
+        lo = lo.min(next);
+        hi = hi.max(next);
+    }
+    let mut out = format!(" {} ", if lo > 0 { "‹" } else { " " });
+    for cell in &cells[lo..=hi] {
+        out.push_str(cell);
+        out.push(' ');
+    }
+    if hi + 1 < cells.len() {
+        out.push('›');
+    }
+    out
+}
+
 /// `tui.cells`: pad to `width` cells.
 pub fn pad(text: &str, width: usize) -> String {
     let mut out = text.to_string();
@@ -743,6 +792,38 @@ mod tests {
         // A wide character must not be split in half.
         assert_eq!(fit("中文abc", 4), "中…");
         assert_eq!(pad("中", 4), "中  ");
+    }
+
+    #[test]
+    fn tab_line_bands_the_list_in_view_and_marks_what_it_hides() {
+        let names = |list: &[&str]| list.iter().map(|name| name.to_string()).collect::<Vec<String>>();
+        // Room for every list: no mark on either side, the one in view on its band.
+        assert_eq!(
+            tab_line(&names(&["Personal", "Work", "Other"]), 1, 80),
+            "    Personal   Work   Other  "
+        );
+        // Too narrow for the neighbours: the mark says there is more to the right.
+        assert_eq!(
+            tab_line(&names(&["Personal", "Work", "Other"]), 0, 20),
+            "    Personal  ›"
+        );
+        // The first list is out of view on the left, the last one in view.
+        assert_eq!(
+            tab_line(&names(&["Personal", "Work", "Other"]), 2, 20),
+            " ‹  Work   Other  "
+        );
+        // A name longer than the band allows is cut with an ellipsis rather than pushing the mark off.
+        let long = tab_line(&names(&["a very long connection name", "Work"]), 0, 20);
+        assert!(long.starts_with("    a very lon"), "{long:?}");
+        assert!(long.ends_with('›'), "{long:?}");
+        assert!(cw(&long) <= 20, "the band fits the room the picker has: {long:?}");
+        // One list, nothing to say, and an index past the end still draws that list.
+        assert_eq!(tab_line(&names(&["Only"]), 0, 40), "    Only  ");
+        assert_eq!(tab_line(&[], 0, 40), "");
+        assert_eq!(
+            tab_line(&names(&["A", "B"]), 9, 40),
+            tab_line(&names(&["A", "B"]), 1, 40)
+        );
     }
 
     #[test]

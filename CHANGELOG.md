@@ -2,6 +2,14 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 未发布（2026-12-27，上游 0.1.6 → 0.2.0 同步）
+
+- 上游 `microsoft/FreeHand` 0.1.6 → **0.2.0**（2026-12-26）：`vendor/freehand-0.2.0` 入库、`UPSTREAM.lock` 重钉（57 文件 / 27,297 行 / tree `324c0af9…`），差异报告 `docs/audit/upstream-update-0.2.0.md`，差异登记 `docs/18` L-124，台账 `docs/07` 333，`docs/16` §7.42。
+  - 新增/移植：`questions.py`（`request_user_input` 1–3 个问题工具 + `Reply to <id>:` 回执）→ `freehand-agent/src/questions.rs` + server `questions`/`answer`/`question_count`/`returned` + TUI F2/F3 答题盒；`mcp_oauth.py` → `freehand-cli/src/mcp_oauth.rs` + `mcp login/logout`；`updates.py` → `freehand-cli/src/updates.rs`；`gitpaths.py` → `freehand-workbench/src/gitpaths.rs`；`runtime/osutil.py`/`shellenv.py` 的 Windows 行为 → `freehand-core`；persistent reasoning（`gpt-6.3-astra`）→ providers + agent；Responses 流重复 output_index 去重（#533/#570）；`/model` 跨连接列表与价格行；`/api/sidebar`、`/api/additional-directories`、`/api/warm-snapshot`、`/api/sessions/{sid}/answer`；export 的 rewind 裁切/图片绑定/折叠页；`freehand -p --json` 的 `error_code` 与 `-p --fork`；`on_session_end` hook；`instruction_fallbacks`。
+  - 前端：9 个上游 `web/` 文件对齐 0.2.0，`web-src/*.ts` 同步并重放本地补丁，`patches/web-ui.{json,patch}` 与 `MANIFEST.json` 重算。
+  - 门禁/文档：`docs/27` 符号表按 0.2.0 重生成；`docs/11` A-M3-07 改指 0.2.0 测试；`file-length-allowlist.json` 基线按同步后实数重钉（`mcp_oauth.rs` 拆出 `discover.rs`，不登记）；`parity/guard/manifest.json` 重录。
+  - 测试：静态 `#[test]` 2,076 → **2,253**（+177）；全量 `cargo test --workspace --no-fail-fast` **2,277 passed / 0 failed / 0 ignored**（150 个测试结果集）。
+
 ## 未发布（2026-12-27，验收门禁实判升级）
 
 - 验收门禁 `acceptance_gate_passes` 把 **21 条** `existence`（只核对测试/夹具存在）升级为**真实进程实判**（台账 `docs/07` 329，清单见 `docs/11` §8.1）：新增 `crates/freehand-gates/src/acceptance/` 下的 `checks_exec.rs`（沙箱 + 回环假模型 + 分派）与 `exec_cli.rs`/`exec_headless.rs`/`exec_session.rs`/`exec_web.rs`，门禁自己起 `freehand` 二进制（离线、无 GUI、不联网、不跑 cargo、不写仓库，只用系统临时目录做沙箱，耗时约 7 s → 10 s）：

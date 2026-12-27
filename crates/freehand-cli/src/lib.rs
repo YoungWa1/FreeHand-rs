@@ -21,6 +21,7 @@ mod headless;
 mod live;
 mod tui;
 mod update;
+mod updates;
 
 /// Whether stdin is a terminal: a piped run is headless, whatever else was passed.
 fn stdin_is_terminal() -> bool {
@@ -55,6 +56,7 @@ fn stdin_is_python_tty() -> bool {
 }
 mod copilot;
 mod mcp;
+mod mcp_oauth;
 mod service;
 mod sessions;
 mod skills;
@@ -538,6 +540,25 @@ pub enum McpAction {
         #[arg(value_name = "NAME")]
         name: String,
     },
+    /// sign in to a server that asks for OAuth; the token is kept and renewed
+    Login {
+        #[arg(value_name = "NAME")]
+        name: String,
+        /// print the sign-in link instead of opening a browser
+        #[arg(long = "no-browser")]
+        no_browser: bool,
+        /// local port for the browser to come back to (default: any)
+        #[arg(long, value_name = "PORT", default_value_t = 0)]
+        port: u16,
+        /// seconds to wait for the sign-in (default 300)
+        #[arg(long, value_name = "TIMEOUT", default_value_t = 300.0)]
+        timeout: f64,
+    },
+    /// forget a server's sign-in
+    Logout {
+        #[arg(value_name = "NAME")]
+        name: String,
+    },
     /// ==SUPPRESS==
     #[command(name = "_daemon")]
     Daemon {
@@ -735,7 +756,7 @@ fn first_message(argv: Vec<OsString>, commands: &[String]) -> (Vec<OsString>, Op
 /// Python's `repr` for the strings that reach the `give the task once` message: single quotes unless the word
 /// contains one and no double quote, with the escapes Python would emit. Non-ASCII is left as is, which differs
 /// from `repr` only for unprintable code points.
-fn python_repr(text: &str) -> String {
+pub(crate) fn python_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
         '"'
     } else {
@@ -760,18 +781,63 @@ fn python_repr(text: &str) -> String {
     out
 }
 
+/// `osutil.NO_BASH`: what `cli.windows_problem` and `doctor` say when there is no bash to run the model's tools in.
+pub(crate) const NO_BASH: &str = "no bash was found. Install Git for Windows (https://gitforwindows.org), which brings Git Bash, or set FREEHAND_BASH to the full path of bash.exe";
+
+/// `cli.windows_problem`: why this command cannot run on Windows as it is, or `None`.
+///
+/// Upstream refuses `acp` here as well, because its ACP bridge uses Unix sockets; this port's ACP bridge speaks
+/// stdio and its persistent MCP proxy uses a loopback TCP socket, so `acp` runs natively and only the missing
+/// shell is refused (`docs/18`).
+fn windows_problem(command: Option<&Command>) -> Option<String> {
+    if !cfg!(windows) {
+        return None;
+    }
+    // `command in (None, "check")`: a `-p` run and the interactive session run the model's commands, `check` runs
+    // the bash tool too; the commands that start no session still work without a shell.
+    let needs_shell = matches!(command, None | Some(Command::Check { .. }));
+    if needs_shell && find_bash().is_none() {
+        return Some(format!(
+            "Freehand runs the model's commands in Git Bash, and {NO_BASH}."
+        ));
+    }
+    None
+}
+
+/// `osutil.find_bash`: the shell the model's commands run in, or `None` when there is none. On Windows that is Git
+/// Bash (`FREEHAND_BASH`, then Git for Windows' install directories, then `PATH`); elsewhere `bash` or `sh`.
+pub(crate) fn find_bash() -> Option<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        freehand_agent::bash::locate_bash(&|name| std::env::var_os(name), &|path| path.is_file())
+    }
+    #[cfg(not(windows))]
+    {
+        update::which("bash").or_else(|| update::which("sh"))
+    }
+}
+
 async fn run(cli: Cli) -> Result<i32, String> {
     // The hidden `--serve` is how `--background` starts its child: same executable, no visible command.
     if cli.serve {
         return web::serve_child().await;
     }
-    // `cli.main`: the settings are read before any command but `web`, and a broken file stops the run with
-    // its own message and `2`. Commands that only read display data do the same upstream.
-    if cli.command.is_some() && !matches!(cli.command, Some(Command::Web { .. })) {
+    // `cli.main`: `json_run = args.task is not None and args.json and not args.command`. Only a `-p --json` run gets
+    // the machine-readable `result` line a start-up refusal adds (`cli.startup_error`, 0.2.0).
+    let json_run = cli.task.is_some() && cli.json && cli.command.is_none();
+    // `cli.main`: `if args.command != "web": session.read_settings()` — every entry but the browser's recovery panel
+    // reads the settings first, and a broken file stops the run with its own message and `2` rather than going on
+    // with the defaults (and writing over the file).
+    if !matches!(cli.command, Some(Command::Web { .. })) {
         if let Err(message) = read_settings_problem() {
-            eprintln!("{message}");
-            return Ok(2);
+            return Ok(headless::startup_error(&message, "invalid_settings", json_run));
         }
+    }
+    // `cli.main`: on Windows the model's commands run in Git Bash, so a run that would only fail at its first tool
+    // call is refused up front, with its own code. `utf8_when_redirected` (`cli.utf8_when_redirected`) has no
+    // counterpart here: Rust writes UTF-8 bytes to a pipe or a file and UTF-16 to a console, on every platform.
+    if let Some(problem) = windows_problem(cli.command.as_ref()) {
+        return Ok(headless::startup_error(&problem, "environment", json_run));
     }
     // `cli.cmd_stats`: the two global choices, rejected the way argparse rejects them (exit 2, its sentence).
     if let Some(effort) = cli.effort.as_deref() {
@@ -961,10 +1027,11 @@ async fn run(cli: Cli) -> Result<i32, String> {
                 && !(cli.api_base.as_deref().is_some_and(|value| !value.is_empty())
                     && cli.model.as_deref().is_some_and(|value| !value.is_empty()))
             {
-                eprintln!(
-                    "--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 --model <model id> --api-key-env OPENROUTER_API_KEY)."
-                );
-                return Ok(2);
+                return Ok(headless::startup_error(
+                    "--provider openai-chat needs --api-base and --model (for example --api-base https://openrouter.ai/api/v1 --model <model id> --api-key-env OPENROUTER_API_KEY).",
+                    "invalid_request",
+                    json_run,
+                ));
             }
             let cwd =
                 std::env::current_dir().map_err(|error| format!("could not read the working directory: {error}"))?;
@@ -973,8 +1040,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
                 if !(cli.continue_ || cli.resume.is_some()) {
                     if let Some(problem) = headless::effort_problem(&cwd, &overrides) {
                         let _ = effort;
-                        eprintln!("{problem}");
-                        return Ok(2);
+                        return Ok(headless::startup_error(&problem, "invalid_request", json_run));
                     }
                 }
             }
