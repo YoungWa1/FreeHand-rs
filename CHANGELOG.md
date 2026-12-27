@@ -11,6 +11,10 @@
   - 汇总：**119 = 46 实判 auto-pass + 73 existence + 0 auto-fail**（原 25 + 94）；仍留在 `existence` 的 73 条逐类写明为什么（需要 GUI/安装器/上游 Python/TTY/实时时序/Windows 实机），不硬凑。
   - 文档同步：`docs/11`（逐条判定列 + §8.1）、`docs/25`、`docs/README`、`README.md`；未新增 `#[test]`，静态 `#[test]` 计数不变。
 
+## 0.1.6.16（2026-12-27，无签名发布）
+
+- 第二轮审查全量修复（R1–R9 / S-1–S-7）、第二轮复评加固（IT-13 行数门禁、验收门禁实判 46/73、桌面冒烟按环境跳过、旧 pid 行不杀、`restrict_once` 成功缓存）打包发布；安装包 157,580,537 B，SHA256 `5437a96be147a36265efdc64ed8875a3fda638aeda049b9ce570d9091728920f`；源码包 `freehand-rs-src-0.1.6.16.zip` 8,506,126 B，SHA256 `349181d2547e8bb723af8a7e1c3eaa8a439258c3af7958459fb284ef80bd47cf`。测试：静态 `#[test]` 2,076；全量 2,104 passed / 0 failed / 0 ignored。
+
 ## 未发布（2026-12-27，第二轮审查全量修复 R1–R9 / S-1–S-7）
 
 - 按 `.chief-reports/r2-20261226/` 四份报告全量修复（台账 `docs/07` 328、差异 `docs/18` L-123、安全说明 `docs/26` §10.2）：
