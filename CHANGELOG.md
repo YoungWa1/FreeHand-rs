@@ -2,9 +2,14 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
-## 未发布（2026-12-28，上游 0.2.0 差分重录与等价修补）
+## 0.2.0.1（2026-12-28，无签名发布）
 
-- 修复 `E:/Agent/FreeHand/.venv` 依赖并从 git 历史恢复 parity 台架，用上游 0.2.0 重录 124 条基线、生成 `parity/reports/parity-0.2.0-2026-12-28.json`（124/124，0 fail / 0 drift，来源与 `UPSTREAM.lock` 一致），`A-M9-06` 恢复 auto-pass（验收 46 实判 / 73 existence / 0 manual / 0 auto-fail）；语料守卫清单重录。
+- 修复：6 个 auth 测试显式关闭宿主的 `FREEHAND_ENCRYPT_AUTH`（打包桌面壳会在子进程环境里设置它），在装有桌面版的机器上 `cargo test` 不再固定失败 6 项；OAuth loopback 回调响应写完后半关闭写端并短暂排空，避免 Windows 高负载下 RST 丢掉客户端尚未读完的响应（`freehand-providers/src/oauth_close.rs`，差异 `docs/18` L-127）。
+- 版本：端口发布号 `APP_VERSION = 0.2.0.1`（四段：上游 track 0.2.0 + 构建号；`docs/18` L-126）；`VERSION`/`PRODUCT_VERSION`/Cargo workspace 版本保持 0.2.0；`desktop/package.json` `version = 0.2.0`、`freehandProductVersion = 0.2.0.1`。
+- 文档清理：`#[test]` 计数口径写明（2,253 不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,264）、`docs/17`/`docs/11` 的 parity 当前状态改 0.2.0 报告、`SECURITY.md` 维护线 0.2.x、`docs/10` M2/M4/M8 状态与测试数（providers 324、session 93、cli 312）。
+- 安装包 `dist/installer/FreeHand_0.2.0.1_x64-setup.exe` 157,898,012 B，SHA256 `73ec395df7c4c6895206f5f545049a853f0a2fc043431ecb861252f32e2c7d95`（built_at 2026-12-28T20:12:47+08:00）；源码包 `dist/freehand-rs-src-0.2.0.1.zip` 10,627,054 B，SHA256 `41c3b1c10c6a50d79555a695400e06f3799ac773551f71cac8e5eb9aae25d916`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.1`，标签 `v0.2.0.1`。
+- 测试：静态 `#[test]` 2,253（不含 `freehand-gates` 的 11 个）；全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集，宿主 `FREEHAND_ENCRYPT_AUTH=1` 下实跑）；三门禁、fmt、clippy、前端 25/25、桌面 45/45 通过。
+- 含 2026-12-28 上游 0.2.0 差分重录与等价修补（台账 `docs/07` 336）：修复 `E:/Agent/FreeHand/.venv` 依赖并从 git 历史恢复 parity 台架，用上游 0.2.0 重录 124 条基线、生成 `parity/reports/parity-0.2.0-2026-12-28.json`（124/124，0 fail / 0 drift，来源与 `UPSTREAM.lock` 一致），`A-M9-06` 恢复 auto-pass（验收 46 实判 / 73 existence / 0 manual / 0 auto-fail）；语料守卫清单重录。
 - 等价修补：CLI `--effort` 增加 `persistent`、`TICKET_TTL_S` 600 → 1800、导出 HTML 样式表补回 `@media` 后的空行；同步测试、导出夹具与验收门禁期望。
 ## 0.2.0（2026-12-28，无签名发布）
 
