@@ -25,12 +25,17 @@ fn route(name: &str, env: &str) -> Route {
 fn status_json_reports_the_product_version() {
     let home = home("status-version");
     let status = status_json(&home);
-    // The product version (`APP_VERSION`), the same one `--version` and the desktop shell print. It used to be a
-    // build number over the 0.1.6 track (`0.1.6.16`) that differed from the workspace semver; since 0.2.0 the
-    // product version and the package version are the same 0.2.0, so the assertion is against both sources.
+    // The product version (`APP_VERSION`), the same one `--version` and the desktop shell print. It is the port's
+    // own build number over the upstream track (`PRODUCT_VERSION`, 0.2.0): a release extends the upstream version
+    // with a dot (`0.2.0.1`), so it is reported as-is and never equals the upstream version itself.
     assert_eq!(status["version"], freehand_core::APP_VERSION);
-    assert_eq!(status["version"], freehand_core::PRODUCT_VERSION);
-    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
+    let app = status["version"].as_str().unwrap();
+    assert!(
+        freehand_core::APP_VERSION == freehand_core::PRODUCT_VERSION
+            || app.starts_with(&format!("{}.", freehand_core::PRODUCT_VERSION)),
+        "APP_VERSION {app} extends PRODUCT_VERSION {}",
+        freehand_core::PRODUCT_VERSION
+    );
 }
 
 #[test]

@@ -37,15 +37,17 @@ pub use pricing::{
 };
 pub use tools::{invalid_arguments, tool_specs};
 
-/// The runtime version, mirrored by the Python reader and by `Cargo.toml`.
+/// The runtime version, mirrored by the Python reader and by `Cargo.toml` (the upstream track this port is
+/// aligned to, `0.2.0`; the port's own release number lives in [`APP_VERSION`]).
 pub const VERSION: &str = "0.2.0";
 /// The upstream release this port is equivalent to: the version the wire protocol, on-disk formats and parity
-/// fixtures speak (User-Agent `freehand/0.1.6`, exported documents, `result.md`, …).
+/// fixtures speak (User-Agent `freehand/0.2.0`, exported documents, `result.md`, …).
 pub const PRODUCT_VERSION: &str = "0.2.0";
-/// The release version of this build: `PRODUCT_VERSION` plus the port's own build number. It is what the About panel
-/// shows and what "Check for Updates" compares against, so an installed 0.1.5.23 is not mistaken for older than the
-/// 0.1.5.23 release. `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this line for every package.
-pub const APP_VERSION: &str = "0.2.0";
+/// The release version of this build: `PRODUCT_VERSION` plus the port's own build number (`0.2.0.1`). It is what
+/// `freehand-rs --version`, the About panel and "Check for Updates" compare, so an installed 0.2.0.1 is not
+/// mistaken for older than the 0.2.0.1 release. `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this
+/// line for every package.
+pub const APP_VERSION: &str = "0.2.0.1";
 
 /// Map a 32-bit status (an internal code or a relayed child-process code such as `freehand update`'s installer)
 /// onto the 8-bit process exit code without letting an out-of-range value truncate to zero and look like success:
