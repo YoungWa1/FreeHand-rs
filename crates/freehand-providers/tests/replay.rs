@@ -989,7 +989,7 @@ async fn a_m2_11_headers_match_upstream_except_the_whitelist() {
         }
         assert_eq!(
             sent_header(&parsed, "User-Agent").as_deref(),
-            Some("freehand/0.1.6"),
+            Some("freehand/0.2.0"),
             "{name}: the transport UA"
         );
         assert_eq!(sent_header(&parsed, "User-Agent").as_deref(), Some(USER_AGENT));

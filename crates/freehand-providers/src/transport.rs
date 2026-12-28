@@ -818,7 +818,7 @@ mod tests {
         // `agent.user_agent = f"freehand/{VERSION}"` (`agent.VERSION`); VERSION is the workspace version, so the
         // header follows the code, not the session metadata.
         assert_eq!(USER_AGENT, concat!("freehand/", env!("CARGO_PKG_VERSION")));
-        assert_eq!(USER_AGENT, "freehand/0.1.6");
+        assert_eq!(USER_AGENT, "freehand/0.2.0");
     }
 
     #[test]

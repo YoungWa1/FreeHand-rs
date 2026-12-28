@@ -22,11 +22,15 @@ fn route(name: &str, env: &str) -> Route {
 }
 
 #[test]
-fn status_json_reports_the_product_version_not_the_package_track() {
+fn status_json_reports_the_product_version() {
     let home = home("status-version");
     let status = status_json(&home);
+    // The product version (`APP_VERSION`), the same one `--version` and the desktop shell print. It used to be a
+    // build number over the 0.1.6 track (`0.1.6.16`) that differed from the workspace semver; since 0.2.0 the
+    // product version and the package version are the same 0.2.0, so the assertion is against both sources.
     assert_eq!(status["version"], freehand_core::APP_VERSION);
-    assert_ne!(status["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(status["version"], freehand_core::PRODUCT_VERSION);
+    assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));
 }
 
 #[test]

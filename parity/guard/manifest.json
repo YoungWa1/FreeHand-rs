@@ -81,11 +81,11 @@
       },
       "crates/freehand-workbench/tests/fixtures/export/basic/expected-name.json": {
         "bytes": 631,
-        "sha256": "70d32a8642211bb48b6735e3c9bb63220c5f2023d2bf8e9ae808898c238c263c"
+        "sha256": "441108546c80312cbcc821f40070fee243adc743830467afe5df84c0e203ddf4"
       },
       "crates/freehand-workbench/tests/fixtures/export/basic/expected.html": {
         "bytes": 8205,
-        "sha256": "d5d9699ede61b8bbbc1c9a9ed2cf48ba63f327a5965c175c8bb6916269c40d84"
+        "sha256": "81be72fbe966e59ad04829fcf8ee3144f7df219721a4fb0cb6be19c4de32c8df"
       },
       "crates/freehand-workbench/tests/fixtures/export/basic/expected.md": {
         "bytes": 810,
@@ -117,11 +117,11 @@
       },
       "crates/freehand-workbench/tests/fixtures/export/empty/expected-name.json": {
         "bytes": 431,
-        "sha256": "74844aca177b76b5e9a9c5f4f604add655713fcaab5559a0b5e744445f174bbe"
+        "sha256": "ad0d13a9de9b1a3fcc02d13944cd1541fafc429029a693dd86bd68105a833739"
       },
       "crates/freehand-workbench/tests/fixtures/export/empty/expected.html": {
         "bytes": 6333,
-        "sha256": "a2bd6f98f2eb92e31c5598742d4f7f2eec5b14191e196e914ae27b217ce9c204"
+        "sha256": "331cf62863fee169ebabf07e36f83d68f673789f44201ec262e4fac85b9bd2e8"
       },
       "crates/freehand-workbench/tests/fixtures/export/empty/expected.md": {
         "bytes": 114,
@@ -145,7 +145,7 @@
       },
       "crates/freehand-workbench/tests/fixtures/export/expected-names.json": {
         "bytes": 7062,
-        "sha256": "3dfa642e8f8a078ab81934de66806f7eb2415039975b26151602c0f1209db438"
+        "sha256": "3b7aa713f5bf78d9ed55fd08d946ed35d29e354f98507f521edff899870f735a"
       },
       "crates/freehand-workbench/tests/fixtures/export/expected-timeline.json": {
         "bytes": 3062,
@@ -153,11 +153,11 @@
       },
       "crates/freehand-workbench/tests/fixtures/export/legacy/expected-name.json": {
         "bytes": 595,
-        "sha256": "28857e4fd59278835291c1a36b6af43ce43f1a4b73263822d7153e6d07ea8db0"
+        "sha256": "d773ca858094a1fad1f86976459ed3e011a066e9a1d9edcf0268d772ad0f4054"
       },
       "crates/freehand-workbench/tests/fixtures/export/legacy/expected.html": {
         "bytes": 26488,
-        "sha256": "4b36c7ab04de713ed0ad4b9ab767640ad14fa72dae42ade667c9198b01f74e38"
+        "sha256": "cc3b787cb5a92d87d68405711df3cd66ac39ad93f6104ff00aeb9a0067cc18c5"
       },
       "crates/freehand-workbench/tests/fixtures/export/legacy/expected.md": {
         "bytes": 16432,
@@ -189,11 +189,11 @@
       },
       "crates/freehand-workbench/tests/fixtures/export/long-title/expected-name.json": {
         "bytes": 2323,
-        "sha256": "9e72526b84e672c2a9364277641ab926c678001b05bbd058993b6f3fbdf4332a"
+        "sha256": "bb6ca87db41f3cce4661e6455c152d133482c51c4191513ab58440cb92051bce"
       },
       "crates/freehand-workbench/tests/fixtures/export/long-title/expected.html": {
         "bytes": 6993,
-        "sha256": "a3f00f863b86a1ed2e5b91154c2e4cd21c6f9e4c9ae4ea4aa8b8a6f43aba8030"
+        "sha256": "8b7f1b8d0d28be69919b0843d9b6f10c3fe3327670105cfe20fd5bbff594003f"
       },
       "crates/freehand-workbench/tests/fixtures/export/long-title/expected.md": {
         "bytes": 433,
@@ -209,11 +209,11 @@
       },
       "crates/freehand-workbench/tests/fixtures/export/tools/expected-name.json": {
         "bytes": 523,
-        "sha256": "246fcc4e386e408e3f124fbbe9ba64d90580fbee1f5eace7bae070d7cffaa8f5"
+        "sha256": "0844521a5d751882da493ea49c793bf20778d782576f1714b32f6eae9c981576"
       },
       "crates/freehand-workbench/tests/fixtures/export/tools/expected.html": {
         "bytes": 12557,
-        "sha256": "a44217eb5181dbf9bb44cebb13668fadea0464345c67e824a1a1bd1915034ba4"
+        "sha256": "fc8bbf3f8a59eeb615eae626e3e0818be031f721730ef5e21655cd6cf5a7bcb4"
       },
       "crates/freehand-workbench/tests/fixtures/export/tools/expected.md": {
         "bytes": 1283,
@@ -837,7 +837,7 @@
       },
       "tests/fixtures/version.json": {
         "bytes": 24,
-        "sha256": "0ec7a6b3ebf116d72828991db4e78a92db47327d34c55a9615db3ecad9a78db1"
+        "sha256": "04ba1ba1923ec1978eb37891ed9ee188beb3efdf1cdaf38df9facb66d6c002fe"
       }
     }
   },
