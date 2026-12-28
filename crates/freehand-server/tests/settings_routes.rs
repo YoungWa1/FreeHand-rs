@@ -23,6 +23,27 @@ mod common;
 
 use common::*;
 
+/// `FREEHAND_ENCRYPT_AUTH` 是进程级开关，已打包的桌面壳会在子进程环境里设置它。断言"默认未设置时明文写入"
+/// 的用例必须自己关掉它并在结束时恢复，不能假设宿主环境干净。
+struct PlaintextEnv(Option<std::ffi::OsString>);
+
+impl PlaintextEnv {
+    fn new() -> Self {
+        let previous = std::env::var_os("FREEHAND_ENCRYPT_AUTH");
+        std::env::remove_var("FREEHAND_ENCRYPT_AUTH");
+        Self(previous)
+    }
+}
+
+impl Drop for PlaintextEnv {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var("FREEHAND_ENCRYPT_AUTH", value),
+            None => std::env::remove_var("FREEHAND_ENCRYPT_AUTH"),
+        }
+    }
+}
+
 const PORT: u16 = 47831;
 #[allow(dead_code)] // kept beside the cookie-shaped fixture that some cases still build
 const TOKEN_COOKIE: &str = "freehand_token_47831";
@@ -640,6 +661,7 @@ async fn settings_reports_mcp_servers_skills_and_instructions() {
 
 #[tokio::test]
 async fn login_with_a_key_saves_it_and_switches_the_provider() {
+    let _plaintext = PlaintextEnv::new();
     let fixture = Fixture::new();
     let app = fixture.app();
 
@@ -804,6 +826,7 @@ async fn login_to_azure_without_a_resource_is_the_400_with_the_place_sentence() 
 /// key variable and the model.
 #[tokio::test]
 async fn login_to_bedrock_writes_the_preset_address_and_model() {
+    let _plaintext = PlaintextEnv::new();
     let fixture = Fixture::new();
     let app = fixture.app();
     let response = send(

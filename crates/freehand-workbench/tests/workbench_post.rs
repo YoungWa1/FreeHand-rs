@@ -19,6 +19,27 @@ mod common;
 
 use common::{failure, Scratch};
 
+/// `FREEHAND_ENCRYPT_AUTH` 是进程级开关，已打包的桌面壳会在子进程环境里设置它。断言"默认未设置时明文写入"
+/// 的用例必须自己关掉它并在结束时恢复，不能假设宿主环境干净。
+struct PlaintextEnv(Option<std::ffi::OsString>);
+
+impl PlaintextEnv {
+    fn new() -> Self {
+        let previous = std::env::var_os("FREEHAND_ENCRYPT_AUTH");
+        std::env::remove_var("FREEHAND_ENCRYPT_AUTH");
+        Self(previous)
+    }
+}
+
+impl Drop for PlaintextEnv {
+    fn drop(&mut self) {
+        match self.0.take() {
+            Some(value) => std::env::set_var("FREEHAND_ENCRYPT_AUTH", value),
+            None => std::env::remove_var("FREEHAND_ENCRYPT_AUTH"),
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // The fake host. Files come from the home under test; the terminal table and model discovery are recorded here.
 
@@ -504,6 +525,7 @@ fn advanced_refuses_a_chatgpt_plan_aimed_at_a_non_official_endpoint() {
 
 #[test]
 fn endpoint_key_saves_and_removes_the_key() {
+    let _plaintext = PlaintextEnv::new();
     let scratch = Scratch::new("key");
     let home = scratch.dir("home");
     let host = FakeHost::new(home.clone());
