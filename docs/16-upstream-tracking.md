@@ -859,3 +859,11 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 文档过时清理：README/CHANGELOG/docs/25/docs/16 的 `#[test]` 计数口径（2,253 不含 `freehand-gates`，全树 2,264）、`docs/17` parity 当前状态（0.2.0 报告）、`docs/11` A-M9-06（0.2.0 报告）、`SECURITY.md` 维护线（0.2.x）、`docs/10` 的 M2/M4/M8 状态与测试数（providers 324、session 93、cli 312）。
 - 验证：全量 `cargo test --workspace --no-fail-fast` **2,277 passed / 0 failed / 0 ignored（150 个测试结果集）**（在 `FREEHAND_ENCRYPT_AUTH=1` 宿主环境下实跑）；fmt/clippy/三门禁/前端 25/25/桌面 45/45 通过。
 - 发布：安装包 `dist/installer/FreeHand_0.2.0.1_x64-setup.exe`、源码包 `dist/freehand-rs-src-0.2.0.1.zip`（大小与 SHA256 以 CHANGELOG 与 `docs/25` 台账为准）。
+
+### 7.44 2026-12-28：v0.2.0.2 修复桌面自动更新（UAC 确认后不安装；静默安装并自动重启）（台账 339，差异 `docs/18` L-128）
+
+- 现象：桌面“关于 → 检查更新”下载完成并确认安装后，UAC 提示管理员权限；确认 UAC 后没有安装。
+- 根因：`desktop/src/updates.ts::spawnDefaultInstaller` 用 `Start-Process -FilePath <installer> -Verb RunAs` 启动安装器但未传 `/S`，UAC 之后打开的是交互式 NSIS 向导；已有安装时 `.onInit` 还会先弹“是：先卸载旧版本 / 否：直接覆盖安装 / 取消：退出安装”对话框，用户确认 UAC 后并不会自动安装。
+- 修复：传 `-ArgumentList '/S'` 走静默覆盖升级（`installer.nsi` 的 `IfSilent silent_upgrade` 跳过 MessageBox 并结束占用进程后覆盖）；`installer.nsi` 新增 `.onInstSuccess`，静默安装成功后用 explorer 以登录用户身份重新打开应用；`desktop/test/shell.test.mjs` 新增 1 条契约测试（`/S` 参数、`.onInstSuccess` 静默重启、`IfSilent silent_upgrade`）。
+- 版本：`APP_VERSION = 0.2.0.2`，`desktop/package.json` `freehandProductVersion = 0.2.0.2`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
+- 验证：`fmt`、`clippy -D warnings`、静态门禁、验收门禁（46 实判 / 73 existence / 0 auto-fail，`strict: PASS`）、parity guard、前端 25/25、桌面 46/46、全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）通过。

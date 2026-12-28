@@ -122,6 +122,7 @@
     home 的 `updates` 目录内扩展名为 `.exe/.msi/.dmg/.pkg/.deb/.AppImage` 的已存在文件（`installerPathAllowed`）。
   - 下载先写到私有临时目录（`freehand-update-<pid>-…` 或 `home/updates`），20 秒无增长即终止并续传，HTTP 416 时删残片重下；
     校验不符立即删除并拒绝；下载完成后记为 `pendingUpdate`，重启提示确认后才启动安装器。安装器启动前先停本地服务并等待退出。
+  - 安装器以管理员权限（UAC）**静默**运行（`Start-Process -Verb RunAs -ArgumentList '/S'`）：不弹安装向导，也不弹“卸载旧版/覆盖安装”询问，静默升级直接结束占用进程后覆盖安装（`installer.nsi` 的 `IfSilent silent_upgrade`）；静默安装成功后由 `.onInstSuccess` 经 explorer 以登录用户身份重新打开应用。取消 UAC 时安装器不启动，已下载的 update 保留待下次重试。
 - **冒烟钩子**：Electron 的 `FREEHAND_DESKTOP_SMOKE=1` 使用临时 userData/home，加载页面后输出结构化报告并退出，不写用户数据。
 
 ## 6. `freehand update` 与原生二进制自更新

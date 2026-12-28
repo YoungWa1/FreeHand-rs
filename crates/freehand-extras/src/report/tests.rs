@@ -27,7 +27,7 @@ fn status_json_reports_the_product_version() {
     let status = status_json(&home);
     // The product version (`APP_VERSION`), the same one `--version` and the desktop shell print. It is the port's
     // own build number over the upstream track (`PRODUCT_VERSION`, 0.2.0): a release extends the upstream version
-    // with a dot (`0.2.0.1`), so it is reported as-is and never equals the upstream version itself.
+    // with a dot (`0.2.0.2`), so it is reported as-is and never equals the upstream version itself.
     assert_eq!(status["version"], freehand_core::APP_VERSION);
     let app = status["version"].as_str().unwrap();
     assert!(

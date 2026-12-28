@@ -283,7 +283,7 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 ### 6.1 版本号规则
 
 - `desktop\package.json` 的 `version`：三段 semver，Electron / electron-builder 使用；保持上游 track（当前 `0.2.0`）。
-- `desktop\package.json` 的 `freehandProductVersion`：产品版本（当前 `0.2.0.1`，四段：上游 track + 构建号）；`-ProductVersion` 写入它并同步
+- `desktop\package.json` 的 `freehandProductVersion`：产品版本（当前 `0.2.0.2`，四段：上游 track + 构建号）；`-ProductVersion` 写入它并同步
   `crates\freehand-core\src\lib.rs` 的 `APP_VERSION`（“关于”面板、`--version` 与更新比较的当前版本）。
 - `-Bump` 才会递增三段 semver（口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）；默认不改 semver。
 - 更新验签公钥：`desktop\src\updates.ts` 的 `RELEASE_UPDATE_PUBKEY_HEX`（64 位 hex）；打包门禁要求它是有效的 32 字节公钥且
