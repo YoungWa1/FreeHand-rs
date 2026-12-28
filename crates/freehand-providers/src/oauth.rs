@@ -26,7 +26,7 @@
 // code, the same reason `auth.rs` allows this.
 #![allow(dead_code)]
 
-use std::io::{Read, Write};
+use std::io::Read;
 use std::net::{TcpListener, TcpStream};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
@@ -719,12 +719,12 @@ fn handle_connection(mut stream: TcpStream, state: &str) -> Option<CallbackResul
     let target = words.next().unwrap_or_default();
     if method != "GET" {
         // Upstream's BaseHTTPRequestHandler only implements do_GET; every other method is not this server's job.
-        let _ = stream.write_all(&page(404, "Not Found", "Not found."));
+        crate::oauth_close::reply(stream, page(404, "Not Found", "Not found."));
         return None;
     }
     let (path, query) = split_target(target);
     if path != CALLBACK_PATH {
-        let _ = stream.write_all(&page(404, "Not Found", "Not found."));
+        crate::oauth_close::reply(stream, page(404, "Not Found", "Not found."));
         return None;
     }
     let mut pairs = parse_query(&query);
@@ -736,7 +736,7 @@ fn handle_connection(mut stream: TcpStream, state: &str) -> Option<CallbackResul
     };
     if found(&pairs, "state").as_deref() != Some(state) {
         let text = "This sign-in link does not match the pending Freehand sign-in.";
-        let _ = stream.write_all(&page(400, "Bad Request", text));
+        crate::oauth_close::reply(stream, page(400, "Bad Request", text));
         return None;
     }
     let (status, text) = if found(&pairs, "error").is_some() {
@@ -749,7 +749,7 @@ fn handle_connection(mut stream: TcpStream, state: &str) -> Option<CallbackResul
     } else {
         (200, "Signed in. You can close this window and return to the terminal.")
     };
-    let _ = stream.write_all(&page(status, reason(status), text));
+    crate::oauth_close::reply(stream, page(status, reason(status), text));
     Some(CallbackResult {
         query: pairs,
         status,

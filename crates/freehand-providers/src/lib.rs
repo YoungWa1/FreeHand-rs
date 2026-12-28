@@ -15,6 +15,7 @@ pub mod copilot;
 pub mod error;
 pub mod google;
 pub mod oauth;
+mod oauth_close;
 pub use freehand_core::jsonpy;
 pub mod persistent;
 pub mod provider;
