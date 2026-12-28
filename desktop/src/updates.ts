@@ -676,7 +676,9 @@ function spawnDefaultInstaller(file: string): ChildProcess {
   if (process.platform === "win32") {
     // The all-users NSIS installer requests administrator elevation. CreateProcess (`spawn(file)`) fails with
     // ERROR_ELEVATION_REQUIRED (740) instead of showing UAC, so start it through ShellExecute (`Start-Process -Verb
-    // RunAs`). Cancelling UAC makes PowerShell exit with 1223 within the grace window, which keeps the pending update.
+    // RunAs`). `/S` makes it a silent upgrade: no wizard and no "卸载旧版/覆盖安装" dialog; the installer relaunches
+    // the shell when it finishes (`.onInstSuccess`). Cancelling UAC makes PowerShell exit with 1223 within the
+    // grace window, which keeps the pending update.
     const quoted = file.replace(/'/g, "''");
     return spawn(
       "powershell.exe",
@@ -686,7 +688,7 @@ function spawnDefaultInstaller(file: string): ChildProcess {
         "-ExecutionPolicy",
         "Bypass",
         "-Command",
-        `try { Start-Process -FilePath '${quoted}' -Verb RunAs -ErrorAction Stop } catch { exit 1223 }`,
+        `try { Start-Process -FilePath '${quoted}' -Verb RunAs -ArgumentList '/S' -ErrorAction Stop } catch { exit 1223 }`,
       ],
       { stdio: "ignore", windowsHide: true },
     );

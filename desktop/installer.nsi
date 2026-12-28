@@ -105,6 +105,15 @@ Function LaunchFreeHandRs
   done:
 FunctionEnd
 
+; 静默升级（自动更新传 /S）不显示完成页，MUI_FINISHPAGE_RUN 的“运行 FreeHand-rs”不会执行；
+; 装入后用 explorer 以登录用户（非提权）身份重新打开应用，更新完成即可直接继续使用。
+Function .onInstSuccess
+  IfSilent relaunch done
+relaunch:
+  Call LaunchFreeHandRs
+done:
+FunctionEnd
+
 ; Upgrade handling. Plain `IfFileExists`/`IfSilent`/`Goto`, deliberately **not** LogicLib: `${If} ${Silent}` expands
 ; to LogicLib's own labels and block bookkeeping, so a `Goto` out of the block leaves that bookkeeping inconsistent
 ; and the silent path then does nothing at all - the installer exits 0 without copying a file. This is the shape

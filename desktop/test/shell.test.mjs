@@ -103,3 +103,16 @@ test("desktop IPC checks the main frame and isolates draft recovery rejects", ()
   assert.ok(source.includes(".mainFrame"));
   assert.ok(source.includes(".rejected-"));
 });
+
+
+test("the Windows updater runs the installer silently under UAC, and a silent upgrade relaunches the shell", () => {
+  const source = read("src", "updates.ts");
+  assert.ok(
+    source.includes("Start-Process -FilePath '${quoted}' -Verb RunAs -ArgumentList '/S'"),
+    "the updater must pass /S: without it the installer opens the interactive wizard and waits for clicks",
+  );
+  const nsi = read("installer.nsi");
+  assert.ok(nsi.includes("IfSilent relaunch done"), "a silent upgrade has no finish page, so .onInstSuccess must relaunch");
+  assert.ok(nsi.includes("Function .onInstSuccess"), "the silent relaunch hook must exist");
+  assert.ok(nsi.includes("IfSilent silent_upgrade"), "the quiet path skips the old-version question and overwrites in place");
+});
