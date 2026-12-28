@@ -2,6 +2,12 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.0（2026-12-28，无签名发布）
+
+- 产品版本随上游升为 **0.2.0**：`PRODUCT_VERSION`/`APP_VERSION` = 0.2.0，workspace/desktop semver 0.2.0；上游 0.1.6 → 0.2.0 同步（57 文件 / 27,297 行，`docs/18` L-124、台账 333）随之发布。
+- 安装包 `dist/installer/FreeHand_0.2.0_x64-setup.exe` 157,898,151 B，SHA256 `081a9e8e573c2cce41569b8505b38ffe41066b2960d265a0ec8102af42384c6b`；源码包 `freehand-rs-src-0.2.0.zip` 10,573,532 B，SHA256 `c6b5adeee8a37e81f56858b1facd4033d6d068458d3f376a6704dada23df7af8`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0`，标签 `v0.2.0` → `262f5dd`。
+- 测试：静态 `#[test]` 2,253；全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）；三门禁、fmt、clippy、前端 25/25 通过。
+
 ## 未发布（2026-12-27，上游 0.1.6 → 0.2.0 同步）
 
 - 上游 `microsoft/FreeHand` 0.1.6 → **0.2.0**（2026-12-26）：`vendor/freehand-0.2.0` 入库、`UPSTREAM.lock` 重钉（57 文件 / 27,297 行 / tree `324c0af9…`），差异报告 `docs/audit/upstream-update-0.2.0.md`，差异登记 `docs/18` L-124，台账 `docs/07` 333，`docs/16` §7.42。

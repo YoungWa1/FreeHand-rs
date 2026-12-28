@@ -283,7 +283,7 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 ### 6.1 版本号规则
 
 - `desktop\package.json` 的 `version`：三段 semver，Electron / electron-builder 使用，默认保持上游基准 `0.1.6`。
-- `desktop\package.json` 的 `freehandProductVersion`：四段产品版本（当前 `0.1.6.15`）；`-ProductVersion` 写入它并同步
+- `desktop\package.json` 的 `freehandProductVersion`：产品版本（当前 `0.2.0`）；`-ProductVersion` 写入它并同步
   `crates\freehand-core\src\lib.rs` 的 `APP_VERSION`（“关于”面板、`--version` 与更新比较的当前版本）。
 - `-Bump` 才会递增三段 semver（口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）；默认不改 semver。
 - 更新验签公钥：`desktop\src\updates.ts` 的 `RELEASE_UPDATE_PUBKEY_HEX`（64 位 hex）；打包门禁要求它是有效的 32 字节公钥且
@@ -461,4 +461,5 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 - 当前 `0.1.6.14`：标签 `v0.1.6.14` 指向提交 `ef6fd5e`（`release: v0.1.6.14 (unsigned)`）；`dist/installer/FreeHand_0.1.6.14_x64-setup.exe` 156,537,420 字节，SHA256 `3197bdba4c14a84d2e24f402dc3acda468503f09a044c38daa938a8502acfdcc`；源码包 `dist/freehand-rs-src-0.1.6.14.zip` 8,175,020 字节，SHA256 `c373390355ea800501cc240a70796167e709327ffb98c73a4ceb79e9bada8299`；无签名清单发布（无 `update-manifest.json/.sig`）；Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.1.6.14`。
 - 当前 `0.1.6.15`：标签 `v0.1.6.15` 指向提交 `4a58fd9`（`release: v0.1.6.15 (unsigned)`）；`dist/installer/FreeHand_0.1.6.15_x64-setup.exe` 156,538,269 字节，SHA256 `4024140b5619d3b73a56d2864adf2f5e99043950be8dc12a276e8416b05f823c`；源码包 `dist/freehand-rs-src-0.1.6.15.zip` 8,177,760 字节，SHA256 `a105e32de9c9d01c1b9aee6be89d76b11220724bc566296bc00c3c4b87e36b7d`；无签名清单发布（无 `update-manifest.json/.sig`）；Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.1.6.15`；修复 Windows 系统代理下更新器不下载（台账 320）。
 - 当前 `0.1.6.16`：标签 `v0.1.6.16` 指向提交 `18805e2`（`release: v0.1.6.16 (unsigned)`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.1.6.16`；`dist/installer/FreeHand_0.1.6.16_x64-setup.exe` 157,580,537 字节，SHA256 `5437a96be147a36265efdc64ed8875a3fda638aeda049b9ce570d9091728920f`（built_at 2026-12-27T16:40:12+08:00，含 R1–R9/S-1–S-7、IT-13 行数门禁、验收实判 46/73）；源码包 `dist/freehand-rs-src-0.1.6.16.zip` 8,506,126 字节，SHA256 `349181d2547e8bb723af8a7e1c3eaa8a439258c3af7958459fb284ef80bd47cf`。
+- 当前 `0.2.0`：标签 `v0.2.0` 指向提交 `262f5dd`（`release: v0.2.0 (unsigned)`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0`；`dist/installer/FreeHand_0.2.0_x64-setup.exe` 157,898,151 字节，SHA256 `081a9e8e573c2cce41569b8505b38ffe41066b2960d265a0ec8102af42384c6b`（built_at 2026-12-28T08:40:37+08:00，同步上游 0.2.0）；源码包 `dist/freehand-rs-src-0.2.0.zip` 10,573,532 字节，SHA256 `c6b5adeee8a37e81f56858b1facd4033d6d068458d3f376a6704dada23df7af8`。产品版本 `PRODUCT_VERSION`/`APP_VERSION` = 0.2.0（与上游 0.2.0 对齐）。
 - 出包时不自动打标签；发布后按本表人工补标，并保证 `dist/installer/version.json` 与标签对应。
