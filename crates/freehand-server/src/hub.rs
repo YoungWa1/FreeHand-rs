@@ -22,7 +22,7 @@ use freehand_core::py::truthy;
 /// `server.PING_S` (0.1.4): how long a GET ticket lasts. Shortened in the 2026-12-23 security review: a ticket is
 /// no longer extended while the page stays open, so this bounds how long a URL that leaks (clipboard, screenshot,
 /// log) stays usable.
-pub const TICKET_TTL_S: f64 = 600.0;
+pub const TICKET_TTL_S: f64 = 1800.0;
 /// `server.PING_S`: the sub-paths a session ticket may read.
 ///
 /// `events` is deliberately absent (2026-12-23 security review H5): the event stream carries assistant and tool

@@ -59,7 +59,7 @@ pub fn vars(palette: &[(&str, &str)]) -> String {
 pub fn css() -> String {
     format!(
         ":root {{ color-scheme:light dark; {} }}\n\
-         @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}\n{CSS_BODY}",
+         @media (prefers-color-scheme: dark) {{ :root {{ {} }} }}\n\n{CSS_BODY}",
         vars(LIGHT),
         vars(DARK)
     )

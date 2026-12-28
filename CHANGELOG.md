@@ -2,6 +2,10 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 未发布（2026-12-28，上游 0.2.0 差分重录与等价修补）
+
+- 修复 `E:/Agent/FreeHand/.venv` 依赖并从 git 历史恢复 parity 台架，用上游 0.2.0 重录 124 条基线、生成 `parity/reports/parity-0.2.0-2026-12-28.json`（124/124，0 fail / 0 drift，来源与 `UPSTREAM.lock` 一致），`A-M9-06` 恢复 auto-pass（验收 46 实判 / 73 existence / 0 manual / 0 auto-fail）；语料守卫清单重录。
+- 等价修补：CLI `--effort` 增加 `persistent`、`TICKET_TTL_S` 600 → 1800、导出 HTML 样式表补回 `@media` 后的空行；同步测试、导出夹具与验收门禁期望。
 ## 0.2.0（2026-12-28，无签名发布）
 
 - 产品版本随上游升为 **0.2.0**：`PRODUCT_VERSION`/`APP_VERSION` = 0.2.0，workspace/desktop semver 0.2.0；上游 0.1.6 → 0.2.0 同步（57 文件 / 27,297 行，`docs/18` L-124、台账 333）随之发布。

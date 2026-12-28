@@ -178,7 +178,7 @@ pub(super) fn exec_command_surface(repo: &mut Repo, bin: &Path) -> Outcome {
         2,
         Some(""),
         Some(&format!(
-            "{UPSTREAM_USAGE}freehand: error: argument --effort: invalid choice: 'bogus' (choose from none, low, medium, high, xhigh, max)\n"
+            "{UPSTREAM_USAGE}freehand: error: argument --effort: invalid choice: 'bogus' (choose from none, low, medium, high, xhigh, max, persistent)\n"
         )),
         &[],
     );

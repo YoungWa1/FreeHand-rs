@@ -65,7 +65,7 @@ mod usercommands;
 mod web;
 
 /// `cli.cmd_stats`: the global `--effort` levels, in argparse's order (the order the error message and `--help` use).
-pub const EFFORTS: [&str; 6] = ["none", "low", "medium", "high", "xhigh", "max"];
+pub const EFFORTS: [&str; 7] = ["none", "low", "medium", "high", "xhigh", "max", "persistent"];
 
 /// `providers.PROVIDERS`: the four names, in insertion order. The runtime resolves them through
 /// `freehand_providers::provider::Provider`; this literal keeps clap's `--provider` choices identical to that table.
@@ -145,7 +145,7 @@ fn usage_error(program: &str, message: &str) -> i32 {
 /// those itself after clap has parsed, so the block has to be printed explicitly to keep the two streams equal.
 const ROOT_USAGE: &str = "usage: freehand [-h] [--version] [-p TASK] [--json] [-c] [--resume [SESSION]]
                 [--fork] [--model SESSION_MODEL]
-                [--effort {none,low,medium,high,xhigh,max}]
+                [--effort {none,low,medium,high,xhigh,max,persistent}]
                 [--provider {openai-responses,openai-chat,anthropic,copilot}]
                 [--api-base API_BASE] [--api-key-env API_KEY_ENV]
                 {login,logout,status,models,sessions,trace,skills,mcp,acp,web,stats,doctor,gc,update,check} ...";
@@ -232,8 +232,8 @@ pub struct Cli {
     #[arg(long, value_name = "SESSION_MODEL")]
     pub model: Option<String>,
 
-    /// reasoning effort for this session, among those the model takes (none: thinking off)
-    #[arg(long, value_name = "{none,low,medium,high,xhigh,max}")]
+    /// reasoning effort for this session (none: thinking off; persistent: up to 24h, potentially higher cost, on supported models only)
+    #[arg(long, value_name = "{none,low,medium,high,xhigh,max,persistent}")]
     pub effort: Option<String>,
 
     /// the model API: OpenAI Responses (default; ChatGPT sign-in or OPENAI_API_KEY), Anthropic (ANTHROPIC_API_KEY), Copilot (official SDK), or OpenAI-compatible Chat Completions (--api-base)

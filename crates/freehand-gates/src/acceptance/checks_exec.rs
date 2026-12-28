@@ -41,7 +41,7 @@ pub(super) const TERMINAL_NEEDED: &str =
     "The interactive session needs a terminal; use `freehand -p \"<task>\"` for scripts.";
 
 /// argparse 的用法块，逐字来自 `crates/freehand-cli/tests/cli_surface.rs`（上游采集值）。
-pub(super) const UPSTREAM_USAGE: &str = "usage: freehand [-h] [--version] [-p TASK] [--json] [-c] [--resume [SESSION]]\n                [--fork] [--model SESSION_MODEL]\n                [--effort {none,low,medium,high,xhigh,max}]\n                [--provider {openai-responses,openai-chat,anthropic,copilot}]\n                [--api-base API_BASE] [--api-key-env API_KEY_ENV]\n                {login,logout,status,models,sessions,trace,skills,mcp,acp,web,stats,doctor,gc,update,check} ...\n";
+pub(super) const UPSTREAM_USAGE: &str = "usage: freehand [-h] [--version] [-p TASK] [--json] [-c] [--resume [SESSION]]\n                [--fork] [--model SESSION_MODEL]\n                [--effort {none,low,medium,high,xhigh,max,persistent}]\n                [--provider {openai-responses,openai-chat,anthropic,copilot}]\n                [--api-base API_BASE] [--api-key-env API_KEY_ENV]\n                {login,logout,status,models,sessions,trace,skills,mcp,acp,web,stats,doctor,gc,update,check} ...\n";
 
 /// 上游 `--help` 的 `Commands:` 段，顺序即 argparse 的声明顺序。
 pub(super) const UPSTREAM_COMMANDS: &[&str] = &[

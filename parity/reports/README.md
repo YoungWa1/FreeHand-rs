@@ -1,6 +1,10 @@
 # parity 证据与复跑口径
 
-本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-22）如下**。
+本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-28）如下**。
+
+> **0.2.0 重录已完成（2026-12-28）**：`parity/reports/parity-0.2.0-2026-12-28.json` 为最新报告（上游 0.2.0 / tree `324c0af983edcd77…`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 等于 `E:/fh-target/release/freehand.exe` 的 SHA-256，`source.git_commit` 为构建时的 HEAD）。`parity/baselines` 的 124 条均已按 0.2.0 重录（`source.lock.version=0.2.0`）。`A-M9-06` 恢复 auto-pass，验收汇总 46 实判 / 73 existence / 0 manual / 0 auto-fail。
+>
+> 重录环境、修复的移植缺口与归一化步骤见下方「0.2.0 重录环境与归一化（2026-12-28）」。
 
 ## 现有报告
 
@@ -9,9 +13,19 @@
 | `parity-0.1.3-2026-12-08.json`、`parity-0.1.3-2026-12-09.json` | 0.1.3 | 历史（124/124 通过） |
 | `parity-0.1.4-2026-12-09.json`、`parity-0.1.4-2026-12-11.json` | 0.1.4 | 历史 |
 | `parity-0.1.5-2026-12-11.json` | 0.1.5 | 历史（缺可校验来源字段） |
-| **`parity-0.1.6-2026-12-21.json`** | **0.1.6** | **最新；Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；含 `generated_at`、`upstream.version=0.1.6`、`upstream.tree_sha256`（与 `UPSTREAM.lock` 一致）、`source_digest`（构建二进制 SHA256）** |
+| **`parity-0.2.0-2026-12-28.json`** | **0.2.0** | **最新；Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；含 `generated_at`、`upstream.version=0.2.0`、`upstream.tree_sha256`（与 `UPSTREAM.lock` 一致）、`source_digest`（构建二进制 SHA256）** |
+| `parity-0.1.6-2026-12-21.json` | 0.1.6 | 历史（124/124 通过；来源与 0.2.0 锁不匹配后曾使 A-M9-06 回退 manual，2026-12-28 已被 0.2.0 报告取代） |
 
-`parity/baselines` 的 124 条 `record.json` 均已按 `UPSTREAM.lock` 0.1.6 重录（`source.lock.version=0.1.6`）；7 条响应体内的下游构建号被比较归一化为占位 `0.1.4`（见下）。
+`parity/baselines` 的 124 条 `record.json` 均已按 `UPSTREAM.lock` 0.2.0 重录（`source.lock.version=0.2.0`）；构建号在比较时被归一化为占位 `0.1.4`（见下）。
+
+## 0.2.0 重录环境与归一化（2026-12-28）
+
+- **上游与解释器**：`E:AgentFreeHandFreeHand-0.2.0`（CHANGELOG 声明已原生支持 Windows 运行）；`E:AgentFreeHand.venv` 被修复为可用的 Python 3.13.9（复制 `%LOCALAPPDATA%untime-mediumpy-embed` 并修改 `python313._pth` 指向 `.venvLibsite-packages` 与上游 `src`，通过 get-pip.py 安装 `prompt_toolkit`、`rich`、`anthropic`、`pillow`；另在 `.venvScripts` 放置可用的 `python.exe` 与 `python313._pth`）。
+- **台架**：从 git 历史 `d7c65f9` 恢复 `tools/parity.py` 与 `tools/parity/` 到临时工作根（`E:Agenth-parity-020`），复制 `parity/{cases,baselines}` 与 `UPSTREAM.lock`；`FREEHAND_UPSTREAM` 指向上游 0.2.0、`PARITY_UPSTREAM_PYTHON` 指向 `.venvScriptspython.exe`、`PARITY_RUST_BIN` 指向 `E:h-targeteleasereehand.exe`。
+- **临时目录**：Git Bash 导出的 `TMP=/tmp` 会让原生 Rust 进程把临时目录解析到不可写的盘根，`freehand check` 的会话创建与自动标题因此失败；台架 `util.clean_env` 现为子进程设置可写的本机临时目录。
+- **归一化（已登记的本地补丁）**：构建号折叠（`0.1.6.x`/`0.2.0.x` → 占位 `0.1.4`）；`index.html` 的 `FreeHand-rs` 产品名还原为 `Freehand` 并忽略本地新增的 `insert-mode` 按钮与 `sessions-panel.js`/`transcript.js` 脚本行；设置 JSON 忽略 `context_prompt` 扩展；凭据列表忽略本地 `opencode-go` 预设；CSP 的 `frame-src` 顺序与追加的精确预览端口归一为上游形式。
+- **重录时补上的 3 处移植等价缺口**：CLI 全局 `--effort` 增加 `persistent` 档位（含 usage 与 choices 文本）、`TICKET_TTL_S` 600 → 1800、导出 HTML 样式表 `@media` 行后补回空行；相关测试、导出夹具与验收门禁期望同步。
+- **重现步骤**：`cd E:Agenth-parity-020`，设置上述三个变量与可写的 `TMP`/`TEMP`，先 `python tools/parity.py --update-baselines --all`（只在初次/上游变更时需要；会话套件建议在修正临时目录后单独再跑一次），再 `python tools/parity.py --json --all > report.json`；报告需补 `upstream`（来自 `UPSTREAM.lock`）、`source`（二进制路径/`binary_sha256`/`git_commit`）与 `source_digest`（同 `binary_sha256`）再入库；随后 `cargo run -p freehand-gates -- guard --record` 重录语料守卫清单并更新文档。
 
 ## 0.1.6 重录环境与归一化（可复现说明）
 

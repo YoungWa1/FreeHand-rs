@@ -100,7 +100,7 @@ fn assert_exit(output: &Output, expected: i32) {
 fn invalid_effort_and_provider_are_argparse_usage_errors() {
     const UPSTREAM_USAGE: &str = "usage: freehand [-h] [--version] [-p TASK] [--json] [-c] [--resume [SESSION]]
                 [--fork] [--model SESSION_MODEL]
-                [--effort {none,low,medium,high,xhigh,max}]
+                [--effort {none,low,medium,high,xhigh,max,persistent}]
                 [--provider {openai-responses,openai-chat,anthropic,copilot}]
                 [--api-base API_BASE] [--api-key-env API_KEY_ENV]
                 {login,logout,status,models,sessions,trace,skills,mcp,acp,web,stats,doctor,gc,update,check} ...\n";
@@ -111,7 +111,7 @@ fn invalid_effort_and_provider_are_argparse_usage_errors() {
         stderr(&output),
         format!(
             "{UPSTREAM_USAGE}freehand: error: argument --effort: invalid choice: 'bogus' \
-             (choose from none, low, medium, high, xhigh, max)\n"
+             (choose from none, low, medium, high, xhigh, max, persistent)\n"
         )
     );
     let output = sandbox.run(&["--provider", "bogus"]);
