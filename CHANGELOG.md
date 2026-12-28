@@ -10,7 +10,7 @@
 
 - 产品版本随上游升为 **0.2.0**：`PRODUCT_VERSION`/`APP_VERSION` = 0.2.0，workspace/desktop semver 0.2.0；上游 0.1.6 → 0.2.0 同步（57 文件 / 27,297 行，`docs/18` L-124、台账 333）随之发布。
 - 安装包 `dist/installer/FreeHand_0.2.0_x64-setup.exe` 157,898,151 B，SHA256 `081a9e8e573c2cce41569b8505b38ffe41066b2960d265a0ec8102af42384c6b`；源码包 `freehand-rs-src-0.2.0.zip` 10,573,532 B，SHA256 `c6b5adeee8a37e81f56858b1facd4033d6d068458d3f376a6704dada23df7af8`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0`，标签 `v0.2.0` → `262f5dd`。
-- 测试：静态 `#[test]` 2,253；全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）；三门禁、fmt、clippy、前端 25/25 通过。
+- 测试：静态 `#[test]` 2,253（不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,264）；全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）；三门禁、fmt、clippy、前端 25/25 通过。
 
 ## 未发布（2026-12-27，上游 0.1.6 → 0.2.0 同步）
 
@@ -18,7 +18,7 @@
   - 新增/移植：`questions.py`（`request_user_input` 1–3 个问题工具 + `Reply to <id>:` 回执）→ `freehand-agent/src/questions.rs` + server `questions`/`answer`/`question_count`/`returned` + TUI F2/F3 答题盒；`mcp_oauth.py` → `freehand-cli/src/mcp_oauth.rs` + `mcp login/logout`；`updates.py` → `freehand-cli/src/updates.rs`；`gitpaths.py` → `freehand-workbench/src/gitpaths.rs`；`runtime/osutil.py`/`shellenv.py` 的 Windows 行为 → `freehand-core`；persistent reasoning（`gpt-6.3-astra`）→ providers + agent；Responses 流重复 output_index 去重（#533/#570）；`/model` 跨连接列表与价格行；`/api/sidebar`、`/api/additional-directories`、`/api/warm-snapshot`、`/api/sessions/{sid}/answer`；export 的 rewind 裁切/图片绑定/折叠页；`freehand -p --json` 的 `error_code` 与 `-p --fork`；`on_session_end` hook；`instruction_fallbacks`。
   - 前端：9 个上游 `web/` 文件对齐 0.2.0，`web-src/*.ts` 同步并重放本地补丁，`patches/web-ui.{json,patch}` 与 `MANIFEST.json` 重算。
   - 门禁/文档：`docs/27` 符号表按 0.2.0 重生成；`docs/11` A-M3-07 改指 0.2.0 测试；`file-length-allowlist.json` 基线按同步后实数重钉（`mcp_oauth.rs` 拆出 `discover.rs`，不登记）；`parity/guard/manifest.json` 重录。
-  - 测试：静态 `#[test]` 2,076 → **2,253**（+177）；全量 `cargo test --workspace --no-fail-fast` **2,277 passed / 0 failed / 0 ignored**（150 个测试结果集）。
+  - 测试：静态 `#[test]` 2,076 → **2,253**（+177；不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,264）；全量 `cargo test --workspace --no-fail-fast` **2,277 passed / 0 failed / 0 ignored**（150 个测试结果集）。
 
 ## 未发布（2026-12-27，验收门禁实判升级）
 

@@ -110,12 +110,12 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 
 ## 当前状态
 
-- 测试：树内 `#[test]` 函数 2,253 个（由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
+- 测试：树内 `#[test]` 函数 2,253 个（不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,264；由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；
   2026-12-27 第二轮审查修复（R1–R9、S-1–S-7，`docs/18` L-123）新增 28 项回归（`freehand-superagent`：`process_id` 5、`executor` 5、`log` 1、`runner` 4、`github_util` 4、`localfile` 3、`tests/hardening.rs` 6；R8 改用例 1 项），`freehand-superagent` 定向测试 **98 passed / 0 failed / 0 ignored**；2026-12-27 上游 0.2.0 同步后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,277 passed / 0 failed / 0 ignored**（150 个测试结果集；无可用 window station 时 Electron 桌面冒烟按 allow-list 打印 `SKIP` 后通过，一条 Unix-only 回归在 Windows 跳过）；此前 2026-12-25 源码级审查 F1–F5 修复新增 17 项回归（core +3、server +10、superagent +4），变更 crate 定向测试 **618 passed / 0 failed / 0 ignored**（47 个测试结果集），同日全量 `cargo test --workspace --no-fail-fast` 实跑 **2,074 passed / 1 failed / 0 ignored**（143 个测试结果集；唯一失败为无 GUI 自动化会话下 `freehand-cli` 桌面冒烟 `four_entry_smoke::entry_desktop_window_opens_and_the_backend_outlives_it` 的 Electron 启动环境限制 `0x80000003`，见 `docs/25`）；`fmt`/`clippy -D warnings`/静态门禁/验收门禁/parity guard 通过。2026-12-24 基线：`cargo test --workspace --no-fail-fast` 实跑 **2,058 passed / 0 failed / 0 ignored**（142 个测试结果集；清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH` 后实跑）；2026-12-24 按官方原型 `dsh-superagent-prototype` 落地设计稿 §8.2.3 的 P0（阶段顺序、可重试资格、等待人、注意力、交付失败、扣留自动输入、恢复已定判据、Thread 记录与上下文；`docs/18` L-119、`docs/07` 324）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
   **45/45**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
   `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 条：46 条实判 auto-pass + 73 条 existence 证据档 + 0 manual，0 auto-fail；2026-12-27 把 21 条 existence 升级为真实进程实判；A-M9-06 在 0.2.0 同步后曾回退 manual，2026-12-28 用 0.2.0 parity 报告恢复 auto-pass）与 parity guard 通过。
-  （静态 `#[test]` 计数 2,253 = 2026-12-27 审查修复后的 2,076 + 上游 0.2.0 同步新增 177 项（agent/cli/core/providers/server/session/superagent/tui/workbench 各 crate）。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  （静态 `#[test]` 计数 2,253 = 2026-12-27 审查修复后的 2,076 + 上游 0.2.0 同步新增 177 项（agent/cli/core/providers/server/session/superagent/tui/workbench 各 crate）；此口径不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,264。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
   `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试（→ 2,030）；2026-12-24 迭代新增 18 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI 上下文压缩 slam 3、`live` `transcript_edit` 转发 1、google_auth 2、bash 输出脱敏 1、审查修复回归 4）；2026-12-24 SuperAgent 接入新增 60 项（`freehand-superagent` 56 + `freehand-extras` `superagent_cli` 4）；2026-12-24 按原型 P0 净增 9 项；2026-12-24 面板补齐净增 2 项；2026-12-25 F1–F5 回归 +17（→ 2,047）。）
 - 等价性证据（2026-12-28，0.2.0）：`parity/reports/parity-0.2.0-2026-12-28.json` 记录了在 Windows 上用上游 0.2.0 重录的差分结果：
@@ -126,7 +126,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
   `context_prompt`、CSP `frame-src` 精确预览端口、`opencode-go` 凭据条目；子进程 TMP/TEMP 指向本机可写目录），
   并补上 3 处移植等价缺口（`--effort persistent`、`TICKET_TTL_S` 1800、导出 HTML 样式空行），详见 `parity/reports/README.md`。
   限度：parity 只覆盖登记输入，不覆盖上游全部行为。历史 0.1.6 记录为 `parity-0.1.6-2026-12-21.json`（124/124）。
-- 上游 0.1.6 已 vendor 并以指纹校验；Rust 注释用上游符号名（如 `agent.Agent.run_turn`）而不是漂移的行号，映射表见
+- 上游 0.2.0 已 vendor 并以指纹校验；Rust 注释用上游符号名（如 `agent.Agent.run_turn`）而不是漂移的行号，映射表见
   [`docs/27-upstream-symbol-map.md`](docs/27-upstream-symbol-map.md)，检查器为
   `cargo test -p freehand-gates --test gates repository_static_checks_pass`。等价性审计、控制流矩阵
   （[`docs/23-equivalence-state-machines.md`](docs/23-equivalence-state-machines.md)）与已知缺口见

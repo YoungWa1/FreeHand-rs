@@ -272,7 +272,7 @@
 | `A-M9-03` | 进程树终止 | 超时后无残留（`tasklist` 比对前后） |
 | `A-M9-04` | 会话锁 | **终态**：Windows 上无条件 `LockFileEx`（显式标注为**新增语义**，上游 Windows 不加锁）；Unix 用 `flock` 与上游一致；不提供 `FREEHAND_LOCK` 运行期开关（见台账 41/182） |
 | `A-M9-05` | 剪贴板/取图 | 文本与图片各一条链路 |
-| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（0.1.6 报告已满足：124/124，A-M9-06 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
+| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（0.2.0 报告已满足：124/124，A-M9-06 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
 
 **门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（`crates/freehand-gates/src/acceptance.rs`）机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
 
