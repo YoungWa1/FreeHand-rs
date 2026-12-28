@@ -2,6 +2,14 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.0.2（2026-12-28，无签名发布）
+
+- 修复：桌面“关于 → 检查更新”下载后确认安装、UAC 提示管理员权限，确认后没有安装——`spawnDefaultInstaller` 的 `Start-Process -Verb RunAs` 未传 `/S`，UAC 之后打开的是交互式 NSIS 向导（已有安装时 `.onInit` 还会先弹“先卸载旧版/直接覆盖安装”对话框）；改为 `-ArgumentList '/S'` 走静默覆盖升级，并在 `installer.nsi` 新增 `.onInstSuccess`：静默安装成功后经 explorer 以登录用户身份重启应用（`docs/18` L-128、`docs/26` §5）。
+- 测试：桌面 `npm test --prefix desktop` 46/46（新增 1 条契约测试：`/S` 参数、`.onInstSuccess` 静默重启、`IfSilent silent_upgrade`）；全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）；三门禁、fmt、clippy、前端 25/25 通过。
+- 版本：`APP_VERSION = 0.2.0.2`，`desktop/package.json` `freehandProductVersion = 0.2.0.2`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
+- 安装包 `dist/installer/FreeHand_0.2.0.2_x64-setup.exe` 157,898,104 B，SHA256 `b6b1e3e8a5f5a5887d690232620563a19aa756cb2429262e00a63a63227fdd2a`（built_at 2026-12-28T20:41:20+08:00）；源码包 `dist/freehand-rs-src-0.2.0.2.zip` 10,631,265 B，SHA256 `26c775059faf679fbe23b1c5aa636229df2e8d49609da58d2c28b1d51ef71d35`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.2`，标签 `v0.2.0.2`。
+- 升级提示：修复在 0.2.0.2 的更新器/安装器里；0.2.0.1 及更早版本的更新器仍会打开交互式向导，需手动下载一次 `FreeHand_0.2.0.2_x64-setup.exe` 安装；从 0.2.0.2 起的自动更新走静默安装并自动重启。
+
 ## 0.2.0.1（2026-12-28，无签名发布）
 
 - 修复：6 个 auth 测试显式关闭宿主的 `FREEHAND_ENCRYPT_AUTH`（打包桌面壳会在子进程环境里设置它），在装有桌面版的机器上 `cargo test` 不再固定失败 6 项；OAuth loopback 回调响应写完后半关闭写端并短暂排空，避免 Windows 高负载下 RST 丢掉客户端尚未读完的响应（`freehand-providers/src/oauth_close.rs`，差异 `docs/18` L-127）。
