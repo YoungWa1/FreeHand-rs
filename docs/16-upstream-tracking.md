@@ -873,3 +873,10 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 发送按钮提示 Send (Enter)；运行中提示 `Enter sends after this session · Esc stops`；排队消息头 `Sends after this session`；只保留排队消息行「插入」按钮（撤回左侧）。
 - 验证：全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
 - 发布：安装包 `dist/installer/FreeHand_0.2.0.4_x64-setup.exe` 156,873,073 B（SHA256 `3769927d274774a3680300e311ec45efaf24a790fdd5c272c634f23ec033cc5a`）、源码包 `dist/freehand-rs-src-0.2.0.4.zip` 10,311,613 B（SHA256 `964fd660e6eb51c12bdc039036262ba7d7b379b8109ba28972df4a32e8a8c78a`）；GitHub Release `v0.2.0.4`。
+
+### 7.48 2026-12-29：修复安装器误删 `freehand-rs.exe` 并发布 v0.2.0.5（台账 343）
+
+- 根因：安装段 `Delete "$INSTDIRFreeHand-rs.exe"` 与统一运行时 `freehand-rs.exe` 在 Windows 上大小写同名，`File /r` 后运行时被删；安装目录缺运行时，桌面壳复用旧开发版服务（旧页面），CLI 快捷方式失效。
+- 修复：删除该 Delete 行并加注；0.2.0.5 安装包含 `freehand-rs.exe`（7z 已验证）。
+- 验证：全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
+- 发布：安装包 `dist/installer/FreeHand_0.2.0.5_x64-setup.exe` 156,873,071 B（SHA256 `cc825a1c6eb929e1f388d02c07b2c1f6cc2b6efe0b6479b66bc51d27f8078832`）、源码包 `dist/freehand-rs-src-0.2.0.5.zip` 10,313,215 B（SHA256 `eb95e2155eba337cad34ee8b1d4e6f4139e2d65f0f7174a125f4f0b48da9d4b3`）；GitHub Release `v0.2.0.5`。
