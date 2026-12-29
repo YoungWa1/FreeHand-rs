@@ -9,8 +9,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "e66fbac47d083cf0f5ac02602c50be228069e71c77fc608322c6b1b56c1b501a",
-      "bytes": 335902,
+      "sha256": "927874fae776fa24f1a13cd689252853ee904b52add1339dad7d06f083be1c92",
+      "bytes": 335807,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -40,14 +40,14 @@
     },
     {
       "path": "i18n.js",
-      "sha256": "60e36734101721aa104bd8c7368e3adbf289d85a7f2555a82d1e72c9ed5f25e7",
-      "bytes": 82402,
+      "sha256": "e057b25e69227d104aebdda09f67bbb4033a6bef6b8252a50d385d56a9e1d497",
+      "bytes": 82533,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "index.html",
-      "sha256": "62cb97e7a12dfd0f4d2fbf6a625417ae5ca96089a726575717b2a59f3c5f1e52",
-      "bytes": 7720,
+      "sha256": "fc691fdfd9d4880595742270ab55a153e63d6ed771ecc3c281833e1175dad1a9",
+      "bytes": 7603,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -139,8 +139,8 @@
     },
     {
       "path": "transcript.js",
-      "sha256": "01d2f84748966e64b805341a552cf1e2445ac73819e2d7b93b9d9211296044fe",
-      "bytes": 8570
+      "sha256": "d33cedc840ebed1026ad9d6cdb513ea1c1f0c192fb9cb2f2103f6b0293477574",
+      "bytes": 8550
     }
   ]
 }

@@ -53,7 +53,6 @@ interface ViewState {
   assetTicket: string;
   assetTimer: any;
   latestSettle: number;
-  sendMode: string;
   folded: Set<string>;
   sectionsFolded: Set<string>;
   next: any;

@@ -102,7 +102,7 @@ const view: ViewState = {
   editing: null, popupItems: [], popupAt: 0, popupPick: null, drawer: null,
   userMessages: new Set(), sending: false, diag: [], sent: [], files: [], commands: [], sidebar: null,
   busyIds: null, changes: null, retry: null, retryTimer: null, callNodes: new Set(), assetTicket: "",
-  assetTimer: null, latestSettle: 0, sendMode: "steer",
+  assetTimer: null, latestSettle: 0,
   replaying: false, clock: 0, relist: false, sentAt: 0, seq: 0, settingInput: false, unseenContent: false,
   reconnecting: false,
   folded: new Set(recall("folded", [])),
@@ -3038,25 +3038,8 @@ function initPanelResize() {
 }
 
 // ---- state: the header, the composer's bar ------------------------------------------------------------------------
-// What a message written while the model works does: insert into the running reply (steer), or wait for this turn
-// to finish (queue). A visible choice beside the model chip instead of a confirmation dialog; it sticks for the page.
-const sendMode = () => (view.sendMode === "queue" ? "queue" : "steer");
-function drawInsertMode() {
-  const busy = Boolean(view.state && view.state.busy);
-  const mode = sendMode();
-  const button = $("insert-mode");
-  button.hidden = !busy;
-  button.dataset.mode = mode;
-  const label = mode === "queue" ? "Queue" : "Insert";
-  if (button.dataset.label !== label) {
-    button.dataset.label = label;
-    button.replaceChildren(el("span", "", label), icon("down"));
-  }
-  button.title = mode === "queue"
-    ? "Enter queues this message for after this session. Click to insert it after this turn"
-    : "Enter inserts this message after this turn. Click to queue it for after this session";
-  button.setAttribute("aria-label", label);
-}
+// A message written while the model works queues for after this session by default; a queued message can be
+// inserted into the running reply from its own row (see waitingNode).
 // One button: send; while the model works and the input is empty, stop. With something typed it sends that to the
 // model as it works (steering it where the service can, else for its next step).
 function drawSendButton() {
@@ -3074,11 +3057,10 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
-    : busy ? (sendMode() === "queue" ? "Queue (Enter)" : "Insert (Enter)")
+    : busy ? "Queue (Enter)"
       : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
         : "Send (Enter)";
   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
-  drawInsertMode();
 }
 function drawStopping() {
   // State refreshes must use the same label path as tool events, not overwrite a model-provided description.
@@ -3459,9 +3441,7 @@ function hint() {
   const busy = view.state && view.state.busy;
   const stopping = busy && view.state && view.state.stopping;
   const left = stopping ? "Stopping…"
-    : busy ? (sendMode() === "queue"
-      ? `Enter queues after this session · ${MOD}Enter inserts · Esc stops`
-      : `Enter inserts after this turn · ${MOD}Enter queues · Esc stops`)
+    : busy ? "Enter queues after this session · Esc stops"
     : view.state && view.state.elsewhere ? "Working in another FreeHand-rs window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   $("hint").replaceChildren(el("span", "", left));
@@ -4321,27 +4301,54 @@ function waitingNode(entry: any) {
     body.append(pics);
   }
   details.append(body);
+  const queuedImages = () => Promise.all((entry.images || []).map(async (image: any) => {
+    if (image.data) return image;
+    const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
+                                 { headers: window.freehandAuthHeaders() });
+    if (!response.ok) throw new Error("This image could not be read back");
+    const blob = await response.blob();
+    const url = await new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result));
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+    return { name: image.name, data: (url as any).split(",")[1], url, size: blob.size };
+  }));
+  const insert = el("button", "link", "insert now");
+  insert.type = "button";
+  insert.title = "Insert into the running reply";
+  insert.addEventListener("click", guard(async () => {
+    insert.disabled = true;
+    try {
+      // Read attachments before moving: a failed read must leave the message safely in the queue.
+      const images = await queuedImages();
+      const pulled = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
+      if (view.session !== sid) return;
+      if (pulled.state) setState(pulled.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
+      // Straight into the running reply (steer) instead of waiting for this session to end.
+      const sentSession = view.session, sentState = view.state;
+      const { result } = await api(at("message"), {
+        mode: "steer",
+        text: entry.text,
+        images: images.map(({ name, data }: any) => ({ name, data })),
+      });
+      if (view.session !== sentSession) return;
+      if (result !== "queued") {
+        view.turnStart = Date.now();
+        if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
+        (loadOverview as any)().catch(() => {});
+        view.relist = true;
+      }
+    } finally { insert.disabled = false; }
+  }));
   const back = el("button", "link", "take back");
   back.type = "button";
   back.title = "Back into the input, before the model reads it";
   back.addEventListener("click", guard(async () => {
     back.disabled = true;
     try {
-      // Read attachments before withdrawing: a failed read must leave the message safely in the queue.
-      const images = await Promise.all((entry.images || []).map(async (image: any) => {
-        if (image.data) return image;
-        const response = await fetch(`/api/sessions/${sid}/queued-images/${image.picture}`,
-                                     { headers: window.freehandAuthHeaders() });
-        if (!response.ok) throw new Error("This image could not be read back");
-        const blob = await response.blob();
-        const url = await new Promise((resolve, reject) => {
-          const reader = new FileReader();
-          reader.onload = () => resolve(String(reader.result));
-          reader.onerror = reject;
-          reader.readAsDataURL(blob);
-        });
-        return { name: image.name, data: (url as any).split(",")[1], url, size: blob.size };
-      }));
+      const images = await queuedImages();
       const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
       if (view.session === sid) {
         if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
@@ -4360,7 +4367,7 @@ function waitingNode(entry: any) {
       }
     } finally { back.disabled = false; }
   }));
-  node.append(details, back);
+  node.append(details, insert, back);
   return node;
 }
 
@@ -6296,17 +6303,11 @@ if (desktop) document.documentElement.classList.add("desktop", desktop.platform 
 // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
 const composing = (event: any) => Boolean(event.isComposing || event.keyCode === 229);
 
-// A message sent while the model is working follows the visible insert-mode choice beside the model chip (insert
-// into the running reply, or queue for after this turn); Ctrl/Cmd+Enter always queues, with no confirmation dialog.
+// A message sent while the model is working queues for after this session; a queued message can be inserted into
+// the running reply from its own row below the composer.
 $("composer").addEventListener("submit", (event: any) => {
   event.preventDefault();
-  send(view.state && view.state.busy ? sendMode() : "steer");
-});
-$("insert-mode").addEventListener("click", () => {
-  view.sendMode = sendMode() === "queue" ? "steer" : "queue";
-  drawSendButton();
-  hint();
-  input.focus();
+  send(view.state && view.state.busy ? "queue" : "steer");
 });
 input.addEventListener("input", (event: any) => {
   if (view.settingInput) return;
@@ -6344,8 +6345,7 @@ input.addEventListener("keydown", (event: any) => {
     event.preventDefault();
   } else if (event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    const mod = event.metaKey || event.ctrlKey;
-    send(mod ? "queue" : view.state && view.state.busy ? sendMode() : "steer");
+    send(view.state && view.state.busy ? "queue" : "steer");
   } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
     const next = continueList(input.value, input.selectionStart);
     if (!next) return;

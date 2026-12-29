@@ -105,36 +105,15 @@ test("the About page can turn automatic update checks off", () => {
   );
 });
 
-test("the insert-into-reply / queue choice is a visible switch instead of a confirmation dialog", () => {
+test("the composer queues by default while the model works, and a queued row offers insert before take back", () => {
   const web = path.join(here, "..", "..", "crates", "freehand-server", "web");
   const html = readFileSync(path.join(web, "index.html"), "utf8");
-  assert.ok(html.includes('id="insert-mode"'), "the composer bar has the mode switch");
-  assert.ok(!source.includes("busySendChoice") && !source.includes("window.confirm"), "no confirmation dialog is left");
-  assert.ok(source.includes("function drawInsertMode()"), "the switch is drawn from the view state");
-  assert.ok(source.includes("button.hidden = !busy"), "the switch only appears while the model works");
-  assert.ok(source.includes('send(view.state && view.state.busy ? sendMode() : "steer")'), "the send button follows the choice");
-  assert.ok(
-    source.includes('send(mod ? "queue" : view.state && view.state.busy ? sendMode() : "steer")'),
-    "Enter follows the choice and Ctrl/Cmd+Enter always queues",
-  );
-  assert.ok(source.includes('$("insert-mode").addEventListener("click"'), "the switch is clickable");
-  assert.ok(source.includes('sendMode() === "queue"') && source.includes("Enter inserts after this turn · ${MOD}Enter queues"), "the hint follows the choice");
-
-  const line = source.split("\n").find((text) => text.startsWith("const sendMode = "));
-  assert.ok(line, "app.js must define sendMode");
-  const sandbox = {};
-  vm.runInNewContext('const view = { sendMode: "steer" }; ' + line + '; r0 = sendMode(); view.sendMode = "queue"; r1 = sendMode();', sandbox);
-  assert.equal(sandbox.r0, "steer");
-  assert.equal(sandbox.r1, "queue");
-
-  assert.ok(i18n.includes('"Insert": "插入"'), "the insert label is localized");
-  assert.ok(i18n.includes('"Queue": "排队"'), "the queue label is localized");
-  assert.ok(
-    i18n.includes('"Enter inserts after this turn · Ctrl+Enter queues · Esc stops": "Enter 当前回合后插入 · Ctrl+Enter 排队 · Esc 停止"'),
-    "the steer hint is localized",
-  );
-  assert.ok(
-    i18n.includes('"Enter queues after this session · Ctrl+Enter inserts · Esc stops": "Enter 当前会话完成后发送 · Ctrl+Enter 插入 · Esc 停止"'),
-    "the queue hint is localized",
-  );
+  assert.ok(!html.includes('id="insert-mode"'), "the composer bar has no queue/insert switch");
+  assert.ok(!source.includes("sendMode") && !source.includes("drawInsertMode"), "the old mode switch is gone");
+  assert.ok(source.includes('send(view.state && view.state.busy ? "queue" : "steer")'), "the send button and Enter queue while the model works");
+  assert.ok(source.includes("Enter queues after this session · Esc stops"), "the busy hint names the queue default");
+  assert.ok(source.includes('el("button", "link", "insert now")'), "a queued row has an insert action");
+  assert.ok(source.includes("node.append(details, insert, back)"), "insert sits before take back");
+  assert.ok(source.includes('mode: "steer"'), "insert sends the queued message as a steer into the running reply");
+  assert.ok(i18n.includes('"insert now": "插入"'), "the insert action is localized");
 });
