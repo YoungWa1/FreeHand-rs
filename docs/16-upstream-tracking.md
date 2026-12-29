@@ -867,3 +867,9 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 前端：运行中发送默认排队（去掉 Queue/Insert 切换）；排队消息行在「撤回」前增加「插入」（取出队列后以 steer 立即插入当前回复）；`web/MANIFEST.json` 与 `patches/web-ui.patch` 同步。
 - 验证：静态 `#[test]` 2,149（−104；不含 `freehand-gates`，全树 2,160）；全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
 - 发布：安装包 `dist/installer/FreeHand_0.2.0.3_x64-setup.exe` 156,873,081 B（SHA256 `4bb0c02ac9acccb151d3f6e257074ccbc5eb571320381a217d5eaa4487543fe6`）、源码包 `dist/freehand-rs-src-0.2.0.3.zip` 10,311,095 B（SHA256 `440404077b40ad9cb4f7ab94f778eb680630415906972818772ce757bc69bb0d`）；GitHub Release `v0.2.0.3`。
+
+### 7.47 2026-12-29：界面去掉「排队/插入」字样并发布 v0.2.0.4（台账 342）
+
+- 发送按钮提示 Send (Enter)；运行中提示 `Enter sends after this session · Esc stops`；排队消息头 `Sends after this session`；只保留排队消息行「插入」按钮（撤回左侧）。
+- 验证：全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
+- 发布：安装包 `dist/installer/FreeHand_0.2.0.4_x64-setup.exe` 156,873,073 B（SHA256 `3769927d274774a3680300e311ec45efaf24a790fdd5c272c634f23ec033cc5a`）、源码包 `dist/freehand-rs-src-0.2.0.4.zip` 10,311,613 B（SHA256 `964fd660e6eb51c12bdc039036262ba7d7b379b8109ba28972df4a32e8a8c78a`）；GitHub Release `v0.2.0.4`。

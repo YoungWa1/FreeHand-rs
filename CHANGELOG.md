@@ -2,6 +2,13 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.0.4（2026-12-29，无签名发布）
+
+- 前端：界面不再出现「排队/插入」字样——发送按钮提示改为 Send (Enter)，运行中提示条改为 `Enter sends after this session · Esc stops`，排队消息头改为 `Sends after this session`；只保留排队消息行「插入」按钮（位于「撤回」左侧：`unqueue` 后以 `mode=steer` 立即插入当前回复）。0.2.0.3 的前端改动（去掉输入框 Queue/Insert 切换、默认排队、排队消息行增加「插入」）已含在内。
+- 测试：全量 `cargo test --workspace --no-fail-fast` 2,174 passed / 0 failed / 0 ignored（138 个结果集）；桌面 `npm test --prefix desktop` 37/37；前端 25/25；fmt / clippy / 三门禁通过。
+- 版本：`APP_VERSION = 0.2.0.4`，`desktop/package.json` `freehandProductVersion = 0.2.0.4`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
+- 安装包 `dist/installer/FreeHand_0.2.0.4_x64-setup.exe` 156,873,073 B，SHA256 `3769927d274774a3680300e311ec45efaf24a790fdd5c272c634f23ec033cc5a`（built_at 2026-12-29T09:48:26+08:00）；源码包 `dist/freehand-rs-src-0.2.0.4.zip` 10,311,613 B，SHA256 `964fd660e6eb51c12bdc039036262ba7d7b379b8109ba28972df4a32e8a8c78a`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.4`，标签 `v0.2.0.4`。
+
 ## 0.2.0.3（2026-12-29，无签名发布）
 
 - 移除已下线的常驻层模块（工单/授权/调度 + 回环面板）：删除对应 crate（100 项测试，约 17k 行）、`freehand-rs` 的常驻层子命令族、`freehand-extras` 的相关测试、桌面壳菜单/面板窗口（`desktop/src/superagent-core.ts`、`desktop/src/superagent-ui.ts`、`desktop/test/superagent.test.mjs`）与设计稿；Cargo workspace 成员 12 → 11；文档按 0.1.6.15 对照收敛（仅保留 0.1.6.15 已有的历史提及）。
