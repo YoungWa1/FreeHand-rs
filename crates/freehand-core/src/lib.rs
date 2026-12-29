@@ -47,7 +47,7 @@ pub const PRODUCT_VERSION: &str = "0.2.0";
 /// `freehand-rs --version`, the About panel and "Check for Updates" compare, so an installed 0.2.0.6 is not
 /// mistaken for older than the 0.2.0.6 release. `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this
 /// line for every package.
-pub const APP_VERSION: &str = "0.2.0.6";
+pub const APP_VERSION: &str = "0.2.0.7";
 
 /// Map a 32-bit status (an internal code or a relayed child-process code such as `freehand update`'s installer)
 /// onto the 8-bit process exit code without letting an out-of-range value truncate to zero and look like success:
