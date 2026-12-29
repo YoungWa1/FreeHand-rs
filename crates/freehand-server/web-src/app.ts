@@ -4319,11 +4319,16 @@ function waitingNode(entry: any) {
   insert.type = "button";
   insert.title = "Insert into the running reply";
   insert.addEventListener("click", guard(async () => {
+    // Once offered to the running reply the message can no longer be taken back or edited: both actions
+    // (insert, take back) go grey while the move is in flight and stay grey when it succeeded.
     insert.disabled = true;
+    back.disabled = true;
+    let moved = false;
     try {
       // Read attachments before moving: a failed read must leave the message safely in the queue.
       const images = await queuedImages();
       const pulled = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
+      moved = true;
       if (view.session !== sid) return;
       if (pulled.state) setState(pulled.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
       // Straight into the running reply (steer) instead of waiting for this session to end.
@@ -4340,7 +4345,14 @@ function waitingNode(entry: any) {
         (loadOverview as any)().catch(() => {});
         view.relist = true;
       }
-    } finally { insert.disabled = false; }
+    } catch (error) {
+      // The message never left the queue: the row stays usable (insert and take back are back on).
+      if (!moved) {
+        insert.disabled = false;
+        back.disabled = false;
+      }
+      throw error;
+    }
   }));
   const back = el("button", "link", "take back");
   back.type = "button";

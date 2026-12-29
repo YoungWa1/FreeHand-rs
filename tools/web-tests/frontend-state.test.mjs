@@ -115,5 +115,6 @@ test("the composer queues by default while the model works, and a queued row off
   assert.ok(source.includes('el("button", "link", "insert now")'), "a queued row has an insert action");
   assert.ok(source.includes("node.append(details, insert, back)"), "insert sits before take back");
   assert.ok(source.includes('mode: "steer"'), "insert sends the queued message as a steer into the running reply");
+  assert.ok(source.includes("insert.disabled = true") && source.includes("back.disabled = true"), "clicking insert greys both insert and take back");
   assert.ok(i18n.includes('"insert now": "插入"'), "the insert action is localized");
 });
