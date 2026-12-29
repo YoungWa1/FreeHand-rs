@@ -39,6 +39,7 @@ use crate::chat::py_truthy;
 use crate::error::{StreamFailure, StreamInterrupted};
 use crate::jsonpy;
 use crate::sse::SseEvent;
+use freehand_core::event_kind::EventKind;
 
 /// What upstream's `read_stream` returns: the output items, the usage the final event carried, and its status.
 ///
@@ -213,36 +214,38 @@ impl Assembler {
             None => event.event.clone().unwrap_or_default(),
         };
 
-        match kind.as_str() {
+        match EventKind::from_str(kind.as_str()) {
             // `providers.read_stream` — the only source of output items. 0.2.0: a repeated index replaces its item.
-            "response.output_item.done" => self.items.add(payload),
+            Some(EventKind::ResponseOutputItemDone) => self.items.add(payload),
 
             // `providers.read_stream` — a finished call, whether it completed or was cut by the service's own limit.
-            "response.completed" | "response.incomplete" => {
+            Some(EventKind::ResponseCompleted | EventKind::ResponseIncomplete) => {
                 return Some(Ok(assemble_reply(payload, std::mem::take(&mut self.items))));
             }
 
             // `providers.StreamFailure` — `StreamFailure(err.get("code"), json.dumps({"error": err}))`.
-            "response.failed" => return Some(Err(failed_response(payload).into())),
+            Some(EventKind::ResponseFailed) => return Some(Err(failed_response(payload).into())),
 
             // `providers.StreamFailure` — `StreamFailure(d.get("code") or d["error"]["code"], data)`, the raw payload.
-            "error" => return Some(Err(failed_event(payload, event).into())),
+            Some(EventKind::Error) => return Some(Err(failed_event(payload, event).into())),
 
             // Display-only branches (`agent.StreamFailure`): the items above already hold the finished text, arguments
             // and summary. Listing them keeps the port's event map complete and says why they change nothing.
-            "response.created"
-            | "response.in_progress"
-            | "response.output_item.added"
-            | "response.content_part.added"
-            | "response.content_part.done"
-            | "response.output_text.delta"
-            | "response.output_text.done"
-            | "response.function_call_arguments.delta"
-            | "response.function_call_arguments.done"
-            | "response.reasoning_summary_part.added"
-            | "response.reasoning_summary_text.delta"
-            | "response.reasoning_summary_text.done"
-            | "response.reasoning_summary_part.done" => {}
+            Some(
+                EventKind::ResponseCreated
+                | EventKind::ResponseInProgress
+                | EventKind::ResponseOutputItemAdded
+                | EventKind::ResponseContentPartAdded
+                | EventKind::ResponseContentPartDone
+                | EventKind::ResponseOutputTextDelta
+                | EventKind::ResponseOutputTextDone
+                | EventKind::ResponseFunctionCallArgumentsDelta
+                | EventKind::ResponseFunctionCallArgumentsDone
+                | EventKind::ResponseReasoningSummaryPartAdded
+                | EventKind::ResponseReasoningSummaryTextDelta
+                | EventKind::ResponseReasoningSummaryTextDone
+                | EventKind::ResponseReasoningSummaryPartDone,
+            ) => {}
 
             // An unknown kind is ignored upstream too: only the branches above can end the loop.
             _ => {}

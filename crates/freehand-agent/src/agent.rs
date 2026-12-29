@@ -15,10 +15,11 @@ use freehand_providers::calltrace;
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
+use crate::item::{key as ik, ItemKind};
 use crate::journal::{journal_event, write_result};
+use crate::meta;
 use crate::transcript::{save_meta, save_meta_at, save_transcript, TranscriptStore};
 use crate::turn::{self, ModelClient, TurnCtx, TurnEnd};
-use crate::{item::ItemKind, meta};
 pub(crate) use freehand_core::py::py_str_opt as py_str;
 
 /// `agent.Agent.interrupted`: what a tool call that the person interrupted is answered with, so the transcript stays valid.
@@ -1078,11 +1079,11 @@ impl Agent {
             }
         }
         let spec = crate::questions::spec();
-        let name = spec.get("name").cloned().unwrap_or(Value::Null);
+        let name = spec.get(ik::NAME).cloned().unwrap_or(Value::Null);
         // `load_prompt` normally runs first (`Agent::open`); a config without a `tools` list gets none, exactly
         // like a caller that never called `load_prompt` at all.
         if let Some(Value::Array(tools)) = map.get_mut("tools") {
-            if !tools.iter().any(|tool| tool.get("name") == Some(&name)) {
+            if !tools.iter().any(|tool| tool.get(ik::NAME) == Some(&name)) {
                 tools.push(spec);
             }
         }
@@ -1451,35 +1452,35 @@ fn bump(meta: &mut Value, key: &str, delta: i64) {
 ///
 /// The three transcript formats put the call and its result in different places, so the shape has to follow the
 /// session's API rather than guessing from the items: a Responses `function_call` would look like nothing to the
-/// Chat format and vice versa. `None` stands for a call whose id is missing, exactly as `item.get("call_id")` would.
+/// Chat format and vice versa. `None` stands for a call whose id is missing, exactly as `item.get(ik::CALL_ID)` would.
 fn open_calls(items: &[Value], provider: &str) -> Vec<Option<String>> {
     let answered: Vec<&str> = match provider {
         // Copilot's editable history is Chat-shaped (`Provider::transcript_api`, `providers.Responses`), so its calls
         // and results live where a Chat transcript's do.
         freehand_providers::CHAT | freehand_providers::COPILOT => items
             .iter()
-            .filter(|item| item.get("role").and_then(Value::as_str) == Some("tool"))
+            .filter(|item| item.get(ik::ROLE).and_then(Value::as_str) == Some("tool"))
             .filter_map(|item| item.get("tool_call_id").and_then(Value::as_str))
             .collect(),
         freehand_providers::ANTHROPIC => items
             .iter()
-            .filter(|item| item.get("role").and_then(Value::as_str) == Some("user"))
-            .filter_map(|item| item.get("content").and_then(Value::as_array))
+            .filter(|item| item.get(ik::ROLE).and_then(Value::as_str) == Some("user"))
+            .filter_map(|item| item.get(ik::CONTENT).and_then(Value::as_array))
             .flatten()
             .filter(|part| ItemKind::of(part) == ItemKind::ToolResult)
-            .filter_map(|part| part.get("tool_use_id").and_then(Value::as_str))
+            .filter_map(|part| part.get(ik::TOOL_USE_ID).and_then(Value::as_str))
             .collect(),
         _ => items
             .iter()
             .filter(|item| ItemKind::of(item) == ItemKind::FunctionCallOutput)
-            .filter_map(|item| item.get("call_id").and_then(Value::as_str))
+            .filter_map(|item| item.get(ik::CALL_ID).and_then(Value::as_str))
             .collect(),
     };
     let mut open = Vec::new();
     for item in items {
         match provider {
             freehand_providers::CHAT | freehand_providers::COPILOT => {
-                if item.get("role").and_then(Value::as_str) != Some("assistant") {
+                if item.get(ik::ROLE).and_then(Value::as_str) != Some("assistant") {
                     continue;
                 }
                 for call in item.get("tool_calls").and_then(Value::as_array).into_iter().flatten() {
@@ -1490,10 +1491,10 @@ fn open_calls(items: &[Value], provider: &str) -> Vec<Option<String>> {
                 }
             }
             freehand_providers::ANTHROPIC => {
-                if item.get("role").and_then(Value::as_str) != Some("assistant") {
+                if item.get(ik::ROLE).and_then(Value::as_str) != Some("assistant") {
                     continue;
                 }
-                for part in item.get("content").and_then(Value::as_array).into_iter().flatten() {
+                for part in item.get(ik::CONTENT).and_then(Value::as_array).into_iter().flatten() {
                     if ItemKind::of(part) != ItemKind::ToolUse {
                         continue;
                     }
@@ -1507,7 +1508,7 @@ fn open_calls(items: &[Value], provider: &str) -> Vec<Option<String>> {
                 if ItemKind::of(item) != ItemKind::FunctionCall {
                     continue;
                 }
-                let id = item.get("call_id").and_then(Value::as_str);
+                let id = item.get(ik::CALL_ID).and_then(Value::as_str);
                 if !id.is_some_and(|id| answered.contains(&id)) {
                     open.push(id.map(str::to_string));
                 }
@@ -1669,15 +1670,15 @@ fn now_secs() -> f64 {
 /// (`agent.Agent.run_turn`). The loop only carries `TurnEnd`, so the text is recovered from the transcript it just wrote.
 fn last_assistant_text(items: &[Value]) -> String {
     for item in items.iter().rev() {
-        if item.get("role").and_then(Value::as_str) != Some("assistant") {
+        if item.get(ik::ROLE).and_then(Value::as_str) != Some("assistant") {
             continue;
         }
-        match item.get("content") {
+        match item.get(ik::CONTENT) {
             Some(Value::String(text)) => return text.clone(),
             Some(Value::Array(parts)) => {
                 return parts
                     .iter()
-                    .filter_map(|part| part.get("text").and_then(Value::as_str))
+                    .filter_map(|part| part.get(ik::TEXT).and_then(Value::as_str))
                     .collect::<Vec<_>>()
                     .concat()
             }

@@ -42,7 +42,11 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::PendingMessage;
 use crate::transcript::{self, TranscriptStore};
-use crate::{bash, compaction, item::ItemKind, journal, meta, progress, statusline};
+use crate::{
+    bash, compaction,
+    item::{key as ik, ItemKind},
+    journal, meta, progress, statusline,
+};
 use freehand_core::py::truthy as py_truthy;
 
 mod recovery;
@@ -137,7 +141,7 @@ impl ModelReply {
             Api::Anthropic => self
                 .items
                 .first()
-                .and_then(|item| item.get("content"))
+                .and_then(|item| item.get(ik::CONTENT))
                 .cloned()
                 .unwrap_or_else(|| Value::Array(Vec::new())),
         };
@@ -1107,12 +1111,12 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         // turns; three in a row end the run.
         if calls.is_empty() && text.trim().is_empty() && reply.status != "incomplete" {
             empty_replies += 1;
-            // `kept_new = [item for item in new_items if persistent or item.get("role") == "user"]`: a Persistent
+            // `kept_new = [item for item in new_items if persistent or item.get(ik::ROLE) == "user"]`: a Persistent
             // session's reasoning items belong to the retry as much as the user items do.
             ctx.state.store.items.extend(
                 new_items
                     .iter()
-                    .filter(|item| persistent || item.get("role").and_then(Value::as_str) == Some("user"))
+                    .filter(|item| persistent || item.get(ik::ROLE).and_then(Value::as_str) == Some("user"))
                     .cloned(),
             );
             save_transcript_now(ctx, true)?;
@@ -1187,10 +1191,10 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                 subtask_handles.cancel = cancel.clone();
                 let default_timeout = crate::subtask::default_timeout_s();
                 for (index, call) in calls.iter().enumerate() {
-                    if call.get("name").and_then(Value::as_str) != Some("subtask") {
+                    if call.get(ik::NAME).and_then(Value::as_str) != Some("subtask") {
                         continue;
                     }
-                    let Ok(args) = parse_arguments(call.get("arguments")) else {
+                    let Ok(args) = parse_arguments(call.get(ik::ARGUMENTS)) else {
                         continue;
                     };
                     let Some(task) = args
@@ -1310,7 +1314,7 @@ fn refusal_details(reply: &ModelReply) -> Option<Value> {
         if ItemKind::of(item) != ItemKind::Message {
             continue;
         }
-        let parts = item.get("content").and_then(Value::as_array);
+        let parts = item.get(ik::CONTENT).and_then(Value::as_array);
         if parts.is_some_and(|parts| parts.iter().any(|part| ItemKind::of(part) == ItemKind::Refusal)) {
             return Some(json!({"type": "refusal"}));
         }
@@ -2259,8 +2263,8 @@ async fn run_one_call(
     k: usize,
     subtask: Option<tokio::task::JoinHandle<Result<String, String>>>,
 ) -> Result<(), RunErr> {
-    let name = call.get("name").and_then(Value::as_str).unwrap_or("").to_string();
-    let (args, invalid) = match parse_arguments(call.get("arguments")) {
+    let name = call.get(ik::NAME).and_then(Value::as_str).unwrap_or("").to_string();
+    let (args, invalid) = match parse_arguments(call.get(ik::ARGUMENTS)) {
         Ok(args) => {
             let invalid = call
                 .get("invalid")
@@ -2405,7 +2409,7 @@ async fn run_one_call(
         None => format!("unknown tool {name}"),
     };
 
-    let call_id = call.get("call_id").and_then(Value::as_str);
+    let call_id = call.get(ik::CALL_ID).and_then(Value::as_str);
     let item = ctx.env.client.tool_result(call_id, &result);
     ctx.state.store.items.push(item);
     observe(ctx, "tool_end", json!({"name": name, "args": args, "result": result}));
@@ -3013,7 +3017,7 @@ fn rates_from(map: &Map<String, Value>) -> Rates {
 /// anything else (which disqualifies the message). `freehand_core::tokens`' own walk is private, and the predicate is
 /// about the *kinds* only, not about image data.
 fn image_message(item: &Value) -> bool {
-    if item.get("role").and_then(Value::as_str) != Some("user") {
+    if item.get(ik::ROLE).and_then(Value::as_str) != Some("user") {
         return false;
     }
     // `item.get("type") not in (None, "message")`: a non-string type is neither.
@@ -3036,17 +3040,17 @@ fn image_message(item: &Value) -> bool {
                     *images = true;
                     return true;
                 }
-                // A text part: `value.get("type") in TEXT_TYPES and isinstance(value.get("text"), str)`. A part
+                // A text part: `value.get("type") in TEXT_TYPES and isinstance(value.get(ik::TEXT), str)`. A part
                 // with no `type` is text only when it carries no `content` of its own (it would be a message).
                 let is_text = match kind {
                     None => true,
                     Some(kind) => matches!(kind, "text" | "input_text" | "output_text"),
                 };
-                is_text && map.get("text").is_some_and(Value::is_string) && !map.contains_key("content")
+                is_text && map.get(ik::TEXT).is_some_and(Value::is_string) && !map.contains_key("content")
             }
         }
     }
-    let content = item.get("content").unwrap_or(&Value::Null);
+    let content = item.get(ik::CONTENT).unwrap_or(&Value::Null);
     walk(content, &mut images) && images
 }
 

@@ -37,6 +37,28 @@ pub enum EventKind {
     ResponseReasoningSummaryTextDelta,
     ResponseOutputItemDone,
     ResponseCompleted,
+    // Provider SSE names (Anthropic Messages / OpenAI Responses streams): read-side events.
+    Error,
+    Ping,
+    MessageStart,
+    MessageDelta,
+    MessageStop,
+    ContentBlockStart,
+    ContentBlockDelta,
+    ContentBlockStop,
+    ResponseCreated,
+    ResponseInProgress,
+    ResponseOutputItemAdded,
+    ResponseContentPartAdded,
+    ResponseContentPartDone,
+    ResponseOutputTextDone,
+    ResponseFunctionCallArgumentsDelta,
+    ResponseFunctionCallArgumentsDone,
+    ResponseReasoningSummaryPartAdded,
+    ResponseReasoningSummaryPartDone,
+    ResponseReasoningSummaryTextDone,
+    ResponseIncomplete,
+    ResponseFailed,
 }
 
 impl EventKind {
@@ -63,6 +85,27 @@ impl EventKind {
         Self::ResponseReasoningSummaryTextDelta,
         Self::ResponseOutputItemDone,
         Self::ResponseCompleted,
+        Self::Error,
+        Self::Ping,
+        Self::MessageStart,
+        Self::MessageDelta,
+        Self::MessageStop,
+        Self::ContentBlockStart,
+        Self::ContentBlockDelta,
+        Self::ContentBlockStop,
+        Self::ResponseCreated,
+        Self::ResponseInProgress,
+        Self::ResponseOutputItemAdded,
+        Self::ResponseContentPartAdded,
+        Self::ResponseContentPartDone,
+        Self::ResponseOutputTextDone,
+        Self::ResponseFunctionCallArgumentsDelta,
+        Self::ResponseFunctionCallArgumentsDone,
+        Self::ResponseReasoningSummaryPartAdded,
+        Self::ResponseReasoningSummaryPartDone,
+        Self::ResponseReasoningSummaryTextDone,
+        Self::ResponseIncomplete,
+        Self::ResponseFailed,
     ];
 
     /// The wire name, byte for byte what upstream sends and what the interface prints.
@@ -89,6 +132,27 @@ impl EventKind {
             Self::ResponseReasoningSummaryTextDelta => "response.reasoning_summary_text.delta",
             Self::ResponseOutputItemDone => "response.output_item.done",
             Self::ResponseCompleted => "response.completed",
+            Self::Error => "error",
+            Self::Ping => "ping",
+            Self::MessageStart => "message_start",
+            Self::MessageDelta => "message_delta",
+            Self::MessageStop => "message_stop",
+            Self::ContentBlockStart => "content_block_start",
+            Self::ContentBlockDelta => "content_block_delta",
+            Self::ContentBlockStop => "content_block_stop",
+            Self::ResponseCreated => "response.created",
+            Self::ResponseInProgress => "response.in_progress",
+            Self::ResponseOutputItemAdded => "response.output_item.added",
+            Self::ResponseContentPartAdded => "response.content_part.added",
+            Self::ResponseContentPartDone => "response.content_part.done",
+            Self::ResponseOutputTextDone => "response.output_text.done",
+            Self::ResponseFunctionCallArgumentsDelta => "response.function_call_arguments.delta",
+            Self::ResponseFunctionCallArgumentsDone => "response.function_call_arguments.done",
+            Self::ResponseReasoningSummaryPartAdded => "response.reasoning_summary_part.added",
+            Self::ResponseReasoningSummaryPartDone => "response.reasoning_summary_part.done",
+            Self::ResponseReasoningSummaryTextDone => "response.reasoning_summary_text.done",
+            Self::ResponseIncomplete => "response.incomplete",
+            Self::ResponseFailed => "response.failed",
         }
     }
 
@@ -119,8 +183,46 @@ impl EventKind {
             "response.reasoning_summary_text.delta" => Self::ResponseReasoningSummaryTextDelta,
             "response.output_item.done" => Self::ResponseOutputItemDone,
             "response.completed" => Self::ResponseCompleted,
+            "error" => Self::Error,
+            "ping" => Self::Ping,
+            "message_start" => Self::MessageStart,
+            "message_delta" => Self::MessageDelta,
+            "message_stop" => Self::MessageStop,
+            "content_block_start" => Self::ContentBlockStart,
+            "content_block_delta" => Self::ContentBlockDelta,
+            "content_block_stop" => Self::ContentBlockStop,
+            "response.created" => Self::ResponseCreated,
+            "response.in_progress" => Self::ResponseInProgress,
+            "response.output_item.added" => Self::ResponseOutputItemAdded,
+            "response.content_part.added" => Self::ResponseContentPartAdded,
+            "response.content_part.done" => Self::ResponseContentPartDone,
+            "response.output_text.done" => Self::ResponseOutputTextDone,
+            "response.function_call_arguments.delta" => Self::ResponseFunctionCallArgumentsDelta,
+            "response.function_call_arguments.done" => Self::ResponseFunctionCallArgumentsDone,
+            "response.reasoning_summary_part.added" => Self::ResponseReasoningSummaryPartAdded,
+            "response.reasoning_summary_part.done" => Self::ResponseReasoningSummaryPartDone,
+            "response.reasoning_summary_text.done" => Self::ResponseReasoningSummaryTextDone,
+            "response.incomplete" => Self::ResponseIncomplete,
+            "response.failed" => Self::ResponseFailed,
             _ => return None,
         })
+    }
+
+    /// Whether a provider SSE event name ends the reply: Responses completed/incomplete/failed, Anthropic
+    /// `message_stop`.
+    pub fn is_terminal_sse(name: &str) -> bool {
+        matches!(
+            Self::from_str(name),
+            Some(Self::ResponseCompleted | Self::ResponseIncomplete | Self::ResponseFailed | Self::MessageStop)
+        )
+    }
+
+    /// Whether a Responses event name is the completed or incomplete final response (the `final_response` hook).
+    pub fn is_completed(name: &str) -> bool {
+        matches!(
+            Self::from_str(name),
+            Some(Self::ResponseCompleted | Self::ResponseIncomplete)
+        )
     }
 }
 

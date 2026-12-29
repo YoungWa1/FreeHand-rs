@@ -31,15 +31,12 @@ use serde_json::{json, Map, Value};
 
 use crate::anthropic::{self, AnthropicStreamError};
 use crate::chat::{self, py_truthy};
-use crate::copilot;
 use crate::error::{ModelError, StreamFailure};
-use crate::google;
-use crate::jsonpy;
 use crate::provider::Provider;
-use crate::responses;
 use crate::responses_stream::{self, ResponsesStreamError};
-use crate::sse;
 use crate::transport::Response;
+use crate::{copilot, google, jsonpy, responses, sse};
+use freehand_core::event_kind::EventKind;
 use freehand_core::py::{py_int, py_str};
 use freehand_core::{jsonnum, keys as k};
 
@@ -1196,7 +1193,7 @@ fn responses_reply(
                 .unwrap_or_default();
             emit_stream(observer, &kind, payload.clone());
             // `final = dict(d.get("response") or {})` (`providers.get`), captured where it arrives.
-            if matches!(kind.as_str(), "response.completed" | "response.incomplete") {
+            if EventKind::is_completed(kind.as_str()) {
                 final_response = match payload.get("response") {
                     Some(Value::Object(object)) => Value::Object(object.clone()),
                     _ => json!({}),
@@ -1375,8 +1372,8 @@ impl AnthropicRelayState {
             .filter(|kind| !kind.is_empty())
             .unwrap_or(name);
         let index = || data.get("index").and_then(py_int).unwrap_or(0);
-        match kind {
-            "content_block_start" => {
+        match EventKind::from_str(kind) {
+            Some(EventKind::ContentBlockStart) => {
                 let block_type = data
                     .get("content_block")
                     .and_then(|block| block.get("type"))
@@ -1387,35 +1384,35 @@ impl AnthropicRelayState {
                     emit_stream(observer, "response.reasoning_summary_part.added", json!({}));
                 }
             }
-            "content_block_delta" => {
+            Some(EventKind::ContentBlockDelta) => {
                 let delta = data.get("delta").cloned().unwrap_or_else(|| json!({}));
                 match delta.get("type").and_then(Value::as_str) {
                     Some("text_delta") => emit_stream(
                         observer,
-                        "response.output_text.delta",
+                        EventKind::ResponseOutputTextDelta.as_str(),
                         json!({"delta": delta.get("text").cloned().unwrap_or_else(|| json!(""))}),
                     ),
                     Some("thinking_delta") => emit_stream(
                         observer,
-                        "response.reasoning_summary_text.delta",
+                        EventKind::ResponseReasoningSummaryTextDelta.as_str(),
                         json!({"delta": delta.get("thinking").cloned().unwrap_or_else(|| json!(""))}),
                     ),
                     _ => {}
                 }
             }
-            "content_block_stop" => {
+            Some(EventKind::ContentBlockStop) => {
                 let thinking = self.kinds.get(&index()).is_some_and(|kind| kind == "thinking");
                 emit_stream(
                     observer,
                     if thinking {
-                        "response.reasoning_summary_part.done"
+                        EventKind::ResponseReasoningSummaryPartDone.as_str()
                     } else {
-                        "response.output_item.done"
+                        EventKind::ResponseOutputItemDone.as_str()
                     },
                     json!({}),
                 );
             }
-            "message_stop" => emit_stream(observer, "response.completed", json!({})),
+            Some(EventKind::MessageStop) => emit_stream(observer, EventKind::ResponseCompleted.as_str(), json!({})),
             _ => {}
         }
     }
@@ -1437,7 +1434,7 @@ pub fn anthropic_relay(events: &[(String, Value)], observer: Option<&(dyn Fn(&st
 fn anthropic_model<'a>(events: impl Iterator<Item = &'a Value>) -> Value {
     for event in events {
         let name = event.get("type").and_then(Value::as_str).unwrap_or("");
-        if name != "message_start" {
+        if EventKind::from_str(name) != Some(EventKind::MessageStart) {
             continue;
         }
         if let Some(model) = event.get("message").and_then(|message| message.get("model")) {
@@ -1452,7 +1449,7 @@ fn anthropic_stop_details<'a>(events: impl Iterator<Item = &'a Value>) -> Value 
     let mut details = Value::Null;
     for event in events {
         let name = event.get("type").and_then(Value::as_str).unwrap_or("");
-        if name != "message_delta" {
+        if EventKind::from_str(name) != Some(EventKind::MessageDelta) {
             continue;
         }
         if let Some(stop) = event
@@ -1752,13 +1749,17 @@ impl ChatStreamState {
                 self.reasoning.push_str(piece);
                 emit_stream(
                     observer,
-                    "response.reasoning_summary_text.delta",
+                    EventKind::ResponseReasoningSummaryTextDelta.as_str(),
                     json!({ "delta": piece }),
                 );
             }
             if let Some(Value::String(piece)) = delta.get("content").filter(|value| py_truthy(value)) {
                 self.content.push_str(piece);
-                emit_stream(observer, "response.output_text.delta", json!({ "delta": piece }));
+                emit_stream(
+                    observer,
+                    EventKind::ResponseOutputTextDelta.as_str(),
+                    json!({ "delta": piece }),
+                );
             }
             for call in delta
                 .get("tool_calls")
@@ -1816,8 +1817,8 @@ impl ChatStreamState {
         if self.started_reasoning {
             emit_stream(observer, "response.reasoning_summary_part.done", json!({}));
         }
-        emit_stream(observer, "response.output_item.done", json!({}));
-        emit_stream(observer, "response.completed", json!({}));
+        emit_stream(observer, EventKind::ResponseOutputItemDone.as_str(), json!({}));
+        emit_stream(observer, EventKind::ResponseCompleted.as_str(), json!({}));
         Ok(())
     }
 
@@ -2092,13 +2093,8 @@ impl HttpOnce for ReqwestHttp {
 /// Whether an SSE frame ends the reply (`response.completed`/`response.failed`/`response.incomplete`,
 /// Anthropic `message_stop`, or Chat `[DONE]`) — F10.
 fn is_terminal_sse(event: &crate::sse::SseEvent) -> bool {
-    if let Some(name) = event.event.as_deref() {
-        if matches!(
-            name,
-            "response.completed" | "response.failed" | "response.incomplete" | "message_stop"
-        ) {
-            return true;
-        }
+    if event.event.as_deref().is_some_and(EventKind::is_terminal_sse) {
+        return true;
     }
     let data = event.data.trim();
     if data == "[DONE]" {
@@ -2107,12 +2103,7 @@ fn is_terminal_sse(event: &crate::sse::SseEvent) -> bool {
     serde_json::from_str::<serde_json::Value>(data)
         .ok()
         .and_then(|value| value.get("type").and_then(|kind| kind.as_str()).map(str::to_string))
-        .is_some_and(|kind| {
-            matches!(
-                kind.as_str(),
-                "response.completed" | "response.failed" | "response.incomplete" | "message_stop"
-            )
-        })
+        .is_some_and(|kind| EventKind::is_terminal_sse(&kind))
 }
 
 #[cfg(test)]

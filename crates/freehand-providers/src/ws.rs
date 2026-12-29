@@ -14,7 +14,7 @@
 //! this module pins down is the state machine, the exact words it logs, and the counters it resets.
 
 use crate::error::ModelError;
-use freehand_core::jsonnum;
+use freehand_core::{event_kind::EventKind, jsonnum};
 
 /// The two transports a model call can take, as `agent._last_transport` spells them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -1372,8 +1372,8 @@ async fn drive(
             steer.on_failed();
         } else {
             events.push(sse);
-            match kind.as_str() {
-                "response.created" => {
+            match EventKind::from_str(kind.as_str()) {
+                Some(EventKind::ResponseCreated) => {
                     let id = object
                         .get("response")
                         .and_then(|response| response.get("id"))
@@ -1397,8 +1397,8 @@ async fn drive(
                     items = crate::responses_stream::ResponseItems::new();
                     streaming = true;
                 }
-                "response.output_item.done" => items.add(&data),
-                "response.completed" | "response.incomplete" => {
+                Some(EventKind::ResponseOutputItemDone) => items.add(&data),
+                Some(EventKind::ResponseCompleted | EventKind::ResponseIncomplete) => {
                     // `final = items.finish(d)`; `output.extend(final.get("output") or [])`.
                     let finished = items.finish(&data);
                     if let Some(chain) = finished.get("output").and_then(Value::as_array) {
@@ -1413,7 +1413,7 @@ async fn drive(
                     streaming = false;
                     ended = true;
                 }
-                "response.failed" => {
+                Some(EventKind::ResponseFailed) => {
                     let error = object
                         .get("response")
                         .and_then(|response| response.get("error"))
@@ -1424,7 +1424,7 @@ async fn drive(
                     let body = jsonpy::dumps_ascii(&serde_json::json!({ "error": error }));
                     return Err(DriveError::Failure(StreamFailure::new(code, body)));
                 }
-                "error" => {
+                Some(EventKind::Error) => {
                     let code = object
                         .get("code")
                         .and_then(Value::as_str)

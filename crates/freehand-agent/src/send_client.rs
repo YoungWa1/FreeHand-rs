@@ -22,7 +22,7 @@ use freehand_providers::send::{self, ReqwestHttp, SendConfig, StreamObserver};
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
-use crate::item::ItemKind;
+use crate::item::{key as ik, ItemKind};
 use crate::turn::{self, digest_with, Digest, ModelClient, ModelFailure, ModelReply};
 
 /// The transport resources a session owns for as long as the session itself lives.
@@ -410,7 +410,7 @@ impl ModelClient for SendClient {
                     } else {
                         content.push(json!({
                             "type": "text",
-                            "text": image.get("text").cloned().unwrap_or_else(|| json!("")),
+                            "text": image.get(ik::TEXT).cloned().unwrap_or_else(|| json!("")),
                         }));
                     }
                 }
@@ -431,7 +431,7 @@ impl ModelClient for SendClient {
                             "source": {"type": "base64", "media_type": media, "data": data},
                         })),
                         None => content.push(
-                            json!({"type": "text", "text": image.get("text").cloned().unwrap_or_else(|| json!(""))}),
+                            json!({"type": "text", "text": image.get(ik::TEXT).cloned().unwrap_or_else(|| json!(""))}),
                         ),
                     }
                 }

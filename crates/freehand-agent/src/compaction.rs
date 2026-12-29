@@ -29,7 +29,7 @@ use serde_json::{json, Map, Value};
 use freehand_core::hash::sha256_hex;
 use freehand_core::tokens::py_json_dumps_sorted;
 
-use crate::item::ItemKind;
+use crate::item::{key as ik, ItemKind};
 use crate::transcript::write_json;
 
 /// `compaction.PREFIX`: the marker that turns a user message into a carried-forward summary.
@@ -291,7 +291,7 @@ pub fn text(content: &Value) -> String {
                 )
             })
             .fold(String::new(), |mut out, part| {
-                out.push_str(&py_or_str(part.get("text")));
+                out.push_str(&py_or_str(part.get(ik::TEXT)));
                 out
             }),
         _ => String::new(),
@@ -350,22 +350,22 @@ fn calls_and_results(item: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut calls = Vec::new();
     let mut results = Vec::new();
     if ItemKind::of(item) == ItemKind::FunctionCall {
-        calls.push(item.get("call_id").cloned().unwrap_or(Value::Null));
+        calls.push(item.get(ik::CALL_ID).cloned().unwrap_or(Value::Null));
     }
     if ItemKind::of(item) == ItemKind::FunctionCallOutput {
-        results.push(item.get("call_id").cloned().unwrap_or(Value::Null));
+        results.push(item.get(ik::CALL_ID).cloned().unwrap_or(Value::Null));
     }
-    if item.get("role").and_then(Value::as_str) == Some("tool") {
+    if item.get(ik::ROLE).and_then(Value::as_str) == Some("tool") {
         results.push(item.get("tool_call_id").cloned().unwrap_or(Value::Null));
     }
     if let Some(calls_list) = item.get("tool_calls").and_then(Value::as_array) {
         calls.extend(calls_list.iter().map(|c| c.get("id").cloned().unwrap_or(Value::Null)));
     }
-    if let Some(parts) = item.get("content").and_then(Value::as_array) {
+    if let Some(parts) = item.get(ik::CONTENT).and_then(Value::as_array) {
         for part in parts {
             match ItemKind::of(part) {
                 ItemKind::ToolUse => calls.push(part.get("id").cloned().unwrap_or(Value::Null)),
-                ItemKind::ToolResult => results.push(part.get("tool_use_id").cloned().unwrap_or(Value::Null)),
+                ItemKind::ToolResult => results.push(part.get(ik::TOOL_USE_ID).cloned().unwrap_or(Value::Null)),
                 _ => {}
             }
         }
@@ -375,13 +375,13 @@ fn calls_and_results(item: &Value) -> (Vec<Value>, Vec<Value>) {
 
 /// `compaction.user_start`: a real user turn, not a harness note and not a summary head.
 pub fn user_start(item: &Value) -> bool {
-    if item.get("role").and_then(Value::as_str) != Some("user") {
+    if item.get(ik::ROLE).and_then(Value::as_str) != Some("user") {
         return false;
     }
     if !calls_and_results(item).1.is_empty() {
         return false;
     }
-    let body = text(item.get("content").unwrap_or(&Value::Null));
+    let body = text(item.get(ik::CONTENT).unwrap_or(&Value::Null));
     !(body.starts_with("[harness]") || body.starts_with(PREFIX))
 }
 
@@ -392,7 +392,7 @@ pub fn user_start(item: &Value) -> bool {
 pub fn prepare(items: &[Value], keep_tokens: u64) -> Option<Prepared> {
     let head = items
         .first()
-        .map(|item| text(item.get("content").unwrap_or(&Value::Null)));
+        .map(|item| text(item.get(ik::CONTENT).unwrap_or(&Value::Null)));
     let previous = head.unwrap_or_default();
     let start = usize::from(previous.starts_with(PREFIX) && previous.ends_with(SUFFIX));
     let previous = if start == 1 {
@@ -407,11 +407,11 @@ pub fn prepare(items: &[Value], keep_tokens: u64) -> Option<Prepared> {
     for (i, item) in items.iter().enumerate() {
         let (calls, results) = calls_and_results(item);
         let before = if i > 0 { &items[i - 1] } else { &Value::Null };
-        let assistant = item.get("role").and_then(Value::as_str) == Some("assistant")
+        let assistant = item.get(ik::ROLE).and_then(Value::as_str) == Some("assistant")
             || matches!(ItemKind::of(item), ItemKind::Reasoning | ItemKind::FunctionCall);
         // Responses splits one assistant output into reasoning, text and call items; the group stays whole.
         let continuation = matches!(ItemKind::of(before), ItemKind::Reasoning | ItemKind::FunctionCall)
-            || before.get("role").and_then(Value::as_str) == Some("assistant");
+            || before.get(ik::ROLE).and_then(Value::as_str) == Some("assistant");
         if i >= start && pending.is_empty() && results.is_empty() && (user_start(item) || (assistant && !continuation))
         {
             valid.push(i);
@@ -482,20 +482,20 @@ pub fn serialize(items: &[Value], provider: &str) -> String {
             ItemKind::Reasoning => continue,
             ItemKind::FunctionCall => {
                 // Python's f-string renders a missing name as `None`, not as the empty string.
-                let name = match item.get("name") {
+                let name = match item.get(ik::NAME) {
                     None | Some(Value::Null) => "None".to_string(),
                     Some(Value::String(s)) => s.clone(),
                     Some(other) => other.to_string(),
                 };
                 let arguments = item
-                    .get("arguments")
+                    .get(ik::ARGUMENTS)
                     .and_then(Value::as_str)
                     .filter(|s| !s.is_empty())
                     .unwrap_or("{}");
                 lines.push(format!("[Assistant tool call]: {name}({arguments})"));
             }
             ItemKind::FunctionCallOutput => {
-                let mut output = match item.get("output") {
+                let mut output = match item.get(ik::OUTPUT) {
                     Some(Value::String(s)) => s.clone(),
                     other => text(other.unwrap_or(&Value::Null)),
                 };
@@ -507,9 +507,9 @@ pub fn serialize(items: &[Value], provider: &str) -> String {
                 lines.push(format!("[Tool result]: {output}"));
             }
             _ => {
-                let content = text(item.get("content").unwrap_or(&Value::Null));
+                let content = text(item.get(ik::CONTENT).unwrap_or(&Value::Null));
                 if !content.is_empty() {
-                    let role = item.get("role").and_then(Value::as_str).unwrap_or("user");
+                    let role = item.get(ik::ROLE).and_then(Value::as_str).unwrap_or("user");
                     lines.push(format!("[{}]: {content}", title(role)));
                 }
             }

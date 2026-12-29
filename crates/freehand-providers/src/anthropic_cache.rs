@@ -16,6 +16,7 @@
 //! body). The stream side still has its own `AnthropicRelayState` in `send.rs`; this module's [`Relay`] is the older
 //! duplicate kept for its tests — folding the two relays together is an open cleanup, not a behaviour gap.
 
+use freehand_core::event_kind::EventKind;
 use freehand_core::py::py_int;
 use freehand_core::py::truthy as py_truthy;
 use serde_json::{json, Value};
@@ -206,29 +207,29 @@ impl Relay {
     /// Handle one parsed Messages event, returning what the display (and the cancel hook) should see.
     pub fn relay(&mut self, event: &Value) -> Vec<RelayEmit> {
         let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
-        match event_type {
-            "content_block_start" => {
+        match EventKind::from_str(event_type) {
+            Some(EventKind::ContentBlockStart) => {
                 let index = event.get("index").and_then(py_int).unwrap_or(0);
                 let block = event.get("content_block").cloned().unwrap_or(Value::Null);
                 let block_type = block.get("type").and_then(Value::as_str).unwrap_or("").to_string();
                 self.kinds.insert(index, block_type.clone());
                 if block_type == "thinking" {
                     return vec![RelayEmit::Stream {
-                        event: "response.reasoning_summary_part.added",
+                        event: EventKind::ResponseReasoningSummaryPartAdded.as_str(),
                         data: json!({}),
                     }];
                 }
                 Vec::new()
             }
-            "content_block_delta" => {
+            Some(EventKind::ContentBlockDelta) => {
                 let delta = event.get("delta").cloned().unwrap_or(Value::Null);
                 match delta.get("type").and_then(Value::as_str).unwrap_or("") {
                     "text_delta" => vec![RelayEmit::Stream {
-                        event: "response.output_text.delta",
+                        event: EventKind::ResponseOutputTextDelta.as_str(),
                         data: json!({"delta": delta.get("text").cloned().unwrap_or(Value::Null)}),
                     }],
                     "thinking_delta" => vec![RelayEmit::Stream {
-                        event: "response.reasoning_summary_text.delta",
+                        event: EventKind::ResponseReasoningSummaryTextDelta.as_str(),
                         data: json!({"delta": delta.get("thinking").cloned().unwrap_or(Value::Null)}),
                     }],
                     // `input_json_delta`, `signature_delta`, `citations_delta`: the SDK accumulates them, the relay
@@ -236,20 +237,20 @@ impl Relay {
                     _ => vec![RelayEmit::CheckCancel],
                 }
             }
-            "content_block_stop" => {
+            Some(EventKind::ContentBlockStop) => {
                 let index = event.get("index").and_then(py_int).unwrap_or(0);
                 let event_name = if self.kinds.get(&index).map(String::as_str) == Some("thinking") {
-                    "response.reasoning_summary_part.done"
+                    EventKind::ResponseReasoningSummaryPartDone.as_str()
                 } else {
-                    "response.output_item.done"
+                    EventKind::ResponseOutputItemDone.as_str()
                 };
                 vec![RelayEmit::Stream {
                     event: event_name,
                     data: json!({}),
                 }]
             }
-            "message_stop" => vec![RelayEmit::Stream {
-                event: "response.completed",
+            Some(EventKind::MessageStop) => vec![RelayEmit::Stream {
+                event: EventKind::ResponseCompleted.as_str(),
                 data: json!({}),
             }],
             // `message_start`, `message_delta`, `ping` and anything newer: a cancellation checkpoint only

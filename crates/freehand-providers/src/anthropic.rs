@@ -31,10 +31,10 @@ use serde_json::{json, Map, Value};
 use crate::error::{StreamFailure, StreamInterrupted};
 use crate::jsonpy;
 
+use freehand_core::event_kind::EventKind;
 use freehand_core::jsonnum;
-use freehand_core::py::py_int;
-use freehand_core::py::py_str;
 use freehand_core::py::truthy as py_truthy;
+use freehand_core::py::{py_int, py_str};
 
 /// `max_output_tokens` null means the model's maximum (`providers.Chat.body`).
 const MAX_TOKENS: i64 = 128_000;
@@ -270,11 +270,11 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
 
     for (name, data) in events {
         let kind = event_kind(&data, name);
-        match kind.as_str() {
+        match EventKind::from_str(&kind) {
             // The SDK raises `APIError` for this event, which upstream lets through as a retryable failure; the
             // assembled blocks are discarded on purpose — half a reply is not a reply.
-            "error" => return Err(stream_failure(&data).into()),
-            "message_start" => {
+            Some(EventKind::Error) => return Err(stream_failure(&data).into()),
+            Some(EventKind::MessageStart) => {
                 let message = data.get("message").cloned().unwrap_or(Value::Null);
                 if let Some(usage_in) = message.get("usage").and_then(Value::as_object) {
                     merge_usage(&mut usage, usage_in);
@@ -284,7 +284,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
                     stop_reason = Some(py_str(reason));
                 }
             }
-            "content_block_start" => {
+            Some(EventKind::ContentBlockStart) => {
                 let index = block_index(&data);
                 let mut block = data
                     .get("content_block")
@@ -305,7 +305,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
                     },
                 );
             }
-            "content_block_delta" => {
+            Some(EventKind::ContentBlockDelta) => {
                 let index = block_index(&data);
                 let Some(block) = blocks.get_mut(&index) else {
                     continue;
@@ -324,7 +324,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
                     _ => {}
                 }
             }
-            "content_block_stop" => {
+            Some(EventKind::ContentBlockStop) => {
                 let index = block_index(&data);
                 let Some(block) = blocks.get_mut(&index) else {
                     continue;
@@ -341,7 +341,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
                     serde_json::from_str(fragments).map_err(|_| StreamInterrupted(INCOMPLETE_TOOL_INPUT.into()))?;
                 block.block.insert("input".into(), parsed);
             }
-            "message_delta" => {
+            Some(EventKind::MessageDelta) => {
                 let delta = data.get("delta").cloned().unwrap_or(Value::Null);
                 if let Some(reason) = delta.get("stop_reason").filter(|v| py_truthy(v)) {
                     stop_reason = Some(py_str(reason));
@@ -352,7 +352,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
             }
             // The end-of-stream marker. It is not part of the completeness test: upstream decides on `stop_reason`
             // alone (`providers.Chat.normalize_parts.part`), and the SDK's snapshot is complete before this event arrives.
-            "message_stop" => {}
+            Some(EventKind::MessageStop) => {}
             // `ping` and anything newer: the relay passes them by too (`providers.Chat.normalize_parts.part`).
             _ => {}
         }
