@@ -407,3 +407,21 @@ fn mouse_tracking(on: bool) -> &'static str {
 
 #[cfg(test)]
 mod tests;
+
+/// Entry from the CLI's interactive branch (this module only exists when the `tui` feature is on).
+pub fn start(
+    cwd: &Path,
+    cli: &crate::Cli,
+    overrides: serde_json::Map<String, serde_json::Value>,
+) -> Result<i32, String> {
+    run_interactive(
+        cwd,
+        &live::StartOptions {
+            first: cli.first_message.clone(),
+            resume: cli.resume.clone(),
+            cont: cli.continue_,
+            fork: cli.fork,
+            overrides,
+        },
+    )
+}

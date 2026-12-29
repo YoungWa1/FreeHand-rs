@@ -15,7 +15,9 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-/// `updates.INDEX`: the index the daily check reads.
+/// `updates.INDEX`: the index the daily check reads. The Python distribution `freehand-ai` is the parity contract
+/// with the upstream runtime (its release numbers are what `updates.version` compares); the Rust port's own
+/// installer/updater path is `update.rs` and the desktop shell's release feed, not this index.
 pub const INDEX: &str = "https://pypi.org/pypi/freehand-ai/json";
 /// `updates.DAY_S`: one check a day.
 pub const DAY_S: f64 = 24.0 * 3600.0;

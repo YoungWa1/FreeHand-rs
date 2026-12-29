@@ -167,7 +167,26 @@ pub fn make_parents(root: &Path, path: &Path) -> io::Result<PathBuf> {
 }
 
 /// Write *path* under *root* as a new regular file: a link in its place is replaced, not written through.
+///
+/// Unix walks from the root's directory handle with `openat`/`mkdirat` component by component, so a directory
+/// swapped for a link after the lexical check is never re-resolved by name (no check-then-use window).
 pub fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        unix_fd::write_bytes(root, path, data)
+    }
+    #[cfg(windows)]
+    {
+        win_fd::write_bytes(root, path, data)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        write_bytes_path(root, path, data)
+    }
+}
+
+#[cfg(not(any(unix, windows)))]
+fn write_bytes_path(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
     let checked = make_parents(root, path)?;
     match std::fs::symlink_metadata(&checked) {
         Ok(meta) if is_link(&meta) || !meta.is_file() => remove(root, &checked)?,
@@ -177,19 +196,6 @@ pub fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
     }
     let mut options = std::fs::OpenOptions::new();
     options.write(true).create(true).truncate(true);
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::OpenOptionsExt as _;
-        options.custom_flags(libc_o_nofollow());
-    }
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::OpenOptionsExt as _;
-        // Do not follow a link/reparse point swapped in between the `symlink_metadata` check above and this open:
-        // opening the reparse point itself makes the write fail (or replace the link) instead of writing through it.
-        const FILE_FLAG_OPEN_REPARSE_POINT: u32 = 0x0020_0000;
-        options.custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
-    }
     use std::io::Write as _;
     let mut file = options.open(&checked)?;
     // Close the check-then-open race: the handle just opened must still be the entry the path names now. If a
@@ -201,7 +207,8 @@ pub fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
 }
 
 /// `Ok(())` when the metadata of an opened handle and of a fresh `symlink_metadata` of its path describe the same
-/// entry. On Unix this is exact (`dev` + `ino`); on Windows the stable metadata fields are compared.
+/// entry. Only the fallback platforms without a handle-relative API reach this.
+#[cfg(not(any(unix, windows)))]
 fn verify_open_matches_path(opened: &std::fs::Metadata, path: &Path) -> io::Result<()> {
     let on_disk = std::fs::symlink_metadata(path)?;
     if same_entry(opened, &on_disk) {
@@ -214,54 +221,33 @@ fn verify_open_matches_path(opened: &std::fs::Metadata, path: &Path) -> io::Resu
     }
 }
 
-#[cfg(unix)]
-fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
-    use std::os::unix::fs::MetadataExt as _;
-    left.dev() == right.dev() && left.ino() == right.ino()
-}
-
-#[cfg(windows)]
-fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
-    use std::os::windows::fs::MetadataExt as _;
-    left.file_attributes() == right.file_attributes()
-        && left.file_size() == right.file_size()
-        && left.creation_time() == right.creation_time()
-}
-
 #[cfg(not(any(unix, windows)))]
 fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
     left.file_type() == right.file_type() && left.len() == right.len()
 }
 
-#[cfg(unix)]
-fn libc_o_nofollow() -> i32 {
-    // Linux, macOS, the BSDs and musl all define O_NOFOLLOW; the numeric value differs by platform, so ask the
-    // constant from the platform's own header rather than guessing.
-    #[cfg(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    ))]
+/// Remove *path* (a file, a link, or a whole directory tree) when [`check_within`] allows it. A link is removed
+/// itself, never what it points to; inside a tree nothing is followed (fd-based walk upstream, std walk here).
+///
+/// Unix deletes relative to the parent's directory handle (`unlinkat` / `fstatat`), so the entry inspected is the
+/// entry removed.
+pub fn remove(root: &Path, path: &Path) -> io::Result<()> {
+    #[cfg(unix)]
     {
-        0x0100
+        unix_fd::remove(root, path)
     }
-    #[cfg(not(any(
-        target_os = "macos",
-        target_os = "ios",
-        target_os = "freebsd",
-        target_os = "netbsd",
-        target_os = "openbsd"
-    )))]
+    #[cfg(windows)]
     {
-        0o400000
+        win_fd::remove(root, path)
+    }
+    #[cfg(not(any(unix, windows)))]
+    {
+        remove_path(root, path)
     }
 }
 
-/// Remove *path* (a file, a link, or a whole directory tree) when [`check_within`] allows it. A link is removed
-/// itself, never what it points to; inside a tree nothing is followed (fd-based walk upstream, std walk here).
-pub fn remove(root: &Path, path: &Path) -> io::Result<()> {
+#[cfg(not(any(unix, windows)))]
+fn remove_path(root: &Path, path: &Path) -> io::Result<()> {
     let checked = check_within(root, path, false)?;
     let meta = match std::fs::symlink_metadata(&checked) {
         Ok(meta) => meta,
@@ -283,6 +269,520 @@ pub fn remove(root: &Path, path: &Path) -> io::Result<()> {
         std::fs::remove_dir_all(&checked).or_else(|_| std::fs::remove_file(&checked))
     } else {
         std::fs::remove_file(&checked)
+    }
+}
+
+/// NT handle-relative walk for Windows: the counterpart of the Unix `openat` path. Every component below the root
+/// and the final entry are opened with `NtCreateFile` relative to their parent's directory handle (`RootDirectory`);
+/// reparse points are opened as themselves (`FILE_OPEN_REPARSE_POINT`) and only ever deleted, never followed; deletion
+/// uses the handle's delete disposition. No name below the root is resolved by path a second time.
+#[cfg(windows)]
+mod win_fd {
+    use super::{check_within, outside, strip_verbatim};
+    use std::ffi::OsStr;
+    use std::io;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle, RawHandle};
+    use std::path::{Component, Path};
+    use windows_sys::Wdk::Foundation::OBJECT_ATTRIBUTES;
+    use windows_sys::Wdk::Storage::FileSystem::{
+        NtCreateFile, FILE_CREATE, FILE_DIRECTORY_FILE, FILE_NON_DIRECTORY_FILE, FILE_OPEN, FILE_OPEN_REPARSE_POINT,
+        FILE_SYNCHRONOUS_IO_NONALERT,
+    };
+    use windows_sys::Win32::Foundation::{
+        RtlNtStatusToDosError, GENERIC_WRITE, HANDLE, NTSTATUS, OBJ_CASE_INSENSITIVE, STATUS_OBJECT_NAME_COLLISION,
+        STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
+    };
+    use windows_sys::Win32::Storage::FileSystem::{
+        FileDispositionInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW, SetFileInformationByHandle,
+        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
+        FILE_DISPOSITION_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
+        FILE_SHARE_WRITE, SYNCHRONIZE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
+
+    /// Access and sharing for opening a directory handle (list/read attributes; no deletion/rename by others).
+    const DIR_ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+    const DIR_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const DIR_OPTIONS: u32 = FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
+
+    fn raw(handle: &OwnedHandle) -> HANDLE {
+        handle.as_raw_handle() as HANDLE
+    }
+
+    fn nt_error(status: NTSTATUS) -> io::Error {
+        if status == STATUS_OBJECT_NAME_NOT_FOUND || status == STATUS_OBJECT_PATH_NOT_FOUND {
+            return io::Error::new(io::ErrorKind::NotFound, format!("NTSTATUS 0x{:08X}", status as u32));
+        }
+        if status == STATUS_OBJECT_NAME_COLLISION {
+            return io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!("NTSTATUS 0x{:08X}", status as u32),
+            );
+        }
+        // SAFETY: the call only maps a status code to a Win32 error code and touches no pointers.
+        let code = unsafe { RtlNtStatusToDosError(status) };
+        io::Error::from_raw_os_error(code as i32)
+    }
+
+    /// Open `name` relative to the directory handle `parent` (`RootDirectory`), with the NT create disposition and
+    /// options given. A reparse point is opened itself, never followed.
+    fn nt_open(
+        parent: HANDLE,
+        name: &OsStr,
+        access: u32,
+        disposition: u32,
+        options: u32,
+        share: u32,
+    ) -> io::Result<OwnedHandle> {
+        let wide: Vec<u16> = name.encode_wide().collect();
+        if wide.is_empty() || wide.contains(&0) || wide.len() > u16::MAX as usize / 2 {
+            return Err(outside("empty or invalid path component"));
+        }
+        let unicode = UNICODE_STRING {
+            Length: (wide.len() * 2) as u16,
+            MaximumLength: (wide.len() * 2) as u16,
+            Buffer: wide.as_ptr() as *mut u16,
+        };
+        let attributes = OBJECT_ATTRIBUTES {
+            Length: std::mem::size_of::<OBJECT_ATTRIBUTES>() as u32,
+            RootDirectory: parent,
+            ObjectName: &unicode,
+            Attributes: OBJ_CASE_INSENSITIVE,
+            SecurityDescriptor: std::ptr::null(),
+            SecurityQualityOfService: std::ptr::null(),
+        };
+        let mut iosb = IO_STATUS_BLOCK::default();
+        let mut handle: HANDLE = std::ptr::null_mut();
+        // SAFETY: `unicode`/`attributes` and their buffers are valid for the duration of the call, `iosb` and
+        // `handle` are valid out-parameters, and no EA buffer is supplied.
+        let status = unsafe {
+            NtCreateFile(
+                &mut handle,
+                access,
+                &attributes,
+                &mut iosb,
+                std::ptr::null(),
+                0,
+                share,
+                disposition,
+                options,
+                std::ptr::null(),
+                0,
+            )
+        };
+        if status < 0 {
+            return Err(nt_error(status));
+        }
+        // SAFETY: the call succeeded and returned a new handle owned by us.
+        Ok(unsafe { OwnedHandle::from_raw_handle(handle as RawHandle) })
+    }
+
+    fn attributes_of(handle: &OwnedHandle) -> io::Result<u32> {
+        // SAFETY: `BY_HANDLE_FILE_INFORMATION` is a plain-old-data struct of integers; all-zero is valid.
+        let mut info: BY_HANDLE_FILE_INFORMATION = unsafe { std::mem::zeroed() };
+        // SAFETY: `handle` is a valid open handle and `info` is a valid out-parameter for the call.
+        let ok = unsafe { GetFileInformationByHandle(raw(handle), &mut info) };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(info.dwFileAttributes)
+    }
+
+    fn open_root(root: &Path) -> io::Result<OwnedHandle> {
+        let real = strip_verbatim(std::fs::canonicalize(root)?);
+        let text = real.to_string_lossy();
+        let bare = text.strip_prefix("\\\\?\\").unwrap_or(&text);
+        let nt_path = format!("\\??\\{bare}");
+        let handle = nt_open(
+            std::ptr::null_mut(),
+            OsStr::new(&nt_path),
+            DIR_ACCESS,
+            FILE_OPEN,
+            DIR_OPTIONS,
+            DIR_SHARE,
+        )?;
+        let attributes = attributes_of(&handle)?;
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(outside(format!("{} is not a real directory", real.display())));
+        }
+        Ok(handle)
+    }
+
+    fn open_dir_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<OwnedHandle> {
+        let handle = nt_open(raw(parent), name, DIR_ACCESS, FILE_OPEN, DIR_OPTIONS, DIR_SHARE)?;
+        let attributes = attributes_of(&handle)?;
+        if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 || attributes & FILE_ATTRIBUTE_DIRECTORY == 0 {
+            return Err(outside(format!(
+                "{} is a link or not a directory",
+                name.to_string_lossy()
+            )));
+        }
+        Ok(handle)
+    }
+
+    fn create_dir_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<()> {
+        match nt_open(raw(parent), name, DIR_ACCESS, FILE_CREATE, DIR_OPTIONS, DIR_SHARE) {
+            Ok(_) => Ok(()),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists => open_dir_at(parent, name).map(|_| ()),
+            Err(error) => Err(error),
+        }
+    }
+
+    /// The final component plus its parent's directory handle, walked from the root's handle. With `create`, a
+    /// missing parent is created relative to its parent handle and opened again.
+    fn parent_of(root: &Path, path: &Path, create: bool) -> io::Result<(OwnedHandle, std::ffi::OsString)> {
+        let checked = check_within(root, path, false)?;
+        let real_root = strip_verbatim(std::fs::canonicalize(root)?);
+        let relative = checked
+            .strip_prefix(&real_root)
+            .map_err(|_| outside(format!("{} is outside {}", path.display(), root.display())))?;
+        let parts: Vec<std::ffi::OsString> = relative
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => Ok(name.to_os_string()),
+                _ => Err(outside(format!("{} is not a plain path", path.display()))),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let Some((last, parents)) = parts.split_last() else {
+            return Err(outside(format!("{} is the root itself", path.display())));
+        };
+        let mut dir = open_root(root)?;
+        for part in parents {
+            dir = match open_dir_at(&dir, part) {
+                Ok(next) => next,
+                Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+                    create_dir_at(&dir, part)?;
+                    open_dir_at(&dir, part)?
+                }
+                Err(error) => return Err(error),
+            };
+        }
+        Ok((dir, last.clone()))
+    }
+
+    fn delete_handle(handle: &OwnedHandle) -> io::Result<()> {
+        let info = FILE_DISPOSITION_INFO { DeleteFile: true };
+        // SAFETY: `handle` is a valid handle opened with DELETE access; `info` is a valid input buffer of the
+        // stated size and outlives the call.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                raw(handle),
+                FileDispositionInfo,
+                &info as *const FILE_DISPOSITION_INFO as *const core::ffi::c_void,
+                std::mem::size_of::<FILE_DISPOSITION_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn path_of(handle: &OwnedHandle) -> io::Result<std::path::PathBuf> {
+        // SAFETY: a null buffer with length 0 asks for the required length only.
+        let needed = unsafe { GetFinalPathNameByHandleW(raw(handle), std::ptr::null_mut(), 0, 0) };
+        if needed == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        let mut buffer = vec![0u16; needed as usize + 1];
+        // SAFETY: `buffer` has room for `needed` units plus a terminating NUL; the handle is valid.
+        let written = unsafe { GetFinalPathNameByHandleW(raw(handle), buffer.as_mut_ptr(), buffer.len() as u32, 0) };
+        if written == 0 || written as usize >= buffer.len() {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(std::path::PathBuf::from(String::from_utf16_lossy(
+            &buffer[..written as usize],
+        )))
+    }
+
+    /// Child names of the directory the handle names: the handle pins the directory object (no share-delete), so
+    /// the final path cannot point at a different directory, and each child is then acted on relative to the handle.
+    fn child_names(handle: &OwnedHandle) -> io::Result<Vec<std::ffi::OsString>> {
+        let directory = path_of(handle)?;
+        let mut names = Vec::new();
+        for entry in std::fs::read_dir(&directory)? {
+            names.push(entry?.file_name());
+        }
+        Ok(names)
+    }
+
+    fn remove_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<()> {
+        let access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        let handle = match nt_open(
+            raw(parent),
+            name,
+            access,
+            FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            DIR_SHARE,
+        ) {
+            Ok(handle) => handle,
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error),
+        };
+        let attributes = attributes_of(&handle)?;
+        if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+            for child in child_names(&handle)? {
+                remove_at(&handle, &child)?;
+            }
+        }
+        delete_handle(&handle)
+    }
+
+    pub(super) fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+        let (dir, name) = parent_of(root, path, true)?;
+        // Whatever already sits at the final name — a link, a directory tree, a file — is removed under the parent
+        // handle first. A link is opened as itself (OPEN_REPARSE_POINT) and deleted, so its target is never touched.
+        let existing = nt_open(
+            raw(&dir),
+            &name,
+            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            FILE_OPEN,
+            FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            DIR_SHARE,
+        );
+        match existing {
+            Ok(handle) => {
+                let attributes = attributes_of(&handle)?;
+                if attributes & FILE_ATTRIBUTE_DIRECTORY != 0 && attributes & FILE_ATTRIBUTE_REPARSE_POINT == 0 {
+                    for child in child_names(&handle)? {
+                        remove_at(&handle, &child)?;
+                    }
+                }
+                delete_handle(&handle)?;
+                drop(handle);
+            }
+            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error),
+        }
+        let handle = nt_open(
+            raw(&dir),
+            &name,
+            GENERIC_WRITE | SYNCHRONIZE,
+            FILE_CREATE,
+            FILE_NON_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
+            0,
+        )?;
+        use std::io::Write as _;
+        let mut file = std::fs::File::from(handle);
+        file.write_all(data)?;
+        file.flush()
+    }
+
+    pub(super) fn remove(root: &Path, path: &Path) -> io::Result<()> {
+        match parent_of(root, path, false) {
+            Ok((dir, name)) => remove_at(&dir, &name),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
+    }
+}
+
+/// Directory-handle walk for Unix: every component below the root is opened relative to its parent handle with
+/// `O_NOFOLLOW | O_DIRECTORY`, the final entry is written or removed relative to that handle (`openat`, `unlinkat`,
+/// `fstatat`, `mkdirat`). Nothing below the root is ever resolved by path name a second time.
+#[cfg(unix)]
+mod unix_fd {
+    use super::{check_within, outside, strip_verbatim};
+    use std::ffi::{CStr, CString, OsStr, OsString};
+    use std::fs::File;
+    use std::io;
+    use std::os::fd::{AsRawFd, FromRawFd, OwnedFd, RawFd};
+    use std::os::unix::ffi::OsStrExt;
+    use std::path::{Component, Path};
+
+    fn c_name(name: &OsStr) -> io::Result<CString> {
+        CString::new(name.as_bytes()).map_err(|_| outside("path contains a NUL byte"))
+    }
+
+    fn open_root(root: &Path) -> io::Result<OwnedFd> {
+        let real = strip_verbatim(std::fs::canonicalize(root)?);
+        let file = File::open(&real)?;
+        if !file.metadata()?.is_dir() {
+            return Err(outside(format!("{} is not a directory", real.display())));
+        }
+        Ok(OwnedFd::from(file))
+    }
+
+    fn open_dir_at(parent: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+        let c = c_name(name)?;
+        let flags = libc::O_RDONLY | libc::O_DIRECTORY | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        // SAFETY: `parent` is a valid directory fd, `c` is a NUL-terminated component, and nothing else is touched.
+        let fd = unsafe { libc::openat(parent, c.as_ptr(), flags) };
+        if fd < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `fd` was just returned by openat and is owned by this function.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    fn create_dir_at(parent: RawFd, name: &OsStr) -> io::Result<()> {
+        let c = c_name(name)?;
+        // SAFETY: `parent` is a valid directory fd and `c` is a NUL-terminated component.
+        let rc = unsafe { libc::mkdirat(parent, c.as_ptr(), 0o700 as libc::mode_t) };
+        if rc == 0 {
+            return Ok(());
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::AlreadyExists {
+            // An existing entry must be a real directory: `O_NOFOLLOW | O_DIRECTORY` decides that, not a stat.
+            open_dir_at(parent, name).map(|_| ())
+        } else {
+            Err(error)
+        }
+    }
+
+    /// The final component plus its parent's directory handle, resolved component by component from the root's
+    /// handle. With `create`, a missing parent directory is created relative to its parent handle (`mkdirat`) and
+    /// opened again; without it a missing parent is `NotFound` for the caller to ignore.
+    fn parent_of(root: &Path, path: &Path, create: bool) -> io::Result<(OwnedFd, OsString)> {
+        let checked = check_within(root, path, false)?;
+        let real_root = strip_verbatim(std::fs::canonicalize(root)?);
+        let relative = checked
+            .strip_prefix(&real_root)
+            .map_err(|_| outside(format!("{} is outside {}", path.display(), root.display())))?;
+        let parts: Vec<OsString> = relative
+            .components()
+            .map(|part| match part {
+                Component::Normal(name) => Ok(name.to_os_string()),
+                _ => Err(outside(format!("{} is not a plain path", path.display()))),
+            })
+            .collect::<io::Result<Vec<_>>>()?;
+        let Some((last, parents)) = parts.split_last() else {
+            return Err(outside(format!("{} is the root itself", path.display())));
+        };
+        let mut dir = open_root(root)?;
+        for part in parents {
+            dir = match open_dir_at(dir.as_raw_fd(), part) {
+                Ok(next) => next,
+                Err(error) if create && error.kind() == io::ErrorKind::NotFound => {
+                    create_dir_at(dir.as_raw_fd(), part)?;
+                    open_dir_at(dir.as_raw_fd(), part)?
+                }
+                Err(error) => return Err(error),
+            };
+        }
+        Ok((dir, last.clone()))
+    }
+
+    fn lstat_at(dir: RawFd, name: &OsStr) -> io::Result<Option<libc::stat>> {
+        let c = c_name(name)?;
+        // SAFETY: `libc::stat` is plain-old-data; all-zero is a valid value to be filled by fstatat.
+        let mut status: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `dir` is a valid directory fd, `c` a NUL-terminated name, and `status` a valid out-parameter.
+        let rc = unsafe { libc::fstatat(dir, c.as_ptr(), &mut status, libc::AT_SYMLINK_NOFOLLOW) };
+        if rc == 0 {
+            return Ok(Some(status));
+        }
+        let error = io::Error::last_os_error();
+        if error.kind() == io::ErrorKind::NotFound {
+            Ok(None)
+        } else {
+            Err(error)
+        }
+    }
+
+    /// Names in a directory, read through the handle itself (`dup` + `fdopendir`) so the listing cannot be
+    /// redirected by swapping the path.
+    fn dir_names(fd: RawFd) -> io::Result<Vec<OsString>> {
+        // SAFETY: `fd` is a valid open descriptor owned by the caller.
+        let duplicate = unsafe { libc::dup(fd) };
+        if duplicate < 0 {
+            return Err(io::Error::last_os_error());
+        }
+        // SAFETY: `duplicate` is a fresh descriptor owned here; fdopendir takes ownership on success.
+        let stream = unsafe { libc::fdopendir(duplicate) };
+        if stream.is_null() {
+            let error = io::Error::last_os_error();
+            // SAFETY: `fdopendir` failed, so `duplicate` is still ours to close.
+            unsafe { libc::close(duplicate) };
+            return Err(error);
+        }
+        let mut names = Vec::new();
+        loop {
+            // SAFETY: `stream` is a valid, open DIR handle owned by this function.
+            let entry = unsafe { libc::readdir(stream) };
+            if entry.is_null() {
+                break;
+            }
+            // SAFETY: `entry` is a non-null dirent for this iteration and `d_name` is NUL-terminated.
+            let bytes = unsafe { CStr::from_ptr((*entry).d_name.as_ptr()) }.to_bytes();
+            if bytes == b"." || bytes == b".." {
+                continue;
+            }
+            names.push(OsStr::from_bytes(bytes).to_os_string());
+        }
+        // SAFETY: `stream` is the open DIR handle created above and is not used again.
+        unsafe { libc::closedir(stream) };
+        Ok(names)
+    }
+
+    /// Remove one entry of `dir` relative to its handle. A link (including a link to a directory) is unlinked
+    /// itself; a real directory tree is emptied through handles first, never through a re-resolved path.
+    fn remove_at(dir: RawFd, name: &OsStr) -> io::Result<()> {
+        let Some(status) = lstat_at(dir, name)? else {
+            return Ok(());
+        };
+        let c = c_name(name)?;
+        if status.st_mode & libc::S_IFMT == libc::S_IFDIR {
+            let sub = open_dir_at(dir, name)?;
+            for child in dir_names(sub.as_raw_fd())? {
+                remove_at(sub.as_raw_fd(), &child)?;
+            }
+            drop(sub);
+            // SAFETY: `dir` is a valid directory fd and `c` a NUL-terminated entry name.
+            if unsafe { libc::unlinkat(dir, c.as_ptr(), libc::AT_REMOVEDIR) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        } else {
+            // SAFETY: `dir` is a valid directory fd and `c` a NUL-terminated entry name.
+            if unsafe { libc::unlinkat(dir, c.as_ptr(), 0) } != 0 {
+                return Err(io::Error::last_os_error());
+            }
+            Ok(())
+        }
+    }
+
+    /// Open the final component for writing relative to the parent handle, replacing a link or directory in its
+    /// place (`O_NOFOLLOW` turns a link into `ELOOP`, a directory into `EISDIR`; both are removed under the handle
+    /// and the file is recreated).
+    fn open_write_at(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
+        let c = c_name(name)?;
+        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW | libc::O_CLOEXEC;
+        // SAFETY: `dir` is a valid directory fd, `c` a NUL-terminated component, and the mode is the file mode.
+        let mut fd = unsafe { libc::openat(dir, c.as_ptr(), flags, 0o600 as libc::c_uint) };
+        if fd < 0 {
+            let error = io::Error::last_os_error();
+            let errno = error.raw_os_error();
+            if errno == Some(libc::ELOOP) || errno == Some(libc::EISDIR) {
+                remove_at(dir, name)?;
+                // SAFETY: as above; the entry was just removed under the same handle.
+                fd = unsafe { libc::openat(dir, c.as_ptr(), flags, 0o600 as libc::c_uint) };
+            }
+            if fd < 0 {
+                return Err(io::Error::last_os_error());
+            }
+        }
+        // SAFETY: `fd` was just returned by openat and is owned by this function.
+        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+    }
+
+    pub(super) fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
+        let (dir, name) = parent_of(root, path, true)?;
+        use std::io::Write as _;
+        let mut file = File::from(open_write_at(dir.as_raw_fd(), &name)?);
+        file.write_all(data)?;
+        file.flush()
+    }
+
+    pub(super) fn remove(root: &Path, path: &Path) -> io::Result<()> {
+        match parent_of(root, path, false) {
+            Ok((dir, name)) => remove_at(dir.as_raw_fd(), &name),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+            Err(error) => Err(error),
+        }
     }
 }
 
@@ -361,5 +861,43 @@ mod tests {
         assert_eq!(fs::read(outside.join("target.txt")).unwrap(), b"original");
         let _ = fs::remove_dir_all(&root);
         let _ = fs::remove_dir_all(&outside);
+    }
+
+    #[test]
+    fn write_creates_missing_parents_and_replaces_a_directory_with_a_file() {
+        let root = temp_dir("write-tree");
+        let nested = root.join("a").join("b").join("c.txt");
+        write_bytes(&root, &nested, b"one").unwrap();
+        assert_eq!(fs::read(&nested).unwrap(), b"one");
+
+        let tree = root.join("dir");
+        fs::create_dir_all(tree.join("sub")).unwrap();
+        fs::write(tree.join("sub").join("f.txt"), b"x").unwrap();
+        write_bytes(&root, &tree, b"now a file").unwrap();
+        assert_eq!(fs::read(&tree).unwrap(), b"now a file");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn remove_deletes_a_whole_tree_through_handles_and_keeps_outside_data() {
+        let root = temp_dir("remove-tree");
+        let tree = root.join("dir");
+        fs::create_dir_all(tree.join("sub").join("deep")).unwrap();
+        fs::write(tree.join("sub").join("deep").join("f.txt"), b"x").unwrap();
+        remove(&root, &tree).unwrap();
+        assert!(!tree.exists());
+
+        #[cfg(unix)]
+        {
+            let outside = temp_dir("remove-outside");
+            fs::write(outside.join("keep.txt"), b"keep").unwrap();
+            let link = root.join("linkdir");
+            std::os::unix::fs::symlink(&outside, &link).unwrap();
+            assert!(remove(&root, &link.join("keep.txt")).is_err());
+            remove(&root, &link).unwrap();
+            assert!(outside.join("keep.txt").exists());
+            let _ = std::fs::remove_dir_all(&outside);
+        }
+        let _ = std::fs::remove_dir_all(&root);
     }
 }

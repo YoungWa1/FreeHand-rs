@@ -637,7 +637,7 @@ impl Agent {
         if self.cfg.get("provider").and_then(Value::as_str) != Some(freehand_providers::COPILOT) {
             return;
         }
-        let Some(sample) = self.meta.get("copilot_window").and_then(Value::as_object) else {
+        let Some(sample) = self.meta.get(crate::meta::COPILOT_WINDOW).and_then(Value::as_object) else {
             return;
         };
         let model = self.cfg.get("model").and_then(Value::as_str).unwrap_or("").to_string();

@@ -25,7 +25,9 @@ const ASSET_MAX: u64 = 512 * 1024 * 1024;
 
 /// `cli.DIST` `DIST`: the distribution name; the command and the package are called `freehand`.
 const DIST: &str = "freehand-ai";
-/// `cli.SOURCE` `SOURCE`: where `install.sh` builds it from.
+/// `cli.SOURCE` `SOURCE`: where upstream's `install.sh` builds the Python package from. It is only used by the
+/// pip fallback for a foreign-named binary; this project's own installers/updaters never install through pip, so
+/// this upstream URL is deliberate and is not the FreeHand-rs repository address.
 const SOURCE: &str = "git+https://github.com/microsoft/FreeHand";
 
 /// What `update` decided to do, kept apart from doing it so the decision is testable without spawning anything.

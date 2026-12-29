@@ -37,13 +37,13 @@ use freehand_agent::agent::{Agent, RunOutcome};
 use freehand_agent::save_transcript;
 use freehand_agent::send_client::{build_client_for_session, credentials_problem};
 use freehand_agent::turn::{Digest, ModelClient, ModelFailure, ModelReply};
+use freehand_core::event_kind::EventKind;
 use freehand_core::prompt;
 use freehand_core::py::truthy;
 use freehand_providers::calltrace;
 #[cfg(test)]
 use freehand_providers::provider::Provider;
 use freehand_session::store::{self, CreateOptions, LocalTime};
-use freehand_tui::event_kind::EventKind;
 use serde_json::{json, Map, Value};
 
 /// What `freehand` was asked to do, assembled by `main.rs` from clap.
@@ -304,7 +304,7 @@ async fn new_session(cwd: &Path, task: &str, overrides: &Map<String, Value>, opt
 /// `ui.COMMANDS`: the page command names, which keep their meaning and are never expanded as
 /// messages. Taken from the terminal interface's own table so the two cannot drift.
 pub(crate) fn taken_commands() -> Vec<String> {
-    freehand_tui::commands::COMMAND_GROUPS
+    freehand_core::command_groups::COMMAND_GROUPS
         .iter()
         .flat_map(|(_, commands)| commands.iter().map(|(name, _)| (*name).to_string()))
         .collect()

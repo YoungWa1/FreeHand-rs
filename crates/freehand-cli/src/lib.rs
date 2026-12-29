@@ -17,8 +17,11 @@ use auth::LoginArgs;
 mod acp;
 mod auth;
 mod diagnostics;
+mod entry;
 mod headless;
+#[cfg(feature = "tui")]
 mod live;
+#[cfg(feature = "tui")]
 mod tui;
 mod update;
 mod updates;
@@ -1021,7 +1024,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
         None => {
             // `cli.main`: the model/effort/provider checks run before anything reads settings, and a headless
             // or interactive run follows.
-            let overrides = interactive_overrides(&cli);
+            let overrides = entry::interactive_overrides(&cli);
             // `cli.main`: Chat Completions has no address of its own, so both must be given.
             if cli.provider.as_deref() == Some("openai-chat")
                 && !(cli.api_base.as_deref().is_some_and(|value| !value.is_empty())
@@ -1072,18 +1075,14 @@ async fn run(cli: Cli) -> Result<i32, String> {
                 eprintln!("{}", headless::TERMINAL_NEEDED);
                 return Ok(1);
             }
-            // `run_interactive` (`cli.run_interactive`): the terminal check already happened above, so this is the
-            // interactive session itself. `cli.first_message` is what `first_message` lifted out of argv.
-            tui::run_interactive(
-                &cwd,
-                &live::StartOptions {
-                    first: cli.first_message,
-                    resume: cli.resume,
-                    cont: cli.continue_,
-                    fork: cli.fork,
-                    overrides,
-                },
-            )
+            // `run_interactive` (`cli.run_interactive`): the terminal check already happened above; the entry lives in
+            // `tui::start` (or gives the no-feature answer) so this file stays inside its length budget.
+            #[cfg(feature = "tui")]
+            {
+                tui::start(&cwd, &cli, overrides)
+            }
+            #[cfg(not(feature = "tui"))]
+            entry::no_tui_entry(overrides)
         }
     }
 }
@@ -1129,23 +1128,6 @@ fn py_type_name(value: &serde_json::Value) -> &'static str {
         serde_json::Value::Array(_) => "list",
         serde_json::Value::Object(_) => "dict",
     }
-}
-
-/// The five `--model/--effort/--provider/--api-base/--api-key-env` values as `config.json` spells them, keeping only
-/// the ones actually given (`cli.main`: `if v`, so `--api-base ""` is dropped).
-fn interactive_overrides(cli: &Cli) -> serde_json::Map<String, serde_json::Value> {
-    let mut overrides = serde_json::Map::new();
-    let mut put = |key: &str, value: &Option<String>| {
-        if let Some(value) = value.as_ref().filter(|value| !value.is_empty()) {
-            overrides.insert(key.to_string(), serde_json::Value::String(value.clone()));
-        }
-    };
-    put("model", &cli.model);
-    put("reasoning_effort", &cli.effort);
-    put("provider", &cli.provider);
-    put("api_base", &cli.api_base);
-    put("api_key_env", &cli.api_key_env);
-    overrides
 }
 
 #[cfg(test)]

@@ -6,8 +6,10 @@
 
 pub mod activity;
 pub mod attachments;
+pub mod command_groups;
 pub mod config;
 pub mod copilot;
+pub mod event_kind;
 pub mod fsutil;
 pub mod gate;
 pub mod google_auth;
@@ -71,6 +73,14 @@ mod tests {
     fn the_app_version_extends_the_upstream_version() {
         assert!(APP_VERSION == PRODUCT_VERSION || APP_VERSION.starts_with(&format!("{PRODUCT_VERSION}.")));
         assert_eq!(PRODUCT_VERSION, VERSION);
+    }
+
+    #[test]
+    fn the_product_version_matches_the_workspace_package_version() {
+        // `Cargo.toml` (workspace.package.version) and the constants above cannot be made one literal in stable
+        // const eval, so this test is the single-source guard: bumping one without the other fails here.
+        assert_eq!(PRODUCT_VERSION, env!("CARGO_PKG_VERSION"));
+        assert_eq!(VERSION, env!("CARGO_PKG_VERSION"));
     }
 
     #[test]

@@ -12,3 +12,21 @@ base64.workspace = true
 regex.workspace = true
 # PNG/JPEG decoding for the terminal attachment budget (`attachments.prepare`); already in the graph through `arboard`.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
+
+# `openat`/`mkdirat`/`unlinkat`/`fstatat` take the path component relative to a directory handle, so the
+# safepath write/remove path no longer resolves a name twice (TOCTOU). Already in the workspace graph through
+# freehand-agent/freehand-server.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+# NT handle-relative file operations (`NtCreateFile` with a RootDirectory handle) for the safepath walk on
+# Windows, the counterpart of `openat` on Unix. Already in the graph through freehand-server.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = [
+    "Win32_Foundation",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Wdk_Foundation",
+    "Wdk_Storage_FileSystem",
+] }

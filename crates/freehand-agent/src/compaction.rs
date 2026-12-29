@@ -259,7 +259,7 @@ fn request_fingerprint(cfg: &Value, provider: &str) -> String {
 /// items. It is reused only while those items and the request fingerprint are unchanged; otherwise the estimate
 /// falls back to `prompt + tools + items`, exactly like the source.
 pub fn context_tokens_with(cfg: &Value, items: &[Value], meta: &Value, provider: &str) -> u64 {
-    let baseline = meta.get("compaction_usage").cloned().unwrap_or(Value::Null);
+    let baseline = meta.get(crate::meta::COMPACTION_USAGE).cloned().unwrap_or(Value::Null);
     let count = baseline.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
     let tokens = baseline.get("tokens").and_then(Value::as_u64).unwrap_or(0);
     if tokens > 0 && count <= items.len() {

@@ -30,11 +30,11 @@ use serde_json::{Map, Value};
 
 use freehand_core::{base_model, lookup_pricing, PRODUCT_VERSION};
 // `pricing_row` is a test-only table formatter; the non-test build has no use for the type.
+use freehand_core::event_kind::EventKind;
 #[cfg(test)]
 use freehand_core::Pricing;
 use freehand_providers::provider::Provider;
 use freehand_session::{paths, store};
-use freehand_tui::event_kind::EventKind;
 
 use crate::auth::Store;
 use crate::CheckArgs;

@@ -25,7 +25,6 @@
     "crates/freehand-server/src/pty.rs": 1168,
     "crates/freehand-session/src/store.rs": 1487,
     "crates/freehand-tui/src/app.rs": 2955,
-    "crates/freehand-tui/src/commands.rs": 1067,
     "crates/freehand-tui/src/input.rs": 1262,
     "crates/freehand-tui/src/render.rs": 1676,
     "crates/freehand-workbench/src/export/markdown.rs": 1055,

@@ -9,6 +9,12 @@ description = "The `freehand` command: headless runs, sessions, models, diagnost
 name = "freehand"
 path = "src/main.rs"
 
+[features]
+default = ["tui"]
+# 终端交互界面（crossterm/arboard）。关掉后 headless、会话、诊断等命令仍可用，
+# 事件名与 `/` 命令表已移到 freehand-core，不再为这些路径链接终端 crate。
+tui = ["dep:freehand-tui"]
+
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
@@ -26,7 +32,7 @@ freehand-workbench = { path = "../freehand-workbench" }
 # `freehand web` starts the backend the desktop shell loads: the router and the bound-socket entry are here.
 freehand-server = { path = "../freehand-server" }
 # `tui.rs` drives the interactive interface this crate starts when no subcommand is given.
-freehand-tui = { path = "../freehand-tui" }
+freehand-tui = { path = "../freehand-tui", optional = true }
 # `auth.rs`'s ChatGPT sign-in (oauth.rs) sends the token-endpoint form POSTs and the revoke GET with this;
 # it is already in the graph through freehand-providers, so only the blocking feature is added here.
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "blocking"] }

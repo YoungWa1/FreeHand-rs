@@ -2706,7 +2706,7 @@ fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
             if let Some(model) = ctx.env.cfg.get("model").cloned() {
                 set(
                     ctx.state.meta,
-                    "copilot_window",
+                    meta::COPILOT_WINDOW,
                     json!({"model": model, "limit": limit}),
                 );
             }
@@ -3076,7 +3076,7 @@ fn transcript_items_from(raw: &[u8]) -> Result<Vec<Value>, String> {
 /// crash between the edit and the next save can still put those items back. This port keeps one copy — in `meta`,
 /// which is saved the same way and read back by `load_state` — so the two can never disagree.
 pub(crate) fn edit_tail(meta: &Value) -> Vec<Value> {
-    meta.get("transcript_edit_tail")
+    meta.get(meta::TRANSCRIPT_EDIT_TAIL)
         .and_then(Value::as_array)
         .cloned()
         .unwrap_or_default()
@@ -3088,10 +3088,10 @@ pub(crate) fn set_edit_tail(meta: &mut Value, tail: Option<&[Value]>) {
     let Some(map) = meta.as_object_mut() else { return };
     match tail {
         Some(tail) if !tail.is_empty() => {
-            map.insert("transcript_edit_tail".to_string(), Value::Array(tail.to_vec()));
+            map.insert(meta::TRANSCRIPT_EDIT_TAIL.to_string(), Value::Array(tail.to_vec()));
         }
         _ => {
-            map.remove("transcript_edit_tail");
+            map.remove(meta::TRANSCRIPT_EDIT_TAIL);
         }
     }
 }

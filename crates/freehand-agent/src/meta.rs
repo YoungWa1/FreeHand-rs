@@ -83,6 +83,10 @@ pub const COST_KNOWN: &str = "cost_known";
 pub const SESSION_ID: &str = "session_id";
 /// `meta["auth"]`: how the provider authenticated (`"chatgpt"`, `"api_key"`, `"google"`, `"none"`), or `null`.
 pub const AUTH: &str = "auth";
+/// `meta["copilot_window"]`: the Copilot usage window snapshot written by the account step (0.2.0).
+pub const COPILOT_WINDOW: &str = "copilot_window";
+/// `meta["transcript_edit_tail"]`: the tail kept for a pending transcript edit across a crash (0.2.0).
+pub const TRANSCRIPT_EDIT_TAIL: &str = "transcript_edit_tail";
 /// `meta["compaction_usage"]`: the transient checkpoint of the request in flight (`compaction.estimate`).
 ///
 /// Not one of the 30 dictionary keys: it is a nested object the loop attaches after a call and removes at the start
