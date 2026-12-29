@@ -864,5 +864,6 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 ### 7.46 2026-12-29：移除已下线的常驻层模块并发布 v0.2.0.3（台账 341）
 
 - 按用户要求删除常驻层模块（工单/授权/调度 + 回环面板）：对应 crate（100 项测试、约 17k 行）、`freehand-rs` 子命令族、`freehand-extras` 相关测试、桌面壳菜单/面板窗口与测试、设计稿；Cargo workspace 成员 12 → 11；文档按 0.1.6.15 对照收敛。
+- 前端：运行中发送默认排队（去掉 Queue/Insert 切换）；排队消息行在「撤回」前增加「插入」（取出队列后以 steer 立即插入当前回复）；`web/MANIFEST.json` 与 `patches/web-ui.patch` 同步。
 - 验证：静态 `#[test]` 2,149（−104；不含 `freehand-gates`，全树 2,160）；全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
-- 发布：安装包 `dist/installer/FreeHand_0.2.0.3_x64-setup.exe` 156,873,221 B（SHA256 `3c24f66ceb0ebadbc771cc87bdf19f6483717f622e01eefe3fa907834ce5808c`）、源码包 `dist/freehand-rs-src-0.2.0.3.zip` 10,309,843 B（SHA256 `1af49db9f258ee77bcf8b25604e32fe6efdcf9b579a2a46da330af712275b1e6`）；GitHub Release `v0.2.0.3`。
+- 发布：安装包 `dist/installer/FreeHand_0.2.0.3_x64-setup.exe` 156,873,081 B（SHA256 `4bb0c02ac9acccb151d3f6e257074ccbc5eb571320381a217d5eaa4487543fe6`）、源码包 `dist/freehand-rs-src-0.2.0.3.zip` 10,311,095 B（SHA256 `440404077b40ad9cb4f7ab94f778eb680630415906972818772ce757bc69bb0d`）；GitHub Release `v0.2.0.3`。

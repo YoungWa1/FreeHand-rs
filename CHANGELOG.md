@@ -6,8 +6,9 @@
 
 - 移除已下线的常驻层模块（工单/授权/调度 + 回环面板）：删除对应 crate（100 项测试，约 17k 行）、`freehand-rs` 的常驻层子命令族、`freehand-extras` 的相关测试、桌面壳菜单/面板窗口（`desktop/src/superagent-core.ts`、`desktop/src/superagent-ui.ts`、`desktop/test/superagent.test.mjs`）与设计稿；Cargo workspace 成员 12 → 11；文档按 0.1.6.15 对照收敛（仅保留 0.1.6.15 已有的历史提及）。
 - 测试：静态 `#[test]` 2,149（−104；不含 `freehand-gates` 的 11 个开发者工具测试，全树 2,160）；全量 `cargo test --workspace --no-fail-fast` 2,174 passed / 0 failed / 0 ignored（138 个结果集）；桌面 `npm test --prefix desktop` 37/37；前端 25/25；fmt / clippy / 三门禁通过。
+- 前端：运行中发送默认排队（不再有 Queue/Insert 切换，移除 `#insert-mode`）；排队消息行在「撤回」前增加「插入」（取出队列后以 steer 立即插入当前回复）；i18n、`web/MANIFEST.json` 与 `patches/web-ui.patch` 同步。
 - 版本：`APP_VERSION = 0.2.0.3`，`desktop/package.json` `freehandProductVersion = 0.2.0.3`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
-- 安装包 `dist/installer/FreeHand_0.2.0.3_x64-setup.exe` 156,873,221 B，SHA256 `3c24f66ceb0ebadbc771cc87bdf19f6483717f622e01eefe3fa907834ce5808c`（built_at 2026-12-29T09:20:00+08:00）；源码包 `dist/freehand-rs-src-0.2.0.3.zip` 10,309,843 B，SHA256 `1af49db9f258ee77bcf8b25604e32fe6efdcf9b579a2a46da330af712275b1e6`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.3`，标签 `v0.2.0.3`。
+- 安装包 `dist/installer/FreeHand_0.2.0.3_x64-setup.exe` 156,873,081 B，SHA256 `4bb0c02ac9acccb151d3f6e257074ccbc5eb571320381a217d5eaa4487543fe6`（built_at 2026-12-29T09:32:53+08:00）；源码包 `dist/freehand-rs-src-0.2.0.3.zip` 10,311,095 B，SHA256 `440404077b40ad9cb4f7ab94f778eb680630415906972818772ce757bc69bb0d`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.3`，标签 `v0.2.0.3`。
 
 ## 0.2.0.2（2026-12-28，无签名发布）
 
