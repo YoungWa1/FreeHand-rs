@@ -826,19 +826,11 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 第七批（IT-7 TUI slam 动画）：`transcript_edit` 事件与 `App::slam` 状态、`footer_state` staging、4 行 stage 与结果行入 log、主循环动画 tick、`SLAM_FPS`/`SLAM_TOTAL`/`Slam::done` 接线；新增测试 4。验证：全量 1,987 passed / 0 failed / 0 ignored（132 结果集）、gates 4/4、静态 1,959。台账 `docs/07` 295。
 - 第八批（IT-11 体积分析）：`docs/28` §1.1.1 记录 Electron 解包 385 MB 构成与 168.8 MB 安装包；`package-exe.ps1` 超过 200 MB 打印警告。台账 `docs/07` 296。
 - 第九批（IT-8/9/11/12）：`electronLanguages` 限定 zh-CN/en-US；`env.ps1::Find-VsDevCmd`（vswhere 优先）接入 3 个构建脚本；`docs/08/09/19/21` 四个历史文档归档 `docs/archive/` 并更新引用与索引。台账 `docs/07` 297。
-### 7.40 2026-12-24：SuperAgent 接入落地与官方原型源码级对照（台账 322–323）
-
-- 依据《SuperAgent 接入 FreeHand-rs 设计方案》与 `docs/07` 对照规程落地：新增 `crates/freehand-superagent` 与 `freehand-rs superagent` 子命令族（`freehand-extras` 首参拦截，等价核不改）；SQLite v1 状态、Gate/Policy、localfile/github Source、一次性模型评估、`freehand-rs -p/--resume --json` Worker 子进程与 prepare/超时/卡死/恢复、双来源 Report、持久 effects、回环面板（API + 原生 JS 前端，含 `serverNow`/`runningSince` 与前端约定测试）、`init/doctor/status` 四档退出码与无门拒绝。新增测试：`freehand-superagent` 56 项 + `freehand-extras` `superagent_cli` 4 项；静态 `#[test]` 2,019；清除桌面壳设置的加密环境后全量 2,047 passed / 0 failed / 0 ignored（142 个结果集）；fmt/clippy/gates 通过。差异 `docs/18` L-113～L-118；设计稿 §8.2.1/§8.2.2/§8.2.3；`docs/26` §10.2；台账 `docs/07` 322。
-- 桌面壳新增 SuperAgent 菜单与面板窗口（2026-12-24，台账 326、差异 `docs/18` L-121）：Electron 顶级菜单「SuperAgent」四项、独立面板窗口、纯逻辑模块与 9 项 Node 测试；桌面测试 45/45；同步设计稿 §8.3、差异 L-121、台账 326 与计数。
-- 面板补齐为完整管理前端（2026-12-24，台账 325、差异 `docs/18` L-120）：六标签单页、搜索、详情、过滤、设置编辑与保存历史、提示词覆盖与预览、部署检查、决策已处理、触发重排与策略同步；SQLite 第三版迁移（决策已处理）；新增 `tests/panel_full.rs` 2 项；静态 2,030、全量 2,058（142 个结果集）；约定测试覆盖两个前端脚本；同步设计稿 §8.2.3、差异 L-120、台账 325、说明与文档索引计数。
-- 官方原型 P0 落地（2026-12-24，台账 324、差异 `docs/18` L-119）：按原型 `core/{stage,model,tickets,assignments,intake}.ts` 独立实现阶段顺序、等待人/可重试判定、注意力与交付失败、输入扣留、恢复已定判据、线程记录与上下文；SQLite v2 自动迁移；测试净增 9 项（模型 3、存储升级 1、恢复白盒 1、`tests/ticket_semantics.rs` 5）；静态 2,028、全量 2,056（142 个结果集）；同步设计稿 §8.2.3、`docs/18` L-119、台账 324、说明与文档索引。P1/P2 待办。
-- 官方原型 `dsh-superagent-prototype` 源码级对照（只读，本轮不改实现；台账 323）：设计稿 §8.2.3 记录 10 域对照与 P0/P1/P2 待办（阶段/重试/Thread/恢复 `settled`/`waitsForPerson`；Thread 级 Eval/评估契约/跟进所有权/Effects-Outbox/执行变量/GitHub 生命周期；面板/API/setup/提示词）。后续实施按 P0→P1→P2，并逐项复核原型源码、更新 `docs/18`/`docs/26`/台账与测试；本轮仅完善文档。
-
 ### 7.41 2026-12-25：审查 F1–F5 并行修复（台账 327）
 
-- 修复：F1 `freehand-core/src/imagefiles.rs::looks_complete` JPEG/GIF 截断输入改 `checked_add`+`get` 有界切片（消除 panic）；F2 `freehand-server/src/http/routes_files.rs::g_image_at` G16/G17 复用 `read_capped(path, IMAGE_FILE_MAX)`（20 MB、413/404 分流）；F3 `freehand-superagent/src/{runner,config}.rs` 事件日志移出 workdir 至 `<state>/log/runner/<short>/<assignment>.ndjson`，workdir 哨兵/符号链接不再触碰；F4 `freehand-core/src/attachments.rs::prepare` 先 `into_dimensions()` 预检 40 MP 再以显式 `image::Limits` 解码；F5 `freehand-server/src/{hub,hub_remove_tests}.rs` tombstone + `folder_gate` RwLock + `install_loaded` 锁内复核，删除竞态不再复活已删会话，Windows 共享拒绝短暂重试。
-- 上游差异：F2 为有意安全加固（上游 `read_bytes()` 无上限），登记 `docs/18` L-122；F3 事件路径同步 `docs/18` L-113 与设计稿 L525；F1/F4/F5 对齐上游等价语义，无新增语言差异条目。
-- 验证：静态 `#[test]` 2,047（core +3、server +10、superagent +4，共 17 项回归）；变更 crate 定向 **618 passed / 0 failed / 0 ignored（47 个结果集）**；全量 **2,074 passed / 1 failed / 0 ignored（143 个结果集）**，唯一失败为既有桌面冒烟环境限制；`fmt`、`clippy -D warnings`、静态/验收/parity guard 三件套通过；未提交/未推送。
+- 修复：F1 `freehand-core/src/imagefiles.rs::looks_complete` JPEG/GIF 截断输入改 `checked_add`+`get` 有界切片（消除 panic）；F2 `freehand-server/src/http/routes_files.rs::g_image_at` G16/G17 复用 `read_capped(path, IMAGE_FILE_MAX)`（20 MB、413/404 分流）；F4 `freehand-core/src/attachments.rs::prepare` 先 `into_dimensions()` 预检 40 MP 再以显式 `image::Limits` 解码；F5 `freehand-server/src/{hub,hub_remove_tests}.rs` tombstone + `folder_gate` RwLock + `install_loaded` 锁内复核，删除竞态不再复活已删会话，Windows 共享拒绝短暂重试。
+- 上游差异：F2 为有意安全加固（上游 `read_bytes()` 无上限），登记 `docs/18` L-122；F1/F4/F5 对齐上游等价语义，无新增语言差异条目。
+- 验证：静态 `#[test]` 2,047（core +3、server +10 等，共 17 项回归）；变更 crate 定向 **618 passed / 0 failed / 0 ignored（47 个结果集）**；全量 **2,074 passed / 1 failed / 0 ignored（143 个结果集）**，唯一失败为既有桌面冒烟环境限制；`fmt`、`clippy -D warnings`、静态/验收/parity guard 三件套通过；未提交/未推送。
 
 ### 7.42 2026-12-27：上游 0.1.6 → 0.2.0 同步（台账 333，差异 `docs/18` L-124）
 
@@ -868,9 +860,3 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 版本：`APP_VERSION = 0.2.0.2`，`desktop/package.json` `freehandProductVersion = 0.2.0.2`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
 - 验证：`fmt`、`clippy -D warnings`、静态门禁、验收门禁（46 实判 / 73 existence / 0 auto-fail，`strict: PASS`）、parity guard、前端 25/25、桌面 46/46、全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）通过。
 - 发布：安装包 `dist/installer/FreeHand_0.2.0.2_x64-setup.exe` 157,898,104 B（SHA256 `b6b1e3e8a5f5a5887d690232620563a19aa756cb2429262e00a63a63227fdd2a`）、源码包 `dist/freehand-rs-src-0.2.0.2.zip` 10,631,265 B（SHA256 `26c775059faf679fbe23b1c5aa636229df2e8d49609da58d2c28b1d51ef71d35`）；GitHub Release `v0.2.0.2`（台账 340）。
-
-### 7.45 2026-12-29：移除 SuperAgent（台账 341）
-
-- 按用户要求清除 SuperAgent：删除 `crates/freehand-superagent`、`freehand-rs superagent …` 子命令族与 `freehand-extras/tests/superagent_cli.rs`、桌面壳 SuperAgent 菜单/面板窗口（`desktop/src/superagent-{core,ui}.ts`、`desktop/test/superagent.test.mjs`）与设计稿 `docs/SuperAgent 接入 FreeHand-rs 设计方案.md`；Cargo workspace 成员 11 个。
-- 文档：README 去掉 superagent 命令/目录行并更新测试计数；`docs/10` §11 注明已移除（§14.6 保留历史）；`docs/26` §10.2 删除；`docs/README`、`AGENTS.md` 清理；历史台账与沿革条目保留。
-- 验证：静态 `#[test]` 2,149（−104 = freehand-superagent 100 + freehand-extras 的 superagent_cli 4；不含 `freehand-gates` 的 11 个，含 gates 全树 2,160）；全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个测试结果集）**；桌面 `npm test --prefix desktop` **37/37**；前端 25/25；fmt/clippy/三门禁通过。
