@@ -2,6 +2,16 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.0.8（2026-12-29，无签名发布）
+
+- 安全：审批门按命令位置判定（不再误伤参数里的字样），并对命令替换与深度嵌套 fail-closed；默认开启（deny）。Windows 凭据默认 DPAPI 加封（`FREEHAND_ENCRYPT_AUTH=0` 可关）；trace 目录 `0700`/文件 `0600`；`safepath` 写删改为目录句柄相对操作（Unix `openat`/`unlinkat`/`fstatat`，Windows `NtCreateFile` + `RootDirectory`）。
+- 结构：抽出 `freehand-control` 控制层 crate（控制器、Hub、SSE、HTML 预览、`run_shell`/运行中 shell 表、终端挂点）；`freehand-cli` 的 ACP 与交互会话改用控制层，不再依赖 `freehand-server`（新增 `control` feature；`tui` 不再隐含 server）；`server`/`workbench`/`tui` 均为可选 feature。
+- 等价强类型化（只读侧，不改变线上字节与磁盘格式）：配置键常量 `freehand_core::keys` + `Settings` 只读视图（全仓 231 处裸键替换）；`meta`/`item::key` 键常量；`item::ItemKind`；providers/ws 的 SSE 事件名比较统一为 `freehand_core::event_kind::EventKind`（含 20 个新增 provider 事件名）。
+- 构建：`env.ps1` 的 `CARGO_TARGET_DIR` 默认优先与 Agent 同级的 `fh-target`（本机 `E:\fh-target`）。
+- 测试：全量 `cargo test --workspace --no-fail-fast` 2,182 passed / 0 failed / 0 ignored（140 个结果集）；桌面 `npm test --prefix desktop` 37/37；前端 25/25；fmt / clippy / 三门禁通过。
+- 版本：`APP_VERSION = 0.2.0.8`，`desktop/package.json` `freehandProductVersion = 0.2.0.8`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
+- 安装包 `dist/installer/FreeHand_0.2.0.8_x64-setup.exe` 156,911,714 B，SHA256 `b94481692ddbfda9692584c0f09750a1cfa0d3fee4611ab0e174d05833f2bac5`（built_at 2026-12-29T15:09:41+08:00）；源码包 `dist/freehand-rs-src-0.2.0.8.zip` 10,429,365 B，SHA256 `da64c7684d79ebfd2cb3b6389b2a8826708583135052beb5346b73b72b5e4856`；GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.8`，标签 `v0.2.0.8`。
+
 ## 0.2.0.6（2026-12-29，无签名发布）
 
 - 前端：点击排队消息行的「插入」后，「插入」与「撤回」（take back）两个按钮都置灰（disabled；CSS `button:disabled`），成功后保持禁用——消息已交给当前回复，不能再撤回或修改；只有消息尚未真正离开队列（读图 / unqueue 失败）时才恢复两个按钮。

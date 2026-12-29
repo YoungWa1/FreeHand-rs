@@ -886,3 +886,10 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 点击排队消息行「插入」后「插入」与「撤回」都置灰（禁用）；成功后保持禁用；未真正出队失败时恢复。
 - 验证：全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
 - 发布：安装包 `dist/installer/FreeHand_0.2.0.6_x64-setup.exe` 156,873,248 B（SHA256 `52dacd44df56e5fe429d3473a6d68fd7c0f3207af331a439aa0874686cf07c99`）、源码包 `dist/freehand-rs-src-0.2.0.6.zip` 10,316,840 B（SHA256 `6a91527ff030583a7b6d4338f103c82b0637c7a973b8fb9cf18fbf1d174420b1`）；GitHub Release `v0.2.0.6`。
+
+### 7.50 2026-12-29：安全加固、控制层抽取与等价强类型化并发布 v0.2.0.8（台账 345）
+
+- 安全：审批门按命令位置判定并默认开启（命令替换/深度嵌套 fail-closed）；Windows 凭据默认 DPAPI 加封；trace 权限收紧；`safepath` 写删改为目录句柄相对操作（Unix `openat` / Windows `NtCreateFile`）。
+- 结构：新增 `freehand-control` 控制层 crate；`freehand-cli` 的 ACP/live 不再依赖 `freehand-server`，`tui`/`server`/`workbench` 均为可选 feature；配置键常量 + `Settings`、`ItemKind`、`EventKind`（providers SSE 事件名）等价强类型化；`env.ps1` 默认使用 `E:\fh-target`。
+- 验证：全量 `cargo test --workspace --no-fail-fast` **2,182 passed / 0 failed / 0 ignored（140 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
+- 发布：安装包 `dist/installer/FreeHand_0.2.0.8_x64-setup.exe` 156,911,714 B（SHA256 `b94481692ddbfda9692584c0f09750a1cfa0d3fee4611ab0e174d05833f2bac5`）、源码包 `dist/freehand-rs-src-0.2.0.8.zip` 10,429,365 B（SHA256 `da64c7684d79ebfd2cb3b6389b2a8826708583135052beb5346b73b72b5e4856`）；GitHub Release `v0.2.0.8`。
