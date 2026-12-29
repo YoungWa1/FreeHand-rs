@@ -223,7 +223,7 @@ pub(super) fn check_static_assets(root: &Path, repo: &mut Repo) -> Outcome {
             "static",
         );
     }
-    let static_rs = repo.text("crates/freehand-server/src/static.rs");
+    let static_rs = repo.text("crates/freehand-control/src/static.rs");
     if !static_rs.contains("if name == \"index.html\"") {
         return bad("static.rs 未把 index.html 映射到 /（/index.html 可能被服务）", "static");
     }
@@ -237,7 +237,7 @@ pub(super) fn check_static_assets(root: &Path, repo: &mut Repo) -> Outcome {
     if !server.contains("fn not_found") {
         return bad("server.rs: not_found 未找到", "static");
     }
-    let reply = repo.text("crates/freehand-server/src/http/reply.rs");
+    let reply = repo.text("crates/freehand-control/src/http/reply.rs");
     if !reply.contains("headers.append(header::CACHE_CONTROL") {
         return bad(
             "reply.rs 用 insert 写 Cache-Control，第二值会被吞（不是双头）",

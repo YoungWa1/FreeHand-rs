@@ -66,7 +66,7 @@ pub(crate) fn saved_models(cfg: &Map<String, Value>) -> Option<Vec<String>> {
 }
 
 pub(crate) fn user_timeline(dir: &Path) -> Vec<(String, f64)> {
-    let history = freehand_server::control::history(dir);
+    let history = freehand_control::control::history(dir);
     history
         .as_array()
         .into_iter()

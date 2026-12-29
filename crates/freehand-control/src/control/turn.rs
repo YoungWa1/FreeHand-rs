@@ -254,7 +254,7 @@ impl Controller {
     /// which is what the source does too (`control.Controller.turn`). `stopping` is only emitted once (`774-777`).
     pub fn interrupt(&self) {
         // `control.Controller.turn`: a running `!command` is stopped before the turn's own stop button is considered.
-        if crate::http::routes_terminal::stop_shell(&self.dir.to_string_lossy()) {
+        if crate::shells::stop_shell(&self.dir.to_string_lossy()) {
             return;
         }
         // Lock order is `runtime` then `cancel`, the same one `send` uses; taking them the other way here would let

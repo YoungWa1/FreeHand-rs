@@ -11,11 +11,13 @@ path = "src/main.rs"
 
 [features]
 default = ["tui", "server", "workbench"]
-# 终端交互界面（crossterm/arboard）与 live 交互会话；交互会话同时使用控制层与快照/导出，
-# 所以它同时开启 server 与 workbench。事件名与 `/` 命令表在 freehand-core，不随本特性变化。
-tui = ["dep:freehand-tui", "server", "workbench"]
-# web 后端与控制层（axum、portable-pty、hub）：`web`、`acp` 子命令与 live 会话使用。
-server = ["dep:freehand-server"]
+# 终端交互界面（crossterm/arboard）与 live 交互会话；交互会话使用控制层与快照/导出，
+# 不再需要 HTTP 服务器（web 后端）。
+tui = ["dep:freehand-tui", "control", "workbench"]
+# 控制层（控制器、Hub、SSE、运行中的 shell 与终端表）：`acp` 子命令、live 会话与 `!command` 使用。
+control = ["dep:freehand-control"]
+# web 后端（HTTP 路由、PTY、静态页）：`web` 子命令使用；它包含并依赖控制层。
+server = ["control", "dep:freehand-server"]
 # 快照/导出/MCP 客户端与模型目录（rusqlite bundled、reqwest blocking）：`mcp`、`skills`、
 # `sessions --html`、`models --sync` 使用。
 workbench = ["dep:freehand-workbench"]
@@ -36,6 +38,9 @@ freehand-session = { path = "../freehand-session" }
 freehand-workbench = { path = "../freehand-workbench", optional = true }
 # `freehand web` starts the backend the desktop shell loads: the router and the bound-socket entry are here.
 freehand-server = { path = "../freehand-server", optional = true }
+# The control plane (controllers, Hub, SSE, running shells): ACP and the interactive session use it without the
+# HTTP server.
+freehand-control = { path = "../freehand-control", optional = true }
 # `tui.rs` drives the interactive interface this crate starts when no subcommand is given.
 freehand-tui = { path = "../freehand-tui", optional = true }
 # `auth.rs`'s ChatGPT sign-in (oauth.rs) sends the token-endpoint form POSTs and the revoke GET with this;

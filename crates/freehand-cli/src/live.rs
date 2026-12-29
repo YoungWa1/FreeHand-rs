@@ -642,7 +642,7 @@ impl LiveTurn {
             // and the agent's futures are not `Send` across runtimes.
             let error_sender = sender.clone();
             let error_shared = Arc::clone(&shared_out);
-            if let Err(error) = freehand_server::runtime::block_on(async move {
+            if let Err(error) = freehand_control::runtime::block_on(async move {
                 run_turn_async(dir, cwd, cfg, message, images, control, sender, shared_out).await
             }) {
                 send_error(&error_sender, &format!("the turn runtime could not start: {error}"));

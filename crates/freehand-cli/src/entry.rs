@@ -32,7 +32,7 @@ pub(crate) fn no_tui_entry(overrides: serde_json::Map<String, serde_json::Value>
 }
 
 /// 子命令在未编入对应 feature 时的回答（退出码 1，并在 stderr 说明需要的 feature）。
-#[cfg(any(not(feature = "workbench"), not(feature = "server")))]
+#[cfg(any(not(feature = "workbench"), not(feature = "server"), not(feature = "control")))]
 fn missing(command: &str, feature: &str) -> Result<i32, String> {
     eprintln!("the `{command}` command was not built into this binary (requires the `{feature}` feature)");
     Ok(1)
@@ -91,17 +91,17 @@ pub(crate) async fn web_serve_child() -> Result<i32, String> {
     missing("web --serve", "server")
 }
 
-/// `acp` 子命令（需要 `server`）。
+/// `acp` 子命令（需要 `control`）。
 pub(crate) fn acp_run() -> Result<i32, String> {
-    #[cfg(feature = "server")]
+    #[cfg(feature = "control")]
     {
         match std::thread::spawn(|| crate::acp::run(serde_json::Map::new())).join() {
             Ok(result) => result,
             Err(_) => Err("the ACP server thread panicked".to_string()),
         }
     }
-    #[cfg(not(feature = "server"))]
-    missing("acp", "server")
+    #[cfg(not(feature = "control"))]
+    missing("acp", "control")
 }
 
 /// `mcp.servers` (`mcp.py`): the names of the configured entries that say how to start, in file order — the same

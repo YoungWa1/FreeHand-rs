@@ -548,7 +548,7 @@ fn check_console_windows(root: &Path, problems: &mut Vec<String>) {
 // 11. the server must not keep a second builder for new-session configs (ledger #188)
 
 fn check_new_config_delegation(root: &Path, problems: &mut Vec<String>) {
-    let path = root.join("crates/freehand-server/src/control/mod.rs");
+    let path = root.join("crates/freehand-control/src/control/mod.rs");
     if !path.exists() {
         return;
     }

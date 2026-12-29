@@ -14,7 +14,7 @@ use freehand_core::PRODUCT_VERSION;
 
 use auth::LoginArgs;
 
-#[cfg(feature = "server")]
+#[cfg(feature = "control")]
 mod acp;
 mod auth;
 mod diagnostics;

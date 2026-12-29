@@ -3,9 +3,9 @@ use super::*;
 // ----------------------------------------------------------------------------------------------------------------------
 // M6 SSE 时序（tools/acceptance/m6.py）：生产契约 + 可执行断言两半都要在
 
-pub(super) const M6_SSE_SRC: &str = "crates/freehand-server/src/sse.rs";
+pub(super) const M6_SSE_SRC: &str = "crates/freehand-control/src/sse.rs";
 pub(super) const M6_ROUTE_SRC: &str = "crates/freehand-server/src/http/routes_session.rs";
-pub(super) const M6_HUB_SRC: &str = "crates/freehand-server/src/hub.rs";
+pub(super) const M6_HUB_SRC: &str = "crates/freehand-control/src/hub.rs";
 pub(super) const M6_TESTS: &str = "crates/freehand-server/tests/sse_timing.rs";
 
 pub(super) fn missing_literals(text: &str, wanted: &[(&str, &str)]) -> Vec<String> {

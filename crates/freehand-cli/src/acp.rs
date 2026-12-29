@@ -18,7 +18,7 @@ use std::sync::Arc;
 use base64::Engine as _;
 use serde_json::{json, Map, Value};
 
-use freehand_server::control::Controller;
+use freehand_control::control::Controller;
 
 const VERSION: &str = freehand_core::PRODUCT_VERSION;
 /// `acp.MAX_BYTES`: one JSON-RPC line, and the unterminated buffer, are capped at 16 MiB.
@@ -459,7 +459,7 @@ impl Server {
     /// `Conversation.replay` (`acp.Conversation.replay`): a loaded session's journal as ACP chunks, in order. Pictures and
     /// tool calls are part of the history an editor redraws, so they are replayed too, not only the text.
     fn replay(&mut self, session: &str, directory: &Path) {
-        let history = freehand_server::control::history(directory);
+        let history = freehand_control::control::history(directory);
         let Some(events) = history.as_array() else { return };
         let mut tools = 0u64;
         for event in events {
@@ -904,8 +904,8 @@ fn validate_mcp(raw: Option<&Value>, cwd: &Path) -> Result<Map<String, Value>, R
     Ok(out)
 }
 
-fn route_message(error: &freehand_server::control::RouteError) -> String {
-    use freehand_server::control::RouteError;
+fn route_message(error: &freehand_control::control::RouteError) -> String {
+    use freehand_control::control::RouteError;
     match error {
         RouteError::Settings { message } => message.clone(),
         RouteError::Api { payload, .. } => payload

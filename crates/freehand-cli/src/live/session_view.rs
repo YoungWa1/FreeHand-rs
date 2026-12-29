@@ -183,7 +183,7 @@ impl SessionView for LiveSession {
             let at = index as i64 - offset;
             let record = if at >= 0 { records.get(at as usize) } else { None };
             let nth = firsts[..index].iter().filter(|first| **first == firsts[index]).count();
-            let cut = freehand_server::control::cut_point(&items, record, &user.0, nth);
+            let cut = freehand_control::control::cut_point(&items, record, &user.0, nth);
             let files = record
                 .and_then(|record| record.get("commit"))
                 .and_then(Value::as_str)
@@ -251,7 +251,7 @@ impl SessionView for LiveSession {
                 .map(|entry| entry.0.trim().lines().next().unwrap_or("").to_string())
                 .collect();
             let nth = firsts[..index].iter().filter(|first| **first == firsts[index]).count();
-            let Some(cut) = freehand_server::control::cut_point(&items, record.as_ref(), &text, nth) else {
+            let Some(cut) = freehand_control::control::cut_point(&items, record.as_ref(), &text, nth) else {
                 return Err(
                     "A context edit took this message out of the transcript; only the files can go back.".to_string(),
                 );
@@ -345,7 +345,7 @@ impl SessionView for LiveSession {
         let cwd = shared.cwd.clone();
         let dir = shared.dir.clone();
         drop(shared);
-        let (rc, output) = freehand_server::http::routes_terminal::run_shell(command, &cwd)
+        let (rc, output) = freehand_control::shells::run_shell(command, &cwd)
             .map_err(|error| format!("Could not start the shell: {error}"))?;
         if share {
             let text = format!(

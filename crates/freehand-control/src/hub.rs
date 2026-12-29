@@ -583,13 +583,13 @@ impl Hub {
         }
         // `server.Hub.folder`: a live integrated terminal belongs to this session; deleting the folder under it
         // would leave an orphan process holding the old cwd.
-        if crate::pty::running_owned(sid) {
+        if crate::terminals::running_owned(sid) {
             return Err(crate::control::RouteError::api(
                 StatusCode::CONFLICT,
                 "Close this conversation's integrated terminals before deleting it.",
             ));
         }
-        crate::pty::close_owned(sid);
+        crate::terminals::close_owned(sid);
         // Claim the id before telling the page and closing the controller: a concurrent delete or load from here on
         // sees the tombstone and answers 404 instead of racing the move or registering the folder being moved.
         if !self.claim_delete(sid, &controller) {
@@ -652,7 +652,7 @@ impl Hub {
         for controller in self.controller_snapshot().values() {
             controller.close();
         }
-        crate::pty::close_all();
+        crate::terminals::close_all();
         self.html_previews.close();
     }
 
@@ -691,7 +691,7 @@ impl Hub {
 
     /// Running integrated terminals keep the background server alive too (`Hub.idle_for` includes them).
     pub fn terminals_running(&self) -> bool {
-        crate::pty::running()
+        crate::terminals::running()
     }
 
     pub fn busy(&self) -> bool {

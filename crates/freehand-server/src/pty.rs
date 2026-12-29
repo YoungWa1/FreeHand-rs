@@ -352,8 +352,8 @@ impl Drop for StartingGuard {
 }
 
 pub fn start(cwd: &Path, owner: &str, command: Option<&str>, name: &str) -> Result<Value, PtyError> {
-    let rows = 30u16;
-    let cols = 100u16;
+    crate::pty_host::install_host();
+    let (rows, cols) = (30u16, 100u16);
     // `term.name = str(name)[:60]` happens before the command is typed (`workbench.Workbench._post`).
     let name: String = name.chars().take(60).collect();
     // Check the limit and insert under one lock (X D10): a count-then-insert gap let concurrent starts exceed 12.

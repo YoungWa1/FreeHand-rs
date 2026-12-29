@@ -59,7 +59,7 @@ use freehand_workbench::snapshots::{self, Change};
 use crate::http::reply;
 use crate::hub::Hub;
 use crate::sse::Session;
-pub(crate) use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
+pub use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
 use freehand_core::{keys as k, py::truthy_opt as truthy};
 
 /// `server.Hub.projects`: projects listed in the sidebar, and sessions sent for each, at first.
@@ -1199,7 +1199,7 @@ pub const QUEUED: &str = "queued";
 // reply (`web/app.js:4512-4532`, `:4696-4704`), which is what these methods feed.
 
 /// `ControlError` → 409 `refused` (`server.Handler.reply`).
-pub(crate) fn control_error(message: impl Into<String>) -> RouteError {
+pub fn control_error(message: impl Into<String>) -> RouteError {
     RouteError::api_with(StatusCode::CONFLICT, message, "refused", json!({ "detail": "" }))
 }
 

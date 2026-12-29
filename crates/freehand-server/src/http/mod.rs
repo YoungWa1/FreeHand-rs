@@ -1,9 +1,9 @@
 //! HTTP plumbing: authorisation extractors, the reply envelope, and the routes themselves.
 
 pub mod auth;
-pub mod blocking;
 pub mod body;
-pub mod reply;
+
+pub use freehand_control::http::{blocking, reply};
 pub mod routes_actions;
 pub mod routes_extras;
 pub mod routes_files;

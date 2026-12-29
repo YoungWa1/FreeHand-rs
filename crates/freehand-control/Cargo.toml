@@ -1,0 +1,22 @@
+[package]
+name = "freehand-control"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The session control plane shared by the server and the CLI (controllers, hub, SSE, transcript/export adapters)"
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "io-util", "sync", "time", "net", "signal"] }
+axum = { version = "0.7", features = ["macros"] }
+futures-util = "0.3"
+base64 = "0.22"
+rand = "0.8"
+sha2 = "0.10"
+freehand-core = { path = "../freehand-core" }
+freehand-providers = { path = "../freehand-providers" }
+freehand-agent = { path = "../freehand-agent" }
+freehand-session = { path = "../freehand-session" }
+freehand-workbench = { path = "../freehand-workbench" }

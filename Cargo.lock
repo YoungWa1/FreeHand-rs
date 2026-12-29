@@ -610,6 +610,7 @@ dependencies = [
  "base64 0.22.1",
  "clap",
  "freehand-agent",
+ "freehand-control",
  "freehand-core",
  "freehand-providers",
  "freehand-routing",
@@ -621,6 +622,26 @@ dependencies = [
  "serde",
  "serde_json",
  "sha2",
+ "tokio",
+]
+
+[[package]]
+name = "freehand-control"
+version = "0.2.0"
+dependencies = [
+ "axum",
+ "base64 0.22.1",
+ "freehand-agent",
+ "freehand-core",
+ "freehand-providers",
+ "freehand-session",
+ "freehand-workbench",
+ "futures-util",
+ "rand 0.8.8",
+ "serde",
+ "serde_json",
+ "sha2",
+ "thiserror 2.0.21",
  "tokio",
 ]
 
@@ -696,6 +717,7 @@ dependencies = [
  "axum",
  "base64 0.22.1",
  "freehand-agent",
+ "freehand-control",
  "freehand-core",
  "freehand-providers",
  "freehand-routing",
