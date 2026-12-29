@@ -93,8 +93,8 @@ fn write_auth(store: &Store, data: serde_json::Value) {
 /// 1. `auth.json` round trip: the field names and the exact `indent=1` bytes upstream writes.
 #[test]
 fn auth_json_round_trips_with_upstream_bytes() {
-    // 打包桌面壳会在子进程里设置 FREEHAND_ENCRYPT_AUTH=1；本用例固定的是默认（未设置）时的上游字节。
-    let _plaintext = EnvGuard::remove("FREEHAND_ENCRYPT_AUTH");
+    // 打包桌面壳会在子进程里设置 FREEHAND_ENCRYPT_AUTH=1；本用例显式设 FREEHAND_ENCRYPT_AUTH=0 关闭 Windows 默认的 DPAPI 加封，固定明文的上游字节。
+    let _plaintext = EnvGuard::set("FREEHAND_ENCRYPT_AUTH", "0");
     let dir = scratch("roundtrip");
     let store = Store::at(&dir);
     let data = json!({

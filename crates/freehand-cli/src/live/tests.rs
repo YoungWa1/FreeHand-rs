@@ -168,8 +168,8 @@ fn the_interactive_shell_command_goes_through_the_approval_gate() {
     let dir = std::env::temp_dir().join(format!("fh-live-gate-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
-    // 没有 extras.json：保持核心命令行行为（不装门）。
-    assert!(approval_refusal_in(&dir, "rm -rf /tmp/x", false).unwrap().is_none());
+    // 没有 extras.json：审批门默认开启（deny），缺失配置也拒绝危险命令。
+    assert!(approval_refusal_in(&dir, "rm -rf /tmp/x", false).unwrap().is_some());
     std::fs::write(
         dir.join("extras.json"),
         r#"{"approval":{"enabled":true,"mode":"deny"}}"#,

@@ -36,14 +36,14 @@ const NOW: f64 = 1_000.0;
 /// `ConstRng`'s byte; the verifier, state and nonce all become `b64url([0x42; 32])`.
 const RNG_BYTE: u8 = 0x42;
 
-/// `FREEHAND_ENCRYPT_AUTH` 是进程级开关，已打包的桌面壳会在子进程环境里设置它。断言"默认未设置时明文写入"
-/// 的用例必须自己关掉它并在结束时恢复，不能假设宿主环境干净。
+/// `FREEHAND_ENCRYPT_AUTH` 是进程级开关，已打包的桌面壳会在子进程环境里设置它。显式设为 `0` 关闭加封（Windows 上默认已开启 DPAPI）来固定明文写入的契约，并在结束时恢复原值。
 struct PlaintextEnv(Option<std::ffi::OsString>);
 
 impl PlaintextEnv {
     fn new() -> Self {
         let previous = std::env::var_os("FREEHAND_ENCRYPT_AUTH");
-        std::env::remove_var("FREEHAND_ENCRYPT_AUTH");
+        // Explicitly force plain text: the platform default on Windows now seals (DPAPI).
+        std::env::set_var("FREEHAND_ENCRYPT_AUTH", "0");
         Self(previous)
     }
 }

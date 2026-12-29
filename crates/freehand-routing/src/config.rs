@@ -2,7 +2,8 @@
 //!
 //! Nothing here is read by the upstream-compatible `freehand` binary; the wrapper `freehand-rs` reads it and passes
 //! ordinary CLI flags (`--provider`, `--api-base`, `--api-key-env`, `--model`) or environment hooks to it. An absent
-//! file means "no optional layer": routing pool unused, approval gate off.
+//! file means "no optional layer" except that the approval gate still defaults to enabled (deny mode), so a fresh
+//! install is protected without running the wizard; the routing pool stays unused.
 
 use std::path::{Path, PathBuf};
 
@@ -56,7 +57,8 @@ fn default_approval_mode() -> String {
 impl Default for Approval {
     fn default() -> Self {
         Self {
-            enabled: false,
+            // 默认开启审批门（deny）：缺失 extras.json 的全新安装也受保护。
+            enabled: true,
             mode: default_approval_mode(),
             extra_patterns: Vec::new(),
         }

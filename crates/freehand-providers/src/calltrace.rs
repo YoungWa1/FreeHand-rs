@@ -160,6 +160,13 @@ impl Trace {
     pub fn new(directory: impl AsRef<Path>) -> Result<Trace, String> {
         let dir = directory.as_ref().to_path_buf();
         fs::create_dir_all(&dir).map_err(|err| format!("cannot create {}: {err}", dir.display()))?;
+        // The trace holds full prompts, tool output and file contents: on Unix the directory is private to the user
+        // (0700) and the files it holds are created 0600 (`append`), so another local account cannot read them.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let _ = fs::set_permissions(&dir, fs::Permissions::from_mode(0o700));
+        }
         let lock_path = dir.join("calltrace.lock");
         // A plain carrier lock with a timeout, not acquire_ordered (X B8): the trace writer lives through the whole
         // turn, and the ordered stack forbids taking the session lock (order 0) after a Custom lock (order 3).
@@ -704,11 +711,23 @@ fn hash_list(value: Option<&Value>) -> Vec<String> {
 }
 
 fn append(path: &Path, text: &str) -> Result<(), String> {
-    let mut file = OpenOptions::new()
-        .create(true)
-        .append(true)
+    let mut options = OpenOptions::new();
+    options.create(true).append(true);
+    // Created with 0600 from the start on Unix (no window where the file is world-readable), and tightened on every
+    // append so a trace file that already existed with looser permissions is fixed too.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt as _;
+        options.mode(0o600);
+    }
+    let mut file = options
         .open(path)
         .map_err(|err| format!("cannot open {}: {err}", path.display()))?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt as _;
+        let _ = file.set_permissions(fs::Permissions::from_mode(0o600));
+    }
     file.write_all(text.as_bytes())
         .map_err(|err| format!("cannot write {}: {err}", path.display()))?;
     file.sync_data()

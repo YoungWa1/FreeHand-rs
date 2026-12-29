@@ -192,8 +192,45 @@ pub fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
     }
     use std::io::Write as _;
     let mut file = options.open(&checked)?;
+    // Close the check-then-open race: the handle just opened must still be the entry the path names now. If a
+    // directory on the way was swapped for a link/reparse point between the checks and the open, the two
+    // identities differ and nothing is written.
+    verify_open_matches_path(&file.metadata()?, &checked)?;
     file.write_all(data)?;
     file.flush()
+}
+
+/// `Ok(())` when the metadata of an opened handle and of a fresh `symlink_metadata` of its path describe the same
+/// entry. On Unix this is exact (`dev` + `ino`); on Windows the stable metadata fields are compared.
+fn verify_open_matches_path(opened: &std::fs::Metadata, path: &Path) -> io::Result<()> {
+    let on_disk = std::fs::symlink_metadata(path)?;
+    if same_entry(opened, &on_disk) {
+        Ok(())
+    } else {
+        Err(outside(format!(
+            "{} changed while it was being opened; refusing to write through the new entry",
+            path.display()
+        )))
+    }
+}
+
+#[cfg(unix)]
+fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    use std::os::unix::fs::MetadataExt as _;
+    left.dev() == right.dev() && left.ino() == right.ino()
+}
+
+#[cfg(windows)]
+fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    use std::os::windows::fs::MetadataExt as _;
+    left.file_attributes() == right.file_attributes()
+        && left.file_size() == right.file_size()
+        && left.creation_time() == right.creation_time()
+}
+
+#[cfg(not(any(unix, windows)))]
+fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
+    left.file_type() == right.file_type() && left.len() == right.len()
 }
 
 #[cfg(unix)]
@@ -231,6 +268,14 @@ pub fn remove(root: &Path, path: &Path) -> io::Result<()> {
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(error),
     };
+    // Narrow the check-then-delete race: the entry at the checked path must still be the one just inspected.
+    let again = std::fs::symlink_metadata(&checked)?;
+    if !same_entry(&meta, &again) {
+        return Err(outside(format!(
+            "{} changed while it was being removed; refusing to delete the new entry",
+            checked.display()
+        )));
+    }
     if meta.is_dir() && !is_link(&meta) {
         std::fs::remove_dir_all(&checked)
     } else if is_link(&meta) {

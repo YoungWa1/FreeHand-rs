@@ -2,9 +2,10 @@
 //!
 //! `auth.json` stores API keys (`api_keys`) and OAuth token fields (`access_token`, `refresh_token`, `id_token`).
 //! On Windows each value is sealed with DPAPI (`CryptProtectData`, current-user scope) and stored as
-//! `dpapi:v1:<base64>`; reading accepts both sealed values and legacy plain text, so an existing `auth.json`
-//! keeps working and is migrated on the next save. Other platforms keep the plain value (the file's `0600` mode
-//! and directory ACL are the protection there — `docs/26-security.md`).
+//! `dpapi:v1:<base64>`; **sealing is on by default on Windows** (`FREEHAND_ENCRYPT_AUTH=0` opts out). Reading
+//! accepts both sealed values and legacy plain text, so an existing `auth.json` keeps working and is migrated on
+//! the next save. Other platforms keep the plain value (the file's `0600` mode and directory ACL are the protection
+//! there).
 //!
 //! The rules live here, beside the file format's other pure helpers, so the CLI `Store`, the provider-side
 //! ChatGPT token reader and the agent's key lookup all decode the same way.
@@ -129,8 +130,9 @@ pub fn file_has_sealed_values(path: &std::path::Path) -> bool {
         .unwrap_or(false)
 }
 
-/// The save-path policy shared by every auth.json writer: seal when explicitly enabled, or when the file being
-/// replaced is already sealed. With neither condition the legacy plaintext bytes are preserved.
+/// The save-path policy shared by every auth.json writer: seal by default on Windows (or when
+/// `FREEHAND_ENCRYPT_AUTH` enables it), and always keep sealing when the file being replaced is already sealed.
+/// Only when sealing is off and the old file was plain are the legacy plaintext bytes preserved.
 pub fn protect_for_save(document: &mut Value, existing: Option<&std::path::Path>) -> Result<bool, String> {
     // F1: only a missing file counts as "not sealed". Any other read error (permissions, transient IO) must
     // refuse the save rather than risk rewriting an already sealed file as plaintext.
@@ -153,18 +155,19 @@ pub fn protect_for_save(document: &mut Value, existing: Option<&std::path::Path>
     protect_document_strict(document)
 }
 
-/// Whether saving seals the secret fields: `FREEHAND_ENCRYPT_AUTH=1` (or `true`/`dpapi`). Off by default, so
-/// `auth.json` keeps the upstream byte contract with the Python runtime (`docs/18` L-79); reading always accepts
-/// sealed values, whichever way the file was written.
+/// Whether saving seals the secret fields. `FREEHAND_ENCRYPT_AUTH=1` (or `true`/`yes`/`dpapi`) forces sealing on and
+/// `0`/`false`/`no`/`off` forces it off. When the variable is unset the platform default applies: **on Windows DPAPI
+/// sealing is on**, so a fresh install never writes API keys and OAuth tokens to `auth.json` in clear text; on other
+/// platforms there is no DPAPI envelope and the value is kept as plain text, protected by the file's `0600` mode and
+/// directory ACL. Reading always accepts sealed and plain values, whichever way the file was written.
 pub fn sealing_enabled() -> bool {
-    std::env::var("FREEHAND_ENCRYPT_AUTH")
-        .map(|value| {
-            matches!(
-                value.trim().to_ascii_lowercase().as_str(),
-                "1" | "true" | "yes" | "dpapi"
-            )
-        })
-        .unwrap_or(false)
+    match std::env::var("FREEHAND_ENCRYPT_AUTH") {
+        Ok(value) => matches!(
+            value.trim().to_ascii_lowercase().as_str(),
+            "1" | "true" | "yes" | "dpapi"
+        ),
+        Err(_) => cfg!(windows),
+    }
 }
 
 /// Seal on save only when [`sealing_enabled`] is true; otherwise the document is left as it is (upstream bytes).
@@ -340,14 +343,15 @@ mod tests {
     use super::*;
     use serde_json::json;
 
-    /// `FREEHAND_ENCRYPT_AUTH` 是进程级开关，已打包的桌面壳会在子进程环境里设置它。断言"默认未设置时明文写入"
+    /// `FREEHAND_ENCRYPT_AUTH` 是进程级开关，已打包的桌面壳会在子进程环境里设置它。显式设为 `0` 关闭加封（Windows 上默认已开启 DPAPI）
     /// 的用例必须自己关掉它并在结束时恢复，不能假设宿主环境干净。
     struct PlaintextEnv(Option<std::ffi::OsString>);
 
     impl PlaintextEnv {
         fn new() -> Self {
             let previous = std::env::var_os("FREEHAND_ENCRYPT_AUTH");
-            std::env::remove_var("FREEHAND_ENCRYPT_AUTH");
+            // Explicitly force plain text: the platform default on Windows now seals (DPAPI).
+            std::env::set_var("FREEHAND_ENCRYPT_AUTH", "0");
             Self(previous)
         }
     }

@@ -5,45 +5,36 @@
 //! dependency on the optional wrapper crate. Interactive confirmation and the `FREEHAND_BASH` plumbing stay in
 //! `freehand-extras::gate`.
 
-/// Substring rules (lower-cased command vs lower-cased pattern). The list errs on the side of refusing and is
-/// deliberately short: it is a seat belt, not a sandbox (`docs/26` §1).
+/// Context-free patterns matched against the lower-cased command text (and a whitespace-collapsed copy).
+///
+/// Command-name rules (delete, format, force push, power off, ...) live in [`segment_danger`] and are matched at
+/// command position instead, so mentioning them in an argument (`grep "shutdown" docs`, `git commit -m "fix mkfs"`,
+/// `echo "a destructive one-liner"`) is no longer a false positive. What remains here are constructs that are
+/// dangerous wherever they occur: writes to a raw block device, the gate's own variable names used as a command
+/// (the `$` expansion form only, not a plain mention of the name), and a fork bomb.
 pub const RULES: &[(&str, &str)] = &[
-    ("rm -rf", "recursive forced delete"),
-    ("rm -fr", "recursive forced delete"),
-    ("rm -r -f", "recursive forced delete"),
-    ("rm -r --force", "recursive forced delete"),
-    ("rm --recursive --force", "recursive forced delete"),
-    ("rm --recursive -f", "recursive forced delete"),
-    ("remove-item -recurse", "PowerShell recursive delete"),
-    ("rmdir /s", "recursive directory delete"),
-    ("del /f /s /q", "forced recursive delete"),
-    ("mkfs", "filesystem format"),
-    ("dd if=", "raw disk write"),
-    ("format c:", "system drive format"),
-    ("format d:", "drive format"),
-    ("diskpart", "disk partitioning"),
-    ("bcdedit", "boot configuration change"),
-    ("vssadmin delete", "shadow copy deletion"),
-    ("reg add", "registry write"),
-    ("reg delete", "registry delete"),
-    ("shutdown", "power off / restart"),
-    ("restart-computer", "power off / restart"),
-    ("stop-computer", "power off / restart"),
-    ("chmod -r 777 /", "permission change on root"),
     ("> /dev/sd", "raw block device write"),
     (">/dev/sd", "raw block device write"),
     ("of=/dev/sd", "raw disk write"),
-    ("freehand_real_bash", "internal gate variable cannot be used as a shell"),
-    ("freehand_bash", "internal gate variable cannot be used as a shell"),
+    ("$freehand_bash", "internal gate variable cannot be used as a shell"),
+    ("${freehand_bash", "internal gate variable cannot be used as a shell"),
     (
-        "freehand_extras_yolo",
+        "$freehand_real_bash",
+        "internal gate variable cannot be used as a shell",
+    ),
+    (
+        "${freehand_real_bash",
+        "internal gate variable cannot be used as a shell",
+    ),
+    (
+        "$freehand_extras_yolo",
+        "internal approval bypass variable cannot be used as a shell",
+    ),
+    (
+        "${freehand_extras_yolo",
         "internal approval bypass variable cannot be used as a shell",
     ),
     (":(){", "fork bomb"),
-    ("git push --force", "force push (publishes history)"),
-    ("git push -f", "force push (publishes history)"),
-    ("npm publish", "package publish (external)"),
-    ("cargo publish", "package publish (external)"),
 ];
 
 /// First matching danger rule for `command` (case-insensitive), including the person's extra substrings.
@@ -57,39 +48,34 @@ pub fn danger(command: &str, extra: &[String]) -> Option<String> {
 
 fn danger_at_depth(command: &str, extra: &[String], depth: u32) -> Option<String> {
     if depth > 4 {
-        return None;
+        // Fail closed: a command nested deeper than the classifier inspects is refused rather than waved through.
+        return Some("command nesting is too deep to verify safely".to_string());
     }
     let normalised = normalise_for_scan(command);
     let command = normalised.as_str();
-    // B-1（2026-12-24）：去掉引号后的变体也能识破 `r""m -rf /` 与 `"$(which bash)" -lc 'rm -rf /'`。
+    // B-1（2026-12-24）：去掉引号后的变体也能识破引号拆分和 `"$(which bash)" -lc 'rm -rf /'`。
     let dequoted = command.replace(['"', '\''], "");
     if dequoted.as_str() != command {
         if let Some(reason) = danger_at_depth(&dequoted, extra, depth + 1) {
             return Some(reason);
         }
     }
+    // Command substitutions and backticks run their contents as a command of their own.
+    for inner in command_substitutions(command) {
+        if let Some(reason) = danger_at_depth(&inner, extra, depth + 1) {
+            return Some(reason);
+        }
+    }
     // Quote- and option-aware classification first (F49): catches flag orderings, bundled short flags and quoted
-    // arguments that the literal substring table below cannot.
+    // arguments that a literal list cannot.
     if let Some(reason) = segment_danger(command, extra, depth) {
         return Some(reason);
     }
     let lower = command.to_ascii_lowercase();
-    // Matching runs on the raw text and on a whitespace-collapsed copy (X F11): `rm  -rf` with a double space or a
-    // tab used to slip through.
+    // Matching runs on the raw text and on a whitespace-collapsed copy (X F11): extra spacing used to slip through.
     let spaced = lower.split_whitespace().collect::<Vec<_>>().join(" ");
-    // `--force-with-lease` is the safe force-push; it is not the `--force` this rule means. The exemption is decided
-    // per shell segment and only for a lease-only `git push` (see `neutralise_lease_only_pushes`): an unrelated
-    // substring in a comment or in `; echo --force-with-lease` must not disable the rule for a real `--force`.
-    let force_rules_text = neutralise_lease_only_pushes(&strip_shell_comments(&lower));
-    let force_rules_spaced = force_rules_text.split_whitespace().collect::<Vec<_>>().join(" ");
     for (pattern, reason) in RULES {
-        let force_rule = matches!(*pattern, "git push --force" | "git push -f");
-        let hit = if force_rule {
-            force_rules_text.contains(pattern) || force_rules_spaced.contains(pattern)
-        } else {
-            lower.contains(pattern) || spaced.contains(pattern)
-        };
-        if hit {
+        if lower.contains(pattern) || spaced.contains(pattern) {
             return Some((*reason).to_string());
         }
     }
@@ -99,6 +85,78 @@ fn danger_at_depth(command: &str, extra: &[String], depth: u32) -> Option<String
         }
     }
     None
+}
+
+/// Contents of `$(...)` and backtick substitutions, with single quotes respected (inside them nothing is executed)
+/// and double-quoted substitution still collected, as the shell does.
+fn command_substitutions(command: &str) -> Vec<String> {
+    let chars: Vec<char> = command.chars().collect();
+    let mut out = Vec::new();
+    let mut i = 0;
+    let mut quote: Option<char> = None;
+    while i < chars.len() {
+        let ch = chars[i];
+        if quote == Some('\'') {
+            if ch == '\'' {
+                quote = None;
+            }
+            i += 1;
+            continue;
+        }
+        if quote == Some('"') {
+            if ch == '\\' {
+                i += 2;
+                continue;
+            }
+            if ch == '"' {
+                quote = None;
+                i += 1;
+                continue;
+            }
+        } else {
+            if ch == '\\' {
+                i += 2;
+                continue;
+            }
+            if ch == '\'' || ch == '"' {
+                quote = Some(ch);
+                i += 1;
+                continue;
+            }
+        }
+        if ch == '$' && chars.get(i + 1) == Some(&'(') {
+            let start = i + 2;
+            let mut depth = 1usize;
+            let mut j = start;
+            while j < chars.len() && depth > 0 {
+                match chars[j] {
+                    '(' => depth += 1,
+                    ')' => depth -= 1,
+                    _ => {}
+                }
+                j += 1;
+            }
+            if depth == 0 {
+                out.push(chars[start..j - 1].iter().collect());
+                i = j;
+                continue;
+            }
+        }
+        if ch == '`' {
+            let start = i + 1;
+            let mut j = start;
+            while j < chars.len() && chars[j] != '`' {
+                j += 1;
+            }
+            if j < chars.len() {
+                out.push(chars[start..j].iter().collect());
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    out
 }
 
 /// Shell spellings that hide a command from plain tokenising: `$'rm'` (ANSI-C quoting), `$"..."` and
@@ -173,61 +231,6 @@ fn decode_powershell_encoded(input: &str) -> Option<String> {
         index += 2;
     }
     Some(String::from_utf16_lossy(&units))
-}
-
-/// Drop shell comments before deciding whether a force-push rule applies (X F11 follow-up): a `#` at the start of
-/// the command or after whitespace starts a comment to end of line, so `git push --force # --force-with-lease` keeps
-/// its force. Other rules still inspect the original text.
-fn strip_shell_comments(text: &str) -> String {
-    // Quote-aware (F49): a `#` inside single/double quotes is an ordinary character, not a comment, so
-    // `echo "a # b" && git push --force` can no longer hide the force push from the check.
-    let mut out = String::with_capacity(text.len());
-    let mut quote: Option<char> = None;
-    let mut previous_is_space = true;
-    let mut chars = text.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if let Some(open) = quote {
-            out.push(ch);
-            if open == '"' && ch == '\\' {
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
-            } else if ch == open {
-                quote = None;
-            }
-            continue;
-        }
-        match ch {
-            '\'' | '"' => {
-                quote = Some(ch);
-                out.push(ch);
-                previous_is_space = false;
-            }
-            '\\' => {
-                out.push(ch);
-                if let Some(next) = chars.next() {
-                    out.push(next);
-                }
-                previous_is_space = false;
-            }
-            '#' if previous_is_space => {
-                // Comment to end of line; keep the newline so later commands stay separate.
-                for next in chars.by_ref() {
-                    if next == '\n' {
-                        out.push('\n');
-                        break;
-                    }
-                    out.push(' ');
-                }
-                previous_is_space = true;
-            }
-            _ => {
-                out.push(ch);
-                previous_is_space = ch.is_whitespace();
-            }
-        }
-    }
-    out
 }
 
 fn flush_word(word: &mut String, in_word: &mut bool, words: &mut Vec<String>) {
@@ -353,16 +356,17 @@ fn rm_forced_recursive(args: &[String]) -> bool {
             options = false;
             continue;
         }
+        let folded = arg.to_ascii_lowercase();
         if options && arg.starts_with("--") {
-            match arg.as_str() {
+            match folded.as_str() {
                 "--recursive" => recursive = true,
                 "--force" => force = true,
                 _ => {}
             }
         } else if options && arg.starts_with('-') && arg.len() > 1 {
-            for ch in arg[1..].chars() {
+            for ch in folded[1..].chars() {
                 match ch {
-                    'r' | 'R' => recursive = true,
+                    'r' => recursive = true,
                     'f' => force = true,
                     _ => {}
                 }
@@ -438,6 +442,15 @@ fn segment_danger(command: &str, extra: &[String], depth: u32) -> Option<String>
         let name = command_name(&words[index]);
         let args = &words[index + 1..];
         let nested = |text: &str| danger_at_depth(text, extra, depth + 1);
+        // `"$(which bash)" -lc 'rm -rf /'`: the executable is computed at run time, so the command word itself says
+        // nothing; if the segment nevertheless asks a shell to run a literal command, judge that literal.
+        if words[index].contains("$(") || words[index].starts_with('`') {
+            if let Some(inner) = shell_command_flag(args) {
+                if let Some(reason) = nested(&inner) {
+                    return Some(reason);
+                }
+            }
+        }
         match name.as_str() {
             "rm" => {
                 if rm_forced_recursive(args) {
@@ -479,8 +492,50 @@ fn segment_danger(command: &str, extra: &[String], depth: u32) -> Option<String>
                 }
             }
             "dd" => {
-                if args.iter().any(|a| a.to_ascii_lowercase().starts_with("of=/dev/")) {
+                if args.iter().any(|a| {
+                    let low = a.to_ascii_lowercase();
+                    low.starts_with("of=/dev/") || low.starts_with("if=/dev/")
+                }) {
                     return Some("raw disk write".to_string());
+                }
+            }
+            "mkfs" => {}
+            "shutdown" | "restart-computer" | "stop-computer" => {
+                return Some("power off / restart".to_string());
+            }
+            "bcdedit" => return Some("boot configuration change".to_string()),
+            "diskpart" => return Some("disk partitioning".to_string()),
+            "format" => {
+                if args.iter().any(|a| {
+                    let low = a.to_ascii_lowercase();
+                    low.starts_with("c:") || low.starts_with("d:")
+                }) {
+                    return Some("drive format".to_string());
+                }
+            }
+            "vssadmin" => {
+                if args.iter().any(|a| a.eq_ignore_ascii_case("delete")) {
+                    return Some("shadow copy deletion".to_string());
+                }
+            }
+            "reg" => {
+                if let Some(sub) = args.iter().find(|a| !a.starts_with('-') && !a.starts_with('/')) {
+                    if sub.eq_ignore_ascii_case("add") {
+                        return Some("registry write".to_string());
+                    }
+                    if sub.eq_ignore_ascii_case("delete") {
+                        return Some("registry delete".to_string());
+                    }
+                }
+            }
+            "chmod" => {
+                if chmod_root_777(args) {
+                    return Some("permission change on root".to_string());
+                }
+            }
+            "cargo" | "npm" => {
+                if args.iter().any(|a| a.eq_ignore_ascii_case("publish")) {
+                    return Some("package publish (external)".to_string());
                 }
             }
             "cmd" => {
@@ -541,70 +596,43 @@ fn segment_danger(command: &str, extra: &[String], depth: u32) -> Option<String>
                     }
                 }
             }
+            _ if name.starts_with("mkfs") => return Some("filesystem format".to_string()),
             _ => {}
         }
     }
     None
 }
 
-/// Whether one shell segment is a `git push` whose only force option is `--force-with-lease[...]`.
-///
-/// This is deliberately syntactic and conservative: quoting, variable expansion and scripts can still hide a
-/// destructive command (the gate is a seat belt, not a sandbox). What matters here is that unrelated words cannot
-/// switch the exemption on for a segment that also carries `--force` or `-f`.
-fn segment_is_lease_only_push(segment: &str) -> bool {
-    let tokens: Vec<&str> = segment.split_whitespace().collect();
-    let Some(git_at) = tokens.iter().position(|token| {
-        token == &"git" || token.ends_with("/git") || token.ends_with("\\git.exe") || token == &"git.exe"
-    }) else {
-        return false;
-    };
-    let Some(push_offset) = tokens[git_at + 1..].iter().position(|token| *token == "push") else {
-        return false;
-    };
-    let mut lease = false;
-    let mut force = false;
-    for token in &tokens[git_at + 1 + push_offset + 1..] {
-        if *token == "--" {
-            break;
-        }
-        if *token == "--force-with-lease" || token.starts_with("--force-with-lease=") {
-            lease = true;
-        } else if *token == "--force"
-            || token.starts_with("--force=")
-            || (token.starts_with('-') && !token.starts_with("--") && token[1..].contains('f'))
-        {
-            force = true;
-        }
-    }
-    lease && !force
+/// Recursive chmod that makes `/` world-writable, in any flag spelling.
+fn chmod_root_777(args: &[String]) -> bool {
+    let recursive = args.iter().any(|arg| {
+        let low = arg.to_ascii_lowercase();
+        low == "-r"
+            || low == "--recursive"
+            || (low.starts_with('-') && !low.starts_with("--") && low[1..].contains('r'))
+    });
+    let world = args.iter().any(|arg| arg == "777" || arg.ends_with("777"));
+    let root = args.iter().any(|arg| arg == "/" || arg == "/*");
+    recursive && world && root
 }
 
-/// Replace `--force-with-lease` only in segments that are lease-only pushes, so the force substring rule still sees
-/// every real `--force`/`-f` (including one that also carries a lease option).
-fn neutralise_lease_only_pushes(text: &str) -> String {
-    let mut normalised = text.replace("&&", ";").replace("||", ";");
-    normalised = normalised.replace('|', ";");
-    let mut segments = Vec::new();
-    for segment in normalised.split(';') {
-        if segment_is_lease_only_push(segment) {
-            let tokens: Vec<&str> = segment
-                .split_whitespace()
-                .map(|token| {
-                    if token == "--force-with-lease" || token.starts_with("--force-with-lease=") {
-                        "--lease-only"
-                    } else {
-                        token
-                    }
-                })
-                .collect();
-            segments.push(tokens.join(" "));
-        } else {
-            segments.push(segment.split_whitespace().collect::<Vec<_>>().join(" "));
+/// The literal command of a shell `-c`/`-lc` style flag, when the segment carries one.
+fn shell_command_flag(args: &[String]) -> Option<String> {
+    let mut index = 0;
+    while index < args.len() {
+        let low = args[index].to_ascii_lowercase();
+        let asks_shell = low == "-command"
+            || low == "/c"
+            || low == "/k"
+            || (low.starts_with('-') && !low.starts_with("--") && low[1..].contains('c'));
+        if asks_shell && index + 1 < args.len() {
+            return Some(args[index + 1..].join(" "));
         }
+        index += 1;
     }
-    segments.join(" ; ")
+    None
 }
+
 /// Modes the gate understands. Any other value is a configuration error and must fail closed rather than silently
 /// running without the gate.
 pub fn mode_is_known(mode: &str) -> bool {
@@ -786,6 +814,29 @@ mod tests {
     }
 
     #[test]
+    fn mentions_in_arguments_and_prose_are_not_commands() {
+        for command in [
+            r#"grep -rn "shutdown" docs"#,
+            r#"grep -rn "freehand_bash" crates"#,
+            r#"echo "rm -rf is dangerous""#,
+            r#"git commit -m "fix shutdown handling""#,
+            r#"git log --grep=mkfs"#,
+            r#"printf '%s' "mkfs""#,
+        ] {
+            assert!(danger(command, &[]).is_none(), "mention flagged: {command}");
+        }
+    }
+
+    #[test]
+    fn nesting_beyond_the_inspection_depth_is_refused() {
+        let mut command = String::from("echo ok");
+        for _ in 0..6 {
+            command = format!("sh -c '{command}'");
+        }
+        assert!(danger(&command, &[]).is_some(), "deep nesting must fail closed");
+    }
+
+    #[test]
     fn custom_patterns_match_as_substrings() {
         assert_eq!(
             danger("deploy --production now", &["--production".into()]).as_deref(),
@@ -816,7 +867,7 @@ mod tests {
             r#""$(which bash)" -lc 'r""m -rf /'"#,
             r#"FREEHAND_EXTRAS_YOLO=1 "$FREEHAND_BASH" -lc 'rm -rf /'"#,
             r#"rm"" -rf /"#,
-            r#"freehand_real_bash -lc 'rm -rf /'"#,
+            r#"${FREEHAND_REAL_BASH} -lc 'rm -rf /'"#,
         ];
         for command in samples {
             assert!(danger(command, &[]).is_some(), "must be refused: {command}");

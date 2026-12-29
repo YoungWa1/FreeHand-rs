@@ -220,7 +220,7 @@ mod tests {
         assert!(mode_is_known("deny") && mode_is_known("ask") && mode_is_known("yolo") && mode_is_known("off"));
         assert!(!mode_is_known("askk"));
         let mut approval = Approval::default();
-        assert!(!enforces(&approval), "disabled by default");
+        assert!(enforces(&approval), "the gate is enabled by default");
         approval.enabled = true;
         approval.mode = "ask".into();
         assert!(enforces(&approval), "ask installs the gate");
@@ -238,7 +238,7 @@ mod tests {
     #[test]
     fn the_gate_is_off_unless_enabled_and_yolo_or_mode_override_it() {
         let extra: Vec<String> = Vec::new();
-        assert!(refusal(&Approval::default(), "rm -rf /", &extra, false).is_none());
+        assert!(refusal(&Approval::default(), "rm -rf /", &extra, false).is_some());
         assert!(refusal(&on(), "rm -rf /", &extra, false).is_some());
         assert!(refusal(&on(), "rm -rf /", &extra, true).is_none());
         let allow = Approval {

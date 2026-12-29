@@ -20,6 +20,9 @@ use serde_json::{json, Value};
 
 use crate::journal;
 
+/// `meta["rejected_compaction"]`: fingerprint of the summary the service rejected (0.2.0), so the
+/// same summary is never paid for twice.
+pub const REJECTED_COMPACTION: &str = "rejected_compaction";
 /// `meta["turn"]`: model turns this session has run (`agent.Agent.__init__`).
 pub const TURN: &str = "turn";
 /// `meta["t0"]`: the wall clock the session started at.
