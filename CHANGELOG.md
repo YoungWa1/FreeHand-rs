@@ -2,6 +2,12 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 未发布（2026-12-29，移除 SuperAgent）
+
+- 移除 SuperAgent 相关代码：删除 `crates/freehand-superagent`（常驻层、SQLite 工单/调度、`localfile`/`github` Source、Worker 子进程、回环面板）、`freehand-rs superagent …` 子命令族与 `freehand-extras/tests/superagent_cli.rs`、桌面壳的 SuperAgent 菜单/面板窗口（`desktop/src/superagent-core.ts`、`desktop/src/superagent-ui.ts`、`desktop/test/superagent.test.mjs`）以及设计稿 `docs/SuperAgent 接入 FreeHand-rs 设计方案.md`；Cargo workspace 成员 11 个；`freehand-extras` 去掉 `freehand-superagent` 依赖。
+- 文档同步：README 去掉 superagent 命令/目录行；`docs/10` §11 与 §14.6 保留为历史记录并注明已移除；`docs/26` §10.2 删除；`docs/README` 与 `AGENTS.md` 清理；`docs/07` 台账 341、`docs/16` §7.45；历史台账/沿革条目保留。
+- 测试：静态 `#[test]` 2,149（−104：freehand-superagent 100 + freehand-extras 的 superagent_cli 4；不含 `freehand-gates` 的 11 个，含 gates 全树 2,160）；全量 `cargo test --workspace --no-fail-fast` 2,174 passed / 0 failed / 0 ignored（138 个测试结果集）；桌面 `npm test --prefix desktop` 37/37；前端 25/25；三门禁、fmt、clippy 通过。
+
 ## 0.2.0.2（2026-12-28，无签名发布）
 
 - 修复：桌面“关于 → 检查更新”下载后确认安装、UAC 提示管理员权限，确认后没有安装——`spawnDefaultInstaller` 的 `Start-Process -Verb RunAs` 未传 `/S`，UAC 之后打开的是交互式 NSIS 向导（已有安装时 `.onInit` 还会先弹“先卸载旧版/直接覆盖安装”对话框）；改为 `-ArgumentList '/S'` 走静默覆盖升级，并在 `installer.nsi` 新增 `.onInstSuccess`：静默安装成功后经 explorer 以登录用户身份重启应用（`docs/18` L-128、`docs/26` §5）。

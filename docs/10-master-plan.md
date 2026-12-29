@@ -568,6 +568,8 @@ Phase 1（Rust 重构）
 
 ## 11. 决策记录：SuperAgent（推迟，最后酌情）
 
+> **2026-12-29：SuperAgent 相关代码、测试与文档已按用户要求全部移除（台账 `docs/07` 341）；本节与 §14.6 保留为历史决策/迭代记录。**
+
 **决定**：本次重构**不实现** SuperAgent（产品内建的多 agent 编排）。记录在此，**等 M4–M9 全部完成、与原版等价之后，再酌情决定**。
 
 **背景**：FreeHand 的立身之本是极简 —— 约 200 词 prompt、一个 `bash` 工具、模型可编辑的 `transcript.json`，没有 plan mode / todo / subagent / 自动压缩。240 条要求里没有一条涉及多 agent。
