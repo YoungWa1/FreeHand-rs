@@ -3664,6 +3664,7 @@ function drawOpening(data     , opened = false) {
 // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
 // stay where they are, instead of the input showing the new session's empty draft
 async function openSession(id     , carry = false, onOpen      ) {
+  insertedText.clear();
   window.freehandSuggestions?.leave();
   const focusStart = typeof document === "undefined" ? null : document.activeElement;
   const load = stopListening();
@@ -4270,6 +4271,21 @@ function removeWaiting(ev     ) {
   syncOutbox();
 }
 
+// A message offered to the running reply ("insert now") can no longer be taken back or edited. While the
+// running call takes it, the server re-queues the steer under a fresh id, which would draw a new row with live
+// buttons; the text stays locked (grey) for two minutes, or until another conversation is opened.
+const INSERT_LOCK_MS = 120_000;
+const insertedText = new Map                ();
+function insertLocked(text        )          {
+  const expiry = insertedText.get(text);
+  if (expiry === undefined) return false;
+  if (Date.now() > expiry) {
+    insertedText.delete(text);
+    return false;
+  }
+  return true;
+}
+
 function waitingNode(entry     ) {
   const sid = view.session          ;              // only drawn for the open conversation
   const node = el("div", "note queued");
@@ -4329,6 +4345,7 @@ function waitingNode(entry     ) {
       const images = await queuedImages();
       const pulled = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
       moved = true;
+      insertedText.set(entry.text, Date.now() + INSERT_LOCK_MS);
       if (view.session !== sid) return;
       if (pulled.state) setState(pulled.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
       // Straight into the running reply (steer) instead of waiting for this session to end.
@@ -4379,6 +4396,11 @@ function waitingNode(entry     ) {
       }
     } finally { back.disabled = false; }
   }));
+  if (insertLocked(entry.text)) {
+    // Already inserted: the row (also one the server re-queued under a new id) stays grey, no take back.
+    insert.disabled = true;
+    back.disabled = true;
+  }
   node.append(details, insert, back);
   return node;
 }

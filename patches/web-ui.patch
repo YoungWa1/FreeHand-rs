@@ -25,7 +25,7 @@ index 89edaad..e3a93c6 100644
  #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
  #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
 diff --git a/app.js b/app.js
-index 1addceb..6b4c9e7 100644
+index 1addceb..b8a471d 100644
 --- a/app.js
 +++ b/app.js
 @@ -2,9 +2,9 @@
@@ -3556,12 +3556,13 @@ index 1addceb..6b4c9e7 100644
    setState(null);
    drawHistory(data.history, atWork(data.state), data.older, data.previews);
    setState(data.state);
-@@ -4260,14 +3663,14 @@ function drawOpening(data, opened = false) {
+@@ -4260,14 +3663,15 @@ function drawOpening(data, opened = false) {
  
  // carry: the session is being made for what is in the input (picking a model, sending): the text and the images
  // stay where they are, instead of the input showing the new session's empty draft
 -async function openSession(id, carry = false, onOpen) {
 +async function openSession(id     , carry = false, onOpen      ) {
++  insertedText.clear();
    window.freehandSuggestions?.leave();
    const focusStart = typeof document === "undefined" ? null : document.activeElement;
    const load = stopListening();
@@ -3573,7 +3574,7 @@ index 1addceb..6b4c9e7 100644
    } catch (err) {
      if (!current()) return false;
      window.freehandSuggestions?.resume();
-@@ -4295,7 +3698,7 @@ async function openSession(id, carry = false, onOpen) {
+@@ -4295,7 +3699,7 @@ async function openSession(id, carry = false, onOpen) {
        bringDraft();
      }
    }
@@ -3582,7 +3583,7 @@ index 1addceb..6b4c9e7 100644
    keep("freehand.lastSession", id);
    if (location.hash !== `#${id}`) history.pushState(null, "", `#${id}`);    // Back goes to the one before
    drawOpening(data, switching && !carry);
-@@ -4313,22 +3716,44 @@ async function openSession(id, carry = false, onOpen) {
+@@ -4313,22 +3717,44 @@ async function openSession(id, carry = false, onOpen) {
    if (!current()) return false;
    refreshChanged();
    await new Promise((resolve) => {                // the stream is listening before anything is sent to the session
@@ -3632,7 +3633,7 @@ index 1addceb..6b4c9e7 100644
        if (ev.type === "hello") {
          if (ev.snapshot) drawOpening({ ...ev.snapshot, state: ev.state });
          else if (greeted && !ev.resumed) {             // older servers cannot replace an expired snapshot in place
-@@ -4341,12 +3766,21 @@ async function openSession(id, carry = false, onOpen) {
+@@ -4341,12 +3767,21 @@ async function openSession(id, carry = false, onOpen) {
        ready();
      };
      stream.onerror = () => {
@@ -3658,7 +3659,7 @@ index 1addceb..6b4c9e7 100644
        }
        ready();
      };
-@@ -4355,7 +3789,7 @@ async function openSession(id, carry = false, onOpen) {
+@@ -4355,7 +3790,7 @@ async function openSession(id, carry = false, onOpen) {
    return true;
  }
  
@@ -3667,7 +3668,7 @@ index 1addceb..6b4c9e7 100644
    const check = async () => {
      if (view.stream !== stream || view.session !== id) return;
      try {
-@@ -4366,8 +3800,8 @@ function watchServer(id, stream) {
+@@ -4366,8 +3801,8 @@ function watchServer(id, stream) {
        guard(openSession)(id);                         // back: the session again, as it now is
      } catch (err) {
        if (view.stream !== stream || view.session !== id) return;
@@ -3678,7 +3679,7 @@ index 1addceb..6b4c9e7 100644
      }
    };
    setTimeout(check, 1000);
-@@ -4375,31 +3809,31 @@ function watchServer(id, stream) {
+@@ -4375,31 +3810,31 @@ function watchServer(id, stream) {
  
  async function createSession() {
    const extra = window.freehandNewSession?.() || {};      // a worktree of its own, chosen under the message
@@ -3718,7 +3719,7 @@ index 1addceb..6b4c9e7 100644
    if (view.session) return true;
    const load = sessionLoad;
    // the project just chosen, not the one before it; if it does not open the message is given back, not sent there
-@@ -4438,38 +3872,38 @@ function sentElsewhere() {
+@@ -4438,38 +3873,38 @@ function sentElsewhere() {
      return [];
    }
  }
@@ -3766,7 +3767,7 @@ index 1addceb..6b4c9e7 100644
    // Repeated arrows move the requested position while one fetch is pending. A new draft or session wins.
    const load = sessionLoad;
    const current = () => load === sessionLoad && backlog === browse && browse.at >= browse.list.length;
-@@ -4485,13 +3919,13 @@ async function olderInputs(browse) {
+@@ -4485,13 +3920,13 @@ async function olderInputs(browse) {
      browse.at = Math.min(browse.at, browse.list.length - 1);
      showBacklog();
    } catch (err) {
@@ -3782,7 +3783,7 @@ index 1addceb..6b4c9e7 100644
    window.freehandSuggestions?.editing();
    view.settingInput = true;
    input.focus();
-@@ -4517,7 +3951,7 @@ function revealLastLine() {
+@@ -4517,7 +3952,7 @@ function revealLastLine() {
  
  // Shift+Enter inside a list: the next line starts with the next marker ("1. " -> "2. ", "- " -> "- "), and on an
  // item left empty it ends the list instead, as text editors do. Returns null outside a list.
@@ -3791,7 +3792,7 @@ index 1addceb..6b4c9e7 100644
    const start = text.lastIndexOf("\n", at - 1) + 1;
    const end = text.indexOf("\n", at) < 0 ? text.length : text.indexOf("\n", at);
    const m = /^(\s*)(?:(\d{1,3})([.)])|([-*•]))( +)/.exec(text.slice(start, end));
-@@ -4535,8 +3969,8 @@ function drawThumbs() {
+@@ -4535,8 +3970,8 @@ function drawThumbs() {
    keepDraft();
    const box = $("thumbs");
    box.replaceChildren();
@@ -3802,7 +3803,7 @@ index 1addceb..6b4c9e7 100644
      if (file.path) { box.append(localFileCard(file, i)); return; }
      const chip = el("span", "file");
      chip.title = `${file.name} · ${file.text.length.toLocaleString()} characters, sent with the message`;
-@@ -4551,7 +3985,7 @@ function drawThumbs() {
+@@ -4551,7 +3986,7 @@ function drawThumbs() {
      chip.append(remove);
      box.append(chip);
    });
@@ -3811,7 +3812,7 @@ index 1addceb..6b4c9e7 100644
      const figure = el("figure", "image-thumb");
      const preview = el("button", "image-preview");
      preview.type = "button";
-@@ -4578,7 +4012,7 @@ function drawThumbs() {
+@@ -4578,7 +4013,7 @@ function drawThumbs() {
      figure.append(preview, remove);
      box.append(figure);
    });
@@ -3820,7 +3821,7 @@ index 1addceb..6b4c9e7 100644
      const chip = el("span", "file" + (read.error ? " bad" : " reading"));
      chip.append(el("span", "", read.name), el("small", "", read.error || "Reading contents…"));
      const remove = el("button", "", "×");
-@@ -4597,13 +4031,13 @@ function drawThumbs() {
+@@ -4597,13 +4032,13 @@ function drawThumbs() {
  // Local file cards keep paths out of the editable message. Only the path goes to the model, not the thumbnail;
  // images and text keep their existing content-attachment behavior. Shift-drop explicitly inserts editable paths.
  const filePreviews = new WeakMap();
@@ -3836,7 +3837,7 @@ index 1addceb..6b4c9e7 100644
      if (!/^data:image\/png;base64,/.test(url || "")) return;
      preview.onload = () => { preview.hidden = false; };
      preview.onerror = () => { preview.hidden = true; };
-@@ -4640,13 +4074,13 @@ const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml
+@@ -4640,13 +4075,13 @@ const TEXTISH = new RegExp("\\.(txt|md|markdown|rst|log|csv|tsv|json|jsonl|ya?ml
  // Match text media types, not substrings: Office ZIP containers also have "openxmlformats" in their MIME type.
  const TEXT_MIME =
    /^application\/(?:(?:[\w.-]+\+)?(?:json|xml)|(?:x-)?(?:yaml|toml|javascript|typescript|sh|sql))(?:;|$)/i;
@@ -3854,7 +3855,7 @@ index 1addceb..6b4c9e7 100644
    const at = input.selectionStart, text = paths.map(quotePath).join(" ");
    const before = input.value.slice(0, at), after = input.value.slice(input.selectionEnd);
    const pad = before && !/\s$/.test(before) ? " " : "";
-@@ -4654,13 +4088,13 @@ function insertPaths(paths) {
+@@ -4654,13 +4089,13 @@ function insertPaths(paths) {
    grow();
  }
  
@@ -3872,7 +3873,7 @@ index 1addceb..6b4c9e7 100644
    const url = file.url || URL.createObjectURL(file), image = new Image(), canvas = document.createElement("canvas");
    try {
      await new Promise((resolve, reject) => {
-@@ -4676,12 +4110,12 @@ async function fitImage(file, budget) {
+@@ -4676,12 +4111,12 @@ async function fitImage(file, budget) {
        canvas.width = Math.max(1, Math.round(w * scale));
        canvas.height = Math.max(1, Math.round(h * scale));
        const ctx = canvas.getContext("2d");
@@ -3889,7 +3890,7 @@ index 1addceb..6b4c9e7 100644
      }
      throw new Error("Too large after resizing");
    } finally {
-@@ -4691,14 +4125,14 @@ async function fitImage(file, budget) {
+@@ -4691,14 +4126,14 @@ async function fitImage(file, budget) {
  }
  
  const imageBudget = () => view.state?.image_max_bytes || view.overview?.image_max_bytes || 4e6;
@@ -3906,7 +3907,7 @@ index 1addceb..6b4c9e7 100644
    const blob = file.size > budget ? await fitImage(file, budget) : file;
    if (read.cancelled) return;
    const data = await new Promise((resolve, reject) => {
-@@ -4711,7 +4145,7 @@ async function imageCopy(file, read, budget) {
+@@ -4711,7 +4146,7 @@ async function imageCopy(file, read, budget) {
                                  mime: blob.type, data, url: URL.createObjectURL(blob) };
  }
  
@@ -3915,7 +3916,7 @@ index 1addceb..6b4c9e7 100644
    const paths = [], key = draftKey(), texts = view.files, images = view.images;
    // Hold the original draft's arrays, not view: a slow file read must never land in another conversation.
    draftFiles[key] = texts;
-@@ -4723,14 +4157,15 @@ function attach(files, asPaths = false) {
+@@ -4723,14 +4158,15 @@ function attach(files, asPaths = false) {
      const text = !/^image\//.test(file.type) && isText(file);
      if (!text && !image) {
        if (path) {
@@ -3935,7 +3936,7 @@ index 1addceb..6b4c9e7 100644
                saveDrafts();
              }
              return url;
-@@ -4747,21 +4182,21 @@ function attach(files, asPaths = false) {
+@@ -4747,21 +4183,21 @@ function attach(files, asPaths = false) {
      const read = { key, name: file.name || "image", image };
      attachmentReads.push(read);
      const limit = image ? (view.overview?.image_input_max || 20e6) : TEXT_MAX;
@@ -3963,7 +3964,7 @@ index 1addceb..6b4c9e7 100644
        .finally(() => { saveDrafts(); if (draftKey() === key) drawThumbs(); });
    }
    if (paths.length) { insertPaths(paths); toast("Paths inserted only — file contents are not attached"); }
-@@ -4769,8 +4204,8 @@ function attach(files, asPaths = false) {
+@@ -4769,8 +4205,8 @@ function attach(files, asPaths = false) {
  }
  
  // Keep the existing model-facing representation: local paths, or text contents fenced under their name.
@@ -3974,7 +3975,7 @@ index 1addceb..6b4c9e7 100644
      if (f.path) return quotePath(f.path);
      const longest = Math.max(2, ...[...f.text.matchAll(/`+/g)].map((m) => m[0].length));
      const fence = "`".repeat(longest + 1);
-@@ -4781,9 +4216,9 @@ function withFiles(text, files) {
+@@ -4781,9 +4217,9 @@ function withFiles(text, files) {
  }
  
  // Images kept with the session (a message's, given back by a rewind) into the input again.
@@ -3986,7 +3987,7 @@ index 1addceb..6b4c9e7 100644
    attachmentReads.push(...reads);
    draftImages[key] = images;
    drawThumbs();
-@@ -4813,12 +4248,12 @@ function syncOutbox() {
+@@ -4813,12 +4249,12 @@ function syncOutbox() {
    const box = $("outbox");
    // Keep focused controls and expanded details attached across routine state refreshes.
    for (const node of [...box.children]) if (!view.waiting.includes(node)) node.remove();
@@ -4002,7 +4003,7 @@ index 1addceb..6b4c9e7 100644
      : n.dataset.text === ev.text && (!ev.queued || n.dataset.mode !== "queue"));
    if (i !== -1) {
      const note = view.waiting.splice(i, 1)[0];
-@@ -4828,21 +4263,21 @@ function removeWaiting(ev) {
+@@ -4828,21 +4264,36 @@ function removeWaiting(ev) {
        if (at !== -1) queued.splice(at, 1);
        view.state = { ...view.state, queued };
        if (view.state.queued_messages) {
@@ -4016,6 +4017,21 @@ index 1addceb..6b4c9e7 100644
  
 -function waitingNode(entry) {
 -  const sid = view.session;
++// A message offered to the running reply ("insert now") can no longer be taken back or edited. While the
++// running call takes it, the server re-queues the steer under a fresh id, which would draw a new row with live
++// buttons; the text stays locked (grey) for two minutes, or until another conversation is opened.
++const INSERT_LOCK_MS = 120_000;
++const insertedText = new Map                ();
++function insertLocked(text        )          {
++  const expiry = insertedText.get(text);
++  if (expiry === undefined) return false;
++  if (Date.now() > expiry) {
++    insertedText.delete(text);
++    return false;
++  }
++  return true;
++}
++
 +function waitingNode(entry     ) {
 +  const sid = view.session          ;              // only drawn for the open conversation
    const node = el("div", "note queued");
@@ -4028,7 +4044,7 @@ index 1addceb..6b4c9e7 100644
    const message = splitMessageFiles(entry.text);
    const preview = message.text.split("\n")[0]
      || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
-@@ -4853,7 +4288,7 @@ function waitingNode(entry) {
+@@ -4853,7 +4304,7 @@ function waitingNode(entry) {
    });
    details.append(summary);
    const body = el("div", "queue-body", message.text);
@@ -4037,7 +4053,7 @@ index 1addceb..6b4c9e7 100644
    if (entry.images?.length) {
      const pics = el("div", "pics");
      for (const image of entry.images) {
-@@ -4866,27 +4301,66 @@ function waitingNode(entry) {
+@@ -4866,27 +4317,67 @@ function waitingNode(entry) {
      body.append(pics);
    }
    details.append(body);
@@ -4069,6 +4085,7 @@ index 1addceb..6b4c9e7 100644
 +      const images = await queuedImages();
 +      const pulled = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
 +      moved = true;
++      insertedText.set(entry.text, Date.now() + INSERT_LOCK_MS);
 +      if (view.session !== sid) return;
 +      if (pulled.state) setState(pulled.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
 +      // Straight into the running reply (steer) instead of waiting for this session to end.
@@ -4119,11 +4136,16 @@ index 1addceb..6b4c9e7 100644
        const result = await api(`/api/sessions/${sid}/unqueue`, { text: entry.text, queue_id: entry.id });
        if (view.session === sid) {
          if (result.state) setState(result.state); else removeWaiting({ text: entry.text, queue_id: entry.id });
-@@ -4905,13 +4379,13 @@ function waitingNode(entry) {
+@@ -4905,13 +4396,18 @@ function waitingNode(entry) {
        }
      } finally { back.disabled = false; }
    }));
 -  node.append(details, back);
++  if (insertLocked(entry.text)) {
++    // Already inserted: the row (also one the server re-queued under a new id) stays grey, no take back.
++    insert.disabled = true;
++    back.disabled = true;
++  }
 +  node.append(details, insert, back);
    return node;
  }
@@ -4135,7 +4157,7 @@ index 1addceb..6b4c9e7 100644
    const node = el("div", "note queued starting");
    const preview = text.split("\n")[0] || [...files, ...images].map((file) => file.name).join(", ") || "Attached files";
    node.append(el("span", "queue-preview", preview), el("span", "shimmer", "Starting the conversation…"));
-@@ -4919,11 +4393,11 @@ function startingNode(text, files, images) {
+@@ -4919,11 +4415,11 @@ function startingNode(text, files, images) {
    return node;
  }
  
@@ -4150,7 +4172,7 @@ index 1addceb..6b4c9e7 100644
      const i = previous.findIndex((n) => entry.id ? n.dataset.id === entry.id : n.dataset.text === entry.text);
      return i < 0 ? waitingNode(entry) : previous.splice(i, 1)[0];
    });
-@@ -4933,7 +4407,7 @@ function syncWaiting(state) {
+@@ -4933,7 +4429,7 @@ function syncWaiting(state) {
  async function send(mode = "steer") {
    if (view.sending) return;                           // prevent duplicate turns on rapid double-Enter
    if (pendingAttachments().length) { toast("Wait for the attached files to finish reading"); return; }
@@ -4159,7 +4181,7 @@ index 1addceb..6b4c9e7 100644
      notice("Some attachments could not be added. Remove or reattach the failed files before sending.");
      return;
    }
-@@ -4965,20 +4439,20 @@ async function send(mode = "steer") {
+@@ -4965,20 +4461,20 @@ async function send(mode = "steer") {
    }
    // A model switch or restored draft may have a tighter budget than the initial attachment.
    const budget = imageBudget(), draft = view.images;
@@ -4184,7 +4206,7 @@ index 1addceb..6b4c9e7 100644
        return;
      }
    }
-@@ -4986,28 +4460,33 @@ async function send(mode = "steer") {
+@@ -4986,28 +4482,33 @@ async function send(mode = "steer") {
    view.sentAt = Date.now();
    window.freehandSuggestions?.cancel();  // Clearing the sent draft must not revive the previous turn's hint.
    const images = view.images, files = view.files;
@@ -4235,7 +4257,7 @@ index 1addceb..6b4c9e7 100644
    };
    // The first message of a new conversation waits for its project to load and for the conversation to be made. The
    // input is empty by then and the page is still the welcome, so on a slow service nothing showed it was on its way.
-@@ -5026,12 +4505,13 @@ async function send(mode = "steer") {
+@@ -5026,12 +4527,13 @@ async function send(mode = "steer") {
    drawThumbs();
    grow();
    try {
@@ -4252,7 +4274,7 @@ index 1addceb..6b4c9e7 100644
      const sentSession = view.session, sentState = view.state;
      const { result } = await api(at("message"), body);
      if (view.session !== sentSession) return;
-@@ -5048,21 +4528,21 @@ async function send(mode = "steer") {
+@@ -5048,21 +4550,21 @@ async function send(mode = "steer") {
        view.turnStart = Date.now();
        // The event stream can finish a fast turn before its HTTP acknowledgement reaches this window.
        if (view.state === sentState) setState({ ...view.state, busy: true, stopping: false });
@@ -4279,7 +4301,7 @@ index 1addceb..6b4c9e7 100644
    const share = !text.startsWith("!!");
    const command = text.slice(share ? 1 : 2).trim();
    if (!command) {
-@@ -5070,14 +4550,14 @@ const runShell = async (text) => {
+@@ -5070,14 +4572,14 @@ const runShell = async (text) => {
      return;
    }
    try {
@@ -4296,7 +4318,7 @@ index 1addceb..6b4c9e7 100644
    }
  };
  
-@@ -5100,24 +4580,25 @@ const COMMANDS = [
+@@ -5100,24 +4602,25 @@ const COMMANDS = [
    ["/archive", "archive this session (search still finds it)",
     () => (view.session ? flagSession(view.session, "archived", !view.state.archived)
       : toast("there is no session yet"))],
@@ -4332,7 +4354,7 @@ index 1addceb..6b4c9e7 100644
      .find((c) => c.slice(1, 3) === name.slice(1, 3));
    notice(`${name} is not a command here${near ? ` (${near}?)` : ""}. Type / to see them; `
      + "start with a space to send it to the model as it is.");
-@@ -5125,7 +4606,7 @@ function runCommand(text) {
+@@ -5125,7 +4628,7 @@ function runCommand(text) {
  }
  
  // A scrolling list cut mid-row at its edge looks broken; a fade there says the list goes on that way.
@@ -4341,7 +4363,7 @@ index 1addceb..6b4c9e7 100644
    const mark = () => {
      node.classList.toggle("more-up", node.scrollTop > 1);
      node.classList.toggle("more-down", node.scrollTop + node.clientHeight < node.scrollHeight - 1);
-@@ -5139,7 +4620,7 @@ function fadeEdges(node) {
+@@ -5139,7 +4642,7 @@ function fadeEdges(node) {
  }
  
  let fileQuery = 0, fileSuggestPending = false;
@@ -4350,7 +4372,7 @@ index 1addceb..6b4c9e7 100644
    if (items.length) window.freehandSuggestions?.editing();
    const popup = $("popup");
    view.popupItems = items;
-@@ -5147,14 +4628,14 @@ function showPopup(items, pick) {
+@@ -5147,14 +4650,14 @@ function showPopup(items, pick) {
    view.popupAt = Math.min(view.popupAt, Math.max(items.length - 1, 0));
    popup.replaceChildren();
    popup.hidden = !items.length;
@@ -4367,7 +4389,7 @@ index 1addceb..6b4c9e7 100644
      popup.append(button);
    });
    popup.querySelector(".on")?.scrollIntoView({ block: "nearest" });
-@@ -5175,10 +4656,10 @@ async function suggest() {
+@@ -5175,10 +4678,10 @@ async function suggest() {
    const before = input.value.slice(0, input.selectionStart);
    if (/^\/[\w-]*$/.test(before)) {
      const word = before.toLowerCase();
@@ -4382,7 +4404,7 @@ index 1addceb..6b4c9e7 100644
        hidePopup();
        if (item.message) {                             // a command that is a message: written out, for its words
          const rest = input.value.slice(input.selectionStart).replace(/^\s+/, "");
-@@ -5205,13 +4686,13 @@ async function suggest() {
+@@ -5205,13 +4708,13 @@ async function suggest() {
      fileSuggestPending = false;
      if (draft !== draftKey() || document.activeElement !== input
          || input.value.slice(0, input.selectionStart) !== before) return;
@@ -4398,7 +4420,7 @@ index 1addceb..6b4c9e7 100644
        const start = before.length - mention[2].length - 1;
        setInput(input.value.slice(0, start) + item.key + " " + input.value.slice(input.selectionStart),
                 start + item.key.length + 1);
-@@ -5230,7 +4711,7 @@ function copyLast() {
+@@ -5230,7 +4733,7 @@ function copyLast() {
  }
  
  function help() {
@@ -4407,7 +4429,7 @@ index 1addceb..6b4c9e7 100644
      box.append(el("h2", "", "Keys and commands"));
      const list = el("div", "list");
      const rows = [["Enter", "send; while working, steer"], [`${MOD}Enter`, "queue until the current turn finishes"],
-@@ -5242,7 +4723,7 @@ function help() {
+@@ -5242,7 +4745,7 @@ function help() {
                    ...(desktop ? [[`${MOD}F`, "find in this conversation"]] : []),
                    ["@", "mention a file"], ["!command", "run in your own shell and share it"],
                    ["!!command", "run without sharing"], ...COMMANDS.map(([k, d]) => [k, d]),
@@ -4416,7 +4438,7 @@ index 1addceb..6b4c9e7 100644
      for (const [key, detail] of rows) {
        const row = el("button");
        row.type = "button";
-@@ -5264,7 +4745,7 @@ function help() {
+@@ -5264,7 +4767,7 @@ function help() {
  // does not start a session (nor ask whether the folder is trusted).
  const nextModel = () => ({ model: view.next?.model || view.overview?.model,
                             reasoning_effort: view.next?.reasoning_effort || view.overview?.reasoning_effort });
@@ -4425,7 +4447,7 @@ index 1addceb..6b4c9e7 100644
    view.next = { ...(view.next || {}), [key]: value };
    if (key === "model") view.next.models_scope = scope ?? view.overview?.models_scope;
    keep("next", view.next);
-@@ -5290,7 +4771,7 @@ function syncModels() {
+@@ -5290,7 +4793,7 @@ function syncModels() {
    view.modelEfforts = {};
    const pop = document.querySelector(".pop.models");
    // The picker's own activation changes the scope while it stays open. External changes still dismiss it.
@@ -4434,7 +4456,7 @@ index 1addceb..6b4c9e7 100644
    return true;
  }
  
-@@ -5304,7 +4785,7 @@ function prefetchModels() {
+@@ -5304,7 +4807,7 @@ function prefetchModels() {
      .then((got) => {
        if (!current()) return;
        if (got.models_scope && got.models_scope !== scope) {
@@ -4443,7 +4465,7 @@ index 1addceb..6b4c9e7 100644
          return;
        }
        view.models = got.models || [];
-@@ -5337,12 +4818,12 @@ const modelFavorites = (connection = pickerConnection()) => {
+@@ -5337,12 +4840,12 @@ const modelFavorites = (connection = pickerConnection()) => {
    return Array.isArray(names) ? names.filter((name) => typeof name === "string") : [];
  };
  
@@ -4459,7 +4481,7 @@ index 1addceb..6b4c9e7 100644
      toast(`model: ${picked}, for this new session${effortChange(before, picked)}`);
    } else if (picked !== modelNow() || view.state.pending?.model) {
      setState((await api(at("config"), { key: "model", value: picked })).state);
-@@ -5355,34 +4836,34 @@ async function chooseModel(picked) {
+@@ -5355,34 +4858,34 @@ async function chooseModel(picked) {
  // "Make default" does, and keeps the picked model pending for the first message. A connection that has no default
  // model (the server's own rule: its saved model, or the provider's default) is activated with the picked model in
  // one request; the server sets only the model on the stored profile, so edits made elsewhere are never overwritten.
@@ -4501,7 +4523,7 @@ index 1addceb..6b4c9e7 100644
    else setState((await api(at("config"), { key: "reasoning_effort", value: effort })).state);
  }
  function effortNow() {
-@@ -5393,18 +4874,18 @@ function effortNow() {
+@@ -5393,18 +4896,18 @@ function effortNow() {
  }
  // The efforts a model takes at this service. The server lists them for the open session's model, the default one
  // and every listed model; any other name (typed, or behind a gateway) is offered every level but "none".
@@ -4524,7 +4546,7 @@ index 1addceb..6b4c9e7 100644
  }
  
  function pickModelAndEffort() {
-@@ -5447,7 +4928,7 @@ function pickModelAndEffort() {
+@@ -5447,7 +4950,7 @@ function pickModelAndEffort() {
    const initial = { id: pickerConnection(), name: pickerName(), models: view.models, error: view.modelsError };
    const opened = view.session;
    const sources = [initial];
@@ -4533,7 +4555,7 @@ index 1addceb..6b4c9e7 100644
    let navigating = false, saving = false;
    const query = () => search.value.trim().toLowerCase();
    const place = () => {
-@@ -5461,7 +4942,7 @@ function pickModelAndEffort() {
+@@ -5461,7 +4964,7 @@ function pickModelAndEffort() {
      pop.style.top = `${below ? box.bottom + 6 : Math.max(box.top - pop.offsetHeight - 6, 8)}px`;
      growFrom(pop, box, left, below);
    };
@@ -4542,7 +4564,7 @@ index 1addceb..6b4c9e7 100644
      shown[at]?.button.classList.remove("on");
      at = index;
      const active = shown[at]?.button;
-@@ -5470,7 +4951,7 @@ function pickModelAndEffort() {
+@@ -5470,7 +4973,7 @@ function pickModelAndEffort() {
      active.scrollIntoView({ block: "nearest" });
      search.setAttribute("aria-activedescendant", active.id);
    };
@@ -4551,7 +4573,7 @@ index 1addceb..6b4c9e7 100644
      if (saving) return;
      saving = true;
      try {
-@@ -5484,7 +4965,7 @@ function pickModelAndEffort() {
+@@ -5484,7 +4987,7 @@ function pickModelAndEffort() {
        saving = false;
      }
    });
@@ -4560,7 +4582,7 @@ index 1addceb..6b4c9e7 100644
      const { source, name } = row;
      if (source.id === pickerConnection()) await chooseModel(name);
      else if (view.session) {
-@@ -5504,15 +4985,15 @@ function pickModelAndEffort() {
+@@ -5504,15 +5007,15 @@ function pickModelAndEffort() {
      browsing = source;
      if (!close && query()) sources.forEach(discover);
    }, close);
@@ -4579,7 +4601,7 @@ index 1addceb..6b4c9e7 100644
      const listed = starred !== undefined;
      const current = source.id === modelConnection() && name === modelNow();
      const button = el("button", current ? "current" : "");
-@@ -5542,7 +5023,7 @@ function pickModelAndEffort() {
+@@ -5542,7 +5045,7 @@ function pickModelAndEffort() {
        star.append(icon("star"));
        button.append(star);
      }
@@ -4588,7 +4610,7 @@ index 1addceb..6b4c9e7 100644
        if (event.target.closest(".star")) toggleFavorite(row);
        else pick(row);
      });
-@@ -5552,7 +5033,7 @@ function pickModelAndEffort() {
+@@ -5552,7 +5055,7 @@ function pickModelAndEffort() {
      });
      list.append(button);
    };
@@ -4597,7 +4619,7 @@ index 1addceb..6b4c9e7 100644
      const q = query();
      if (lastQuery !== q) navigating = false;
      if (q && !lastQuery) searchFrom = browsing;  // a pick must not move matching connections under the pointer
-@@ -5564,7 +5045,7 @@ function pickModelAndEffort() {
+@@ -5564,7 +5067,7 @@ function pickModelAndEffort() {
      const title = global ? el("span", "picker-label", "All connections")
        : el("span", "picker-label raw", browsing.name);
      switcher.replaceChildren(icon("globe"), title, icon("down"));
@@ -4606,7 +4628,7 @@ index 1addceb..6b4c9e7 100644
      let loading = false;
      for (const source of order) {
        if (source.error) {
-@@ -5573,26 +5054,26 @@ function pickModelAndEffort() {
+@@ -5573,26 +5076,26 @@ function pickModelAndEffort() {
        }
        if (!source.models) { loading = true; continue; }
        const available = new Set(source.models);
@@ -4639,7 +4661,7 @@ index 1addceb..6b4c9e7 100644
      mark(index < 0 && shown.length ? 0 : index);
    };
    const drawEfforts = () => {
-@@ -5622,19 +5103,19 @@ function pickModelAndEffort() {
+@@ -5622,19 +5125,19 @@ function pickModelAndEffort() {
      else render();
    };
    list.addEventListener("pointerleave", () => { if (deferred) render(); });
@@ -4662,7 +4684,7 @@ index 1addceb..6b4c9e7 100644
      source.loading = false;
      if (pop.isConnected && (query() || source === browsing)) onDiscovery();
    };
-@@ -5643,7 +5124,7 @@ function pickModelAndEffort() {
+@@ -5643,7 +5146,7 @@ function pickModelAndEffort() {
      render();
    };
    search.addEventListener("input", refresh);
@@ -4671,7 +4693,7 @@ index 1addceb..6b4c9e7 100644
      if (event.isComposing) return;
      if (event.key === "ArrowDown" || event.key === "ArrowUp") {
        event.preventDefault();
-@@ -5662,7 +5143,7 @@ function pickModelAndEffort() {
+@@ -5662,7 +5165,7 @@ function pickModelAndEffort() {
      menu.hidden = true;
      switcher.setAttribute("aria-expanded", "false");
    };
@@ -4680,7 +4702,7 @@ index 1addceb..6b4c9e7 100644
    switcher.addEventListener("click", () => {
      if (!menu.hidden) { hideMenu(); return; }
      menu.replaceChildren();
-@@ -5676,9 +5157,9 @@ function pickModelAndEffort() {
+@@ -5676,9 +5179,9 @@ function pickModelAndEffort() {
        if (source.id === pickerConnection()) {
          button.append(el("span", "picker-note", view.session ? "Current" : "Default"));
        }
@@ -4692,7 +4714,7 @@ index 1addceb..6b4c9e7 100644
          hideMenu();
          browsing = source;
          search.value = "";
-@@ -5699,10 +5180,10 @@ function pickModelAndEffort() {
+@@ -5699,10 +5202,10 @@ function pickModelAndEffort() {
      switcher.setAttribute("aria-expanded", "true");
      menu.querySelector('[aria-checked="true"]').focus();
    });
@@ -4705,7 +4727,7 @@ index 1addceb..6b4c9e7 100644
      if (event.key === "Escape") {
        event.stopPropagation();
        hideMenu();
-@@ -5727,12 +5208,12 @@ function pickModelAndEffort() {
+@@ -5727,12 +5230,12 @@ function pickModelAndEffort() {
      if (!opened && active !== initial.id) return;
      for (const profile of items) {
        if (profile.id === initial.id) {
@@ -4720,7 +4742,7 @@ index 1addceb..6b4c9e7 100644
        }
      }
      switcher.hidden = false;
-@@ -5742,17 +5223,17 @@ function pickModelAndEffort() {
+@@ -5742,17 +5245,17 @@ function pickModelAndEffort() {
    });
  }
  
@@ -4742,7 +4764,7 @@ index 1addceb..6b4c9e7 100644
    if (!view.drawer) drawerFocusFrom = document.activeElement;
    const reading = readingPosition();
    if (view.drawer === "files" && kind !== "files") savePreviewScroll();
-@@ -5764,7 +5245,7 @@ function openDrawer(kind, title, tools, body) {
+@@ -5764,7 +5267,7 @@ function openDrawer(kind, title, tools, body) {
    if (kind === "files") {
      // Replace the header without moving the still-connected document host (PDF viewers reload on reparenting).
      for (const node of [...container.childNodes]) if (!body.includes(node)) node.remove();
@@ -4751,7 +4773,7 @@ index 1addceb..6b4c9e7 100644
        container.childNodes[i] || null); });
    } else container.replaceChildren(...body);
    $("drawer").classList.toggle("document-preview", kind === "files");
-@@ -5778,7 +5259,7 @@ function openDrawer(kind, title, tools, body) {
+@@ -5778,7 +5281,7 @@ function openDrawer(kind, title, tools, body) {
  }
  
  // an empty panel says what would be there, and how it gets there, in the middle of the space it would fill
@@ -4760,7 +4782,7 @@ index 1addceb..6b4c9e7 100644
    const box = el("div", "panel-empty");
    const mark = el("span", "mark");
    mark.append(icon(glyph));
-@@ -5805,7 +5286,7 @@ function closeDrawer() {
+@@ -5805,7 +5308,7 @@ function closeDrawer() {
    restoreReading(reading);
    drawSideButtons();
    if (returnFocus) {
@@ -4769,7 +4791,7 @@ index 1addceb..6b4c9e7 100644
        && drawerFocusFrom !== document.body ? drawerFocusFrom : document.querySelector(".panel-toggle");
      target?.focus({ preventScroll: true });
    }
-@@ -5813,10 +5294,10 @@ function closeDrawer() {
+@@ -5813,10 +5316,10 @@ function closeDrawer() {
  }
  
  // Overview counts use the same checkpoint as Undo and the Changes panel, not the repository's working-tree count.
@@ -4782,7 +4804,7 @@ index 1addceb..6b4c9e7 100644
    changesRequest += 1;
    view.changes = data;
    dispatchEvent(new Event("freehand-changes"));
-@@ -5836,8 +5317,8 @@ let changedTimer = 0;
+@@ -5836,8 +5339,8 @@ let changedTimer = 0;
  const refreshChangedSoon = () => { clearTimeout(changedTimer); changedTimer = setTimeout(refreshChanged, 700); };
  
  const diffPreferences = { split: recall("freehand.diffSplit", false), wrap: recall("freehand.diffWrap", false) };
@@ -4793,7 +4815,7 @@ index 1addceb..6b4c9e7 100644
    if (!view.session) { toast("no session yet"); return; }
    const load = sessionLoad;
    const query = commit ? `?commit=${encodeURIComponent(commit)}${to ? `&to=${encodeURIComponent(to)}` : ""}` : "";
-@@ -5855,7 +5336,7 @@ const showChanges = guard(async (commit, to, background = false, current = null)
+@@ -5855,7 +5358,7 @@ const showChanges = guard(async (commit, to, background = false, current = null)
      if (!background) {
        const retry = el("button", "btn", "Try again");
        retry.addEventListener("click", () => showChanges(commit, to));
@@ -4802,7 +4824,7 @@ index 1addceb..6b4c9e7 100644
      }
      return;
    }
-@@ -5863,9 +5344,9 @@ const showChanges = guard(async (commit, to, background = false, current = null)
+@@ -5863,9 +5366,9 @@ const showChanges = guard(async (commit, to, background = false, current = null)
    diffData = { data, commit, to, key };
    drawChanges(same);
  });
@@ -4814,7 +4836,7 @@ index 1addceb..6b4c9e7 100644
    if (!status) { refreshChanged(); return; }
    const [title, text, action] = status === "A" ? [
      `Delete “${path}”?`, "This file was added after your last message. Deleting it removes all manual edits too.",
-@@ -5886,7 +5367,7 @@ async function revertFile(path, data) {
+@@ -5886,7 +5389,7 @@ async function revertFile(path, data) {
  }
  
  function drawChanges(preserve = true) {
@@ -4823,7 +4845,7 @@ index 1addceb..6b4c9e7 100644
    const pane = $("drawer-body"), scroll = preserve ? pane.scrollTop : 0;
    const folded = preserve ? new Set([...pane.querySelectorAll(".d-file:not([open])")].map((n) => n.dataset.path))
      : new Set();
-@@ -5901,14 +5382,14 @@ function drawChanges(preserve = true) {
+@@ -5901,14 +5404,14 @@ function drawChanges(preserve = true) {
      "No file has changed" + (commit ? " in that turn." : ` ${since(data.label)}. What the model edits shows up `
        + "here, to review before you keep it.")));
    else {
@@ -4840,7 +4862,7 @@ index 1addceb..6b4c9e7 100644
        n.open = !folded.has(n.dataset.path);
        n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
        const tools = el("div", "d-tools");
-@@ -5924,7 +5405,7 @@ function drawChanges(preserve = true) {
+@@ -5924,7 +5427,7 @@ function drawChanges(preserve = true) {
          tools.append(back);
        }
        n.append(tools);
@@ -4849,7 +4871,7 @@ index 1addceb..6b4c9e7 100644
          const num = event.target.closest(".d-num");
          if (!num || !window.freehandWorkbench) return;
          const text = num.parentElement.querySelector(".d-text")?.textContent || "";
-@@ -5936,7 +5417,7 @@ function drawChanges(preserve = true) {
+@@ -5936,7 +5439,7 @@ function drawChanges(preserve = true) {
        const row = el("button");
        row.type = "button";
        row.dataset.path = f.path;
@@ -4858,7 +4880,7 @@ index 1addceb..6b4c9e7 100644
                   el("span", "plus", f.binary ? "" : `+${f.added}`),
                   el("span", "minus", f.binary ? "bin" : `−${f.deleted}`));
        row.addEventListener("click", () => {
-@@ -5965,11 +5446,11 @@ function drawChanges(preserve = true) {
+@@ -5965,11 +5468,11 @@ function drawChanges(preserve = true) {
      button.type = "button";
      button.append(icon(glyph));
      button.title = label;
@@ -4873,7 +4895,7 @@ index 1addceb..6b4c9e7 100644
        drawChanges();
        $("drawer-tools").querySelectorAll("button")[key === "split" ? 0 : 1]?.focus({ preventScroll: true });
      });
-@@ -5979,7 +5460,7 @@ function drawChanges(preserve = true) {
+@@ -5979,7 +5482,7 @@ function drawChanges(preserve = true) {
    view.drawerCommit = commit || null;
    diffKey = key;
    pane.scrollTop = scroll;
@@ -4882,7 +4904,7 @@ index 1addceb..6b4c9e7 100644
      n.querySelector(".d-body").scrollLeft = horizontal.get(n.dataset.path) || 0;
    });
    if (anchor) {
-@@ -5991,7 +5472,7 @@ function drawChanges(preserve = true) {
+@@ -5991,7 +5494,7 @@ function drawChanges(preserve = true) {
      const edge = pane.getBoundingClientRect().top + 8;
      const files = [...pane.querySelectorAll(".d-file")];
      const current = files.find((n) => n.getBoundingClientRect().bottom > edge) || files.at(-1);
@@ -4891,7 +4913,7 @@ index 1addceb..6b4c9e7 100644
        if (n.dataset.path === current?.dataset.path) n.setAttribute("aria-current", "true");
        else n.removeAttribute("aria-current");
      });
-@@ -6007,7 +5488,7 @@ const undo = guard(async () => {
+@@ -6007,7 +5510,7 @@ const undo = guard(async () => {
    if (data.off) { notice(data.off); return; }
    if (!data.files.length) { toast("no file has changed since your last message"); return; }
    const verbs = { A: "remove ", M: "restore", D: "restore" };
@@ -4900,7 +4922,7 @@ index 1addceb..6b4c9e7 100644
    const listing = el("div", "files-list", lines.join("\n"));
    listing.style.whiteSpace = "pre";
    const about = `The files go back to how they were before “${data.label}”. `
-@@ -6020,20 +5501,20 @@ const undo = guard(async () => {
+@@ -6020,20 +5523,20 @@ const undo = guard(async () => {
    await refreshChanged();
  });
  
@@ -4926,7 +4948,7 @@ index 1addceb..6b4c9e7 100644
    if (!checkpoint) {
      if (next < 0) {
        const current = await api(`${base}/changes`);
-@@ -6043,16 +5524,16 @@ async function rewindPreview(id, n) {
+@@ -6043,16 +5546,16 @@ async function rewindPreview(id, n) {
        + "You can still choose whether to revert files; they will be checked when you confirm."),
        { code: "preview_unsupported" });
    }
@@ -4949,7 +4971,7 @@ index 1addceb..6b4c9e7 100644
      const form = el("form"), header = el("div", "rewind-header");
      const title = el("h2", "", "Confirm undo");
      title.id = "rewind-title";
-@@ -6086,13 +5567,13 @@ function confirmRewind(id, n) {
+@@ -6086,13 +5589,13 @@ function confirmRewind(id, n) {
      form.append(header, about, label, listing, status, actions);
      box.append(form);
      const active = () => box.open && form.isConnected && view.session === id;
@@ -4965,7 +4987,7 @@ index 1addceb..6b4c9e7 100644
        if (event.key === "Enter" && event.target === box && !composing(event)) {
          event.preventDefault();
          if (!confirm.disabled) form.requestSubmit();
-@@ -6139,7 +5620,7 @@ function confirmRewind(id, n) {
+@@ -6139,7 +5642,7 @@ function confirmRewind(id, n) {
          files.disabled = Boolean(data.off) || !data.files.length;
          files.checked = desiredFiles && !files.disabled;
          listing.classList.toggle("not-restoring", !files.checked);
@@ -4974,7 +4996,7 @@ index 1addceb..6b4c9e7 100644
          relabel();
          status.textContent = data.off || (conflicts
            ? `${plural(conflicts, "file")} also changed after the agent edited ${conflicts > 1 ? "them" : "it"}, in the `
-@@ -6154,14 +5635,14 @@ function confirmRewind(id, n) {
+@@ -6154,14 +5657,14 @@ function confirmRewind(id, n) {
          // A missing preview is not a failed safety check and must not silently change the person's choice.
          files.disabled = false;
          files.checked = desiredFiles;
@@ -4992,7 +5014,7 @@ index 1addceb..6b4c9e7 100644
            const health = el("button", "btn", "Service health");
            health.type = "button";
            health.addEventListener("click", () => { done(null); window.freehandWorkbench.open("health"); });
-@@ -6175,16 +5656,16 @@ function confirmRewind(id, n) {
+@@ -6175,16 +5678,16 @@ function confirmRewind(id, n) {
    }, "rewind-dialog");
  }
  
@@ -5012,7 +5034,7 @@ index 1addceb..6b4c9e7 100644
    if (!view.state) return;
    const id = view.session, load = sessionLoad;
    const current = () => load === sessionLoad && view.session === id;
-@@ -6212,23 +5693,24 @@ const rewind = guard(async (n, text) => {
+@@ -6212,23 +5715,24 @@ const rewind = guard(async (n, text) => {
      : done.conversation ? "rewound" : `${plural(done.files, "file")} restored`,
    overwritten.length ? ["Put them back", putBack(id)] : null);
    refreshChanged();
@@ -5041,7 +5063,7 @@ index 1addceb..6b4c9e7 100644
    if (view.state && atWork(view.state)) { toast("this waits until the model is done"); return; }
    const id = view.session, load = sessionLoad;
    const current = () => view.session === id && sessionLoad === load;
-@@ -6237,7 +5719,7 @@ const tryAgain = guard(async (n, text) => {
+@@ -6237,7 +5741,7 @@ const tryAgain = guard(async (n, text) => {
    drawHistory(done.history);
    setState(done.state);
    const pictures = done.pictures || [];
@@ -5050,7 +5072,7 @@ index 1addceb..6b4c9e7 100644
    const sentState = view.state;
    try {
      await api(at("message"), { text, pictures });
-@@ -6254,11 +5736,11 @@ const tryAgain = guard(async (n, text) => {
+@@ -6254,11 +5758,11 @@ const tryAgain = guard(async (n, text) => {
    input.focus();
  });
  
@@ -5065,7 +5087,7 @@ index 1addceb..6b4c9e7 100644
    toast("branched into a new chat");
  });
  
-@@ -6277,7 +5759,7 @@ const showContext = guard(async () => {
+@@ -6277,7 +5781,7 @@ const showContext = guard(async () => {
    const request = ++drawerRequest;
    const data = await api(at("context"));
    if (load !== sessionLoad || request !== drawerRequest) return;
@@ -5074,7 +5096,7 @@ index 1addceb..6b4c9e7 100644
    const lede = el("p", "lede", `${plural(data.items.length, "item")}, about ${tokens(used)} tokens`
      + (data.window ? ` of ${tokens(data.window)}. ` : ". ")
      + "This is the transcript the model reads on every step and edits itself: when something is no longer needed, "
-@@ -6286,7 +5768,7 @@ const showContext = guard(async () => {
+@@ -6286,7 +5790,7 @@ const showContext = guard(async () => {
    const legend = el("div", "legend");
    const sums = {};
    for (const item of data.items) {
@@ -5083,7 +5105,7 @@ index 1addceb..6b4c9e7 100644
      const last = strip.lastChild;
      if (last && last.dataset.kind === item.kind && data.items.length > 160) {   // too many to draw one by one
        last.style.flexGrow = String(Number(last.style.flexGrow) + item.tokens);
-@@ -6294,24 +5776,24 @@ const showContext = guard(async () => {
+@@ -6294,24 +5798,24 @@ const showContext = guard(async () => {
      }
      const block = el("i");
      block.dataset.kind = item.kind;
@@ -5115,7 +5137,7 @@ index 1addceb..6b4c9e7 100644
      row.append(kind, el("td", "size", tokens(item.tokens)),
                 el("td", "prev", item.preview + (item.images ? `  [${plural(item.images, "image")}]` : "")));
      table.append(row);
-@@ -6325,18 +5807,18 @@ const showContext = guard(async () => {
+@@ -6325,18 +5829,18 @@ const showContext = guard(async () => {
  const TABS = [["defaults", "General"], ["appearance", "Appearance"], ["shortcuts", "Shortcuts"],
                ["account", "Models"], ["context", "Context"], ["mcp", "MCP servers"], ["skills", "Skills"],
                ["usage", "Usage"], ["workspaces", "Workspaces"], ["trash", "Trash"], ["about", "About"]];
@@ -5138,7 +5160,7 @@ index 1addceb..6b4c9e7 100644
    trash: ["Trash", "Deleted conversations, with their history, until you delete them for good."],
    about: ["About", ""],
  };
-@@ -6345,7 +5827,7 @@ const WORKBENCH_TABS = { context: "compaction", appearance: "appearance", shortc
+@@ -6345,7 +5849,7 @@ const WORKBENCH_TABS = { context: "compaction", appearance: "appearance", shortc
    usage: "usage", workspaces: "workspaces", trash: "trash" };
  
  // an option with a glyph shows only the glyph; its words stay in the button, for a screen reader and a tooltip
@@ -5147,7 +5169,7 @@ index 1addceb..6b4c9e7 100644
    const box = el("div", "seg");
    for (const [value, label, glyph] of options) {
      const button = el("button", value === current ? "on" : "", glyph ? "" : label);
-@@ -6363,7 +5845,7 @@ function seg(options, current, change) {
+@@ -6363,7 +5867,7 @@ function seg(options, current, change) {
  
  // a service's or a model's brand mark on a quiet tile, the first of *names* that has one, or its initial while
  // none does (the marks come from the server, once asked for, as before a model's name)
@@ -5156,7 +5178,7 @@ index 1addceb..6b4c9e7 100644
    const tile = el("span", "svc-mark");
    tile.setAttribute("aria-hidden", "true");
    const fill = () => {
-@@ -6378,17 +5860,17 @@ function brandTile(names, initial) {
+@@ -6378,17 +5882,17 @@ function brandTile(names, initial) {
  // the brand of a service as the icon catalog names it: ChatGPT is OpenAI's, Anthropic shows Claude's spark (what
  // people know it by), a mainland endpoint its maker's
  // Kimi's coloured mark has a black K lost on a dark page: Moonshot's one-colour mark takes the text's colour
@@ -5178,7 +5200,7 @@ index 1addceb..6b4c9e7 100644
    const row = el("div", "card");
    const what = el("div", "what");
    what.append(el("b", "", title));
-@@ -6398,7 +5880,7 @@ function card(title, detail, ...controls) {
+@@ -6398,7 +5902,7 @@ function card(title, detail, ...controls) {
  }
  
  // an on/off choice, drawn as the system draws one
@@ -5187,7 +5209,7 @@ index 1addceb..6b4c9e7 100644
    const button = el("button", "switch");
    button.type = "button";
    button.setAttribute("role", "switch");
-@@ -6413,24 +5895,24 @@ function toggle(on, change, label) {
+@@ -6413,24 +5917,24 @@ function toggle(on, change, label) {
  }
  
  // *adding*: open Models on adding a connection, to that service ("pick" for the list of them)
@@ -5219,7 +5241,7 @@ index 1addceb..6b4c9e7 100644
      const close = el("button", "icon settings-close");
      close.type = "button";
      close.setAttribute("aria-label", "Close settings");
-@@ -6447,21 +5929,21 @@ async function openSettings(tab = null, adding = null) {
+@@ -6447,21 +5951,21 @@ async function openSettings(tab = null, adding = null) {
      const head = el("header", "page-head");
      const pane = el("div", "pane");
      page.append(head, pane);
@@ -5246,7 +5268,7 @@ index 1addceb..6b4c9e7 100644
        if (confirming !== key) {
          const button = el("button", "btn danger", action);
          button.type = "button";
-@@ -6476,13 +5958,13 @@ async function openSettings(tab = null, adding = null) {
+@@ -6476,13 +5980,13 @@ async function openSettings(tab = null, adding = null) {
        setTimeout(() => no.focus());
        return [q, no, yes];
      };
@@ -5263,7 +5285,7 @@ index 1addceb..6b4c9e7 100644
            if (!alive()) return;
            data = await api(settingsUrl);
            if (alive()) draw();
-@@ -6491,14 +5973,14 @@ async function openSettings(tab = null, adding = null) {
+@@ -6491,14 +5995,14 @@ async function openSettings(tab = null, adding = null) {
        defaults() {
          const v = data.values;
          pane.append(el("h3", "", "Conversation"));
@@ -5282,7 +5304,7 @@ index 1addceb..6b4c9e7 100644
              // Consent, where asked, precedes persistence: cancelling, Esc or a failed save leave the switch as it was.
              control.setAttribute("aria-checked", String(on));
              control.disabled = true;
-@@ -6515,7 +5997,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6515,7 +6019,7 @@ async function openSettings(tab = null, adding = null) {
                } else {
                  await post("/api/settings", {key, value: enabled});
                }
@@ -5291,7 +5313,7 @@ index 1addceb..6b4c9e7 100644
              finally {
                control.disabled = false;
                if (alive()) pane.querySelector(`.${cls}-setting .switch`)?.focus();
-@@ -6524,7 +6006,8 @@ async function openSettings(tab = null, adding = null) {
+@@ -6524,7 +6028,8 @@ async function openSettings(tab = null, adding = null) {
            let shown = control, detail = words.detail;
            if (!supported) {
              detail = words.restart;
@@ -5301,7 +5323,7 @@ index 1addceb..6b4c9e7 100644
                shown = el("button", "btn", "Restart service…");
                shown.type = "button";
                shown.addEventListener("click", async () => {
-@@ -6533,8 +6016,8 @@ async function openSettings(tab = null, adding = null) {
+@@ -6533,8 +6038,8 @@ async function openSettings(tab = null, adding = null) {
                  shown.disabled = true;
                  try {
                    keepDraft(); saveDrafts(); await window.freehandStorage.flush();
@@ -5312,7 +5334,7 @@ index 1addceb..6b4c9e7 100644
                  finally { shown.disabled = false; }
                });
              } else {
-@@ -6553,9 +6036,9 @@ async function openSettings(tab = null, adding = null) {
+@@ -6553,9 +6058,9 @@ async function openSettings(tab = null, adding = null) {
                option.value = value;
                scope.append(option);
              }
@@ -5324,7 +5346,7 @@ index 1addceb..6b4c9e7 100644
              const scopeCard = card(words.apply, "", scope);
              scopeCard.classList.add(`${cls}-scope`);
              pane.append(scopeCard);
-@@ -6601,7 +6084,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6601,7 +6106,7 @@ async function openSettings(tab = null, adding = null) {
            notifyNote = blocked;
          }
          pane.append(card("When a reply is ready", "A notification, while you are in another window or conversation",
@@ -5333,7 +5355,7 @@ index 1addceb..6b4c9e7 100644
              notifyNote = "";
              if (on && !web) set("notify", "system");
              else if (on) {
-@@ -6629,10 +6112,10 @@ async function openSettings(tab = null, adding = null) {
+@@ -6629,10 +6134,10 @@ async function openSettings(tab = null, adding = null) {
              tools.textContent = "Asking…";
              try {
                const found = await api(`/api/mcp/${encodeURIComponent(server.name)}/tools`);
@@ -5346,7 +5368,7 @@ index 1addceb..6b4c9e7 100644
              }
            });
            const remove = ask(`mcp:${server.name}`, `Remove ${server.name}?`, "Remove", async () => {
-@@ -6646,14 +6129,14 @@ async function openSettings(tab = null, adding = null) {
+@@ -6646,14 +6151,14 @@ async function openSettings(tab = null, adding = null) {
          if (!data.mcp.length) pane.append(el("div", "card empty", "No MCP servers yet."));
          pane.append(el("h3", "", "Add a server"));
          const form = el("form");
@@ -5364,7 +5386,7 @@ index 1addceb..6b4c9e7 100644
            wrap.append(name, node);
            form.append(wrap);
            return node;
-@@ -6673,7 +6156,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6673,7 +6178,7 @@ async function openSettings(tab = null, adding = null) {
            }
          };
          const row = el("div", "row settings-actions");
@@ -5373,7 +5395,7 @@ index 1addceb..6b4c9e7 100644
          if (confirming === "mcp-replace" && taken) {
            row.append(el("span", "ask note", `There is a server named ${mcpDraft.name.trim()} already. Replace it?`));
            const no = el("button", "btn", "Cancel"), yes = el("button", "btn danger", "Replace");
-@@ -6686,20 +6169,22 @@ async function openSettings(tab = null, adding = null) {
+@@ -6686,20 +6191,22 @@ async function openSettings(tab = null, adding = null) {
            row.append(el("button", "btn ink", "Add server"));
          }
          form.append(row);
@@ -5401,7 +5423,7 @@ index 1addceb..6b4c9e7 100644
            if (!skills.length) continue;
            pane.append(el("h3", "", title));
            for (const skill of skills) pane.append(card(skill.name, skill.description || short(skill.path)));
-@@ -6719,7 +6204,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6719,7 +6226,7 @@ async function openSettings(tab = null, adding = null) {
          mark.src = "favicon.svg";
          mark.alt = "";
          const words = el("div");
@@ -5410,7 +5432,7 @@ index 1addceb..6b4c9e7 100644
                       el("span", "", "One loop, one bash tool, and a transcript the model edits itself."));
          hero.append(mark, words);
          pane.append(hero, el("h3", "", "Where things are"));
-@@ -6736,15 +6221,15 @@ async function openSettings(tab = null, adding = null) {
+@@ -6736,15 +6243,15 @@ async function openSettings(tab = null, adding = null) {
        },
      };
  
@@ -5429,7 +5451,7 @@ index 1addceb..6b4c9e7 100644
          b.classList.toggle("on", b.dataset.tab === tab);
          if (b.dataset.tab === tab) b.setAttribute("aria-current", "page");
          else b.removeAttribute("aria-current");
-@@ -6759,11 +6244,11 @@ async function openSettings(tab = null, adding = null) {
+@@ -6759,11 +6266,11 @@ async function openSettings(tab = null, adding = null) {
          }
          return;
        }
@@ -5443,7 +5465,7 @@ index 1addceb..6b4c9e7 100644
        if (extra && window.freehandWorkbench) {
          const more = el("div", "settings-more");
          if (tab === "skills") pane.prepend(more); else pane.append(more);
-@@ -6771,11 +6256,11 @@ async function openSettings(tab = null, adding = null) {
+@@ -6771,11 +6278,11 @@ async function openSettings(tab = null, adding = null) {
        }
      };
      for (const [id, label] of TABS) {
@@ -5457,7 +5479,7 @@ index 1addceb..6b4c9e7 100644
        nav.append(button);
        const option = el("option", "", label);
        option.value = id;
-@@ -6796,7 +6281,7 @@ async function openSettings(tab = null, adding = null) {
+@@ -6796,7 +6303,7 @@ async function openSettings(tab = null, adding = null) {
          draw();
        } catch (error) {
          if (!alive()) return;
@@ -5466,7 +5488,7 @@ index 1addceb..6b4c9e7 100644
          draw();
        } finally { pane.removeAttribute("aria-busy"); }
      };
-@@ -6806,8 +6291,8 @@ async function openSettings(tab = null, adding = null) {
+@@ -6806,8 +6313,8 @@ async function openSettings(tab = null, adding = null) {
    if (data) view.notify = data.values.notify;
  }
  
@@ -5477,7 +5499,7 @@ index 1addceb..6b4c9e7 100644
  }
  
  // ---- wiring -------------------------------------------------------------------------------------------------------
-@@ -6828,10 +6313,15 @@ $("new").querySelector("kbd").textContent = NEW_KEY;
+@@ -6828,10 +6335,15 @@ $("new").querySelector("kbd").textContent = NEW_KEY;
  if (desktop) document.documentElement.classList.add("desktop", desktop.platform === "darwin" ? "mac" : "other");
  
  // Safari/WebKit can emit keyCode 229 with isComposing === false when confirming an IME candidate.
@@ -5496,7 +5518,7 @@ index 1addceb..6b4c9e7 100644
    if (view.settingInput) return;
    window.freehandSuggestions?.editing();
    backlog.at = -1;
-@@ -6840,7 +6330,7 @@ input.addEventListener("input", (event) => {
+@@ -6840,7 +6352,7 @@ input.addEventListener("input", (event) => {
    if (event.inputType === "insertLineBreak") revealLastLine();
    if (input.value) suggest();
  });
@@ -5505,7 +5527,7 @@ index 1addceb..6b4c9e7 100644
    if (composing(event)) return;
    const menu = view.popupItems.length > 0;
    if (!menu && !fileSuggestPending && !event.shiftKey && !event.altKey && !event.metaKey && !event.ctrlKey
-@@ -6867,7 +6357,7 @@ input.addEventListener("keydown", (event) => {
+@@ -6867,7 +6379,7 @@ input.addEventListener("keydown", (event) => {
      event.preventDefault();
    } else if (event.key === "Enter" && !event.shiftKey) {
      event.preventDefault();
@@ -5514,7 +5536,7 @@ index 1addceb..6b4c9e7 100644
    } else if (event.key === "Enter" && event.shiftKey && input.selectionStart === input.selectionEnd) {
      const next = continueList(input.value, input.selectionStart);
      if (!next) return;
-@@ -6881,15 +6371,15 @@ input.addEventListener("keydown", (event) => {
+@@ -6881,15 +6393,15 @@ input.addEventListener("keydown", (event) => {
      revealLastLine();
    }
  });
@@ -5533,7 +5555,7 @@ index 1addceb..6b4c9e7 100644
  let dragDepth = 0;
  document.addEventListener("dragenter", (event) => {
    if (!carriesFiles(event)) return;
-@@ -6908,10 +6398,10 @@ document.addEventListener("drop", (event) => {
+@@ -6908,10 +6420,10 @@ document.addEventListener("drop", (event) => {
    event.preventDefault();                             // never let the window navigate to the file
    dragDepth = 0;
    $("composer").classList.remove("drop");
@@ -5546,7 +5568,7 @@ index 1addceb..6b4c9e7 100644
    if (!view.state || !view.state.busy || view.state.stopping) return;
    const load = sessionLoad;
    setStopping(true);
-@@ -6921,12 +6411,12 @@ const stop = () => {
+@@ -6921,12 +6433,12 @@ const stop = () => {
      notice(err.message);
    });
  };
@@ -5561,7 +5583,7 @@ index 1addceb..6b4c9e7 100644
    input.focus();
  });
  $("new").addEventListener("click", () => {
-@@ -6959,7 +6449,7 @@ function drawSideButtons() {
+@@ -6959,7 +6471,7 @@ function drawSideButtons() {
    const focusWasInside = $("side").contains(document.activeElement);
    $("side").inert = sideHidden;
    $("side").setAttribute("aria-hidden", String(sideHidden));
@@ -5570,7 +5592,7 @@ index 1addceb..6b4c9e7 100644
    $("drawer").inert = overlay;
    if (sideHidden && focusWasInside && !dialog.open) $("menu").focus();
    $("hide-side").title = docked ? `Hide the sidebar (${MOD}B)` : "Close the sidebar";
-@@ -6978,7 +6468,7 @@ $("scrim").addEventListener("click", () => {
+@@ -6978,7 +6490,7 @@ $("scrim").addEventListener("click", () => {
    if (app.classList.contains("nav")) { app.classList.remove("nav"); drawSideButtons(); } else closeDrawer();
  });
  $("settings").addEventListener("click", () => openSettings());
@@ -5579,7 +5601,7 @@ index 1addceb..6b4c9e7 100644
  for (const kind of ["mouseenter", "focus"]) {
    $("service").addEventListener(kind, () => drawService(serviceLimits.name || "", true));
  }
-@@ -6990,6 +6480,13 @@ $("latest").addEventListener("click", () => {
+@@ -6990,6 +6502,13 @@ $("latest").addEventListener("click", () => {
    view.unseenContent = false;
    lastScrollTop = log.scrollTop;
    log.scrollTo({ top: log.scrollHeight, behavior: "smooth" });
@@ -5593,7 +5615,7 @@ index 1addceb..6b4c9e7 100644
  });
  const historyFind = $("history-find");
  historyFind.before(icon("search"));
-@@ -6999,7 +6496,7 @@ $("sessions").addEventListener("scroll", () => {
+@@ -6999,7 +6518,7 @@ $("sessions").addEventListener("scroll", () => {
    if (!page || page.request || page.failed || page.rows.length >= (page.matches ?? 0)) return;
    if (root.scrollHeight - root.clientHeight - root.scrollTop < 160) loadSidebarPage(true);
  }, { passive: true });
@@ -5602,7 +5624,7 @@ index 1addceb..6b4c9e7 100644
  historyFind.addEventListener("input", () => {
    const page = view.sidebar;
    Object.assign(page, { query: historyFind.value, rows: [], pages: 0, matches: undefined, request: null,
-@@ -7009,7 +6506,7 @@ historyFind.addEventListener("input", () => {
+@@ -7009,7 +6528,7 @@ historyFind.addEventListener("input", () => {
    clearTimeout(historyTimer);
    historyTimer = setTimeout(() => { if (view.sidebar === page) loadSidebarPage(); }, 180);
  });
@@ -5611,7 +5633,7 @@ index 1addceb..6b4c9e7 100644
    if (composing(event) || event.defaultPrevented) return;
    if (event.key === "Escape") {
      event.preventDefault();
-@@ -7027,7 +6524,7 @@ $("sidebar-history").addEventListener("keydown", (event) => {
+@@ -7027,7 +6546,7 @@ $("sidebar-history").addEventListener("keydown", (event) => {
    }
  });
  const find = $("find");
@@ -5620,7 +5642,7 @@ index 1addceb..6b4c9e7 100644
    if (on && view.sidebar) { view.sidebar = null; drawSessions(); }
    find.parentNode.hidden = !on;
    if (on) { $("app").classList.add("nav"); drawSideButtons(); find.focus(); find.select(); return; }
-@@ -7054,7 +6551,7 @@ find.addEventListener("input", () => {
+@@ -7054,7 +6573,7 @@ find.addEventListener("input", () => {
      } catch { /* the names already shown stay */ }
    }, 250);
  });
@@ -5629,7 +5651,7 @@ index 1addceb..6b4c9e7 100644
    if (event.key === "Escape") { event.stopPropagation(); search(false); $("input").focus(); }
    if (event.key === "Enter") { event.preventDefault(); $("sessions").querySelector(".row")?.click(); }
    if (event.key === "ArrowDown") { event.preventDefault(); $("sessions").querySelector(".row")?.focus(); }
-@@ -7067,7 +6564,7 @@ for (const node of [log, $("drawer-body")]) {
+@@ -7067,7 +6586,7 @@ for (const node of [log, $("drawer-body")]) {
  log.addEventListener("scroll", followScroll);
  initPanelResize();
  conversationTimeline(log, () => { view.stuck = false; syncLatest(); }, loadThrough);
@@ -5638,7 +5660,7 @@ index 1addceb..6b4c9e7 100644
    const button = event.target.closest("[data-copy], [data-wrap]");
    if (!button) return;
    const block = button.closest(".code");
-@@ -7087,19 +6584,19 @@ $("more").addEventListener("click", () => {
+@@ -7087,19 +6606,19 @@ $("more").addEventListener("click", () => {
    const used = st.context_window ? `${tokens(st.context_tokens)} of ${tokens(st.context_window)} tokens in context`
      : "";
    popMenu($("more"), sessionMenu(view.session, st.title, st, $("more"), [
@@ -5667,7 +5689,7 @@ index 1addceb..6b4c9e7 100644
    if (event.key === "Enter" && !$("title").isContentEditable && !composing(event)) {
      event.preventDefault();
      $("title").click();
-@@ -7110,17 +6607,17 @@ $("title").addEventListener("click", () => {
+@@ -7110,17 +6629,17 @@ $("title").addEventListener("click", () => {
    if (!view.session || title.isContentEditable) return;
    title.contentEditable = "true";
    title.focus();
@@ -5689,7 +5711,7 @@ index 1addceb..6b4c9e7 100644
      if (composing(event)) return;
      if (event.key === "Enter") { event.preventDefault(); title.blur(); }
      if (event.key === "Escape") {                     // the rename is cancelled; the model is not stopped
-@@ -7142,12 +6639,12 @@ $("title").addEventListener("click", () => {
+@@ -7142,12 +6661,12 @@ $("title").addEventListener("click", () => {
  // A message sent meanwhile waits for the project and goes there (ensureSession), and the conversation it opens is
  // left open.
  let folderLoad = 0;
@@ -5704,7 +5726,7 @@ index 1addceb..6b4c9e7 100644
    try { await loading; } catch (error) { failed = error; }
    if (view.opening === loading) view.opening = null;
    if (load !== folderLoad) {                          // another project was chosen since
-@@ -7155,7 +6652,7 @@ const openFolder = guard(async (folder) => {
+@@ -7155,7 +6674,7 @@ const openFolder = guard(async (folder) => {
      return;
    }
    view.going = null;
@@ -5713,7 +5735,7 @@ index 1addceb..6b4c9e7 100644
    // a message sent meanwhile is the page, unless the project did not open: the page is back where it was
    if (!view.session && (failed || !view.sending)) arrive(key, brought, !failed);
    if (failed) throw failed;
-@@ -7166,7 +6663,7 @@ const openFolder = guard(async (folder) => {
+@@ -7166,7 +6685,7 @@ const openFolder = guard(async (folder) => {
  // It is another place when the project did not open (the page is back where it was) or when the service spells its
  // path otherwise (a link). An input left as it was takes the draft of that place. One typed in stays as it is, for
  // it is what is being written, and the draft that was brought is its project's as before.
@@ -5722,7 +5744,7 @@ index 1addceb..6b4c9e7 100644
    const here = draftKey();
    if (here !== key && (view.sending || input.value === brought)) bringDraft();
    else if (here !== key) {
-@@ -7192,23 +6689,23 @@ const newConversation = () => {
+@@ -7192,23 +6711,23 @@ const newConversation = () => {
    drawSideButtons();
    return openFolder(null);
  };
@@ -5752,7 +5774,7 @@ index 1addceb..6b4c9e7 100644
      if (action === "manage") options.unshift({ label: "Add a folder…", value: "" });
      if (!options.length) return toast("No additional folders.");
      path = await choose("Additional folders", "Choose a folder to remove it from @ completion.", options);
-@@ -7216,19 +6713,19 @@ const additionalDirectories = guard(async (action, raw = "") => {
+@@ -7216,19 +6735,19 @@ const additionalDirectories = guard(async (action, raw = "") => {
      remove = Boolean(path);
    }
    if (!path) {
@@ -5776,7 +5798,7 @@ index 1addceb..6b4c9e7 100644
    toast("removed from the sidebar; its sessions are kept");
  });
  $("add-project").addEventListener("click", () => addProject());
-@@ -7236,7 +6733,7 @@ $("new-conversation").addEventListener("click", newConversation);
+@@ -7236,7 +6755,7 @@ $("new-conversation").addEventListener("click", newConversation);
  
  // Typing with nothing to type into (after clicking the conversation, say) writes in the message input, as chat apps
  // do. Not over a control that takes keys of its own, nor in a dialog.
@@ -5785,7 +5807,7 @@ index 1addceb..6b4c9e7 100644
                                                                    "SUMMARY"].includes(node.tagName));
  document.addEventListener("keydown", (event) => {
    if (event.defaultPrevented) return;
-@@ -7258,7 +6755,7 @@ document.addEventListener("keydown", (event) => {
+@@ -7258,7 +6777,7 @@ document.addEventListener("keydown", (event) => {
      else if (app.classList.contains("nav") && sideOver()) { app.classList.remove("nav"); drawSideButtons(); }
      else if (view.drawer) closeDrawer();
      else if (view.shelling) api(at("interrupt"), {}).catch(() => {});
@@ -5794,7 +5816,7 @@ index 1addceb..6b4c9e7 100644
    } else if (dialog.open) {
      // ⌘N or ⌘K behind Settings changed the page under it
    } else if (mod && ((event.key.toLowerCase() === "n" && !event.shiftKey)
-@@ -7288,12 +6785,12 @@ document.addEventListener("keydown", (event) => {
+@@ -7288,12 +6807,12 @@ document.addEventListener("keydown", (event) => {
  // highlight API, so the page itself is not changed, and a match in folded work opens its fold.
  const finder = { ranges: [], at: -1, includeWork: false };
  // Search through inline Markdown, but never join separate paragraphs, lines or messages.
@@ -5809,7 +5831,7 @@ index 1addceb..6b4c9e7 100644
    let text = "";
    function flush() {
      if (!text) return;
-@@ -7312,7 +6809,7 @@ function findTextRanges(query, scope) {
+@@ -7312,7 +6831,7 @@ function findTextRanges(query, scope) {
      nodes.length = 0;
      text = "";
    }
@@ -5818,7 +5840,7 @@ index 1addceb..6b4c9e7 100644
      for (const node of parent.childNodes) {
        if (probe && ranges.length) return;
        if (node.nodeType === Node.TEXT_NODE) {
-@@ -7372,14 +6869,14 @@ function showMatch(reveal = true) {
+@@ -7372,14 +6891,14 @@ function showMatch(reveal = true) {
    $("findcount").textContent = !$("findtext").value ? "" : here ? `${finder.at + 1} of ${finder.ranges.length}`
      : "No matches";
    if (!here || !reveal) return;
@@ -5836,7 +5858,7 @@ index 1addceb..6b4c9e7 100644
      const box = n.getBoundingClientRect();
      if (/auto|scroll/.test(style.overflowY) && n.scrollHeight > n.clientHeight) {
        n.scrollTop += rect.top + rect.height / 2 - box.top - n.clientTop - n.clientHeight / 2;
-@@ -7392,7 +6889,7 @@ function showMatch(reveal = true) {
+@@ -7392,7 +6911,7 @@ function showMatch(reveal = true) {
    view.stuck = false;
    syncLatest();
  }
@@ -5845,7 +5867,7 @@ index 1addceb..6b4c9e7 100644
    if (!finder.ranges.length) return findMatches();
    finder.at = (finder.at + by + finder.ranges.length) % finder.ranges.length;
    showMatch();
-@@ -7417,11 +6914,11 @@ function closeFind() {
+@@ -7417,11 +6936,11 @@ function closeFind() {
    input.focus();
  }
  $("findtext").addEventListener("input", () => { finder.at = 0; findMatches(); });
@@ -5859,7 +5881,7 @@ index 1addceb..6b4c9e7 100644
    finder.includeWork = includeWork;
    const button = $("findscope");
    button.classList.toggle("on", includeWork);
-@@ -7438,7 +6935,7 @@ $("findscope").addEventListener("click", () => {
+@@ -7438,7 +6957,7 @@ $("findscope").addEventListener("click", () => {
      ["Conversation", () => setFindScope(false)],
      ["Include agent work", () => setFindScope(true)],
    ], "find-scopes");
@@ -5868,7 +5890,7 @@ index 1addceb..6b4c9e7 100644
      button.setAttribute("role", "menuitemradio");
      button.setAttribute("aria-checked", String(i === Number(finder.includeWork)));
    });
-@@ -7463,7 +6960,7 @@ document.addEventListener("keydown", (event) => {
+@@ -7463,7 +6982,7 @@ document.addEventListener("keydown", (event) => {
  });
  
  if (desktop && desktop.onCommand) {                   // the application menu's items
@@ -5877,7 +5899,7 @@ index 1addceb..6b4c9e7 100644
      if (dialog.open) {
        if (name === "settings" && dialog.classList.contains("settings")
            && !document.querySelector("dialog.stacked[open]")) dialog.focus();
-@@ -7493,7 +6990,7 @@ document.addEventListener("visibilitychange", () => {
+@@ -7493,7 +7012,7 @@ document.addEventListener("visibilitychange", () => {
  const missing = () => { clearSession(); notice("That session is not here: deleted, or from another machine."); };
  window.addEventListener("hashchange", () => {
    const id = location.hash.slice(1);
@@ -5886,7 +5908,7 @@ index 1addceb..6b4c9e7 100644
    else if (!id && view.session) clearSession();
  });
  
-@@ -7508,18 +7005,18 @@ window.addEventListener("hashchange", () => {
+@@ -7508,18 +7027,18 @@ window.addEventListener("hashchange", () => {
      await loadOverview(folder).catch(() => loadOverview(desktop ? null : undefined));
      if (sessionLoad !== initialLoad || view.session) {
        // Navigation may still be loading; startup must not cancel the person's selection.
