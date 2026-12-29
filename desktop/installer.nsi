@@ -212,9 +212,10 @@ Section "Install"
   ;   electron/freehand-copilot-bridge.exe
   ;   electron/web/                  (the page served by the runtime)
   File /r "${srcdir}\electron\*.*"
-  ; 旧版安装过独立的 freehand.exe、改名前的壳可执行文件和历史 .bak：升级时清掉，安装目录里只保留当前文件。
+  ; 旧版安装过独立的 freehand.exe 与历史 .bak：升级时清掉，安装目录里只保留当前文件。
+  ; 不再 Delete "FreeHand-rs.exe"：Windows 不区分大小写，它与统一运行时 freehand-rs.exe 是同一个文件，
+  ; 会把刚复制进来的运行时删掉（0.2.0.3/0.2.0.4 安装后安装目录缺 freehand-rs.exe 的根因）。
   Delete "$INSTDIR\freehand.exe"
-  Delete "$INSTDIR\FreeHand-rs.exe"
   Delete "$INSTDIR\FreeHand.exe"
   Delete "$INSTDIR\*.bak-*"
 !if "${icon}" != ""
