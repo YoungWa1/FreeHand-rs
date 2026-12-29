@@ -860,3 +860,9 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 版本：`APP_VERSION = 0.2.0.2`，`desktop/package.json` `freehandProductVersion = 0.2.0.2`；`VERSION`/`PRODUCT_VERSION`/Cargo 版本保持 0.2.0。
 - 验证：`fmt`、`clippy -D warnings`、静态门禁、验收门禁（46 实判 / 73 existence / 0 auto-fail，`strict: PASS`）、parity guard、前端 25/25、桌面 46/46、全量 `cargo test --workspace --no-fail-fast` 2,277 passed / 0 failed / 0 ignored（150 个结果集）通过。
 - 发布：安装包 `dist/installer/FreeHand_0.2.0.2_x64-setup.exe` 157,898,104 B（SHA256 `b6b1e3e8a5f5a5887d690232620563a19aa756cb2429262e00a63a63227fdd2a`）、源码包 `dist/freehand-rs-src-0.2.0.2.zip` 10,631,265 B（SHA256 `26c775059faf679fbe23b1c5aa636229df2e8d49609da58d2c28b1d51ef71d35`）；GitHub Release `v0.2.0.2`（台账 340）。
+
+### 7.46 2026-12-29：移除已下线的常驻层模块并发布 v0.2.0.3（台账 341）
+
+- 按用户要求删除常驻层模块（工单/授权/调度 + 回环面板）：对应 crate（100 项测试、约 17k 行）、`freehand-rs` 子命令族、`freehand-extras` 相关测试、桌面壳菜单/面板窗口与测试、设计稿；Cargo workspace 成员 12 → 11；文档按 0.1.6.15 对照收敛。
+- 验证：静态 `#[test]` 2,149（−104；不含 `freehand-gates`，全树 2,160）；全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
+- 发布：安装包 `dist/installer/FreeHand_0.2.0.3_x64-setup.exe` 156,873,221 B（SHA256 `3c24f66ceb0ebadbc771cc87bdf19f6483717f622e01eefe3fa907834ce5808c`）、源码包 `dist/freehand-rs-src-0.2.0.3.zip` 10,309,843 B（SHA256 `1af49db9f258ee77bcf8b25604e32fe6efdcf9b579a2a46da330af712275b1e6`）；GitHub Release `v0.2.0.3`。
