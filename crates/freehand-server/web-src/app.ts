@@ -3057,7 +3057,7 @@ function drawSendButton() {
     send.replaceChildren(icon(stop ? "stop" : "send"));
   }
   send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
-    : busy ? "Queue (Enter)"
+    : busy ? "Send (Enter)"
       : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
         : "Send (Enter)";
   send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
@@ -3441,7 +3441,7 @@ function hint() {
   const busy = view.state && view.state.busy;
   const stopping = busy && view.state && view.state.stopping;
   const left = stopping ? "Stopping…"
-    : busy ? "Enter queues after this session · Esc stops"
+    : busy ? "Enter sends after this session · Esc stops"
     : view.state && view.state.elsewhere ? "Working in another FreeHand-rs window or terminal: followed here as it goes"
       : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
   $("hint").replaceChildren(el("span", "", left));
@@ -4277,7 +4277,7 @@ function waitingNode(entry: any) {
   node.dataset.mode = entry.mode || "";
   if (entry.id) node.dataset.id = entry.id;
   const details = el("details"), summary = el("summary");
-  const how = entry.mode === "queue" ? "Queued for after this session" : "Waiting to be sent";
+  const how = entry.mode === "queue" ? "Sends after this session" : "Waiting to be sent";
   const message = splitMessageFiles(entry.text);
   const preview = message.text.split("\n")[0]
     || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";

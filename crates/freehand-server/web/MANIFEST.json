@@ -9,8 +9,8 @@
     },
     {
       "path": "app.js",
-      "sha256": "927874fae776fa24f1a13cd689252853ee904b52add1339dad7d06f083be1c92",
-      "bytes": 335807,
+      "sha256": "0fe11ff11215bcae5e39c64f230b045a4719db9ef725f327a159f8f36a9b1f1c",
+      "bytes": 335800,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -40,8 +40,8 @@
     },
     {
       "path": "i18n.js",
-      "sha256": "e057b25e69227d104aebdda09f67bbb4033a6bef6b8252a50d385d56a9e1d497",
-      "bytes": 82533,
+      "sha256": "6d828ecf3cccce6edfd7ea9592be5bd4482cf21a672d04e3d092b3ceb81ed81b",
+      "bytes": 82698,
       "local_patch": "patches/web-ui.patch"
     },
     {

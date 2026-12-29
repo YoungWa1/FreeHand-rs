@@ -111,7 +111,7 @@ test("the composer queues by default while the model works, and a queued row off
   assert.ok(!html.includes('id="insert-mode"'), "the composer bar has no queue/insert switch");
   assert.ok(!source.includes("sendMode") && !source.includes("drawInsertMode"), "the old mode switch is gone");
   assert.ok(source.includes('send(view.state && view.state.busy ? "queue" : "steer")'), "the send button and Enter queue while the model works");
-  assert.ok(source.includes("Enter queues after this session · Esc stops"), "the busy hint names the queue default");
+  assert.ok(source.includes("Enter sends after this session · Esc stops"), "the busy hint names the queue default");
   assert.ok(source.includes('el("button", "link", "insert now")'), "a queued row has an insert action");
   assert.ok(source.includes("node.append(details, insert, back)"), "insert sits before take back");
   assert.ok(source.includes('mode: "steer"'), "insert sends the queued message as a steer into the running reply");

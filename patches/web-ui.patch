@@ -25,7 +25,7 @@ index 89edaad..e3a93c6 100644
  #thumbs .image-thumb { position: relative; flex: none; width: 76px; height: 76px; margin: 0; }
  #thumbs .image-preview { display: block; width: 100%; height: 100%; padding: 4px; border: 1px solid var(--hair);
 diff --git a/app.js b/app.js
-index 1addceb..ce14d1e 100644
+index 1addceb..9921cfe 100644
 --- a/app.js
 +++ b/app.js
 @@ -2,9 +2,9 @@
@@ -2283,7 +2283,7 @@ index 1addceb..ce14d1e 100644
    }
    send.title = stop ? (stopping ? "Stopping…" : "Stop (Esc)")
 -    : busy ? "Steer (Enter)"
-+    : busy ? "Queue (Enter)"
++    : busy ? "Send (Enter)"
        : view.state && view.state.elsewhere ? "The model works on this session elsewhere; send once it is done"
          : "Send (Enter)";
    send.setAttribute("aria-label", stop ? (stopping ? "Stopping…" : "Stop") : "Send");
@@ -2595,7 +2595,7 @@ index 1addceb..ce14d1e 100644
 -    : busy ? (view.state && view.state.steer ? `Enter steers · ${MOD}Enter queues · Esc stops`
 -      : `Enter sends for the next step · ${MOD}Enter queues · Esc stops`)
 -    : view.state && view.state.elsewhere ? "Working in another Freehand window or terminal: followed here as it goes"
-+    : busy ? "Enter queues after this session · Esc stops"
++    : busy ? "Enter sends after this session · Esc stops"
 +    : view.state && view.state.elsewhere ? "Working in another FreeHand-rs window or terminal: followed here as it goes"
        : `Enter sends · ${MOD}Enter queues · Shift+Enter new line`;
    $("hint").replaceChildren(el("span", "", left));
@@ -4024,7 +4024,7 @@ index 1addceb..ce14d1e 100644
    if (entry.id) node.dataset.id = entry.id;
    const details = el("details"), summary = el("summary");
 -  const how = entry.mode === "queue" ? "Queued for after this turn" : "Waiting to be sent";
-+  const how = entry.mode === "queue" ? "Queued for after this session" : "Waiting to be sent";
++  const how = entry.mode === "queue" ? "Sends after this session" : "Waiting to be sent";
    const message = splitMessageFiles(entry.text);
    const preview = message.text.split("\n")[0]
      || [...message.files, ...(entry.images || [])].map((file) => file.name).join(", ") || "Attached files";
@@ -5925,7 +5925,7 @@ index b9b09eb..252b906 100644
      params.delete("token");
      const query = params.toString();
 diff --git a/i18n.js b/i18n.js
-index 3e5f48a..2e0682e 100644
+index 3e5f48a..2cbda6c 100644
 --- a/i18n.js
 +++ b/i18n.js
 @@ -11,7 +11,7 @@
@@ -5993,7 +5993,7 @@ index 3e5f48a..2e0682e 100644
      "Revert this file…": "还原此文件…", "Revert entire file": "还原整个文件", "Put them back": "找回改动",
      "The model will be notified with your next message.": "你发送下一条消息时，模型会得知这次操作。",
      "The checkpoint changed. Review the latest changes and try again.": "检查点已更新，请查看最新改动后重试。",
-@@ -207,6 +207,18 @@
+@@ -207,6 +207,20 @@
      "Each new session gets its own local work folder. Files stay when you close the app.":
        "每个新会话都有自己的本地工作目录，关闭应用后文件仍会保留。",
      "/ commands · @ files · ! your own shell": "/ 命令 · @ 文件 · ! 你自己的 shell",
@@ -6009,10 +6009,12 @@ index 3e5f48a..2e0682e 100644
 +    "Enter queues after this session · ⌘Enter inserts · Esc stops": "Enter 当前会话完成后发送 · ⌘Enter 插入 · Esc 停止",
 +    "Enter queues after this session · Ctrl+Enter inserts · Esc stops": "Enter 当前会话完成后发送 · Ctrl+Enter 插入 · Esc 停止",
 +    "Enter queues after this session · Esc stops": "Enter 当前会话完成后发送 · Esc 停止",
++    "Enter sends after this session · Esc stops": "Enter 当前会话完成后发送 · Esc 停止",
++    "Sends after this session": "当前会话完成后发送",
      "Enter steers · ⌘Enter queues · Esc stops": "Enter 引导 · ⌘Enter 排队 · Esc 停止",
      "Enter steers · Ctrl+Enter queues · Esc stops": "Enter 引导 · Ctrl+Enter 排队 · Esc 停止",
      "Enter sends for the next step · ⌘Enter queues · Esc stops": "Enter 下一步读入 · ⌘Enter 排队 · Esc 停止",
-@@ -216,12 +228,14 @@
+@@ -216,12 +230,14 @@
      "Queued messages were not sent; they are back in the input.": "排队消息未发送，已放回输入框。",
      "Steer (Enter)": "引导（Enter）",
      "send; while working, steer": "发送；工作时引导",
@@ -6029,7 +6031,7 @@ index 3e5f48a..2e0682e 100644
      "Worked": "已完成",
      "Back to latest ↓": "回到最新 ↓",
      "What should the model do?": "希望模型做些什么？",
-@@ -282,15 +296,34 @@
+@@ -282,15 +298,34 @@
      [/^Retrying empty reply (\d+\/\d+)$/, "正在重试空回复 $1"],
      [/^Changes since “(.+)”$/, "自“$1”以来的改动"], [/^(\d+) files? · $/, "$1 个文件 · "],
      [/^ since “(.+)”$/, " 自“$1”以来"],
@@ -6068,7 +6070,7 @@ index 3e5f48a..2e0682e 100644
      return null;
    };
    Object.assign(zh, { "No conversations yet": "还没有会话", "No sessions yet": "还没有会话", "High": "高",
-@@ -313,8 +346,8 @@
+@@ -313,8 +348,8 @@
      "Add a key or sign in under Settings → Models.": "请前往 设置 → 模型 添加密钥或登录。",
      "This service does not list its models. Type a model's name to use it.":
        "该服务没有提供模型列表。输入模型名称即可使用。",
@@ -6079,7 +6081,7 @@ index 3e5f48a..2e0682e 100644
      "Your ChatGPT plan": "你的 ChatGPT 订阅", "Continue with ChatGPT": "使用 ChatGPT 登录",
      "Add a key": "添加密钥", "Hide other providers": "收起其他服务商", "saved": "已保存",
      "The model's thinking": "模型的思考过程",
-@@ -327,7 +360,7 @@
+@@ -327,7 +362,7 @@
      "This browser cannot show notifications.": "这个浏览器无法显示通知。",
      "Nothing spent in this period.": "这段时间没有花费。",
      "Open in editor": "在编辑器中打开",
@@ -6088,7 +6090,7 @@ index 3e5f48a..2e0682e 100644
      "Select a shortcut and press new keys. Esc cancels.": "选中一个快捷键后按下新的按键，Esc 取消。",
      "Terminal drawer": "终端抽屉", "Side panel": "侧边面板",
      ["Defaults for new conversations. Existing conversations keep their configuration. Keys stay in Account "
-@@ -371,31 +404,31 @@
+@@ -371,31 +406,31 @@
    });
    // the first things a new person meets: connecting a model, and whether a folder is trusted
    Object.assign(zh, {
@@ -6130,7 +6132,7 @@ index 3e5f48a..2e0682e 100644
    );
    // what the foot of the page says after an action (said with a capital)
    Object.assign(zh, {
-@@ -410,8 +443,8 @@
+@@ -410,8 +445,8 @@
        "部分附件添加失败。请先移除或重新添加失败的文件，再发送消息。",
      "Requires a local file path": "需要本地文件路径",
      "Paths inserted only — file contents are not attached": "仅插入了路径，文件内容没有作为附件",
@@ -6141,7 +6143,7 @@ index 3e5f48a..2e0682e 100644
      "The sign-in could not start": "无法开始登录",
      "Choose a unique modified shortcut. Editing and system shortcuts are reserved.":
        "请选择一个未被占用、带修饰键的快捷键。编辑类和系统快捷键已被保留。",
-@@ -482,7 +515,7 @@
+@@ -482,7 +517,7 @@
        "重启本地服务后即可使用下一问建议。请停止并重新启动 freehand web，然后打开新的地址；仅刷新页面不会更新后端。",
      "Applies after the current turn": "将在当前轮次结束后生效",
      "This conversation and new ones": "当前会话及新会话",
@@ -6150,7 +6152,7 @@ index 3e5f48a..2e0682e 100644
      "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
      "Keys for what you do most. Choose one and press the new keys.": "常用操作的快捷键。点击后按下新的组合键。",
      "The services that run your models. Keys stay on this computer.": "运行模型的服务。密钥只保存在这台电脑上。",
-@@ -494,12 +527,12 @@
+@@ -494,12 +529,12 @@
        "为特定任务准备的说明，任务匹配时模型会读取。",
      "Shared personal skills (read-only)": "共享的个人技能（只读）",
      "What your conversations cost, estimated from the tokens they used.": "根据用量估算的会话花费。",
@@ -6167,7 +6169,7 @@ index 3e5f48a..2e0682e 100644
      "Sign in or save a key once; every connection to that service uses it. Keys stay on this computer.":
        "登录或保存一次密钥，连接该服务的所有连接都会使用它。密钥保存在本机。",
      "Accounts and keys": "账户与密钥", "More providers": "更多服务商", "Fewer providers": "收起服务商",
-@@ -513,8 +546,8 @@
+@@ -513,8 +548,8 @@
      "Remove the saved key?": "移除已保存的密钥？", "key removed": "密钥已移除",
      "Pick another service below with Make default. Conversations already open keep the one they started with.":
        "可在下方用“设为默认”换一个服务。已打开的会话继续使用它开始时的服务。",
@@ -6178,7 +6180,7 @@ index 3e5f48a..2e0682e 100644
      "As text, as a title you can open, or not at all":
        "显示为文字、可展开的标题，或不显示",
      "Open files in": "打开文件方式", "The editor that Open in editor uses": "“在编辑器中打开”使用的编辑器",
-@@ -543,6 +576,13 @@
+@@ -543,6 +578,13 @@
      "Nothing to commit": "没有可提交的内容", "now": "刚刚", "Git actions": "Git 操作",
      "Close (Esc)": "关闭（Esc）", "Show": "显示", "Sort by": "排序",
      "View options and actions": "显示选项与操作", "Folder actions": "文件夹操作", "Filter this folder": "筛选当前文件夹",
@@ -6192,7 +6194,7 @@ index 3e5f48a..2e0682e 100644
    });
    patterns.push(
      [/^(\d+)% left$/, "剩余 $1%"], [/^Resets in (.+)$/, "$1 后重置"], [/^(\d+)h limit$/, "$1 小时限额"],
-@@ -569,17 +609,279 @@
+@@ -569,17 +611,279 @@
      [/^Not written yet\. Write (.+) and the model reads it at the start of every conversation\.$/,
        "尚未创建。写好 $1 后，模型会在每个会话开始时读取。"],
    );
@@ -6478,7 +6480,7 @@ index 3e5f48a..2e0682e 100644
      for (const root of regions) {
        if (!root.isConnected) continue;
        // A closed drawer keeps its previews mounted. Opening it updates the header and schedules another pass.
-@@ -588,8 +890,17 @@
+@@ -588,8 +892,17 @@
        while (walker.nextNode()) {
          const node = walker.currentNode;
          if (node.parentElement?.closest(excluded)) continue;
@@ -6498,7 +6500,7 @@ index 3e5f48a..2e0682e 100644
          const translated = translate(source);
          if (!translated) continue;
          originals.set(node, source);
-@@ -602,14 +913,21 @@
+@@ -602,14 +915,21 @@
            const originalKey = "data-i18n-" + key;
            const now = node.getAttribute(key);
            let original = node.getAttribute(originalKey) || now;
@@ -6524,7 +6526,7 @@ index 3e5f48a..2e0682e 100644
          }
        }
      }
-@@ -617,10 +935,18 @@
+@@ -617,10 +937,18 @@
      observer.takeRecords();
      pending.clear();
    }
@@ -6545,7 +6547,7 @@ index 3e5f48a..2e0682e 100644
        if (root) { pending.add(root); continue; }
        // A turn can arrive with its summary and footer already inside it.
        for (const node of addedNodes) {
-@@ -629,17 +955,18 @@
+@@ -629,17 +957,18 @@
          for (const child of node.querySelectorAll(roots)) pending.add(child);
        }
      }
