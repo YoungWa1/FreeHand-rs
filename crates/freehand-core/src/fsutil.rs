@@ -181,8 +181,8 @@ pub fn restrict_owner(path: &Path, directory: bool) {
 }
 
 /// [`restrict_owner`], reporting whether the restriction is now in place. A caller that caches "already
-/// narrowed" (the SuperAgent wrapper's `restrict_once`) must only remember a success, so a transient `icacls`
-/// or chmod failure is retried on the next call instead of being treated as done.
+/// narrowed" must only remember a success, so a transient `icacls` or chmod failure is retried on the next
+/// call instead of being treated as done.
 pub fn try_restrict_owner(path: &Path, directory: bool) -> bool {
     // A failure here leaves credentials or the bearer token readable by other accounts, so it must not be
     // swallowed: report it on stderr (the callers also keep their own behaviour when the ACLs stay inherited).

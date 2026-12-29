@@ -643,7 +643,6 @@ dependencies = [
  "freehand-core",
  "freehand-routing",
  "freehand-session",
- "freehand-superagent",
  "serde",
  "serde_json",
 ]
@@ -721,23 +720,6 @@ dependencies = [
  "regex",
  "serde_json",
  "sha2",
-]
-
-[[package]]
-name = "freehand-superagent"
-version = "0.2.0"
-dependencies = [
- "axum",
- "freehand-agent",
- "freehand-core",
- "freehand-routing",
- "freehand-session",
- "rand 0.8.8",
- "rusqlite",
- "serde",
- "serde_json",
- "sha2",
- "tokio",
 ]
 
 [[package]]

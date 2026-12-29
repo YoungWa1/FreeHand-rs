@@ -126,7 +126,7 @@ const FILE_LENGTH_ALLOWLIST: &str = "crates/freehand-gates/file-length-allowlist
 
 /// A file the gate counts: `crates/**/*.rs` minus the `tests/` directories and the `tests.rs` modules, which are
 /// fixtures rather than shipped code. `src/bin/` binaries stay in scope even when one of them is a test double
-/// (`freehand-superagent/src/bin/fake_worker.rs`): they are compiled into the crate, and excluding the whole
+/// (e.g. the Copilot bridge binary): they are compiled into the crate, and excluding the whole
 /// directory would let a real binary grow unnoticed.
 fn is_production_file(relative: &str) -> bool {
     let file_name = relative.rsplit('/').next().unwrap_or(relative);

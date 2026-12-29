@@ -9,7 +9,6 @@ import * as path from "node:path";
 import * as recovery from "./recovery";
 import { install as installDevelopmentProtocol } from "./development";
 import { ensureExtrasConfig } from "./extras-config";
-import { createSuperagentUi } from "./superagent-ui";
 import { createNotices, type NoticeNote } from "./notice";
 import {
   AUTO_CHECK_KEY,
@@ -290,7 +289,6 @@ let restarting: Promise<void> | null = null;
 let serviceStale = false;
 let address: string | null = null;
 let allowedOrigin: string | null = null;
-const superagentUi = createSuperagentUi({ mainWindow: () => win, findBinary: () => serviceBin ?? findFreehand(), serviceHome, t });
 
 // While the app is open it keeps the server alive and recovers it if it stops answering.
 function keepServer(bin: string): void {
@@ -506,7 +504,6 @@ function buildMenu(): void {
         { role: "togglefullscreen" },
       ],
     },
-    superagentUi.menuItem(),
     { role: "windowMenu" },
     {
       label: t("Help", "帮助"),
