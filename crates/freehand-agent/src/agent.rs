@@ -16,9 +16,9 @@ use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
 use crate::journal::{journal_event, write_result};
-use crate::meta;
 use crate::transcript::{save_meta, save_meta_at, save_transcript, TranscriptStore};
 use crate::turn::{self, ModelClient, TurnCtx, TurnEnd};
+use crate::{item::ItemKind, meta};
 pub(crate) use freehand_core::py::py_str_opt as py_str;
 
 /// `agent.Agent.interrupted`: what a tool call that the person interrupted is answered with, so the transcript stays valid.
@@ -97,7 +97,7 @@ pub fn latest_deadline(items: &[Value]) -> Option<Value> {
         .iter()
         .rev()
         .find(|item| {
-            item.get("type").and_then(Value::as_str) == Some("reasoning_deadline")
+            ItemKind::of(item) == ItemKind::ReasoningDeadline
                 && item.get("deadline").is_some_and(freehand_core::py::truthy)
         })
         .cloned()
@@ -1466,12 +1466,12 @@ fn open_calls(items: &[Value], provider: &str) -> Vec<Option<String>> {
             .filter(|item| item.get("role").and_then(Value::as_str) == Some("user"))
             .filter_map(|item| item.get("content").and_then(Value::as_array))
             .flatten()
-            .filter(|part| part.get("type").and_then(Value::as_str) == Some("tool_result"))
+            .filter(|part| ItemKind::of(part) == ItemKind::ToolResult)
             .filter_map(|part| part.get("tool_use_id").and_then(Value::as_str))
             .collect(),
         _ => items
             .iter()
-            .filter(|item| item.get("type").and_then(Value::as_str) == Some("function_call_output"))
+            .filter(|item| ItemKind::of(item) == ItemKind::FunctionCallOutput)
             .filter_map(|item| item.get("call_id").and_then(Value::as_str))
             .collect(),
     };
@@ -1494,7 +1494,7 @@ fn open_calls(items: &[Value], provider: &str) -> Vec<Option<String>> {
                     continue;
                 }
                 for part in item.get("content").and_then(Value::as_array).into_iter().flatten() {
-                    if part.get("type").and_then(Value::as_str) != Some("tool_use") {
+                    if ItemKind::of(part) != ItemKind::ToolUse {
                         continue;
                     }
                     let id = part.get("id").and_then(Value::as_str);
@@ -1504,7 +1504,7 @@ fn open_calls(items: &[Value], provider: &str) -> Vec<Option<String>> {
                 }
             }
             _ => {
-                if item.get("type").and_then(Value::as_str) != Some("function_call") {
+                if ItemKind::of(item) != ItemKind::FunctionCall {
                     continue;
                 }
                 let id = item.get("call_id").and_then(Value::as_str);

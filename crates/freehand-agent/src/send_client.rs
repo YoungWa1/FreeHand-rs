@@ -22,6 +22,7 @@ use freehand_providers::send::{self, ReqwestHttp, SendConfig, StreamObserver};
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
 
+use crate::item::ItemKind;
 use crate::turn::{self, digest_with, Digest, ModelClient, ModelFailure, ModelReply};
 
 /// The transport resources a session owns for as long as the session itself lives.
@@ -401,7 +402,7 @@ impl ModelClient for SendClient {
                 }
                 let mut content = vec![json!({"type": "text", "text": text})];
                 for image in images {
-                    if image.get("type").and_then(Value::as_str) == Some("input_image") {
+                    if ItemKind::of(image) == ItemKind::InputImage {
                         content.push(json!({
                             "type": "image_url",
                             "image_url": {"url": image.get("image_url").cloned().unwrap_or(Value::Null)},

@@ -13,6 +13,7 @@ pub mod compaction;
 mod failover;
 pub mod failure_text;
 pub mod hooks;
+pub mod item;
 pub mod journal;
 pub mod meta;
 pub mod progress;

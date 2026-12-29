@@ -42,7 +42,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::agent::PendingMessage;
 use crate::transcript::{self, TranscriptStore};
-use crate::{bash, compaction, journal, meta, progress, statusline};
+use crate::{bash, compaction, item::ItemKind, journal, meta, progress, statusline};
 use freehand_core::py::truthy as py_truthy;
 
 mod recovery;
@@ -1307,15 +1307,11 @@ fn refusal_details(reply: &ModelReply) -> Option<Value> {
         return Some(details.clone());
     }
     for item in &reply.items {
-        if item.get("type").and_then(Value::as_str) != Some("message") {
+        if ItemKind::of(item) != ItemKind::Message {
             continue;
         }
         let parts = item.get("content").and_then(Value::as_array);
-        if parts.is_some_and(|parts| {
-            parts
-                .iter()
-                .any(|part| part.get("type").and_then(Value::as_str) == Some("refusal"))
-        }) {
+        if parts.is_some_and(|parts| parts.iter().any(|part| ItemKind::of(part) == ItemKind::Refusal)) {
             return Some(json!({"type": "refusal"}));
         }
     }

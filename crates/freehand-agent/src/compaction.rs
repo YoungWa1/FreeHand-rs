@@ -29,6 +29,7 @@ use serde_json::{json, Map, Value};
 use freehand_core::hash::sha256_hex;
 use freehand_core::tokens::py_json_dumps_sorted;
 
+use crate::item::ItemKind;
 use crate::transcript::write_json;
 
 /// `compaction.PREFIX`: the marker that turns a user message into a carried-forward summary.
@@ -348,10 +349,10 @@ fn user_message(provider: &str, content: &str) -> Value {
 fn calls_and_results(item: &Value) -> (Vec<Value>, Vec<Value>) {
     let mut calls = Vec::new();
     let mut results = Vec::new();
-    if item.get("type").and_then(Value::as_str) == Some("function_call") {
+    if ItemKind::of(item) == ItemKind::FunctionCall {
         calls.push(item.get("call_id").cloned().unwrap_or(Value::Null));
     }
-    if item.get("type").and_then(Value::as_str) == Some("function_call_output") {
+    if ItemKind::of(item) == ItemKind::FunctionCallOutput {
         results.push(item.get("call_id").cloned().unwrap_or(Value::Null));
     }
     if item.get("role").and_then(Value::as_str) == Some("tool") {

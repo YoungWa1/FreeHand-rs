@@ -105,12 +105,12 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 
 ## 当前状态
 
-- 测试：树内 `#[test]` 函数 2,155 个（不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,166；由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-29 清理后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,174 passed / 0 failed / 0 ignored**（138 个测试结果集；宿主 `FREEHAND_ENCRYPT_AUTH=1`）；
+- 测试：树内 `#[test]` 函数 2,157 个（不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,168；由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-29 清理后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,174 passed / 0 failed / 0 ignored**（138 个测试结果集；宿主 `FREEHAND_ENCRYPT_AUTH=1`）；
   2026-12-27 上游 0.2.0 同步后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,277 passed / 0 failed / 0 ignored**（150 个测试结果集；无可用 window station 时 Electron 桌面冒烟按 allow-list 打印 `SKIP` 后通过，一条 Unix-only 回归在 Windows 跳过）；此前 2026-12-25 源码级审查 F1–F5 修复新增 17 项回归（core +3、server +10 等），变更 crate 定向测试 **618 passed / 0 failed / 0 ignored**（47 个测试结果集），同日全量 `cargo test --workspace --no-fail-fast` 实跑 **2,074 passed / 1 failed / 0 ignored**（143 个测试结果集；唯一失败为无 GUI 自动化会话下 `freehand-cli` 桌面冒烟 `four_entry_smoke::entry_desktop_window_opens_and_the_backend_outlives_it` 的 Electron 启动环境限制 `0x80000003`，见 `docs/25`）；`fmt`/`clippy -D warnings`/静态门禁/验收门禁/parity guard 通过。2026-12-24 基线：`cargo test --workspace --no-fail-fast` 实跑 **2,058 passed / 0 failed / 0 ignored**（142 个测试结果集；清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH` 后实跑）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
   **37/37**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
   `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（119 条：46 条实判 auto-pass + 73 条 existence 证据档 + 0 manual，0 auto-fail；2026-12-27 把 21 条 existence 升级为真实进程实判；A-M9-06 在 0.2.0 同步后曾回退 manual，2026-12-28 用 0.2.0 parity 报告恢复 auto-pass）与 parity guard 通过。
-  （静态 `#[test]` 计数 2,155 = 2026-12-27 上游 0.2.0 同步后的 2,253 − 2026-12-29 清理的 104 项 + 审批门回归 2 项 + 本轮安全/版本/配置视图回归 4 项；此口径不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,166。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  （静态 `#[test]` 计数 2,157 = 2026-12-27 上游 0.2.0 同步后的 2,253 − 2026-12-29 清理的 104 项 + 审批门回归 2 项 + 本轮安全/版本/配置视图/条目视图回归 6 项；此口径不含 `freehand-gates` 的 11 个开发者工具测试，含 gates 全树 2,168。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
   `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试（→ 2,030）；2026-12-24 迭代新增 18 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI 上下文压缩 slam 3、`live` `transcript_edit` 转发 1、google_auth 2、bash 输出脱敏 1、审查修复回归 4）；2026-12-25 F1–F5 回归 +17（→ 2,047）。）
 - 等价性证据（2026-12-28，0.2.0）：`parity/reports/parity-0.2.0-2026-12-28.json` 记录了在 Windows 上用上游 0.2.0 重录的差分结果：
