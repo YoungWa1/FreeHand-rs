@@ -9,6 +9,8 @@
 //! `rm` is upstream's: permanent deletion after a `[y/N]` question (or immediately with `-y`), and the call trace is
 //! removed with the session. It is *not* the interactive trash: `freehand gc` does not bring it back.
 
+use freehand_core::keys as k;
+
 use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 
@@ -188,7 +190,7 @@ fn export_markdown(dir: &Path) -> String {
         .and_then(Value::as_str)
         .filter(|value| !value.is_empty())
         .unwrap_or("openai-responses");
-    let model = cfg.get("model").map(json_str).unwrap_or_default();
+    let model = cfg.get(k::MODEL).map(json_str).unwrap_or_default();
     let mut out: Vec<String> = vec![
         format!("# {heading}"),
         String::new(),

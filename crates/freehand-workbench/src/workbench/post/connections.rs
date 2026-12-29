@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -199,7 +201,7 @@ pub(crate) fn validate_connection(config: Option<&Value>) -> Result<Map<String, 
         .get("provider")
         .and_then(Value::as_str)
         .unwrap_or("openai-responses");
-    let auth = config.get("auth").and_then(Value::as_str).unwrap_or("auto");
+    let auth = config.get(k::AUTH).and_then(Value::as_str).unwrap_or("auto");
     if auth == "none" && provider == "anthropic" {
         return Err(py_bad(
             "Anthropic Messages currently requires an API key; use an API-key connection.",
@@ -208,7 +210,7 @@ pub(crate) fn validate_connection(config: Option<&Value>) -> Result<Map<String, 
     // `connections.validate`: Copilot is the official SDK sign-in, not an API of the
     // person's own. Every clause is checked, because each one is a setting that would turn it into such an API.
     if provider == "copilot" {
-        let mode = config.get("auth").and_then(Value::as_str);
+        let mode = config.get(k::AUTH).and_then(Value::as_str);
         let official_base = config
             .get("api_base")
             .and_then(Value::as_str)
@@ -216,9 +218,9 @@ pub(crate) fn validate_connection(config: Option<&Value>) -> Result<Map<String, 
             .trim_end_matches('/')
             == "https://api.githubcopilot.com";
         let clean = matches!(mode, None | Some("auto"))
-            && !py_truthy(config.get("gateway"))
-            && !py_truthy(config.get("request_extra"))
-            && !py_truthy(config.get("max_output_tokens"))
+            && !py_truthy(config.get(k::GATEWAY))
+            && !py_truthy(config.get(k::REQUEST_EXTRA))
+            && !py_truthy(config.get(k::MAX_OUTPUT_TOKENS))
             && official_base;
         if !clean {
             return Err(py_bad("Copilot uses the official SDK sign-in, not a custom API."));
@@ -227,12 +229,12 @@ pub(crate) fn validate_connection(config: Option<&Value>) -> Result<Map<String, 
     // Vertex AI: signed by the Google Cloud sign-in, and Claude there lives at a project/location address
     // (`connections.validate`).
     if auth == "google" {
-        if !matches!(provider, "openai-chat" | "anthropic") || py_truthy(config.get("gateway")) {
+        if !matches!(provider, "openai-chat" | "anthropic") || py_truthy(config.get(k::GATEWAY)) {
             return Err(py_bad(
                 "The Google Cloud sign-in is for Vertex AI's Chat Completions or Claude.",
             ));
         }
-        let base = config.get("api_base").and_then(Value::as_str).unwrap_or_default();
+        let base = config.get(k::API_BASE).and_then(Value::as_str).unwrap_or_default();
         if provider == "anthropic" && !vertex_address(base) {
             return Err(py_bad(
                 "Claude on Vertex AI is reached at https://aiplatform.googleapis.com/v1/projects/<project>/\
@@ -241,7 +243,7 @@ pub(crate) fn validate_connection(config: Option<&Value>) -> Result<Map<String, 
         }
     }
     if auth == "chatgpt" {
-        let official = !py_truthy(config.get("gateway"))
+        let official = !py_truthy(config.get(k::GATEWAY))
             && config
                 .get("api_base")
                 .and_then(Value::as_str)
@@ -254,7 +256,7 @@ pub(crate) fn validate_connection(config: Option<&Value>) -> Result<Map<String, 
             ));
         }
     }
-    if let Some(base) = config.get("api_base").cloned() {
+    if let Some(base) = config.get(k::API_BASE).cloned() {
         // `connections.validate`: an address still carrying `{region}`/`{resource}`/`{project}` is refused before it
         // is stored, because only the person knows what fills it.
         if base.as_str().is_some_and(|text| text.contains('{')) {
@@ -472,7 +474,7 @@ pub(crate) fn config_model(config: &Map<String, Value>, provider: Option<&str>) 
         .any(|(name, model)| *name == provider && model.is_some())
 }
 
-/// `config.get("provider") or providers.RESPONSES`.
+/// `config.get(k::PROVIDER) or providers.RESPONSES`.
 pub(crate) fn config_provider(config: &Map<String, Value>) -> String {
     config
         .get("provider")
@@ -580,7 +582,7 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .is_some()
-        || py_truthy(config.get("gateway"));
+        || py_truthy(config.get(k::GATEWAY));
     if !shares_variable && cid != "current" {
         config.insert(
             "api_key_env".into(),
@@ -605,7 +607,7 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
             .and_then(Value::as_object)
             .and_then(|gateway| gateway.get("api_key_env"))
             .and_then(Value::as_str)
-            .or_else(|| config.get("api_key_env").and_then(Value::as_str))
+            .or_else(|| config.get(k::API_KEY_ENV).and_then(Value::as_str))
             .unwrap_or(provider_env)
             .to_string();
         set_api_key(&home, &env, key.as_deref())?;

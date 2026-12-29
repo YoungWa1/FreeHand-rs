@@ -17,6 +17,8 @@
 //! The `_no_stream_options` flag is agent state upstream; the Rust signature is `(items, cfg, tools)`, so it rides in
 //! `cfg["no_stream_options"]`. Every fixture case carries the flag explicitly for that reason.
 
+use freehand_core::keys as k;
+
 use freehand_providers::chat::{
     effort, is_done, mark_anthropic_cache, merge_stream_list, request_body, require_api_base, sends_reasoning,
     stream_failure, stream_finish_reason, stream_reasoning, stream_text, target, url, ChatTarget, StreamState,
@@ -59,7 +61,7 @@ fn chat_target_matches_python_case_by_case() {
     for case in fixtures["cases"].as_array().unwrap() {
         let cfg = &case["cfg"];
         let wanted = &case["target"];
-        let actual: ChatTarget = target(cfg.get("api_base"), cfg.get("model"));
+        let actual: ChatTarget = target(cfg.get(k::API_BASE), cfg.get(k::MODEL));
         assert_eq!(actual.host, wanted["host"].as_str().unwrap(), "host");
         assert_eq!(actual.raw, wanted["raw"].as_str().unwrap(), "raw");
         assert_eq!(actual.slug, wanted["slug"].as_str().unwrap(), "slug");

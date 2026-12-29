@@ -1,6 +1,6 @@
 //! The turn side of the controller: sending, steering, interrupting and the tool gate.
 
-use super::*;
+use {super::*, freehand_core::keys as k};
 
 /// `osutil.NO_BASH`: why a turn cannot start on Windows without Git Bash. Same sentence `cli.windows_problem`
 /// prints (`freehand-cli`); duplicated because that crate's copy is private.
@@ -734,11 +734,11 @@ impl Controller {
 /// `auth.json` modification time (a `login` during the session changes it).
 fn turn_client_key(cfg: &Value, session_id: &str, auth_json: &Path) -> String {
     let mut key = json!({
-        "provider": cfg.get("provider"),
-        "model": cfg.get("model"),
-        "api_base": cfg.get("api_base"),
-        "api_key_env": cfg.get("api_key_env"),
-        "auth": cfg.get("auth"),
+        "provider": cfg.get(k::PROVIDER),
+        "model": cfg.get(k::MODEL),
+        "api_base": cfg.get(k::API_BASE),
+        "api_key_env": cfg.get(k::API_KEY_ENV),
+        "auth": cfg.get(k::AUTH),
         "session_id": session_id,
     })
     .to_string();
@@ -1578,7 +1578,7 @@ mod tests {
         let mut cfg = json!({ "context_prompt": "old", "model": "m" });
         let settings = serde_json::Map::new();
         apply_live_context_prompt(&mut cfg, &settings);
-        assert!(cfg.get("context_prompt").is_none());
+        assert!(cfg.get(k::CONTEXT_PROMPT).is_none());
         assert_eq!(cfg["model"], "m");
     }
 

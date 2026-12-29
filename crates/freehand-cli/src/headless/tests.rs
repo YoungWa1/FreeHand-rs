@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 /// `A-M4-05`: the 40000 cut counts characters, so a two-character-per-ASCII text cuts at 40000 and a Chinese
@@ -29,14 +31,14 @@ fn new_config_defaults_the_model_by_provider() {
     let settings = Map::new();
     let cfg = new_config(Path::new("."), false, &Map::new(), &settings, false);
     assert_eq!(
-        cfg.get("model"),
+        cfg.get(k::MODEL),
         Some(&Value::String(freehand_session::presets::DEFAULT_MODEL.to_string()))
     );
     let mut overrides = Map::new();
     overrides.insert("provider".into(), Value::String("anthropic".into()));
     let cfg = new_config(Path::new("."), false, &overrides, &settings, false);
     assert_eq!(
-        cfg.get("model"),
+        cfg.get(k::MODEL),
         Some(&Value::String(
             freehand_session::presets::DEFAULT_ANTHROPIC_MODEL.to_string()
         ))

@@ -3,6 +3,8 @@
 
 /// The five `--model/--effort/--provider/--api-base/--api-key-env` values as `config.json` spells them, keeping only
 /// the ones actually given (`cli.main`: `if v`, so `--api-base ""` is dropped).
+use freehand_core::keys as k;
+
 pub(crate) fn interactive_overrides(cli: &crate::Cli) -> serde_json::Map<String, serde_json::Value> {
     let mut overrides = serde_json::Map::new();
     let mut put = |key: &str, value: &Option<String>| {
@@ -149,7 +151,7 @@ pub(crate) fn mcp_servers(
     settings: &serde_json::Map<String, serde_json::Value>,
 ) -> serde_json::Map<String, serde_json::Value> {
     let mut known = serde_json::Map::new();
-    let Some(found) = settings.get("mcp_servers").and_then(serde_json::Value::as_object) else {
+    let Some(found) = settings.get(k::MCP_SERVERS).and_then(serde_json::Value::as_object) else {
         return known;
     };
     for (name, spec) in found {

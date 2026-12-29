@@ -14,6 +14,8 @@
 //! Rust's `Command` has no timeout of its own, so the wait is a poll loop and a timeout kills the process tree
 //! (`bash::kill_tree`), which is the same shape as `subprocess.run(timeout=…)` on Windows.
 
+use freehand_core::keys as k;
+
 use std::fs::{File, OpenOptions};
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
@@ -271,8 +273,8 @@ pub fn status_line_spec(raw: &Value) -> Option<StatusLineSpec> {
 
 /// `hooks.status_line_command` over already parsed settings: the `status_line` command, else `footer_command`.
 pub fn status_line_spec_from_settings(settings: &Value) -> Option<StatusLineSpec> {
-    status_line_spec(settings.get("status_line").unwrap_or(&Value::Null))
-        .or_else(|| status_line_spec(settings.get("footer_command").unwrap_or(&Value::Null)))
+    status_line_spec(settings.get(k::STATUS_LINE).unwrap_or(&Value::Null))
+        .or_else(|| status_line_spec(settings.get(k::FOOTER_COMMAND).unwrap_or(&Value::Null)))
 }
 
 /// `hooks.status_line_command`: read `config.json` and pick the user's status-line command.

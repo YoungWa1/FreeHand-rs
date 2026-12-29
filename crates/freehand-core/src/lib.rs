@@ -31,7 +31,7 @@ pub mod tokens;
 pub mod tools;
 pub mod win;
 
-pub use config::{default_config, Config};
+pub use config::{default_config, keys, Config, Settings};
 pub use paths::{compare_key, normalize_path, resolve as resolve_path, same_path, strip_verbatim};
 pub use pricing::{
     base_model, harbor_cost, lookup as lookup_pricing, round6, table_cost, Cost, Pricing, Rates, Usage, HARBOR,

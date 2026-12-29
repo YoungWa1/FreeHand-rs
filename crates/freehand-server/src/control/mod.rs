@@ -60,7 +60,7 @@ use crate::http::reply;
 use crate::hub::Hub;
 use crate::sse::Session;
 pub(crate) use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
-use freehand_core::py::truthy_opt as truthy;
+use freehand_core::{keys as k, py::truthy_opt as truthy};
 
 /// `server.Hub.projects`: projects listed in the sidebar, and sessions sent for each, at first.
 pub const MAX_LISTED: usize = 60;
@@ -729,7 +729,7 @@ impl Controller {
     /// `mcp_refresh` note. Every other message passes through unchanged.
     fn prepared_message(&self, agent: &Agent, message: String) -> String {
         if self.fresh.swap(false, Ordering::SeqCst) {
-            let trusted = agent.cfg.get("project_instructions") != Some(&Value::Bool(false));
+            let trusted = agent.cfg.get(k::PROJECT_INSTRUCTIONS) != Some(&Value::Bool(false));
             let names = self.mcp_names.lock().unwrap_or_else(PoisonError::into_inner).clone();
             let own = format!("{} mcp", freehand_session::skills::own_command());
             let block = freehand_session::skills::context_block(&self.cwd, 40000, trusted, names.as_deref(), &own);
@@ -749,7 +749,7 @@ impl Controller {
         if !self.on_disk {
             return self.log.state();
         }
-        // `control.Controller.turn`: `session.model_efforts(cfg, self.pending.get("model") or cfg.get("model"))` — a model
+        // `control.Controller.turn`: `session.model_efforts(cfg, self.pending.get("model") or cfg.get(k::MODEL))` — a model
         // chosen mid-turn is what the effort list is for, even before the turn ends.
         let pending_model = {
             let runtime = self.lock_runtime();
@@ -912,7 +912,7 @@ impl Controller {
         }
     }
 
-    /// `control.Controller.invalidate_suggestion`: `self.agent.cfg.get("next_question") is not True` disables the feature as a whole.
+    /// `control.Controller.invalidate_suggestion`: `self.agent.cfg.get(k::NEXT_QUESTION) is not True` disables the feature as a whole.
     fn next_question(&self) -> bool {
         config_of(&self.dir).get("next_question") == Some(&Value::Bool(true))
     }
@@ -1509,7 +1509,7 @@ fn model_changes(config: &Map<String, Value>, model: &str) -> Map<String, Value>
             .get("model_defaults")
             .and_then(|defaults| defaults.get("context_window"))
             .filter(|window| truthy(Some(window)))
-            .or_else(|| config.get("context_window"))
+            .or_else(|| config.get(k::CONTEXT_WINDOW))
             .cloned()
             .unwrap_or(Value::Null);
         changed.insert("context_window".to_string(), window);
@@ -1544,7 +1544,7 @@ fn model_changes(config: &Map<String, Value>, model: &str) -> Map<String, Value>
     {
         changed.insert(
             "context_window".to_string(),
-            config.get("context_window").cloned().unwrap_or(Value::Null),
+            config.get(k::CONTEXT_WINDOW).cloned().unwrap_or(Value::Null),
         );
     }
     changed
@@ -1735,7 +1735,7 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
     let auth_json = hub.auth_json.clone().unwrap_or_else(freehand_session::paths::auth_json);
     let efforts = freehand_session::models::model_efforts_with(&fresh_map, None, &cache);
     let mut connection_names = Map::new();
-    if let Some(Value::Object(connections)) = settings.get("connections") {
+    if let Some(Value::Object(connections)) = settings.get(k::CONNECTIONS) {
         for (cid, profile) in connections {
             if let Some(name) = profile.get("name").and_then(Value::as_str) {
                 connection_names.insert(cid.clone(), Value::String(name.to_string()));
@@ -1785,7 +1785,7 @@ pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<Str
 
 /// `Hub.ready` (`server.Hub.ready`): whether a new session has something to sign its calls with.
 fn ready(hub: &Hub, settings: &Map<String, Value>, fresh: &Map<String, Value>) -> bool {
-    if truthy(settings.get("gateway")) {
+    if truthy(settings.get(k::GATEWAY)) {
         return true;
     }
     // `session.credentials_problem`'s Copilot arm is `copilot.ready()`, and
@@ -1793,7 +1793,7 @@ fn ready(hub: &Hub, settings: &Map<String, Value>, fresh: &Map<String, Value>) -
     // collapse into one question here: is the official runtime signed in under this hub's home?
     let provider = fresh
         .get("provider")
-        .or_else(|| settings.get("provider"))
+        .or_else(|| settings.get(k::PROVIDER))
         .and_then(Value::as_str)
         .filter(|name| !name.is_empty());
     if provider == Some(COPILOT) {
@@ -1801,7 +1801,7 @@ fn ready(hub: &Hub, settings: &Map<String, Value>, fresh: &Map<String, Value>) -
     }
     // `Hub::auth_json` is `None` for the real home; tests inject a file of their own.
     let auth_json = hub.auth_json.clone().unwrap_or_else(freehand_session::paths::auth_json);
-    if truthy(settings.get("active_connection")) {
+    if truthy(settings.get(k::ACTIVE_CONNECTION)) {
         // Upstream asks `connections.credential(settings)["ready"]`. The active profile's key is the one the
         // environment or the same `auth.json` carries, which `credentials_problem` checks below.
         return credentials_problem(fresh, &auth_json).is_none();

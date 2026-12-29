@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -191,7 +193,7 @@ pub(crate) fn discover_openai_compatible_models(
     else {
         return Err(DiscoveryFailure::unknown());
     };
-    let env = config.get("api_key_env").and_then(Value::as_str).unwrap_or_default();
+    let env = config.get(k::API_KEY_ENV).and_then(Value::as_str).unwrap_or_default();
     let mode = config
         .get("auth")
         .and_then(Value::as_str)
@@ -445,7 +447,7 @@ pub(crate) fn discover_anthropic_models(
         .and_then(Value::as_str)
         .filter(|text| !text.is_empty())
         .unwrap_or("https://api.anthropic.com");
-    let env = config.get("api_key_env").and_then(Value::as_str).unwrap_or_default();
+    let env = config.get(k::API_KEY_ENV).and_then(Value::as_str).unwrap_or_default();
     let Some(key) = control::auth_api_key_for(env, auth_json) else {
         return Err(DiscoveryFailure::credentials(format!(
             "No Anthropic API key: `freehand login anthropic` saves one (or set ${env})."
@@ -498,8 +500,8 @@ pub(crate) async fn chat_discovery(hub: &Hub, config: &Map<String, Value>) -> Op
 /// `connections.saved_models(cfg)` (`connections.saved_models`): the model list saved for the connection a config
 /// names, only while the profile still describes the same service.
 pub(crate) fn saved_models(config: &Map<String, Value>, settings: &Map<String, Value>) -> Option<Vec<String>> {
-    let cid = config.get("connection_id").and_then(Value::as_str)?;
-    let profile = settings.get("connections")?.as_object()?.get(cid)?.as_object()?;
+    let cid = config.get(k::CONNECTION_ID).and_then(Value::as_str)?;
+    let profile = settings.get(k::CONNECTIONS)?.as_object()?.get(cid)?.as_object()?;
     let models = profile.get("models")?.as_array()?;
     if models.is_empty()
         || !models
@@ -509,10 +511,10 @@ pub(crate) fn saved_models(config: &Map<String, Value>, settings: &Map<String, V
         return None;
     }
     let profile_config = profile.get("config")?.as_object()?;
-    if config.get("gateway") != profile_config.get("gateway") {
+    if config.get(k::GATEWAY) != profile_config.get("gateway") {
         return None;
     }
-    if !truthy(config.get("gateway")) && identity(config) != identity(profile_config) {
+    if !truthy(config.get(k::GATEWAY)) && identity(config) != identity(profile_config) {
         return None;
     }
     Some(models.iter().filter_map(Value::as_str).map(str::to_string).collect())
@@ -794,7 +796,7 @@ pub(crate) async fn models_reply(
     let efforts = freehand_session::models::model_efforts_for(config, &models, &cache);
     Ok(json!({
         "models": models,
-        "current": config.get("model").cloned().unwrap_or(Value::Null),
+        "current": config.get(k::MODEL).cloned().unwrap_or(Value::Null),
         "models_scope": control::models_scope(config),
         "efforts": efforts,
     }))
@@ -853,7 +855,7 @@ pub(crate) async fn local_discovery(hub: &Hub, config: &Map<String, Value>) -> R
             .filter_map(|model| model.get("slug").and_then(Value::as_str).map(str::to_string))
             .collect());
     }
-    if truthy(config.get("gateway")) {
+    if truthy(config.get(k::GATEWAY)) {
         // A gateway's list comes from the gateway (`auth.list_models`), exactly like Chat.
         let auth_json = hub.auth_json.clone().unwrap_or_else(freehand_session::paths::auth_json);
         let config = config.clone();

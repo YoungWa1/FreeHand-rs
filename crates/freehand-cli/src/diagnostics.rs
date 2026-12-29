@@ -28,7 +28,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use freehand_core::{base_model, lookup_pricing, PRODUCT_VERSION};
+use freehand_core::{base_model, keys as k, lookup_pricing, PRODUCT_VERSION};
 // `pricing_row` is a test-only table formatter; the non-test build has no use for the type.
 use freehand_core::event_kind::EventKind;
 #[cfg(test)]
@@ -700,7 +700,7 @@ pub async fn check(args: CheckArgs) -> Result<i32, String> {
         .map(|provider| provider.api_base().trim_end_matches('/').to_string())
         .unwrap_or_default();
     let use_chatgpt = prov_name == freehand_providers::RESPONSES
-        && py_str(cfg.get("api_base").unwrap_or(&Value::Null)).trim_end_matches('/') == responses_base
+        && py_str(cfg.get(k::API_BASE).unwrap_or(&Value::Null)).trim_end_matches('/') == responses_base
         && account
             .as_ref()
             .map(|account| py_truthy(account.get("refresh_token").unwrap_or(&Value::Null)))
@@ -774,8 +774,8 @@ pub async fn check(args: CheckArgs) -> Result<i32, String> {
             eprintln!("{problem}");
             return Ok(1);
         }
-        let base = py_str(cfg.get("api_base").unwrap_or(&Value::Null));
-        let env = py_str(cfg.get("api_key_env").unwrap_or(&Value::Null));
+        let base = py_str(cfg.get(k::API_BASE).unwrap_or(&Value::Null));
+        let env = py_str(cfg.get(k::API_KEY_ENV).unwrap_or(&Value::Null));
         let key = match resolved_key(&cfg, &env) {
             Ok(key) => key,
             Err(message) => {
@@ -839,7 +839,7 @@ pub async fn check(args: CheckArgs) -> Result<i32, String> {
                 }
             ),
         );
-        let configured = py_str(cfg.get("model").unwrap_or(&Value::Null));
+        let configured = py_str(cfg.get(k::MODEL).unwrap_or(&Value::Null));
         let model = model.unwrap_or_else(|| {
             if configured.is_empty() {
                 slugs.first().cloned().unwrap_or_default()
@@ -1013,7 +1013,7 @@ fn headless_settings() -> Map<String, Value> {
 /// like `providers.request_key`.
 fn resolved_key(cfg: &Map<String, Value>, env: &str) -> Result<Option<String>, String> {
     let provider = freehand_providers::provider::Provider::parse(
-        cfg.get("provider")
+        cfg.get(k::PROVIDER)
             .and_then(Value::as_str)
             .unwrap_or(freehand_providers::RESPONSES),
     )
@@ -1021,7 +1021,7 @@ fn resolved_key(cfg: &Map<String, Value>, env: &str) -> Result<Option<String>, S
     let name = if env.is_empty() {
         freehand_session::presets::key_env(
             cfg,
-            cfg.get("provider")
+            cfg.get(k::PROVIDER)
                 .and_then(Value::as_str)
                 .unwrap_or(freehand_providers::RESPONSES),
         )

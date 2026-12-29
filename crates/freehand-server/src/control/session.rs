@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 
-use super::*;
+use {super::*, freehand_core::keys as k};
 
 pub fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
@@ -112,7 +112,7 @@ pub fn config_of(dir: &Path) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// `Path(c.agent.cfg.get("workdir") or c.cwd).expanduser().resolve()`: the folder a session actually works in.
+/// `Path(c.agent.cfg.get(k::WORKDIR) or c.cwd).expanduser().resolve()`: the folder a session actually works in.
 ///
 /// `config.json` wins when a session was started somewhere other than the folder `session.json` records, and an
 /// empty or missing value falls back to that folder. Resolved, because `routes_files` compares it with real paths.
@@ -343,7 +343,7 @@ pub fn account_text(config: &Map<String, Value>, auth_json: &Path) -> String {
         let base = if base.is_empty() { "set api_base" } else { base };
         return format!("{base} · {}", if key.is_empty() { "no API key" } else { key.as_str() });
     }
-    let auth = config.get("auth").and_then(Value::as_str).unwrap_or("auto");
+    let auth = config.get(k::AUTH).and_then(Value::as_str).unwrap_or("auto");
     if auth == "chatgpt" {
         return "Using ChatGPT plan · Manage usage: https://chatgpt.com/account".to_string();
     }
@@ -360,7 +360,7 @@ pub fn account_text(config: &Map<String, Value>, auth_json: &Path) -> String {
 /// element, as `json.dumps(gw, sort_keys=True)` spells it; a plain config uses the config's own values (Python does
 /// not fall back to the provider's defaults here).
 pub fn models_key(config: &Map<String, Value>) -> Vec<String> {
-    if let Some(gateway) = config.get("gateway").filter(|gateway| truthy(Some(gateway))) {
+    if let Some(gateway) = config.get(k::GATEWAY).filter(|gateway| truthy(Some(gateway))) {
         return vec![
             "gateway".to_string(),
             py_str_or_empty(gateway.get("api_base")),
@@ -374,8 +374,8 @@ pub fn models_key(config: &Map<String, Value>) -> Vec<String> {
             .filter(|value| truthy(Some(value)))
             .map(py_str_of_value)
             .unwrap_or_else(|| DEFAULT_PROVIDER.to_string()),
-        py_str_or_empty(config.get("api_base")),
-        py_str_or_empty(config.get("api_key_env")),
+        py_str_or_empty(config.get(k::API_BASE)),
+        py_str_or_empty(config.get(k::API_KEY_ENV)),
         config
             .get("auth")
             .filter(|value| truthy(Some(value)))
@@ -466,7 +466,7 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
         "model": config_value(&config, "model"),
         "reasoning_effort": config_value(&config, "reasoning_effort"),
         "efforts": efforts,
-        "compaction": match config.get("compaction") {
+        "compaction": match config.get(k::COMPACTION) {
             Some(value) if !value.is_null() => value.clone(),
             _ => freehand_core::config::compaction_defaults(),
         },
@@ -478,8 +478,8 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
             .unwrap_or("current"),
         "service": service_text(&config, &kind, auth_json),
         "account": account_text(&config, auth_json),
-        "progress_updates": config.get("progress_updates") == Some(&Value::Bool(true)),
-        "next_question": config.get("next_question") == Some(&Value::Bool(true)),
+        "progress_updates": config.get(k::PROGRESS_UPDATES) == Some(&Value::Bool(true)),
+        "next_question": config.get(k::NEXT_QUESTION) == Some(&Value::Bool(true)),
         "suggestion_turn": null,
         "provider": config
             .get("provider")

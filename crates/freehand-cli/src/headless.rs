@@ -37,9 +37,9 @@ use freehand_agent::agent::{Agent, RunOutcome};
 use freehand_agent::save_transcript;
 use freehand_agent::send_client::{build_client_for_session, credentials_problem};
 use freehand_agent::turn::{Digest, ModelClient, ModelFailure, ModelReply};
-use freehand_core::event_kind::EventKind;
 use freehand_core::prompt;
 use freehand_core::py::truthy;
+use freehand_core::{event_kind::EventKind, keys as k};
 use freehand_providers::calltrace;
 #[cfg(test)]
 use freehand_providers::provider::Provider;
@@ -373,7 +373,7 @@ async fn resume_session(
         .map(PathBuf::from)
         .or_else(|| std::env::current_dir().ok())
         .unwrap_or_else(|| PathBuf::from("."));
-    let project = cfg.get("project_instructions") != Some(&Value::Bool(false));
+    let project = cfg.get(k::PROJECT_INSTRUCTIONS) != Some(&Value::Bool(false));
     let task = crate::usercommands::expand(&workdir, task, project, &taken_commands())
         .unwrap_or_else(|| task.trim().to_string());
     // `ui.run_headless(message=...)` takes the interactive branch: `agent.submit()` both appends the message and
@@ -729,7 +729,7 @@ fn emit_result(dir: &Path, outcome: &RunOutcome, summary: &str, meta: &Value, cf
             "status": outcome.status(),
             "summary": if summary.is_empty() { Value::Null } else { Value::String(summary.to_string()) },
             "session": absolute,
-            "model": cfg.get("model").cloned().unwrap_or(Value::Null),
+            "model": cfg.get(k::MODEL).cloned().unwrap_or(Value::Null),
             "usage": Value::Object(usage),
         })
     );
@@ -908,11 +908,11 @@ pub(crate) fn gateway_route(model: &str, gateway: &Map<String, Value>) -> Map<St
 /// `session.model_efforts`: the efforts to offer for the config's model at its service —
 /// those the service publishes, `[]` when it cannot be set, and every level but "none" when nothing is known.
 pub(crate) fn model_efforts(config: &Map<String, Value>) -> Vec<String> {
-    let name = config.get("model").map(json_str).unwrap_or_default();
+    let name = config.get(k::MODEL).map(json_str).unwrap_or_default();
     let cache = freehand_session::models::models_cache();
     let cached = freehand_core::modelmetadata::clean_efforts(cache.get("efforts"));
     let bundled = freehand_core::modelmetadata::bundled_efforts();
-    let api_base = config.get("api_base").map(json_str).filter(|value| !value.is_empty());
+    let api_base = config.get(k::API_BASE).map(json_str).filter(|value| !value.is_empty());
     let found = freehand_core::modelmetadata::efforts(&[&cached, bundled], api_base.as_deref(), &name);
     found.unwrap_or_else(|| {
         freehand_core::modelmetadata::DEFAULT_EFFORTS
@@ -1029,7 +1029,7 @@ pub(crate) fn load_settings() -> Map<String, Value> {
 
 /// `session.trust`: `Some(true/false)` once the person said so for this project.
 pub(crate) fn trust(settings: &Map<String, Value>, cwd: &Path) -> Option<bool> {
-    let projects = settings.get("projects")?.as_object()?;
+    let projects = settings.get(k::PROJECTS)?.as_object()?;
     let value = projects.get(&project_key(cwd))?.as_str()?;
     Some(value == "trusted")
 }
@@ -1141,8 +1141,8 @@ fn status_text(cfg: &Value, meta: &Value) -> String {
     };
     format!(
         "{} · {} · context {} · session in {}{} out {}",
-        cfg.get("model").map(json_str).unwrap_or_else(|| "null".to_string()),
-        cfg.get("reasoning_effort")
+        cfg.get(k::MODEL).map(json_str).unwrap_or_else(|| "null".to_string()),
+        cfg.get(k::REASONING_EFFORT)
             .map(json_str)
             .unwrap_or_else(|| "null".to_string()),
         kfmt(meta_u64(meta, "last_context_tokens")),

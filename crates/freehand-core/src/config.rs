@@ -336,3 +336,240 @@ impl Config {
         &self.value
     }
 }
+
+/// 已知配置键名（`config.json` 与会话配置）。集中放在 core 里供 agent、providers、server、CLI 共用：拼错键名
+/// 在编译期就会失败，而不是悄悄读到 `None`；常量的值就是上游 Python 使用的字符串，不做任何改名。
+pub mod keys {
+    pub const MODEL: &str = "model";
+    pub const GATEWAY: &str = "gateway";
+    pub const API_BASE: &str = "api_base";
+    pub const PROVIDER: &str = "provider";
+    pub const REASONING_EFFORT: &str = "reasoning_effort";
+    pub const API_KEY_ENV: &str = "api_key_env";
+    pub const AUTH: &str = "auth";
+    pub const CONTEXT_WINDOW: &str = "context_window";
+    pub const WORKDIR: &str = "workdir";
+    pub const PROMPT: &str = "prompt";
+    pub const PROGRESS_UPDATES: &str = "progress_updates";
+    pub const REQUEST_EXTRA: &str = "request_extra";
+    pub const MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
+    pub const TOOLS: &str = "tools";
+    pub const MAX_TURNS: &str = "max_turns";
+    pub const CONNECTIONS: &str = "connections";
+    pub const STATUS_LINE: &str = "status_line";
+    pub const SERVICE_TIER: &str = "service_tier";
+    pub const PROJECTS: &str = "projects";
+    pub const PROJECT_SCRIPTS: &str = "project_scripts";
+    pub const PROJECT_INSTRUCTIONS: &str = "project_instructions";
+    pub const PRICING_PER_TOKEN: &str = "pricing_per_token";
+    pub const NEXT_QUESTION: &str = "next_question";
+    pub const MODEL_DEFAULTS: &str = "model_defaults";
+    pub const MCP_SERVERS: &str = "mcp_servers";
+    pub const MAX_COST_USD: &str = "max_cost_usd";
+    pub const IMAGE_MAX_BYTES: &str = "image_max_bytes";
+    pub const CONNECTION_ID: &str = "connection_id";
+    pub const COMPACTION: &str = "compaction";
+    pub const ACTIVE_CONNECTION: &str = "active_connection";
+    pub const UPDATE_CHECK: &str = "update_check";
+    pub const UNBOUNDED_CONNECTION_RETRIES: &str = "unbounded_connection_retries";
+    pub const TOOL_OUTPUT_MAX_CHARS: &str = "tool_output_max_chars";
+    pub const STREAM_IDLE_TIMEOUT_MS: &str = "stream_idle_timeout_ms";
+    pub const SESSION_TITLES: &str = "session_titles";
+    pub const RETRY_BUDGET_S: &str = "retry_budget_s";
+    pub const PROMPT_CACHE_KEY: &str = "prompt_cache_key";
+    pub const MOUSE: &str = "mouse";
+    pub const MODEL_CATALOG_URL: &str = "model_catalog_url";
+    pub const MID_TURN_STEERING: &str = "mid_turn_steering";
+    pub const KEEP_REASONING_ITEMS: &str = "keep_reasoning_items";
+    pub const INSTRUCTION_FALLBACKS: &str = "instruction_fallbacks";
+    pub const FOOTER_COMMAND: &str = "footer_command";
+    pub const EDITOR_MODE: &str = "editor_mode";
+    pub const CONTEXT_PROMPT: &str = "context_prompt";
+    pub const CACHE_KEEPALIVE_S: &str = "cache_keepalive_s";
+    pub const ACCOUNTS: &str = "accounts";
+}
+
+/// `&Value` 之上的强类型只读配置视图：不复制、不改写底层保序 JSON，读取语义与 Python `cfg.get(key)` 一致
+/// （字符串键只接受字符串，布尔与数值同理）；写回仍走原来的 `Value`，未知字段与键顺序不受影响。
+#[derive(Debug, Clone, Copy)]
+pub struct Settings<'a> {
+    raw: &'a Value,
+}
+
+impl<'a> Settings<'a> {
+    /// 从一份配置 JSON 建立视图。
+    pub fn new(raw: &'a Value) -> Self {
+        Self { raw }
+    }
+
+    /// 原始 JSON，供需要原型的路径（例如把请求字段原样写进请求体）使用。
+    pub fn raw(self) -> &'a Value {
+        self.raw
+    }
+
+    /// 某一配置键的原始值（任意类型）。
+    pub fn get(self, key: &str) -> Option<&'a Value> {
+        self.raw.get(key)
+    }
+
+    /// 某个键的字符串值；缺失或非字符串为 `None`。
+    pub fn str_of(self, key: &str) -> Option<&'a str> {
+        self.get(key).and_then(Value::as_str)
+    }
+
+    /// `cfg["model"]` 的字符串视图。
+    pub fn model(self) -> Option<&'a str> {
+        self.str_of(keys::MODEL)
+    }
+
+    /// `cfg["provider"]` 的字符串视图。
+    pub fn provider(self) -> Option<&'a str> {
+        self.str_of(keys::PROVIDER)
+    }
+
+    /// `cfg["reasoning_effort"]` 的字符串视图。
+    pub fn reasoning_effort(self) -> Option<&'a str> {
+        self.str_of(keys::REASONING_EFFORT)
+    }
+
+    /// `cfg["api_base"]` 的字符串视图。
+    pub fn api_base(self) -> Option<&'a str> {
+        self.str_of(keys::API_BASE)
+    }
+
+    /// `cfg["api_key_env"]` 的字符串视图。
+    pub fn api_key_env(self) -> Option<&'a str> {
+        self.str_of(keys::API_KEY_ENV)
+    }
+
+    /// `cfg["auth"]` 的字符串视图。
+    pub fn auth(self) -> Option<&'a str> {
+        self.str_of(keys::AUTH)
+    }
+
+    /// `cfg["workdir"]` 的字符串视图。
+    pub fn workdir(self) -> Option<&'a str> {
+        self.str_of(keys::WORKDIR)
+    }
+
+    /// `bool(cfg.get(keys::GATEWAY))`：经 Python 真值规则判断。
+    pub fn gateway(self) -> bool {
+        self.get(keys::GATEWAY).is_some_and(crate::py::truthy)
+    }
+
+    /// `cfg.get(keys::PROGRESS_UPDATES) is True`：只认 JSON `true`。
+    pub fn progress_updates(self) -> bool {
+        matches!(self.get(keys::PROGRESS_UPDATES), Some(Value::Bool(true)))
+    }
+}
+
+impl<'a> Settings<'a> {
+    /// `cfg.get(keys::PROMPT) or None` 的原始值（缺失为 `null`）。
+    pub fn prompt(self) -> &'a Value {
+        self.get(keys::PROMPT).unwrap_or(&Value::Null)
+    }
+
+    /// `cfg.get(keys::TOOLS) or None` 的原始值（缺失为 `null`）。
+    pub fn tools(self) -> &'a Value {
+        self.get(keys::TOOLS).unwrap_or(&Value::Null)
+    }
+
+    /// `cfg.get(keys::COMPACTION)` 的值（校验/解析在调用方）。
+    pub fn compaction(self) -> Option<&'a Value> {
+        self.get(keys::COMPACTION)
+    }
+
+    /// `cfg.get(keys::REQUEST_EXTRA)` 为对象时返回它。
+    pub fn request_extra(self) -> Option<&'a Map<String, Value>> {
+        self.get(keys::REQUEST_EXTRA).and_then(Value::as_object)
+    }
+
+    /// `cfg.get(keys::PRICING_PER_TOKEN)` 为对象时返回它。
+    pub fn pricing_per_token(self) -> Option<&'a Map<String, Value>> {
+        self.get(keys::PRICING_PER_TOKEN).and_then(Value::as_object)
+    }
+
+    /// `cfg.get(keys::CONTEXT_WINDOW)` 的整数视图。
+    pub fn context_window(self) -> Option<u64> {
+        self.get(keys::CONTEXT_WINDOW).and_then(crate::jsonnum::to_u64)
+    }
+
+    /// `cfg.get(keys::MAX_TURNS)` 的整数视图。
+    pub fn max_turns(self) -> Option<u64> {
+        self.get(keys::MAX_TURNS).and_then(crate::jsonnum::as_u64)
+    }
+
+    /// `cfg.get(keys::MAX_COST_USD)`，缺席与 `null` 都表示没有预算。
+    pub fn max_cost_usd(self) -> Option<&'a Value> {
+        self.get(keys::MAX_COST_USD).filter(|value| !value.is_null())
+    }
+
+    /// `cfg.get(keys::RETRY_BUDGET_S)` 的浮点视图。
+    pub fn retry_budget_s(self) -> Option<f64> {
+        self.get(keys::RETRY_BUDGET_S).and_then(Value::as_f64)
+    }
+
+    /// `cfg.get(keys::CACHE_KEEPALIVE_S)` 的原始值。
+    pub fn cache_keepalive_s(self) -> Option<&'a Value> {
+        self.get(keys::CACHE_KEEPALIVE_S)
+    }
+
+    /// `cfg.get(keys::KEEP_REASONING_ITEMS)` 的原始值。
+    pub fn keep_reasoning_items(self) -> Option<&'a Value> {
+        self.get(keys::KEEP_REASONING_ITEMS)
+    }
+
+    /// `cfg.get(keys::STATUS_LINE)` 的原始值。
+    pub fn status_line(self) -> Option<&'a Value> {
+        self.get(keys::STATUS_LINE)
+    }
+}
+
+#[cfg(test)]
+mod settings_view_tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn the_typed_settings_view_reads_what_cfg_get_reads() {
+        let cfg = json!({
+            "model": "gpt-x",
+            "provider": "openai-responses",
+            "reasoning_effort": "high",
+            "gateway": true,
+            "progress_updates": true,
+            "context_window": 128000,
+            "max_cost_usd": null,
+            "retry_budget_s": 30.0,
+            "prompt": {"x": 1},
+            "request_extra": {"a": 1},
+            "pricing_per_token": {"in": 0.1}
+        });
+        let settings = Settings::new(&cfg);
+        assert_eq!(settings.model(), Some("gpt-x"));
+        assert_eq!(settings.provider(), Some("openai-responses"));
+        assert_eq!(settings.reasoning_effort(), Some("high"));
+        assert!(settings.gateway());
+        assert!(settings.progress_updates());
+        assert_eq!(settings.context_window(), Some(128000));
+        assert!(settings.max_cost_usd().is_none(), "null means no budget");
+        assert_eq!(settings.retry_budget_s(), Some(30.0));
+        assert_eq!(settings.prompt(), &json!({"x": 1}));
+        assert!(settings
+            .request_extra()
+            .is_some_and(|map| map.get("a") == Some(&json!(1))));
+        assert!(settings.pricing_per_token().is_some());
+
+        // Missing keys and wrong types read the way `cfg.get(key)` reads them: None / falsy / null.
+        let empty_json = json!({});
+        let empty = Settings::new(&empty_json);
+        assert_eq!(empty.model(), None);
+        assert!(!empty.gateway());
+        assert!(!empty.progress_updates());
+        assert_eq!(empty.prompt(), &Value::Null);
+        let wrong_json = json!({"model": 5, "progress_updates": 1});
+        let wrong = Settings::new(&wrong_json);
+        assert_eq!(wrong.model(), None);
+        assert!(!wrong.progress_updates());
+    }
+}

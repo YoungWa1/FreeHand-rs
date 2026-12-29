@@ -8,6 +8,8 @@
 //! `mcpServers` are validated and persisted to the session's `.state/acp-mcp.json`, and the model's `freehand mcp`
 //! commands read them through `FREEHAND_SESSION` — no Unix socket and no POSIX-only code (`docs/18` L-24).
 
+use freehand_core::keys as k;
+
 use std::collections::HashMap;
 use std::io::{BufRead, Read, Write};
 use std::path::{Path, PathBuf};
@@ -375,7 +377,7 @@ impl Server {
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or(Value::Null);
-            let workdir = config.get("workdir").and_then(Value::as_str).unwrap_or("");
+            let workdir = config.get(k::WORKDIR).and_then(Value::as_str).unwrap_or("");
             if freehand_core::paths::resolve(Path::new(workdir)) != cwd {
                 return Err(RpcError::new(-32602, "cwd does not match the saved session directory."));
             }

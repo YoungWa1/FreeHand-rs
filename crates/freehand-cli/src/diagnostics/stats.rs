@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -126,7 +128,7 @@ pub(crate) fn collect_freehand(since: f64, home: &Path, by: &mut Vec<(String, To
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);
-        let model = config.get("model").and_then(Value::as_str).map(str::to_string);
+        let model = config.get(k::MODEL).and_then(Value::as_str).map(str::to_string);
         let meta = fs::read_to_string(paths::meta_json(&session.dir))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())

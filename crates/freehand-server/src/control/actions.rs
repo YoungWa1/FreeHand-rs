@@ -1,5 +1,7 @@
 //! Session actions: undo, rewind, revert-files, put-back, branch and configure.
 
+use freehand_core::keys as k;
+
 use super::*;
 
 /// An in-flight idle-required action (F86). Dropping it releases the `send` gate.
@@ -507,7 +509,7 @@ impl Controller {
                     .filter(|value| truthy(Some(value)))
             };
             let model_value = pending_model
-                .or_else(|| config.get("model").cloned())
+                .or_else(|| config.get(k::MODEL).cloned())
                 .unwrap_or(Value::Null);
             let model = (!model_value.is_null()).then(|| py_str_of_value(&model_value));
             let cache = freehand_session::models::models_cache_under(&self.home);

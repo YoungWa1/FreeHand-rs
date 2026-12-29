@@ -6,6 +6,8 @@
 //! `$FREEHAND_HOME`, so the tests never touch the real home and never mutate the process environment (which would
 //! race with the other tests in this binary).
 
+use freehand_core::keys as k;
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -564,9 +566,9 @@ fn a_saved_chat_connection_keeps_its_api_base() {
     let cache = models::models_cache_under(home.path());
     let config = config::new_config_with(Path::new(r"C:\work\demo"), true, None, &settings, &cache);
     assert_eq!(
-        config.get("api_base").and_then(Value::as_str),
+        config.get(k::API_BASE).and_then(Value::as_str),
         Some("https://opencode.ai/inference/go/v1"),
         "the saved Chat connection's base must survive new_config"
     );
-    assert_eq!(config.get("provider").and_then(Value::as_str), Some("openai-chat"));
+    assert_eq!(config.get(k::PROVIDER).and_then(Value::as_str), Some("openai-chat"));
 }

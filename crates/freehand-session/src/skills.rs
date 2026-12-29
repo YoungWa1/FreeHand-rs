@@ -2,6 +2,8 @@
 //! block that lists them (moved here from `freehand-cli` so the CLI, the web server and ACP share one
 //! implementation; F87/F111).
 
+use freehand_core::keys as k;
+
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
@@ -247,7 +249,7 @@ pub fn trust(settings: &serde_json::Map<String, Value>, cwd: &Path) -> Option<bo
 /// `trust(cwd, key)` (`session.trust`, 0.2.0): *key* is [`project_key`] from a caller that has it already —
 /// finding it starts a git process.
 pub fn trust_with(settings: &serde_json::Map<String, Value>, cwd: &Path, key: Option<&str>) -> Option<bool> {
-    let projects = settings.get("projects")?.as_object()?;
+    let projects = settings.get(k::PROJECTS)?.as_object()?;
     let key = match key {
         Some(key) => key.to_string(),
         None => project_key(cwd),
@@ -467,7 +469,7 @@ pub fn project_files(cwd: &Path) -> Vec<PathBuf> {
     // An unreadable setting may have disabled optional instructions, so nothing but AGENTS.md applies then
     // (`session.instructions`, 0.2.0). A key that is not a list is read as the default, as `isinstance` does.
     let fallbacks: Vec<Value> = match crate::settings::read_settings() {
-        Ok(settings) => match settings.get("instruction_fallbacks") {
+        Ok(settings) => match settings.get(k::INSTRUCTION_FALLBACKS) {
             Some(Value::Array(list)) => list.clone(),
             _ => INSTRUCTION_FALLBACKS
                 .iter()

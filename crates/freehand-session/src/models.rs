@@ -17,6 +17,8 @@
 //! Python's `or` chains are copied with truthiness, not `Option`: a cached `context_window: 0` is skipped, an
 //! effort of `""` means "cannot be set" and is *not* the same as `None` ("unknown").
 
+use freehand_core::keys as k;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -188,14 +190,14 @@ pub fn model_efforts(config: &Map<String, Value>) -> Vec<String> {
 }
 
 pub fn model_efforts_with(config: &Map<String, Value>, model: Option<&str>, cache: &Map<String, Value>) -> Vec<String> {
-    // `str(model if model is not None else config.get("model") or "")`
+    // `str(model if model is not None else config.get(k::MODEL) or "")`
     let name = match model {
         Some(model) => model.to_string(),
-        None => config.get("model").map(py_str_or_empty).unwrap_or_default(),
+        None => config.get(k::MODEL).map(py_str_or_empty).unwrap_or_default(),
     };
     let cached = modelmetadata::clean_efforts(cache.get("efforts"));
     let bundled = modelmetadata::bundled_efforts();
-    let api_base = config.get("api_base").map(py_str_or_empty).unwrap_or_default();
+    let api_base = config.get(k::API_BASE).map(py_str_or_empty).unwrap_or_default();
     let found = modelmetadata::efforts(&[&cached, bundled], Some(api_base.as_str()), &name);
     found.unwrap_or_else(|| {
         modelmetadata::DEFAULT_EFFORTS
@@ -219,7 +221,7 @@ pub fn model_efforts_for(
 ) -> Map<String, Value> {
     let cached = modelmetadata::clean_efforts(cache.get("efforts"));
     let bundled = modelmetadata::bundled_efforts();
-    let api_base = config.get("api_base").map(py_str_or_empty).unwrap_or_default();
+    let api_base = config.get(k::API_BASE).map(py_str_or_empty).unwrap_or_default();
     let mut efforts = Map::new();
     for name in models {
         let found = modelmetadata::efforts(&[&cached, bundled], Some(api_base.as_str()), name);
@@ -357,7 +359,7 @@ pub fn model_changes(config: &Map<String, Value>, model: &str) -> Map<String, Va
 
 pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<String, Value>) -> Map<String, Value> {
     // Copilot auto is a router, not the unrelated model named "auto" in a shared catalog (0.1.6).
-    let routed = config.get("provider").and_then(Value::as_str) == Some("copilot") && model == "auto";
+    let routed = config.get(k::PROVIDER).and_then(Value::as_str) == Some("copilot") && model == "auto";
     let options = config
         .get("model_options")
         .filter(|value| truthy(value))
@@ -382,7 +384,7 @@ pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<
             );
         }
         Some(options) => {
-            let defaults = config.get("model_defaults").and_then(Value::as_object);
+            let defaults = config.get(k::MODEL_DEFAULTS).and_then(Value::as_object);
             for key in [
                 "context_window",
                 "max_output_tokens",
@@ -428,11 +430,11 @@ pub fn model_changes_with(config: &Map<String, Value>, model: &str, cache: &Map<
     let effort = changed
         .get("reasoning_effort")
         .cloned()
-        .or_else(|| config.get("reasoning_effort").cloned())
+        .or_else(|| config.get(k::REASONING_EFFORT).cloned())
         .unwrap_or(Value::Null);
     // A deliberate model switch can refit the effort. Reopening the same configuration must not silently
     // downgrade Persistent if the connection no longer supports it (`session.model_changes`, 0.2.0).
-    if effort.as_str() == Some("persistent") && model == config.get("model").map(py_str).unwrap_or_default().as_str() {
+    if effort.as_str() == Some("persistent") && model == config.get(k::MODEL).map(py_str).unwrap_or_default().as_str() {
         return changed;
     }
     let fitted = fit_effort(&effort, &model_efforts_with(&merged, Some(model), cache));
@@ -454,7 +456,7 @@ pub fn apply_run_overrides(config: &mut Map<String, Value>, overrides: &Map<Stri
     }
     if let Some(model) = overrides.get("model").filter(|model| truthy(model)) {
         let name = py_str(model);
-        if config.get("model").map(py_str).as_deref() != Some(name.as_str()) {
+        if config.get(k::MODEL).map(py_str).as_deref() != Some(name.as_str()) {
             let mut merged = config.clone();
             for (key, value) in overrides {
                 merged.insert(key.clone(), value.clone());

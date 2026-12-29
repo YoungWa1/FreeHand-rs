@@ -9,6 +9,8 @@
 //! `reasoning_deadline_exceeded` as the end of the mode); a caller in `freehand-agent` asks [`supports_persistent`]
 //! before the first send and [`latest_deadline`] when it needs the cutoff that is already in the transcript.
 
+use freehand_core::keys as k;
+
 use std::path::Path;
 
 use serde_json::Value;
@@ -48,7 +50,7 @@ pub fn supports_persistent(cfg: &Value, auth_json: Option<&Path>) -> bool {
     {
         return false;
     }
-    if cfg.get("gateway").is_some_and(py_truthy) {
+    if cfg.get(k::GATEWAY).is_some_and(py_truthy) {
         return false;
     }
     let base = cfg
@@ -100,7 +102,7 @@ fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
     if base.trim_end_matches('/') != api.api_base() {
         return false;
     }
-    if let Some(env) = cfg.get("api_key_env").filter(|value| py_truthy(value)) {
+    if let Some(env) = cfg.get(k::API_KEY_ENV).filter(|value| py_truthy(value)) {
         let env = text_value(env);
         if env != api.api_key_env() && api_key(&env, auth_json).is_some() {
             return false;
@@ -146,9 +148,9 @@ fn text_value(value: &Value) -> String {
     }
 }
 
-/// Whether `cfg` selects the mode at all (`cfg.get("reasoning_effort") == "persistent"`).
+/// Whether `cfg` selects the mode at all (`cfg.get(k::REASONING_EFFORT) == "persistent"`).
 pub fn is_persistent(cfg: &Value) -> bool {
-    cfg.get("reasoning_effort").and_then(Value::as_str) == Some(PERSISTENT_EFFORT)
+    cfg.get(k::REASONING_EFFORT).and_then(Value::as_str) == Some(PERSISTENT_EFFORT)
 }
 
 #[cfg(test)]

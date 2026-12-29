@@ -41,10 +41,10 @@ use crate::http::reply;
 use crate::hub::{Hub, SignInState};
 // The one service table (`session.SERVICES`). `credentials()`, `preset()`, `current_service()` and the workbench's
 // connections panel all read it, so a 0.1.3 service is added in one place.
-use freehand_core::py::py_repr;
 use freehand_core::py::py_str_opt as py_str;
 use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
 pub(crate) use freehand_core::py::truthy_opt as truthy;
+use freehand_core::{keys as k, py::py_repr};
 use freehand_session::presets::{Service, SERVICES};
 
 /// `providers`.
@@ -331,10 +331,10 @@ pub fn settings_body(hub: &Hub, location: Option<&Path>) -> Value {
             .and_then(Value::as_str)
             .filter(|text| !text.is_empty())
             .unwrap_or(RESPONSES),
-        "model": config.get("model").cloned().unwrap_or(Value::Null),
+        "model": config.get(k::MODEL).cloned().unwrap_or(Value::Null),
         "current": current_service(&settings, &store),
-        "gateway": truthy(settings.get("gateway")),
-        "api_base": settings.get("api_base").cloned().unwrap_or(Value::Null),
+        "gateway": truthy(settings.get(k::GATEWAY)),
+        "api_base": settings.get(k::API_BASE).cloned().unwrap_or(Value::Null),
         "connection_name": connection_name(&settings),
         "connection_credential": credential(&settings, &store, &hub.freehand_home()),
         "values": values,
@@ -448,7 +448,7 @@ fn credentials(store: &AuthStore, home: &Path) -> Value {
 /// `Hub.current_service` (`server.Hub.current_service`): which row of [`credentials`] new sessions use, `null` for a gateway
 /// or an endpoint of the person's own.
 fn current_service(settings: &Map<String, Value>, store: &AuthStore) -> Value {
-    if truthy(settings.get("gateway")) {
+    if truthy(settings.get(k::GATEWAY)) {
         return Value::Null;
     }
     let name = settings
@@ -492,7 +492,7 @@ fn current_service(settings: &Map<String, Value>, store: &AuthStore) -> Value {
 
 /// `(settings["connections"][active_connection] or {}).get("name")` (`server.Hub.settings`).
 fn connection_name(settings: &Map<String, Value>) -> Value {
-    let Some(active) = settings.get("active_connection").and_then(Value::as_str) else {
+    let Some(active) = settings.get(k::ACTIVE_CONNECTION).and_then(Value::as_str) else {
         return Value::Null;
     };
     settings
@@ -542,7 +542,7 @@ fn credential(settings: &Map<String, Value>, store: &AuthStore, home: &Path) -> 
     // 0.1.5 `providers.key_env`: a gateway's own variable or the config's named one, otherwise only the
     // provider's own address may fall back to the provider's variable.
     let mut key_cfg = settings.clone();
-    if let Some(gateway) = settings.get("gateway").and_then(Value::as_object) {
+    if let Some(gateway) = settings.get(k::GATEWAY).and_then(Value::as_object) {
         if let Some(base) = gateway.get("api_base").filter(|value| truthy(Some(value))) {
             key_cfg.insert("api_base".into(), base.clone());
         }
@@ -1358,7 +1358,7 @@ fn identity(config: &Map<String, Value>) -> Vec<String> {
 /// preset. Upstream compares `identity(config)[:3]` — provider, address and key variable, *not* the auth mode —
 /// so an OpenAI profile that says `auth: "api_key"` is still named "OpenAI".
 fn label(config: &Map<String, Value>) -> String {
-    if truthy(config.get("gateway")) {
+    if truthy(config.get(k::GATEWAY)) {
         return "Gateway".to_string();
     }
     let provider_name = config

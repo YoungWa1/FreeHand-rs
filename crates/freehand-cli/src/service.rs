@@ -8,6 +8,10 @@
 //! The address a preset leaves open (`{region}`, `{resource}`, `{project}`) is filled in at sign-in, and every value
 //! is checked against a pattern first, so that no typed value can move the address to another host.
 
+// `k::` 只在下面的测试模块里用。
+#[cfg(test)]
+use freehand_core::keys as k;
+
 use std::collections::BTreeMap;
 
 /// One preset: what `login <name>` saves and what a session pointed at the service gets in `config.json`.
@@ -508,15 +512,15 @@ mod tests {
         let places = BTreeMap::from([("region".to_string(), "eu-west-1".to_string())]);
         let settings = service_settings("bedrock", Some(&places), None).unwrap();
         assert_eq!(
-            settings.get("api_base").map(String::as_str),
+            settings.get(k::API_BASE).map(String::as_str),
             Some("https://bedrock-runtime.eu-west-1.amazonaws.com/anthropic")
         );
         assert_eq!(
-            settings.get("api_key_env").map(String::as_str),
+            settings.get(k::API_KEY_ENV).map(String::as_str),
             Some("AWS_BEARER_TOKEN_BEDROCK")
         );
         assert_eq!(
-            settings.get("model").map(String::as_str),
+            settings.get(k::MODEL).map(String::as_str),
             Some("global.anthropic.claude-opus-5-5")
         );
         assert_eq!(service_settings("openai", None, None).unwrap().len(), 0);

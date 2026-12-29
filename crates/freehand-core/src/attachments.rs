@@ -3,6 +3,8 @@
 //! Input may be up to 20 MB and eight images per message; what the model or gateway receives is prepared down to
 //! `OUTPUT_MAX` (4 MB, or a smaller `image_max_bytes`). A fitting image is never re-encoded.
 
+use crate::keys as k;
+
 use std::io::Cursor;
 use std::path::Path;
 
@@ -25,7 +27,7 @@ const DECODE_ALLOC_MAX: u64 = 512 * 1024 * 1024;
 
 /// `attachments.budget(cfg)`: a session may need a smaller copy for its model or gateway.
 pub fn budget(cfg: &serde_json::Value) -> usize {
-    match cfg.get("image_max_bytes") {
+    match cfg.get(k::IMAGE_MAX_BYTES) {
         Some(serde_json::Value::Number(number)) => number
             .as_u64()
             .map(|value| value as usize)

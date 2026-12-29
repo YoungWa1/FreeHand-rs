@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -267,7 +269,7 @@ pub(crate) fn resumed_notice(dir: &Path) -> Option<String> {
     let turn = meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
     let mut line = format!("Resumed · {turn} model calls so far · {model} · {effort}");
     // `context_share` (`ui.context_share`): the share of the window the last request used, when both are known.
-    let window = cfg.get("context_window").and_then(Value::as_f64).unwrap_or(0.0);
+    let window = cfg.get(k::CONTEXT_WINDOW).and_then(Value::as_f64).unwrap_or(0.0);
     let used = meta.get("last_context_tokens").and_then(Value::as_f64).unwrap_or(0.0);
     if window > 0.0 && used > 0.0 {
         line.push_str(&format!(" · {:.0}% context", (used / window).min(1.0) * 100.0));
@@ -435,7 +437,7 @@ pub(crate) fn kfmt(n: f64) -> String {
 
 /// The line left in the terminal after the alternate screen goes (`ui.kfmt`).
 pub fn goodbye(shared: &Shared, session_name: &str) -> String {
-    let auth = shared.cfg.get("auth").and_then(Value::as_str).unwrap_or("");
+    let auth = shared.cfg.get(k::AUTH).and_then(Value::as_str).unwrap_or("");
     let cost = cost_text(shared.cost_usd, shared.cost_known, auth, shared.input_tokens, false);
     let mut parts = vec!["Session saved".to_string()];
     if shared.input_tokens > 0 {

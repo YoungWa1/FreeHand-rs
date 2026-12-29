@@ -45,8 +45,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde_json::{Map, Value};
 
-use freehand_core::py::py_str;
 use freehand_core::py::truthy as py_truthy;
+use freehand_core::{keys as k, py::py_str};
 use freehand_providers::provider::Provider;
 use freehand_providers::send::{self, SendConfig};
 use freehand_session::{lock, paths, store};
@@ -500,11 +500,11 @@ pub fn status_lines(store: &Store) -> Result<(Vec<String>, i32), AuthError> {
     }
 
     let settings = load_settings(store.root());
-    let provider = match settings.get("provider") {
+    let provider = match settings.get(k::PROVIDER) {
         Some(value) if py_truthy(value) => py_str(value),
         _ => freehand_providers::RESPONSES.to_string(),
     };
-    let gateway = settings.get("gateway").map(py_truthy).unwrap_or(false)
+    let gateway = settings.get(k::GATEWAY).map(py_truthy).unwrap_or(false)
         && settings
             .get("gateway")
             .and_then(|gw| gw.get("api_base"))
@@ -872,16 +872,16 @@ fn identity(config: &Map<String, Value>) -> (String, String, String, String, Val
         base,
         env,
         mode,
-        config.get("gateway").cloned().unwrap_or(Value::Null),
+        config.get(k::GATEWAY).cloned().unwrap_or(Value::Null),
     )
 }
 
 /// `connections.label`: a saved connection's name.
 fn label(config: &Map<String, Value>) -> String {
-    if config.get("provider").and_then(Value::as_str) == Some(crate::copilot::PROVIDER) {
+    if config.get(k::PROVIDER).and_then(Value::as_str) == Some(crate::copilot::PROVIDER) {
         return "GitHub Copilot".to_string();
     }
-    if config.get("gateway").is_some_and(py_truthy) {
+    if config.get(k::GATEWAY).is_some_and(py_truthy) {
         return "Gateway".to_string();
     }
     let (name, base, env, _, _) = identity(config);

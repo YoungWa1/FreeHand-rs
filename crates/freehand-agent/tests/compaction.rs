@@ -5,6 +5,8 @@
 //! serialization) under the repository venv. A failure here means the Rust port differs from Python — not that an
 //! expected number was typed wrong.
 
+use freehand_core::keys as k;
+
 use std::path::{Path, PathBuf};
 
 use freehand_agent::compaction::{
@@ -411,8 +413,8 @@ fn summary_request_cfg_strips_request_extra_and_never_touches_prompt_or_tools() 
             );
         }
         // `prompt`/`tools` are this port's estimate carriers, not part of `agent.cfg`.
-        assert!(cfg.get("prompt").is_none());
-        assert!(cfg.get("tools").is_none());
+        assert!(cfg.get(k::PROMPT).is_none());
+        assert!(cfg.get(k::TOOLS).is_none());
     }
 }
 

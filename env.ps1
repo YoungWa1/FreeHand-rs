@@ -66,7 +66,10 @@ if ($cargoHome) {
 # 即可绕开，源码与工作区不动。
 $cargoTarget = $env:CARGO_TARGET_DIR
 if (-not $cargoTarget) {
-    $cargoTarget = Join-Path $env:LOCALAPPDATA 'fh-target'
+    # 优先用与 Agent 目录同级的 fh-target（本机 E:h-target）：它不在 Low 完整性树里、也不占系统盘；
+    # 存在即用，不再默认落到 %LOCALAPPDATA%h-target。
+    $sibling = Join-Path (Split-Path -Parent $agentRoot) 'fh-target'
+    $cargoTarget = if (Test-Path -LiteralPath $sibling) { $sibling } else { Join-Path $env:LOCALAPPDATA 'fh-target' }
     $env:CARGO_TARGET_DIR = $cargoTarget
 }
 if (-not (Test-Path -LiteralPath $cargoTarget)) { New-Item -ItemType Directory -Force -Path $cargoTarget | Out-Null }

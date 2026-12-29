@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 impl SessionView for LiveSession {
@@ -15,7 +17,7 @@ impl SessionView for LiveSession {
         Some(self.shared().cwd.clone())
     }
 
-    /// `int(cfg.get("image_max_bytes") or 4_000_000)` through `attachments.budget` (`ui.Interactive.loop`).
+    /// `int(cfg.get(k::IMAGE_MAX_BYTES) or 4_000_000)` through `attachments.budget` (`ui.Interactive.loop`).
     fn image_max_bytes(&self) -> usize {
         let cfg = self.shared().cfg.clone();
         freehand_core::attachments::budget(&Value::Object(cfg))
@@ -616,7 +618,7 @@ $ {command}
 
     fn mcp_servers(&self) -> Vec<McpServer> {
         let settings = read_settings();
-        let Some(servers) = settings.get("mcp_servers").and_then(Value::as_object) else {
+        let Some(servers) = settings.get(k::MCP_SERVERS).and_then(Value::as_object) else {
             return Vec::new();
         };
         servers
@@ -656,7 +658,12 @@ $ {command}
         let skills = self.skills().len();
         let shared = self.shared();
         let plan = crate::auth::plan_line();
-        let auth = shared.cfg.get("auth").and_then(Value::as_str).unwrap_or("").to_string();
+        let auth = shared
+            .cfg
+            .get(k::AUTH)
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
         let settings = read_settings();
         let mcp_servers = settings
             .get("mcp_servers")
@@ -680,7 +687,7 @@ $ {command}
             cost: cost_text(
                 shared.cost_usd,
                 shared.cost_known,
-                shared.cfg.get("auth").and_then(Value::as_str).unwrap_or(""),
+                shared.cfg.get(k::AUTH).and_then(Value::as_str).unwrap_or(""),
                 shared.input_tokens,
                 true,
             ),

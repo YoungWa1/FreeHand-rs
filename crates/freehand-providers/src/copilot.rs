@@ -30,6 +30,8 @@
 //! * A `check` hook is an optional argument, like `check=agent._check_cancel`, so the transport's cancellation point
 //!   is preserved; it is not wired to anything until the agent layer passes one.
 
+use freehand_core::keys as k;
+
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -54,8 +56,8 @@ pub const REJECT: &str =
     "Copilot uses the official SDK sign-in; custom endpoints, authentication modes, request_extra \
                           and max_output_tokens are not supported.";
 
-/// `cfg.get("gateway") or (cfg.get("api_base") or self.api_base).rstrip("/") != self.api_base or cfg.get("auth") not in
-/// (None, "auto") or cfg.get("request_extra") or cfg.get("max_output_tokens")` (`providers.get`).
+/// `cfg.get(k::GATEWAY) or (cfg.get(k::API_BASE) or self.api_base).rstrip("/") != self.api_base or cfg.get(k::AUTH) not in
+/// (None, "auto") or cfg.get(k::REQUEST_EXTRA) or cfg.get(k::MAX_OUTPUT_TOKENS)` (`providers.get`).
 ///
 /// This runs *before* the adapter is started, which is what makes the invalid-settings test pass without Python
 /// installed: the answer is the same `400` on every machine.
@@ -63,27 +65,27 @@ pub fn validate(cfg: &SendConfig) -> Result<(), ModelError> {
     let config = cfg.effective_config();
     let reject = || ModelError::new(400, REJECT);
 
-    if config.get("gateway").is_some_and(py_truthy) {
+    if config.get(k::GATEWAY).is_some_and(py_truthy) {
         return Err(reject());
     }
-    let base = match config.get("api_base") {
+    let base = match config.get(k::API_BASE) {
         Some(value) if py_truthy(value) => string_value(value),
         _ => Provider::Copilot.api_base().to_string(),
     };
     if base.trim_end_matches('/') != Provider::Copilot.api_base() {
         return Err(reject());
     }
-    // Python's `cfg.get("auth") not in (None, "auto")`: a missing key and `null` are `None`; `"auto"` passes; any
+    // Python's `cfg.get(k::AUTH) not in (None, "auto")`: a missing key and `null` are `None`; `"auto"` passes; any
     // other value — including the empty string — does not.
-    match config.get("auth") {
+    match config.get(k::AUTH) {
         None | Some(Value::Null) => {}
         Some(Value::String(mode)) if mode == "auto" => {}
         Some(_) => return Err(reject()),
     }
-    if config.get("request_extra").is_some_and(py_truthy) {
+    if config.get(k::REQUEST_EXTRA).is_some_and(py_truthy) {
         return Err(reject());
     }
-    if config.get("max_output_tokens").is_some_and(py_truthy) {
+    if config.get(k::MAX_OUTPUT_TOKENS).is_some_and(py_truthy) {
         return Err(reject());
     }
     Ok(())
@@ -91,25 +93,28 @@ pub fn validate(cfg: &SendConfig) -> Result<(), ModelError> {
 
 /// The `call` request body, in upstream's key order (`providers.Anthropic.tools`):
 /// `{"model": cfg["model"], "prompt": agent.prompt, "items": agent.items, "tools": agent.tools,
-/// "effort": cfg.get("reasoning_effort")}`.
+/// "effort": cfg.get(k::REASONING_EFFORT)}`.
 ///
 /// `agent.prompt` and `agent.items` reach the runtime through `config.json` and the caller, as they do for the other
 /// request builders; `effort` is always present, `null` when the session has none, because that is what
-/// `cfg.get("reasoning_effort")` serialises to. `preserve_order` is on in the workspace, so this order is also the
+/// `cfg.get(k::REASONING_EFFORT)` serialises to. `preserve_order` is on in the workspace, so this order is also the
 /// order the adapter reads back.
 pub fn request_body(items: &[Value], cfg: &SendConfig, tools: &[Value]) -> Value {
     let config = cfg.effective_config();
     let mut body = Map::new();
-    body.insert("model".to_string(), config.get("model").cloned().unwrap_or(Value::Null));
+    body.insert(
+        "model".to_string(),
+        config.get(k::MODEL).cloned().unwrap_or(Value::Null),
+    );
     body.insert(
         "prompt".to_string(),
-        config.get("prompt").cloned().unwrap_or(Value::Null),
+        config.get(k::PROMPT).cloned().unwrap_or(Value::Null),
     );
     body.insert("items".to_string(), Value::Array(items.to_vec()));
     body.insert("tools".to_string(), Value::Array(tools.to_vec()));
     body.insert(
         "effort".to_string(),
-        config.get("reasoning_effort").cloned().unwrap_or(Value::Null),
+        config.get(k::REASONING_EFFORT).cloned().unwrap_or(Value::Null),
     );
     Value::Object(body)
 }
@@ -312,7 +317,7 @@ mod tests {
         assert_eq!(body["items"], json!(items));
         assert_eq!(body["tools"], json!(tools));
         assert_eq!(body["effort"], json!("low"));
-        // Python's `cfg.get("reasoning_effort")` is `None`, which `json.dumps` writes as `null`.
+        // Python's `cfg.get(k::REASONING_EFFORT)` is `None`, which `json.dumps` writes as `null`.
         let no_effort = request_body(&[], &config(json!({"model": "m"})), &[]);
         assert_eq!(no_effort["effort"], Value::Null);
         assert_eq!(

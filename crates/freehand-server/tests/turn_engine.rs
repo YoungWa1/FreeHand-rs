@@ -15,6 +15,8 @@
 //!   `refused` when nothing can sign a request, 400 for the mode and for an empty message;
 //! * two messages never start two turns for one session.
 
+use freehand_core::keys as k;
+
 use std::collections::VecDeque;
 use std::future::Future;
 use std::path::{Path, PathBuf};
@@ -1025,7 +1027,7 @@ impl ModelClient for PromptSpy {
         _items: &'a [Value],
         cfg: &'a Value,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
-        *self.seen.lock().expect("seen") = Some(cfg.get("prompt").cloned().unwrap_or(Value::Null));
+        *self.seen.lock().expect("seen") = Some(cfg.get(k::PROMPT).cloned().unwrap_or(Value::Null));
         Box::pin(async { text_reply("ok") })
     }
 }

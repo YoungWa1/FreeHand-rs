@@ -13,8 +13,7 @@ use std::path::{Path, PathBuf};
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use freehand_core::copilot::CopilotError;
-use freehand_core::tools::tool_specs_with;
+use freehand_core::{copilot::CopilotError, tools::tool_specs_with, Settings as CfgSettings};
 use freehand_providers::cleanup::Cleanup;
 use freehand_providers::convert::Api;
 use freehand_providers::copilot::{Copilot, INSTALL};
@@ -1017,7 +1016,7 @@ fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
     if name != freehand_providers::RESPONSES {
         return false;
     }
-    let mode = cfg.get("auth").and_then(Value::as_str).unwrap_or("auto");
+    let mode = CfgSettings::new(cfg).auth().unwrap_or("auto");
     if !matches!(mode, "auto" | "chatgpt") {
         return false;
     }
@@ -1255,7 +1254,7 @@ mod override_tests {
         assert_eq!(cfg["api_base"], "http://b.test/v1");
         assert_eq!(cfg["auth"], "api_key");
         assert!(
-            cfg.get("api_key_env").is_none(),
+            cfg.get(freehand_core::keys::API_KEY_ENV).is_none(),
             "an absent route key removes the primary route's variable"
         );
         assert_eq!(

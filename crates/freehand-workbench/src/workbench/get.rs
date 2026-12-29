@@ -8,9 +8,9 @@ use std::path::{Path, PathBuf};
 
 use serde_json::{json, Map, Value};
 
-use crate::export::py_truthy;
-use crate::limits;
-use crate::metadata;
+use crate::{export::py_truthy, limits, metadata};
+
+use freehand_core::keys as k;
 
 use super::flow;
 use super::safe_path::SafePath;
@@ -941,7 +941,7 @@ fn skills<H: GetHost + ?Sized>(host: &H) -> Result<Value, ActionError> {
 
 fn scripts<H: GetHost + ?Sized>(host: &H, project: Option<&str>) -> Vec<Value> {
     let settings = load_settings(&host.home());
-    let saved = settings.get("project_scripts").and_then(Value::as_object);
+    let saved = settings.get(k::PROJECT_SCRIPTS).and_then(Value::as_object);
     let Some(project) = project else { return Vec::new() };
     match saved.and_then(|saved| saved.get(project)).and_then(Value::as_array) {
         Some(items) => items.iter().filter(|item| item.is_object()).cloned().collect(),

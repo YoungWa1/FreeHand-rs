@@ -4,6 +4,9 @@
 //! The sentences are upstream's, character for character (including the trailing full stop rules), because they are
 //! what the person reads in the terminal and in the browser; a reworded line here is a difference, not a detail.
 
+use freehand_core::keys as k;
+use freehand_core::Settings as CfgSettings;
+
 use freehand_core::text::error_detail;
 use freehand_providers::provider::Provider;
 use freehand_providers::send::key_env;
@@ -18,7 +21,7 @@ pub const LOGIN_HINT: &str = "`freehand login`";
 
 /// `urlparse(api_base).hostname`, or `"the service"` when there is no address.
 fn host_of(cfg: &Value) -> String {
-    let base = cfg.get("api_base").and_then(Value::as_str).unwrap_or("");
+    let base = CfgSettings::new(cfg).api_base().unwrap_or("");
     let rest = base.split("://").nth(1).unwrap_or(base);
     let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
     let after_user = authority.rsplit('@').next().unwrap_or(authority);
@@ -122,7 +125,7 @@ pub fn failure_text(
         404 => format!(
             "{host} does not know the model {} or the address (HTTP 404): {detail} Pick another model with /model, \
              or check api_base.",
-            cfg.get("model").map(scalar).unwrap_or_default()
+            cfg.get(k::MODEL).map(scalar).unwrap_or_default()
         ),
         413 => format!("The request is too large for {host} (HTTP 413): {detail}"),
         429 => format!("{host} is limiting requests from this account (HTTP 429){retried}: {detail}"),

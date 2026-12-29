@@ -25,6 +25,8 @@
 //! started — `agent.StreamInterrupted`), while a `StreamFailure` — the service saying it failed, after the 200 — **is**
 //! retried, subject to [`crate::retry::stream_failure_retryable`].
 
+use freehand_core::keys as k;
+
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Mutex, OnceLock};
@@ -645,7 +647,7 @@ async fn retry_in(log: Option<&RetryLog>, attempt: u32, status: u16, wait: f64) 
 /// model call should not fail because a config file holds a wrong type where the runtime reads a timeout.
 pub fn response_timeout(config: Option<&serde_json::Value>) -> f64 {
     let millis = config
-        .and_then(|cfg| cfg.get("stream_idle_timeout_ms"))
+        .and_then(|cfg| cfg.get(k::STREAM_IDLE_TIMEOUT_MS))
         .map(py_float)
         .unwrap_or(Some(DEFAULT_TIMEOUT_MS as f64));
     let seconds = millis.unwrap_or(DEFAULT_TIMEOUT_MS as f64) / 1000.0;

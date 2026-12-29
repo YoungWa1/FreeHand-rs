@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -186,7 +188,7 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
     let stats = stats_line(&info.meta);
     let started: String = info.created.replace('T', " ").chars().take(16).collect();
     let about = [
-        config.get("model").map_or_else(String::new, |value| text(Some(value))),
+        config.get(k::MODEL).map_or_else(String::new, |value| text(Some(value))),
         config
             .get("reasoning_effort")
             .map_or_else(String::new, |value| text(Some(value))),
@@ -445,7 +447,7 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
         .filter(|value| py_truthy(Some(value)))
         .map_or_else(|| "openai-responses".to_string(), py_str_value);
     // `session.find`: `cfg.get('model')` has no default, so an absent model prints `None`.
-    let model = py_str_or(config.get("model"), "None");
+    let model = py_str_or(config.get(k::MODEL), "None");
     let fence = "````";
     let known = known_calls(dir);
     let mut out: Vec<String> = vec![

@@ -3,6 +3,8 @@
 //! Ported from `workbench.py`. Every action shares one parameter model and one error envelope, and the table of
 //! actions is a table — an `if` chain would lose the validation order the acceptance suite checks.
 
+use freehand_core::keys as k;
+
 pub mod get;
 pub mod post;
 pub(crate) mod safe_path;
@@ -501,7 +503,7 @@ pub(crate) fn identity(config: &Map<String, Value>) -> (String, String, String, 
         base,
         env,
         mode,
-        config.get("gateway").cloned().unwrap_or(Value::Null),
+        config.get(k::GATEWAY).cloned().unwrap_or(Value::Null),
     )
 }
 
@@ -509,10 +511,10 @@ pub(crate) fn identity(config: &Map<String, Value>) -> (String, String, String, 
 /// `session.SERVICES`, else "Current connection". The address is matched through `service_of`, so a region or resource
 /// the preset leaves open does not stop it being that service.
 pub(crate) fn label(config: &Map<String, Value>) -> String {
-    if py_truthy(config.get("gateway")) {
+    if py_truthy(config.get(k::GATEWAY)) {
         return "Gateway".to_string();
     }
-    if config.get("provider").and_then(Value::as_str) == Some("copilot") {
+    if config.get(k::PROVIDER).and_then(Value::as_str) == Some("copilot") {
         return "GitHub Copilot".to_string();
     }
     let mine = identity(config);

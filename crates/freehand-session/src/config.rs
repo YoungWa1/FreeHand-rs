@@ -14,6 +14,8 @@
 //! (`load_settings` here delegates to [`crate::settings`], which does validate `compaction` like upstream's
 //! `read_settings`; the earlier note about skipping that check was stale.)
 
+use freehand_core::keys as k;
+
 use std::path::Path;
 
 use serde_json::{Map, Value};
@@ -69,7 +71,7 @@ pub fn new_config_with(
     let route = gateway.as_ref().map(|gateway| {
         let model = py_str(&first_truthy(vec![
             override_value(overrides, "model").cloned().unwrap_or(Value::Null),
-            settings.get("model").cloned().unwrap_or(Value::Null),
+            settings.get(k::MODEL).cloned().unwrap_or(Value::Null),
             Value::String(presets::DEFAULT_MODEL.to_string()),
         ]));
         let mut route = Map::new();
@@ -85,7 +87,7 @@ pub fn new_config_with(
             .cloned()
             .unwrap_or(Value::Null),
         override_value(overrides, "provider").cloned().unwrap_or(Value::Null),
-        settings.get("provider").cloned().unwrap_or(Value::Null),
+        settings.get(k::PROVIDER).cloned().unwrap_or(Value::Null),
         Value::String(presets::RESPONSES.to_string()),
     ]));
     // (5) `session.credentials_problem`: these keys and their order are the config.json skeleton.
@@ -104,7 +106,7 @@ pub fn new_config_with(
     }
     // (6) `session.credentials_problem`: whether the settings describe the same connection as this session.
     let settings_provider = py_str(&first_truthy(vec![
-        settings.get("provider").cloned().unwrap_or(Value::Null),
+        settings.get(k::PROVIDER).cloned().unwrap_or(Value::Null),
         Value::String(presets::RESPONSES.to_string()),
     ]));
     let same = route.is_some() || settings_provider == name;
@@ -160,7 +162,7 @@ pub fn new_config_with(
     // service_tier and may fit the reasoning effort.
     let model = py_str_or_empty(&first_truthy(vec![
         override_value(overrides, "model").cloned().unwrap_or(Value::Null),
-        config.get("model").cloned().unwrap_or(Value::Null),
+        config.get(k::MODEL).cloned().unwrap_or(Value::Null),
         Value::String(String::new()),
     ]));
     for (key, value) in model_changes_with(&config, &model, cache) {
@@ -173,7 +175,7 @@ pub fn new_config_with(
         }
     }
     // (13) `session.refresh_models`: a window known for the model, unless something above already set one.
-    let fallback = match config.get("model") {
+    let fallback = match config.get(k::MODEL) {
         Some(model) if truthy(model) => {
             // `new_config_with` promises to be a pure function of its inputs: an injected cache without a
             // `models` bucket means "no cache", not "read the person's models.json". Passing `None` here made the
@@ -189,7 +191,7 @@ pub fn new_config_with(
     config.entry("context_window".to_string()).or_insert(fallback);
     // (14) `session.new_config`: the effort has to be one this model's service publishes. A long-running mode is
     // not refitted (`session.new_config`, 0.2.0).
-    let effort = config.get("reasoning_effort").cloned().unwrap_or(Value::Null);
+    let effort = config.get(k::REASONING_EFFORT).cloned().unwrap_or(Value::Null);
     if effort.as_str() != Some("persistent") {
         let fitted = fit_effort(&effort, &model_efforts_with(&config, None, cache));
         config.insert("reasoning_effort".to_string(), fitted);

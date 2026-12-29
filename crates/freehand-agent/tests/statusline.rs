@@ -4,6 +4,8 @@
 //! (`agent.Agent.status_line` via `Agent.status_line()`), never re-derived by hand,
 //! so a mismatch here means the Rust port differs from Python — not that the expected text was typed wrong.
 
+use freehand_core::keys as k;
+
 use freehand_agent::statusline::{status_line, thousands, Meter};
 use serde_json::Value;
 
@@ -41,7 +43,7 @@ fn meter_from_case(case: &Value) -> Meter {
         output_tokens: req_u64(meta, "output_tokens"),
         context_tokens: req_u64(meta, "last_context_tokens"),
         // A missing/falsy context_window drops the " / N" segment (agent.Agent.tool_bash).
-        context_window: cfg.get("context_window").and_then(Value::as_u64).unwrap_or(0),
+        context_window: cfg.get(k::CONTEXT_WINDOW).and_then(Value::as_u64).unwrap_or(0),
         cost: if cost_known {
             Some(req_f64(meta, "cost_usd"))
         } else {

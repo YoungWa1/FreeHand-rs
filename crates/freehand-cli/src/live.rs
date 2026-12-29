@@ -39,7 +39,7 @@ use freehand_tui::commands::{
 };
 use freehand_tui::event_kind::EventKind;
 // The interface's trait and the store's session type would both be called `Session`; the alias keeps the two apart.
-use freehand_core::py::truthy;
+use freehand_core::{keys as k, py::truthy};
 use freehand_tui::commands::Session as SessionView;
 
 /// How much of a snapshot patch `/diff` prints; the page uses the same ceiling for its own view.
@@ -92,7 +92,7 @@ impl Shared {
             model: string_field(&cfg, "model"),
             effort: string_field(&cfg, "reasoning_effort"),
             provider: string_field(&cfg, "provider"),
-            context_window: cfg.get("context_window").and_then(Value::as_u64).filter(|w| *w > 0),
+            context_window: cfg.get(k::CONTEXT_WINDOW).and_then(Value::as_u64).filter(|w| *w > 0),
             dir,
             cwd,
             cfg,
@@ -117,8 +117,8 @@ impl Shared {
                 .and_then(Value::as_str)
                 .unwrap_or("auto")
                 .to_string(),
-            vim: settings.get("editor_mode").and_then(Value::as_str) == Some("vim"),
-            mouse: settings.get("mouse").and_then(Value::as_bool).unwrap_or(true),
+            vim: settings.get(k::EDITOR_MODE).and_then(Value::as_str) == Some("vim"),
+            mouse: settings.get(k::MOUSE).and_then(Value::as_bool).unwrap_or(true),
             started: None,
             fresh: false,
             t0: None,
@@ -163,14 +163,14 @@ fn status_payload(shared: &Shared) -> Map<String, Value> {
         .unwrap_or_default();
     payload.insert("session".into(), Value::String(session));
     payload.insert("cwd".into(), Value::String(shared.cwd.to_string_lossy().into_owned()));
-    payload.insert("model".into(), shared.cfg.get("model").cloned().unwrap_or(Value::Null));
+    payload.insert("model".into(), shared.cfg.get(k::MODEL).cloned().unwrap_or(Value::Null));
     payload.insert(
         "provider".into(),
-        shared.cfg.get("provider").cloned().unwrap_or(Value::Null),
+        shared.cfg.get(k::PROVIDER).cloned().unwrap_or(Value::Null),
     );
     payload.insert(
         "effort".into(),
-        shared.cfg.get("reasoning_effort").cloned().unwrap_or(Value::Null),
+        shared.cfg.get(k::REASONING_EFFORT).cloned().unwrap_or(Value::Null),
     );
     payload.insert("last_context_tokens".into(), json!(shared.context_used));
     payload.insert("context_window".into(), json!(shared.context_window));
@@ -274,7 +274,7 @@ impl LiveSession {
         // ui.Interactive.open: a session with no items yet is fresh, so its first message carries <context>
         // (F34). /new, /resume and /fork all pass through here.
         shared.fresh = transcript_items(dir).map(|items| items.is_empty()).unwrap_or(true);
-        if let Some(workdir) = shared.cfg.get("workdir").and_then(Value::as_str) {
+        if let Some(workdir) = shared.cfg.get(k::WORKDIR).and_then(Value::as_str) {
             if moved {
                 shared.cwd = PathBuf::from(workdir);
             }
@@ -317,8 +317,8 @@ impl LiveSession {
             let theme = freehand_tui::theme::detect(Some(theme_setting.as_str()));
             let palette = freehand_tui::theme::palette(theme).unwrap_or(&freehand_tui::theme::DARK);
             let cfg = freehand_core::config::Config::load(dir).0.to_value();
-            let model = cfg.get("model").and_then(Value::as_str).unwrap_or("");
-            let effort = cfg.get("reasoning_effort").and_then(Value::as_str).unwrap_or("");
+            let model = cfg.get(k::MODEL).and_then(Value::as_str).unwrap_or("");
+            let effort = cfg.get(k::REASONING_EFFORT).and_then(Value::as_str).unwrap_or("");
             let provider = cfg
                 .get("provider")
                 .and_then(Value::as_str)
@@ -1404,7 +1404,7 @@ fn cfg_provider(overrides: &Map<String, Value>, settings: &Map<String, Value>) -
     overrides
         .get("provider")
         .and_then(Value::as_str)
-        .or_else(|| settings.get("provider").and_then(Value::as_str))
+        .or_else(|| settings.get(k::PROVIDER).and_then(Value::as_str))
         .unwrap_or(freehand_providers::RESPONSES)
         .to_string()
 }

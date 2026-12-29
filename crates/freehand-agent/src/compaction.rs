@@ -18,6 +18,9 @@
 //! has no `Agent` to read them from. Those two keys are estimate carriers only; `summary_request` strips them from
 //! the request config, which is otherwise `{**agent.cfg, ...}` as upstream builds it (`agent.Agent.compact_context`).
 
+use freehand_core::keys as k;
+use freehand_core::Settings as CfgSettings;
+
 use std::path::{Path, PathBuf};
 
 use freehand_providers::convert::{chat_to_responses, to_responses};
@@ -128,7 +131,7 @@ pub struct Plan {
 /// loaded (`config.rs` owns that path), so by the time a plan is made the shape is known good.
 pub fn settings(cfg: &Value) -> Settings {
     let mut out = Settings::default();
-    let Some(obj) = cfg.get("compaction").and_then(Value::as_object) else {
+    let Some(obj) = CfgSettings::new(cfg).compaction().and_then(Value::as_object) else {
         return out;
     };
     if let Some(enabled) = obj.get("enabled").and_then(Value::as_bool) {
@@ -223,8 +226,8 @@ fn chars(value: &Value) -> u64 {
 /// The `compaction_usage` anchor (`compaction.context_tokens`) needs `meta` and a fingerprint, which this signature
 /// does not carry; the agent layer applies the anchor before asking for a plan.
 pub fn context_tokens(cfg: &Value, items: &[Value]) -> u64 {
-    let prompt = cfg.get("prompt").unwrap_or(&Value::Null);
-    let tools = cfg.get("tools").unwrap_or(&Value::Null);
+    let prompt = CfgSettings::new(cfg).prompt();
+    let tools = CfgSettings::new(cfg).tools();
     estimate(prompt) + estimate(tools) + items.iter().map(chars).sum::<u64>().div_ceil(4)
 }
 
@@ -246,10 +249,10 @@ pub fn usage_checkpoint(items: &[Value], cfg: &Value, provider: &str) -> Value {
 /// `fingerprint([model, provider.name, prompt, tools])` (`compaction.fingerprint`).
 fn request_fingerprint(cfg: &Value, provider: &str) -> String {
     fingerprint(&json!([
-        cfg.get("model").cloned().unwrap_or(Value::Null),
+        cfg.get(k::MODEL).cloned().unwrap_or(Value::Null),
         provider,
-        cfg.get("prompt").cloned().unwrap_or(Value::Null),
-        cfg.get("tools").cloned().unwrap_or(Value::Null),
+        cfg.get(k::PROMPT).cloned().unwrap_or(Value::Null),
+        cfg.get(k::TOOLS).cloned().unwrap_or(Value::Null),
     ]))
 }
 
@@ -307,7 +310,7 @@ fn py_or_str(value: Option<&Value>) -> String {
 
 /// The provider name as `str(cfg.get("provider", "openai-responses"))` spells it (`T-P17`: `None` -> `"None"`).
 pub(crate) fn provider_name(cfg: &Value) -> String {
-    match cfg.get("provider") {
+    match cfg.get(k::PROVIDER) {
         None => "openai-responses".to_string(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) => "None".to_string(),
@@ -316,7 +319,7 @@ pub(crate) fn provider_name(cfg: &Value) -> String {
 }
 
 fn model_name(cfg: &Value) -> String {
-    match cfg.get("model") {
+    match cfg.get(k::MODEL) {
         None => String::new(),
         Some(Value::String(s)) => s.clone(),
         Some(Value::Null) => "None".to_string(),
@@ -555,7 +558,7 @@ fn request_cfg(cfg: &Value, cap: u64) -> Value {
     let mut base = cfg.as_object().cloned().unwrap_or_default();
     base.remove("prompt");
     base.remove("tools");
-    let mut extra = match cfg.get("request_extra").and_then(Value::as_object) {
+    let mut extra = match CfgSettings::new(cfg).request_extra() {
         Some(obj) => obj.clone(),
         None => Map::new(),
     };

@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ---------------------------------------------------------------------------------------------------------------
@@ -483,7 +485,7 @@ pub(crate) fn save_scripts(home: &Path, project: &str, items: Option<&Value>) ->
     }
     let _guard = lock_file(&home.join("config.lock"), LockKind::Config)?;
     let mut settings = read_settings(home).map_err(ActionError::refused)?;
-    let mut saved = match settings.get("project_scripts") {
+    let mut saved = match settings.get(k::PROJECT_SCRIPTS) {
         Some(Value::Object(map)) => map.clone(),
         _ => Map::new(),
     };

@@ -40,9 +40,8 @@ use crate::responses;
 use crate::responses_stream::{self, ResponsesStreamError};
 use crate::sse;
 use crate::transport::Response;
-use freehand_core::jsonnum;
-use freehand_core::py::py_int;
-use freehand_core::py::py_str;
+use freehand_core::py::{py_int, py_str};
+use freehand_core::{jsonnum, keys as k};
 
 /// The SDK's default `anthropic-version` (`anthropic_client`, `providers.anthropic_client`).
 ///
@@ -227,7 +226,7 @@ impl SendConfig {
         // Build only the two keys `key_env` reads instead of cloning the whole config through `effective_config`
         // on every call (X B17).
         let mut map = Map::new();
-        match self.config.get("api_key_env") {
+        match self.config.get(k::API_KEY_ENV) {
             Some(value) => {
                 map.insert("api_key_env".to_string(), value.clone());
             }
@@ -239,7 +238,7 @@ impl SendConfig {
         }
         if !self.api_base.is_empty() {
             map.insert("api_base".to_string(), Value::String(self.api_base.clone()));
-        } else if let Some(base) = self.config.get("api_base") {
+        } else if let Some(base) = self.config.get(k::API_BASE) {
             map.insert("api_base".to_string(), base.clone());
         }
         key_env(&Value::Object(map), self.provider)
@@ -691,13 +690,14 @@ async fn send_with_steer_inner(
         .model
         .clone()
         .filter(|model| !model.is_empty())
-        .or_else(|| cfg.config.get("model").and_then(Value::as_str).map(str::to_string))
+        .or_else(|| cfg.config.get(k::MODEL).and_then(Value::as_str).map(str::to_string))
         .unwrap_or_default();
     let host = url::Url::parse(&url)
         .ok()
         .and_then(|parsed| parsed.host_str().map(str::to_string))
         .unwrap_or_default();
-    let setting = match crate::ws::WsSetting::from_config(cfg.config.get("mid_turn_steering").unwrap_or(&Value::Null)) {
+    let setting = match crate::ws::WsSetting::from_config(cfg.config.get(k::MID_TURN_STEERING).unwrap_or(&Value::Null))
+    {
         Some(crate::ws::WsSetting::Off) => {
             return send_with_observer(items, cfg, tools, http, observer).await;
         }
@@ -936,7 +936,7 @@ pub fn request_url(cfg: &SendConfig) -> Result<String, ModelError> {
             ));
         };
         let config = cfg.effective_config();
-        let model = anthropic::deployment(config.get("model"), config.get("accounts"));
+        let model = anthropic::deployment(config.get(k::MODEL), config.get(k::ACCOUNTS));
         return Ok(format!(
             "{root}/projects/{project}/locations/{location}/publishers/anthropic/models/{model}:streamRawPredict"
         ));
@@ -1131,7 +1131,7 @@ fn normalize_or_error(raw: &str) -> Result<String, ModelError> {
 
 /// `cfg.get("prompt_cache_key", True)` (`providers.get`).
 fn prompt_cache_key(cfg: &SendConfig) -> bool {
-    cfg.config.get("prompt_cache_key").map(py_truthy).unwrap_or(true)
+    cfg.config.get(k::PROMPT_CACHE_KEY).map(py_truthy).unwrap_or(true)
 }
 
 /// Read the reply the way `_post` does: a stream when the content type says so, one JSON object otherwise.

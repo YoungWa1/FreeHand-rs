@@ -56,6 +56,8 @@
 //!   re-sorts the ids (the cache is a `BTreeMap` here); readers treat the object as a set of ids.
 //! * **One timestamp for both fields.** Python calls `time.time()` twice (`fetched`, then `catalog_synced`).
 
+use freehand_core::keys as k;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -318,7 +320,7 @@ pub fn fallback_slugs() -> Vec<String> {
 /// The catalogue URL to sync from: `settings["model_catalog_url"]` when the key is present (`""`/`null` disables
 /// the sync, as `sync_catalog` returns 0 for it), else [`DEFAULT_CATALOG_URL`].
 pub fn catalog_url(settings: &Map<String, Value>) -> Option<String> {
-    match settings.get("model_catalog_url") {
+    match settings.get(k::MODEL_CATALOG_URL) {
         None => Some(DEFAULT_CATALOG_URL.to_string()),
         Some(Value::Null) => None,
         Some(Value::String(text)) if text.is_empty() => None,

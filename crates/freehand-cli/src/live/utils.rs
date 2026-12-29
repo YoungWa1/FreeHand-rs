@@ -1,3 +1,5 @@
+use freehand_core::keys as k;
+
 use super::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -42,8 +44,8 @@ pub(crate) fn same_path(left: &str, right: &Path) -> bool {
 /// the same service. A profile without a list, or one whose endpoint changed, falls through to discovery.
 pub(crate) fn saved_models(cfg: &Map<String, Value>) -> Option<Vec<String>> {
     let settings = read_settings();
-    let profiles = settings.get("connections").and_then(Value::as_object)?;
-    let profile = profiles.get(cfg.get("connection_id").and_then(Value::as_str)?)?;
+    let profiles = settings.get(k::CONNECTIONS).and_then(Value::as_object)?;
+    let profile = profiles.get(cfg.get(k::CONNECTION_ID).and_then(Value::as_str)?)?;
     let models = profile.get("models").and_then(Value::as_array)?;
     let models: Vec<String> = models
         .iter()

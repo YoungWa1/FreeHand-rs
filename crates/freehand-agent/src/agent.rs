@@ -10,8 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use freehand_core::hash::sha256_hex;
-use freehand_core::VERSION;
+use freehand_core::{hash::sha256_hex, keys as k, Settings as CfgSettings, VERSION};
 use freehand_providers::calltrace;
 use serde_json::{json, Map, Value};
 use tokio_util::sync::CancellationToken;
@@ -66,7 +65,7 @@ pub fn supports_persistent(cfg: &Value) -> bool {
     {
         return false;
     }
-    if cfg.get("gateway").is_some_and(freehand_core::py::truthy) {
+    if CfgSettings::new(cfg).gateway() {
         return false;
     }
     let own = freehand_providers::provider::Provider::Responses.api_base();
@@ -104,9 +103,9 @@ pub fn latest_deadline(items: &[Value]) -> Option<Value> {
         .cloned()
 }
 
-/// `agent.Agent.__init__`'s `self.cfg.get("reasoning_effort") == "persistent"` (0.2.0).
+/// `agent.Agent.__init__`'s `self.cfg.get(k::REASONING_EFFORT) == "persistent"` (0.2.0).
 pub fn persistent_requested(cfg: &Value) -> bool {
-    cfg.get("reasoning_effort").and_then(Value::as_str) == Some("persistent")
+    CfgSettings::new(cfg).reasoning_effort() == Some("persistent")
 }
 
 /// The control surface: what a second thread (the TUI, the web server, a signal handler) is allowed to do to a
@@ -634,13 +633,13 @@ impl Agent {
     /// `providers.Copilot.apply_window` (0.1.6): use the active prompt window the runtime reported, capped by the
     /// configured `context_window` ceiling. A previous measurement is not a permanent ceiling.
     fn apply_copilot_window(&mut self) {
-        if self.cfg.get("provider").and_then(Value::as_str) != Some(freehand_providers::COPILOT) {
+        if CfgSettings::new(&self.cfg).provider() != Some(freehand_providers::COPILOT) {
             return;
         }
         let Some(sample) = self.meta.get(crate::meta::COPILOT_WINDOW).and_then(Value::as_object) else {
             return;
         };
-        let model = self.cfg.get("model").and_then(Value::as_str).unwrap_or("").to_string();
+        let model = CfgSettings::new(&self.cfg).model().unwrap_or("").to_string();
         if sample.get("model").and_then(Value::as_str) != Some(model.as_str()) {
             return;
         }
@@ -649,7 +648,7 @@ impl Agent {
             .and_then(freehand_core::jsonnum::to_u64)
             .filter(|limit| *limit > 0);
         let Some(limit) = limit else { return };
-        let current = self.cfg.get("context_window").and_then(freehand_core::jsonnum::to_u64);
+        let current = CfgSettings::new(&self.cfg).context_window();
         if self.copilot_applied.as_ref() != Some(&(model.clone(), current)) {
             self.copilot_ceiling = current;
         }
@@ -729,9 +728,9 @@ impl Agent {
                 &self.dir,
                 &format!(
                     "start: model={} effort={} api={}",
-                    py_str(self.cfg.get("model")),
-                    py_str(self.cfg.get("reasoning_effort")),
-                    py_str(self.cfg.get("api_base"))
+                    py_str(self.cfg.get(k::MODEL)),
+                    py_str(self.cfg.get(k::REASONING_EFFORT)),
+                    py_str(self.cfg.get(k::API_BASE))
                 ),
             );
         } else {
@@ -798,7 +797,7 @@ impl Agent {
                     }
                 }
                 Ok(TurnEnd::TurnsExhausted) => {
-                    self.last_summary = format!("max_turns={} reached", py_str(self.cfg.get("max_turns")));
+                    self.last_summary = format!("max_turns={} reached", py_str(self.cfg.get(k::MAX_TURNS)));
                     RunOutcome::StoppedMaxTurns
                 }
                 Ok(TurnEnd::MaxCost(reason)) => {
@@ -1767,10 +1766,10 @@ pub fn load_prompt(dir: &std::path::Path, cfg: &mut Value) {
         .unwrap_or_else(|_| "You are a coding agent.\n".to_string())
         .replace(freehand_core::prompt::TRANSCRIPT_PATH, &transcript.to_string_lossy())
         .replace(freehand_core::prompt::IMAGE_PART, image_part);
-    // `agent.Agent.load_prompt`: `if cfg.get("progress_updates") is True: self.prompt += _progress.PROMPT`. Appended after
+    // `agent.Agent.load_prompt`: `if cfg.get(k::PROGRESS_UPDATES) is True: self.prompt += _progress.PROMPT`. Appended after
     // the substitutions so a placeholder-looking string in the addendum can never be rewritten.
     let mut text = text;
-    if matches!(cfg.get("progress_updates"), Some(Value::Bool(true))) {
+    if CfgSettings::new(cfg).progress_updates() {
         text.push_str(crate::progress::PROMPT);
     }
     if let Some(map) = cfg.as_object_mut() {

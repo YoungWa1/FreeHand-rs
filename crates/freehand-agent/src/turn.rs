@@ -18,6 +18,9 @@
 //! * Cancellation is a [`TurnEnd`], not an `Err`: a cancelled turn is a normal end state for the caller, and the
 //!   `Result` channel is reserved for a model call that could not be answered (`docs/06-impl-agentloop.md` §1.3).
 
+use freehand_core::keys as k;
+use freehand_core::Settings as CfgSettings;
+
 use std::collections::HashMap;
 use std::future::Future;
 use std::panic::AssertUnwindSafe;
@@ -739,7 +742,7 @@ pub fn publish_live(ctx: &TurnCtx<'_>) {
     let snapshot = json!({
         "items": ctx.state.store.items,
         "last_context_tokens": meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS),
-        "context_window": ctx.env.cfg.get("context_window").cloned().unwrap_or(Value::Null),
+        "context_window": ctx.env.cfg.get(k::CONTEXT_WINDOW).cloned().unwrap_or(Value::Null),
     });
     if let Ok(mut slot) = sink.lock() {
         *slot = snapshot;
@@ -1057,7 +1060,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                 &format!(
                     "classifier refusal [{}] on {}: stopped",
                     category.as_str().unwrap_or("unknown"),
-                    crate::agent::py_str(ctx.env.cfg.get("model"))
+                    crate::agent::py_str(ctx.env.cfg.get(k::MODEL))
                 ),
             );
             let suffix = category
@@ -1084,7 +1087,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
         // `keep_reasoning = persistent or bool(cfg.get("keep_reasoning_items", True))`: the encrypted reasoning *is*
         // the Persistent conversation, so it is never dropped for a persistent session.
-        let keep_reasoning = persistent || py_bool(ctx.env.cfg.get("keep_reasoning_items"), true);
+        let keep_reasoning = persistent || py_bool(ctx.env.cfg.get(k::KEEP_REASONING_ITEMS), true);
         let Digest {
             items: new_items,
             calls,
@@ -1391,7 +1394,7 @@ struct RetryPolicy<'a> {
 impl<'a> RetryPolicy<'a> {
     fn new(cfg: &'a Value) -> Self {
         Self {
-            budget: cfg.get("retry_budget_s").and_then(Value::as_f64),
+            budget: CfgSettings::new(cfg).retry_budget_s(),
             cfg,
         }
     }
@@ -1406,7 +1409,7 @@ impl<'a> RetryPolicy<'a> {
     fn limit(&self, layer: Layer) -> Option<u32> {
         match layer {
             Layer::Request => Some(retry_limit(self.cfg, "request_max_retries", 4)),
-            Layer::Connection if py_bool(self.cfg.get("unbounded_connection_retries"), true) => None,
+            Layer::Connection if py_bool(self.cfg.get(k::UNBOUNDED_CONNECTION_RETRIES), true) => None,
             _ => Some(retry_limit(self.cfg, "stream_max_retries", 5)),
         }
     }
@@ -1846,10 +1849,10 @@ async fn call_model_with(
     }
 }
 
-/// `cfg.get("progress_updates") is True` (`agent.Agent.submit`): only the JSON boolean enables the reminder, so `1`,
+/// `cfg.get(k::PROGRESS_UPDATES) is True` (`agent.Agent.submit`): only the JSON boolean enables the reminder, so `1`,
 /// `"true"` and a missing key all leave it off.
 fn progress_enabled(cfg: &Value) -> bool {
-    matches!(cfg.get("progress_updates"), Some(Value::Bool(true)))
+    CfgSettings::new(cfg).progress_updates()
 }
 
 /// `append_note()` (`agent.Agent.append_note`): a harness note straight into the provider, bypassing the `notes` queue.
@@ -1861,7 +1864,7 @@ fn append_note(ctx: &mut TurnCtx<'_>, text: &str) {
 /// `cfg["context_window"]` as a token count; `0` means "not configured", which [`compaction::threshold`] receives
 /// as "no window" the way a missing key does upstream.
 fn context_window(cfg: &Value) -> u64 {
-    cfg.get("context_window")
+    cfg.get(k::CONTEXT_WINDOW)
         .and_then(int_float)
         .filter(|value| *value > 0)
         .unwrap_or(0) as u64
@@ -2492,7 +2495,7 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
             .get("shell_environment_policy")
             .filter(|value| !value.is_null()),
         session: ctx.env.dir,
-        // `int(self.cfg.get("tool_output_max_chars") or 40000)` (`agent.Agent.tool_bash`): a zero or missing budget means
+        // `int(self.cfg.get(k::TOOL_OUTPUT_MAX_CHARS) or 40000)` (`agent.Agent.tool_bash`): a zero or missing budget means
         // the default, and the signature carries no negative length.
         max_chars: ctx
             .env
@@ -2681,7 +2684,7 @@ impl ReportedUsage {
 fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
     let reported = ReportedUsage::from_wire(reply.usage.as_object());
 
-    let priced = crate::agent::py_str(ctx.env.cfg.get("model"));
+    let priced = crate::agent::py_str(ctx.env.cfg.get(k::MODEL));
     let (cost, known) = usage_cost(
         ctx.env.cfg,
         &priced,
@@ -2703,7 +2706,7 @@ fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
     // `agent.Agent.account` (0.1.6): Copilot reports its active prompt window and the imported context size.
     if compaction::provider_name(ctx.env.cfg) == "copilot" {
         if let Some(limit) = reply.provider_context_window.filter(|limit| *limit > 0) {
-            if let Some(model) = ctx.env.cfg.get("model").cloned() {
+            if let Some(model) = ctx.env.cfg.get(k::MODEL).cloned() {
                 set(
                     ctx.state.meta,
                     meta::COPILOT_WINDOW,
@@ -2770,7 +2773,7 @@ fn reported_input(reply: &ModelReply) -> f64 {
 
 /// `cfg["cache_keepalive_s"]` when it is a usable interval (`0 < value < 300`, not a bool).
 fn keepalive_interval(cfg: &Value) -> Option<f64> {
-    match cfg.get("cache_keepalive_s") {
+    match cfg.get(k::CACHE_KEEPALIVE_S) {
         Some(Value::Number(number)) => number.as_f64().filter(|seconds| *seconds > 0.0 && *seconds < 300.0),
         _ => None,
     }
@@ -2784,7 +2787,7 @@ fn keepalive_rates(cfg: &Value, model: &str, input: u64) -> Option<(f64, f64)> {
 }
 
 fn rates_for(cfg: &Value, model: &str, input: i64) -> Option<(freehand_core::pricing::Rates, bool)> {
-    if let Some(pricing) = cfg.get("pricing_per_token").and_then(Value::as_object) {
+    if let Some(pricing) = CfgSettings::new(cfg).pricing_per_token() {
         let mut rates = rates_from(pricing);
         if let Some(long) = pricing.get("long").and_then(Value::as_object) {
             let above = pricing
@@ -2914,7 +2917,7 @@ fn usage_cost(cfg: &Value, model: &str, usage: &ReportedUsage, reported_cost: Op
         output: usage.output.max(0) as u64,
     };
 
-    if let Some(pricing) = cfg.get("pricing_per_token").and_then(Value::as_object) {
+    if let Some(pricing) = CfgSettings::new(cfg).pricing_per_token() {
         let rates = rates_from(pricing);
         let rates = match pricing.get("long").and_then(Value::as_object) {
             Some(long) => {
@@ -3351,8 +3354,8 @@ fn status_line(ctx: &TurnCtx<'_>) -> String {
         cost: counters.cost_known.then_some(counters.cost_usd),
         elapsed_s: now(ctx) - counters.t0,
     };
-    let model = ctx.env.cfg.get("model").and_then(Value::as_str).unwrap_or("");
-    let provider = ctx.env.cfg.get("provider").and_then(Value::as_str).unwrap_or("");
+    let model = CfgSettings::new(ctx.env.cfg).model().unwrap_or("");
+    let provider = CfgSettings::new(ctx.env.cfg).provider().unwrap_or("");
     let mut meter = meter;
     // 0.1.6: Copilot shows its tool-loop estimate until the next call reports usage.
     if provider == freehand_providers::COPILOT {
@@ -3365,26 +3368,26 @@ fn status_line(ctx: &TurnCtx<'_>) -> String {
 
 /// The `status_line` config: `cfg.get("status_line", True)`, i.e. missing means on and `null` means off.
 fn status_line_enabled(cfg: &Value) -> bool {
-    match cfg.get("status_line") {
+    match cfg.get(k::STATUS_LINE) {
         None => true,
         Some(value) => py_truthy(value),
     }
 }
 
-/// `int(self.cfg.get("max_turns") or 10**9)` (`agent.Agent.run_turn`): the loop budget of **one run**, not of the session.
+/// `int(self.cfg.get(k::MAX_TURNS) or 10**9)` (`agent.Agent.run_turn`): the loop budget of **one run**, not of the session.
 /// The comparison that uses it subtracts the turn the run started on (`run_turn`), so `meta["turn"]` may keep
 /// accumulating while every `-c/--resume` gets the full budget again.
 fn max_turns(cfg: &Value) -> u64 {
-    match cfg.get("max_turns").and_then(int_float) {
+    match cfg.get(k::MAX_TURNS).and_then(int_float) {
         Some(value) if value > 0 => value as u64,
         _ => 1_000_000_000,
     }
 }
 
-/// `if self.cfg.get("max_cost_usd") and m["cost_usd"] >= float(...)` (`agent.Agent.submit`).
+/// `if self.cfg.get(k::MAX_COST_USD) and m["cost_usd"] >= float(...)` (`agent.Agent.submit`).
 /// `agent.Agent._budget_stop` (0.1.6): the person-facing reason to stop for `max_cost_usd`, if any.
 fn budget_stop(meta: &Value, cfg: &Value) -> Option<String> {
-    let limit = cfg.get("max_cost_usd").filter(|value| !value.is_null())?;
+    let limit = CfgSettings::new(cfg).max_cost_usd()?;
     let limit_text = freehand_core::py::py_str(limit);
     if !meta.get("cost_known").map(py_truthy).unwrap_or(true) {
         return Some(format!(
@@ -3411,7 +3414,7 @@ fn out_path(ctx: &TurnCtx<'_>, k: usize) -> PathBuf {
 /// `_wincompat.default_workdir`: the configured workdir, or `dir/work` when the config has none (the Python
 /// default `/app` is container-only).
 fn workdir(ctx: &TurnCtx<'_>) -> PathBuf {
-    match ctx.env.cfg.get("workdir").and_then(Value::as_str) {
+    match CfgSettings::new(ctx.env.cfg).workdir() {
         Some(text) if !text.is_empty() && text != "/app" => PathBuf::from(text),
         _ => ctx.env.dir.join("work"),
     }

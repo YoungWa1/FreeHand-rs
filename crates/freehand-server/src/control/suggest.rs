@@ -1,5 +1,7 @@
 //! Suggestions and automatic titles: the one background prediction and the one naming call.
 
+use freehand_core::keys as k;
+
 use super::*;
 
 /// `suggestions.clean` (`suggestions.Suggestions`): a quote-wrapped one-liner, or nothing. A prediction that wraps,
@@ -218,7 +220,11 @@ pub(crate) fn run_suggestion(
 /// `session.auto_titles`: titles are on unless the settings say `session_titles: "off"`.
 pub fn auto_titles(settings_path: Option<&Path>) -> bool {
     let settings = load_settings(settings_path);
-    settings.get("session_titles").and_then(Value::as_str).unwrap_or("auto") != "off"
+    settings
+        .get(k::SESSION_TITLES)
+        .and_then(Value::as_str)
+        .unwrap_or("auto")
+        != "off"
 }
 
 /// `session.auto_title`: one small call to the session's own model names it after the first

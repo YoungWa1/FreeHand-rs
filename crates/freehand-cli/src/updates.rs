@@ -9,6 +9,8 @@
 //! `config.json`, or `FREEHAND_NO_UPDATE_CHECK` in the environment. A source checkout has no upgrade to offer either
 //! (`cli.update_command` is `None` there), so the check is off for one as well.
 
+use freehand_core::keys as k;
+
 use std::path::Path;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -120,7 +122,7 @@ fn number(value: f64) -> Value {
 /// which `freehand update` cannot upgrade. The environment and the install layout are passed in so all three ways of
 /// turning the check off are testable without touching the process environment.
 fn enabled_with(settings: &Map<String, Value>, disabled_by_env: bool, upgradable: bool) -> bool {
-    !matches!(settings.get("update_check"), Some(Value::Bool(false))) && !disabled_by_env && upgradable
+    !matches!(settings.get(k::UPDATE_CHECK), Some(Value::Bool(false))) && !disabled_by_env && upgradable
 }
 
 /// `os.environ.get("FREEHAND_NO_UPDATE_CHECK")`: any non-empty value turns the check off.

@@ -10,6 +10,8 @@
 //! another host. That is the security property `service_settings` protects; do not replace it with a looser
 //! "contains" check.
 
+use freehand_core::keys as k;
+
 use regex::Regex;
 use serde_json::{Map, Value};
 
@@ -69,14 +71,14 @@ pub fn provider_api_base(provider: &str) -> &'static str {
 /// `providers.key_env(cfg, provider)` (`providers.key_env`, 0.1.5): a named variable wins; the provider's own
 /// stands in only when the session still points at the provider's own address. `None` means "name one".
 pub fn key_env(config: &Map<String, Value>, provider: &str) -> Option<String> {
-    if let Some(named) = config.get("api_key_env").filter(|value| truthy(value)) {
+    if let Some(named) = config.get(k::API_KEY_ENV).filter(|value| truthy(value)) {
         return Some(py_str(named));
     }
     let own = provider_api_base(provider).trim_end_matches('/');
     if own.is_empty() {
         return None;
     }
-    let base = config.get("api_base").filter(|value| truthy(value)).map(py_str);
+    let base = config.get(k::API_BASE).filter(|value| truthy(value)).map(py_str);
     let base = base.as_deref().unwrap_or(own).trim_end_matches('/');
     (base == own)
         .then(|| provider_api_key_env(provider).to_string())
