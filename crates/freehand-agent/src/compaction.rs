@@ -202,8 +202,8 @@ fn chars(value: &Value) -> u64 {
         Value::Array(items) => items.iter().map(chars).sum(),
         Value::Object(map) => {
             if matches!(
-                map.get("type").and_then(Value::as_str),
-                Some("image" | "input_image" | "image_url")
+                ItemKind::of_map(map),
+                ItemKind::Image | ItemKind::InputImage | ItemKind::ImageUrl
             ) {
                 return 4800;
             }
@@ -286,8 +286,8 @@ pub fn text(content: &Value) -> String {
             .iter()
             .filter(|part| {
                 matches!(
-                    part.get("type").and_then(Value::as_str),
-                    Some("text" | "input_text" | "output_text")
+                    ItemKind::of(part),
+                    ItemKind::Text | ItemKind::InputText | ItemKind::OutputText
                 )
             })
             .fold(String::new(), |mut out, part| {
@@ -363,9 +363,9 @@ fn calls_and_results(item: &Value) -> (Vec<Value>, Vec<Value>) {
     }
     if let Some(parts) = item.get("content").and_then(Value::as_array) {
         for part in parts {
-            match part.get("type").and_then(Value::as_str) {
-                Some("tool_use") => calls.push(part.get("id").cloned().unwrap_or(Value::Null)),
-                Some("tool_result") => results.push(part.get("tool_use_id").cloned().unwrap_or(Value::Null)),
+            match ItemKind::of(part) {
+                ItemKind::ToolUse => calls.push(part.get("id").cloned().unwrap_or(Value::Null)),
+                ItemKind::ToolResult => results.push(part.get("tool_use_id").cloned().unwrap_or(Value::Null)),
                 _ => {}
             }
         }
@@ -408,15 +408,10 @@ pub fn prepare(items: &[Value], keep_tokens: u64) -> Option<Prepared> {
         let (calls, results) = calls_and_results(item);
         let before = if i > 0 { &items[i - 1] } else { &Value::Null };
         let assistant = item.get("role").and_then(Value::as_str) == Some("assistant")
-            || matches!(
-                item.get("type").and_then(Value::as_str),
-                Some("reasoning" | "function_call")
-            );
+            || matches!(ItemKind::of(item), ItemKind::Reasoning | ItemKind::FunctionCall);
         // Responses splits one assistant output into reasoning, text and call items; the group stays whole.
-        let continuation = matches!(
-            before.get("type").and_then(Value::as_str),
-            Some("reasoning" | "function_call")
-        ) || before.get("role").and_then(Value::as_str) == Some("assistant");
+        let continuation = matches!(ItemKind::of(before), ItemKind::Reasoning | ItemKind::FunctionCall)
+            || before.get("role").and_then(Value::as_str) == Some("assistant");
         if i >= start && pending.is_empty() && results.is_empty() && (user_start(item) || (assistant && !continuation))
         {
             valid.push(i);
@@ -483,9 +478,9 @@ pub fn serialize(items: &[Value], provider: &str) -> String {
 
     let mut lines: Vec<String> = Vec::new();
     for item in items {
-        match item.get("type").and_then(Value::as_str) {
-            Some("reasoning") => continue,
-            Some("function_call") => {
+        match ItemKind::of(item) {
+            ItemKind::Reasoning => continue,
+            ItemKind::FunctionCall => {
                 // Python's f-string renders a missing name as `None`, not as the empty string.
                 let name = match item.get("name") {
                     None | Some(Value::Null) => "None".to_string(),
@@ -499,7 +494,7 @@ pub fn serialize(items: &[Value], provider: &str) -> String {
                     .unwrap_or("{}");
                 lines.push(format!("[Assistant tool call]: {name}({arguments})"));
             }
-            Some("function_call_output") => {
+            ItemKind::FunctionCallOutput => {
                 let mut output = match item.get("output") {
                     Some(Value::String(s)) => s.clone(),
                     other => text(other.unwrap_or(&Value::Null)),

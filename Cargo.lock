@@ -653,6 +653,7 @@ dependencies = [
 name = "freehand-gates"
 version = "0.2.0"
 dependencies = [
+ "freehand-core",
  "regex",
  "serde_json",
  "sha2",

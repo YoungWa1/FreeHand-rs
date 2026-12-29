@@ -421,10 +421,7 @@ impl ModelClient for SendClient {
             Api::Anthropic => {
                 let mut content = Vec::new();
                 for image in images {
-                    let inline = image
-                        .get("type")
-                        .and_then(Value::as_str)
-                        .is_some_and(|kind| kind == "input_image")
+                    let inline = (ItemKind::of(image) == ItemKind::InputImage)
                         .then(|| image.get("image_url").and_then(Value::as_str))
                         .flatten()
                         .and_then(data_url);

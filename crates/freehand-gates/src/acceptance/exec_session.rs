@@ -5,6 +5,7 @@
 use super::*;
 
 use super::exec_headless::main_run_or_bad;
+use freehand_core::keys as k;
 use std::path::Path;
 
 /// A-M4-01：`sessions list` 只列发过消息的会话，按最后消息时间从新到旧。
@@ -180,23 +181,27 @@ pub(super) fn exec_settings_merge(repo: &mut Repo, bin: &Path, root: &Path) -> O
     {
         problems.push(format!(
             "config.context_window 应为空（provider 级设置随 provider 切换跳过），实际 {:?}",
-            config.get("context_window")
+            config.get(k::CONTEXT_WINDOW)
         ));
     }
     if text.contains("\"context_window\": 999") {
         problems.push("config.json 里出现了旧 provider 的 context_window 999".to_string());
     }
-    if config.get("api_key_env").map(|value| !value.is_null()).unwrap_or(false) {
+    if config
+        .get(k::API_KEY_ENV)
+        .map(|value| !value.is_null())
+        .unwrap_or(false)
+    {
         problems.push(format!(
             "config.api_key_env 应为 null，实际 {:?}",
-            config.get("api_key_env")
+            config.get(k::API_KEY_ENV)
         ));
     }
-    let workdir = config.get("workdir").and_then(Value::as_str).unwrap_or("");
+    let workdir = config.get(k::WORKDIR).and_then(Value::as_str).unwrap_or("");
     if !workdir.replace('/', "\\").eq_ignore_ascii_case(&run.work) && workdir != run.work {
         problems.push(format!("config.workdir 应为沙箱 cwd {}，实际 {workdir:?}", run.work));
     }
-    let defaults = config.get("model_defaults").cloned().unwrap_or(Value::Null);
+    let defaults = config.get(k::MODEL_DEFAULTS).cloned().unwrap_or(Value::Null);
     for (key, want) in [
         ("reasoning_effort", Value::String("high".to_string())),
         ("context_window", Value::Null),

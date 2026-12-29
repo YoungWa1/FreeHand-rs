@@ -37,6 +37,9 @@ pub enum ItemKind {
     InputText,
     OutputText,
     InputImage,
+    Image,
+    ImageUrl,
+    Text,
     Refusal,
     Other,
 }
@@ -55,6 +58,9 @@ impl ItemKind {
             Some("input_text") => Self::InputText,
             Some("output_text") => Self::OutputText,
             Some("input_image") => Self::InputImage,
+            Some("image") => Self::Image,
+            Some("image_url") => Self::ImageUrl,
+            Some("text") => Self::Text,
             Some("refusal") => Self::Refusal,
             _ => Self::Other,
         }
@@ -63,6 +69,11 @@ impl ItemKind {
     /// 一个 JSON 对象（item 或 content part）的分类：读 `type` 字段，缺失/非字符串归 `Other`。
     pub fn of(value: &Value) -> Self {
         Self::from_type(value.get(key::TYPE).and_then(Value::as_str))
+    }
+
+    /// 已拆成对象的同一分类（`Value::Object(map)` 分支里不必再包一个 `Value`）。
+    pub fn of_map(map: &serde_json::Map<String, Value>) -> Self {
+        Self::from_type(map.get(key::TYPE).and_then(Value::as_str))
     }
 
     /// 上游的字符串写法；`Other` 没有固定写法，返回 `None`。
@@ -78,6 +89,9 @@ impl ItemKind {
             Self::InputText => Some("input_text"),
             Self::OutputText => Some("output_text"),
             Self::InputImage => Some("input_image"),
+            Self::Image => Some("image"),
+            Self::ImageUrl => Some("image_url"),
+            Self::Text => Some("text"),
             Self::Refusal => Some("refusal"),
             Self::Other => None,
         }
@@ -102,12 +116,17 @@ mod tests {
             (json!({"type": "input_text"}), ItemKind::InputText),
             (json!({"type": "output_text"}), ItemKind::OutputText),
             (json!({"type": "input_image"}), ItemKind::InputImage),
+            (json!({"type": "image"}), ItemKind::Image),
+            (json!({"type": "image_url"}), ItemKind::ImageUrl),
+            (json!({"type": "text"}), ItemKind::Text),
             (json!({"type": "refusal"}), ItemKind::Refusal),
         ] {
             assert_eq!(ItemKind::of(&value), kind);
             assert_eq!(ItemKind::from_type(kind.as_str()), kind);
             assert_eq!(value.get("type").and_then(Value::as_str), kind.as_str());
         }
+        let object = json!({"type": "message"});
+        assert_eq!(ItemKind::of_map(object.as_object().unwrap()), ItemKind::Message);
     }
 
     #[test]
