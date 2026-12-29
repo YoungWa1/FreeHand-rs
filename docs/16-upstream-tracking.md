@@ -885,4 +885,4 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 
 - 点击排队消息行「插入」后「插入」与「撤回」都置灰（禁用）；成功后保持禁用；未真正出队失败时恢复。
 - 验证：全量 `cargo test --workspace --no-fail-fast` **2,174 passed / 0 failed / 0 ignored（138 个结果集）**；桌面 37/37；前端 25/25；fmt/clippy/三门禁通过。
-- 发布：安装包 `dist/installer/FreeHand_0.2.0.6_x64-setup.exe` 156,873,248 B（SHA256 `52dacd44df56e5fe429d3473a6d68fd7c0f3207af331a439aa0874686cf07c99`）、源码包 `dist/freehand-rs-src-0.2.0.6.zip` 10,315,565 B（SHA256 `da5bf54d6d594e91af808e620228fd83e807232a23602fecea7f99d4ce557243`）；GitHub Release `v0.2.0.6`。
+- 发布：安装包 `dist/installer/FreeHand_0.2.0.6_x64-setup.exe` 156,873,248 B（SHA256 `52dacd44df56e5fe429d3473a6d68fd7c0f3207af331a439aa0874686cf07c99`）、源码包 `dist/freehand-rs-src-0.2.0.6.zip` 10,316,840 B（SHA256 `6a91527ff030583a7b6d4338f103c82b0637c7a973b8fb9cf18fbf1d174420b1`）；GitHub Release `v0.2.0.6`。
