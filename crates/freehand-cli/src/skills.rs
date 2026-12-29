@@ -9,14 +9,26 @@
 //! The shared implementation lives in `freehand_session::skills` (moved there for the web/ACP `<context>` block,
 //! F87/F111); this module keeps the CLI command and re-exports the helpers its tests and callers use.
 
-use freehand_workbench::workbench::load_settings;
-
 pub use freehand_session::skills::{front_matter, git_root, skill_dirs, skills, trust};
 
 const LISTED_CHARS: usize = freehand_session::skills::LISTED_CHARS_EXPORT;
 
 fn first_chars(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
+}
+
+/// `session.load_settings`: the settings, or `{}` when the file cannot be used. A local copy of the workbench reader
+/// (same rule, without the compaction validation `freehand_session::settings` adds) keeps `skills` independent of
+/// the `workbench` feature.
+fn load_settings(home: &std::path::Path) -> serde_json::Map<String, serde_json::Value> {
+    let path = home.join("config.json");
+    let Ok(text) = std::fs::read_to_string(&path) else {
+        return serde_json::Map::new();
+    };
+    match serde_json::from_str::<serde_json::Value>(&text) {
+        Ok(serde_json::Value::Object(map)) => map,
+        _ => serde_json::Map::new(),
+    }
 }
 
 /// `cmd_skills` (`cli.cmd_skills`). Exit code is always 0: a folder with no skills is an answer, not a failure.

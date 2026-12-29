@@ -146,27 +146,36 @@ pub fn models(provider: Option<String>, sync: bool, catalog_url: Option<String>)
 
 /// `cmd_models`'s `--sync` half (`cli.cmd_models`).
 pub(crate) fn sync_models(catalog_url: Option<String>) -> Result<i32, String> {
-    let home = paths::home();
-    let settings = settings_map(&home);
-    let Some(url) = catalog_url.or_else(|| freehand_workbench::catalog::catalog_url(&settings)) else {
-        println!("{}", sync_disabled_report());
-        return Ok(0);
-    };
-    let path = paths::models_json_under(&home);
-    // The command runs under `#[tokio::main]`, so the sync owns its thread; see `sync_from_threaded`.
-    match freehand_workbench::catalog::sync_from_threaded(&home, &url) {
-        Ok(0) => {
+    #[cfg(feature = "workbench")]
+    {
+        let home = paths::home();
+        let settings = settings_map(&home);
+        let Some(url) = catalog_url.or_else(|| freehand_workbench::catalog::catalog_url(&settings)) else {
             println!("{}", sync_disabled_report());
-            Ok(0)
+            return Ok(0);
+        };
+        let path = paths::models_json_under(&home);
+        // The command runs under `#[tokio::main]`, so the sync owns its thread; see `sync_from_threaded`.
+        match freehand_workbench::catalog::sync_from_threaded(&home, &url) {
+            Ok(0) => {
+                println!("{}", sync_disabled_report());
+                Ok(0)
+            }
+            Ok(count) => {
+                println!("{}", sync_report(count, &path));
+                Ok(0)
+            }
+            Err(error) => {
+                eprintln!("Could not sync model catalog: {error}");
+                Ok(1)
+            }
         }
-        Ok(count) => {
-            println!("{}", sync_report(count, &path));
-            Ok(0)
-        }
-        Err(error) => {
-            eprintln!("Could not sync model catalog: {error}");
-            Ok(1)
-        }
+    }
+    #[cfg(not(feature = "workbench"))]
+    {
+        let _ = catalog_url;
+        eprintln!("`freehand models --sync` was not built into this binary (requires the `workbench` feature)");
+        Ok(1)
     }
 }
 

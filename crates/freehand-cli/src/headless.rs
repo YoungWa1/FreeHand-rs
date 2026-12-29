@@ -1077,7 +1077,7 @@ fn git_root(cwd: &Path) -> Option<PathBuf> {
 /// `freehand_session::skills::context_block` so the web server and ACP render the same bytes (F87/F111).
 pub fn context_block(cwd: &Path, max_chars: usize, project: bool) -> String {
     let settings = load_settings();
-    let names: Vec<String> = crate::mcp::servers(&settings).keys().cloned().collect();
+    let names: Vec<String> = crate::entry::mcp_server_names(&settings);
     freehand_session::skills::context_block(
         cwd,
         max_chars,

@@ -36,9 +36,8 @@ const START_TIMEOUT: Duration = Duration::from_secs(45);
 /// `IDLE_S` (`daemon.START_TIMEOUT_S`), overridable for tests the same way.
 const IDLE_DEFAULT_S: f64 = 600.0;
 const LOG_MAX_BYTES: u64 = 5_000_000;
-/// `DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP`: the child outlives the app, and a closed console does not signal it.
 #[cfg(windows)]
-pub(crate) const WINDOWS_DETACHED: u32 = 0x0000_0008 | 0x0000_0200;
+pub(crate) use crate::entry::{clear_std_handle_inheritance, WINDOWS_DETACHED};
 
 /// What `web.json` holds (`daemon.serve`), field for field and in this order.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -305,32 +304,6 @@ fn spawn_daemon(home: &Path) -> Result<Child, String> {
     command
         .spawn()
         .map_err(|error| format!("could not start the background server: {error}"))
-}
-
-#[cfg(windows)]
-pub(crate) fn clear_std_handle_inheritance() {
-    use std::os::windows::io::AsRawHandle;
-
-    #[link(name = "kernel32")]
-    extern "system" {
-        fn SetHandleInformation(handle: *mut core::ffi::c_void, mask: u32, flags: u32) -> i32;
-    }
-    const HANDLE_FLAG_INHERIT: u32 = 0x1;
-    for handle in [
-        std::io::stdin().as_raw_handle(),
-        std::io::stdout().as_raw_handle(),
-        std::io::stderr().as_raw_handle(),
-    ] {
-        if !handle.is_null() {
-            // Best effort: a handle that was never inheritable needs no change, and failing here would only
-            // reintroduce the wait this exists to remove.
-            // SAFETY: the handle belongs to a live standard stream; the call only changes an inherit flag and its
-            // result is deliberately ignored.
-            unsafe {
-                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
-            }
-        }
-    }
 }
 
 /// Wait for the child to say where it is. Deliberately not pinging: the file is written after `bind`, so its

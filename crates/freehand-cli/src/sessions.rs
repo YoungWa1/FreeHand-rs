@@ -122,7 +122,15 @@ fn export(id: Option<&str>, output: Option<&str>, html: bool) -> Result<i32, Str
             .unwrap_or(false);
     let text = if html {
         // `export.export_html` is ported in `freehand-workbench`; it reads the same journal.
-        freehand_workbench::export::export_html(&dir)
+        #[cfg(feature = "workbench")]
+        {
+            freehand_workbench::export::export_html(&dir)
+        }
+        #[cfg(not(feature = "workbench"))]
+        {
+            eprintln!("`freehand sessions --html` was not built into this binary (requires the `workbench` feature)");
+            return Ok(1);
+        }
     } else {
         export_markdown(&dir)
     };
@@ -317,10 +325,14 @@ fn export_markdown(dir: &Path) -> String {
             // context note in the export (F89).
             "transcript_edit" => {
                 if let Some(viewed) = event.get("viewed").filter(|value| py_truthy(Some(value))) {
-                    out.push(format!(
-                        "> ◉ The model viewed {}",
-                        freehand_workbench::export::viewed_note(viewed)
-                    ));
+                    #[cfg(feature = "workbench")]
+                    let note = freehand_workbench::export::viewed_note(viewed);
+                    #[cfg(not(feature = "workbench"))]
+                    let note = {
+                        let _ = viewed;
+                        String::new()
+                    };
+                    out.push(format!("> ◉ The model viewed {note}"));
                     out.push(String::new());
                 } else {
                     let who = if event.get("when").and_then(Value::as_str) == Some("between turns") {
@@ -328,6 +340,7 @@ fn export_markdown(dir: &Path) -> String {
                     } else {
                         "The model edited"
                     };
+                    #[cfg(feature = "workbench")]
                     let note = freehand_workbench::export::edit_note(
                         event.get("tokens_before"),
                         event.get("tokens_after_est"),
@@ -336,6 +349,11 @@ fn export_markdown(dir: &Path) -> String {
                         event.get("images_before"),
                         event.get("images_after"),
                     );
+                    #[cfg(not(feature = "workbench"))]
+                    let note = {
+                        let _ = event;
+                        String::new()
+                    };
                     out.push(format!("> ↺ {who} the context: {note}"));
                     out.push(String::new());
                 }

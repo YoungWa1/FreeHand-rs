@@ -14,6 +14,7 @@ use freehand_core::PRODUCT_VERSION;
 
 use auth::LoginArgs;
 
+#[cfg(feature = "server")]
 mod acp;
 mod auth;
 mod diagnostics;
@@ -58,13 +59,16 @@ fn stdin_is_python_tty() -> bool {
     stdin_is_terminal()
 }
 mod copilot;
+#[cfg(feature = "workbench")]
 mod mcp;
+#[cfg(feature = "workbench")]
 mod mcp_oauth;
 mod service;
 mod sessions;
 mod skills;
 mod trace;
 mod usercommands;
+#[cfg(feature = "server")]
 mod web;
 
 /// `cli.cmd_stats`: the global `--effort` levels, in argparse's order (the order the error message and `--help` use).
@@ -823,7 +827,7 @@ pub(crate) fn find_bash() -> Option<std::path::PathBuf> {
 async fn run(cli: Cli) -> Result<i32, String> {
     // The hidden `--serve` is how `--background` starts its child: same executable, no visible command.
     if cli.serve {
-        return web::serve_child().await;
+        return entry::web_serve_child().await;
     }
     // `cli.main`: `json_run = args.task is not None and args.json and not args.command`. Only a `-p --json` run gets
     // the machine-readable `result` line a start-up refusal adds (`cli.startup_error`, 0.2.0).
@@ -933,8 +937,8 @@ async fn run(cli: Cli) -> Result<i32, String> {
         }
         Some(Command::Gc { days, dry_run }) => diagnostics::gc(days, dry_run),
         Some(Command::Stats { days, by_model }) => diagnostics::stats(days, by_model),
-        Some(Command::Skills) => skills::run(),
-        Some(Command::Mcp { action }) => mcp::run(action.unwrap_or(McpAction::List)),
+        Some(Command::Skills) => entry::skills_run(),
+        Some(Command::Mcp { action }) => entry::mcp_run(action.unwrap_or(McpAction::List)),
         Some(Command::Trace {
             id,
             request,
@@ -1006,14 +1010,8 @@ async fn run(cli: Cli) -> Result<i32, String> {
             daemon,
             json,
             stop,
-        }) => web::run(port, no_open, background, daemon, json, stop).await,
-        Some(Command::Acp) => {
-            // ACP owns stdin/stdout and builds its own runtime per prompt; run it off the CLI's async runtime.
-            match std::thread::spawn(|| acp::run(serde_json::Map::new())).join() {
-                Ok(result) => result,
-                Err(_) => Err("the ACP server thread panicked".to_string()),
-            }
-        }
+        }) => entry::web_run(port, no_open, background, daemon, json, stop).await,
+        Some(Command::Acp) => entry::acp_run(),
         Some(Command::Update) => {
             // The installer waits on a child process for as long as the installer takes; `update.rs` is synchronous
             // on purpose (`cli._dir_bytes`), so it runs on the blocking pool instead of parking an async worker.

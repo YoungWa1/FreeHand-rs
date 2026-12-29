@@ -769,7 +769,7 @@ fn validate_mcp(raw: Option<&Value>, cwd: &Path) -> Result<Map<String, Value>, R
         ));
     }
     let settings = crate::headless::load_settings();
-    let global = crate::mcp::servers(&settings);
+    let global = crate::entry::mcp_servers(&settings);
     let mut out = Map::new();
     for item in items {
         let Some(object) = item.as_object() else {

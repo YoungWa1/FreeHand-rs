@@ -585,19 +585,7 @@ fn session_servers() -> Map<String, Value> {
 
 /// `mcp.servers` (`mcp.py:...`): the settings entries that say how to start, in their file order.
 pub(crate) fn servers(settings: &Map<String, Value>) -> Map<String, Value> {
-    let mut known = Map::new();
-    let Some(found) = settings.get("mcp_servers").and_then(Value::as_object) else {
-        return known;
-    };
-    for (name, spec) in found {
-        let Some(object) = spec.as_object() else {
-            continue;
-        };
-        if truthy(object.get("command")) || truthy(object.get("url")) {
-            known.insert(name.clone(), spec.clone());
-        }
-    }
-    known
+    crate::entry::mcp_servers(settings)
 }
 
 /// `mcp.describe`: the url, or the command followed by its arguments.
@@ -899,8 +887,8 @@ fn persistent_request(home: &Path, name: &str, spec: &Value, request: Value, tim
             use std::os::windows::process::CommandExt;
             // The daemon outlives this call. Our stdout/stderr arrived marked inheritable, and `Command` passes every
             // inheritable handle on, so without this a parent capturing our output would wait for the daemon to exit.
-            crate::web::clear_std_handle_inheritance();
-            command.creation_flags(crate::web::WINDOWS_DETACHED);
+            crate::entry::clear_std_handle_inheritance();
+            command.creation_flags(crate::entry::WINDOWS_DETACHED);
         }
         command.spawn().map_err(|error| error.to_string())?;
         Ok(())
