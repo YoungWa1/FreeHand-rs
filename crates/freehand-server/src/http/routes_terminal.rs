@@ -715,7 +715,8 @@ mod gate_tests {
             gate_refusal(&ask, "rm -rf /tmp/x", false).is_some(),
             "no terminal: ask refuses"
         );
-        assert!(gate_refusal(&Approval::default(), "rm -rf /tmp/x", false).is_none());
+        // The default is an enabled deny gate: a fresh install refuses it too.
+        assert!(gate_refusal(&Approval::default(), "rm -rf /tmp/x", false).is_some());
     }
 
     #[test]
@@ -754,6 +755,13 @@ mod gate_tests {
         // --yolo allows the same dangerous line.
         assert!(check_terminal_input(&policy, true, "gate-t-yolo", "rm -rf /tmp/x\n").is_none());
         // Disabled gate allows it.
-        assert!(check_terminal_input(&Approval::default(), false, "gate-t-off", "rm -rf /tmp/x\n").is_none());
+        let off = Approval {
+            enabled: false,
+            mode: "deny".into(),
+            extra_patterns: Vec::new(),
+        };
+        assert!(check_terminal_input(&off, false, "gate-t-off", "rm -rf /tmp/x\n").is_none());
+        // The default (enabled, deny) refuses.
+        assert!(check_terminal_input(&Approval::default(), false, "gate-t-default", "rm -rf /tmp/x\n").is_some());
     }
 }
