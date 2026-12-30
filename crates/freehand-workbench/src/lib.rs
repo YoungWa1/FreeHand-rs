@@ -14,6 +14,7 @@ pub mod limits;
 pub mod mcp;
 pub mod metadata;
 pub mod meter;
+pub mod snapshot_gc;
 pub mod snapshots;
 pub mod workbench;
 
@@ -26,6 +27,10 @@ pub enum ExtrasError {
     NotFound(String),
     #[error("{0}")]
     Git(String),
+    /// 0.2.1 `SnapshotLimit`: a snapshot is refused before anything is half saved (the per-turn byte budget or the
+    /// free disk space). A kind of `SnapshotError`, so `checkpoint` reports it the way it reports any other.
+    #[error("{0}")]
+    Limit(String),
     /// 0.1.4 `SnapshotConflict`: someone changed the same lines a turn changed. Nothing was restored.
     #[error("{} changed after the agent edited them, in the same places. Nothing was restored, so those changes are kept.", .0.join(", "))]
     Conflict(Vec<String>),

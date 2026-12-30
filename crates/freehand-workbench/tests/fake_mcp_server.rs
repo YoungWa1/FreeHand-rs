@@ -5,7 +5,6 @@
 //! JSON line per message, `FH_FAKE_GRANDCHILD` starts a long-sleeping child that records its pid.
 
 use std::io::{BufRead, Write};
-use std::process::Command;
 use std::time::Duration;
 
 use serde_json::{json, Value};
@@ -123,7 +122,7 @@ fn main() {
     eprintln!("starting up");
     if std::env::var("FH_FAKE_GRANDCHILD").is_ok() {
         if let Ok(exe) = std::env::current_exe() {
-            if let Ok(child) = Command::new(exe).arg("--sleep").spawn() {
+            if let Ok(child) = freehand_core::win::command(exe).arg("--sleep").spawn() {
                 log(&log_path, &json!({"grandchild": child.id()}));
             }
         }

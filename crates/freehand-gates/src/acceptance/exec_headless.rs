@@ -208,13 +208,14 @@ pub(super) fn exec_journal(bin: &Path, root: &Path) -> Outcome {
     let mut problems = Vec::new();
     let text = run.text("journal.jsonl");
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
-    if lines.len() != 3 {
+    if lines.len() != 4 {
         problems.push(format!(
-            "journal.jsonl 应有 3 行（model_call/assistant/finish），实际 {}",
+            "journal.jsonl 应有 4 行（user/model_call/assistant/finish），实际 {}",
             lines.len()
         ));
     }
-    let expected: [(&str, &[&str]); 3] = [
+    let expected: [(&str, &[&str]); 4] = [
+        ("user", &["ts", "turn", "kind", "text"]),
         (
             "model_call",
             &[
@@ -267,7 +268,7 @@ pub(super) fn exec_journal(bin: &Path, root: &Path) -> Outcome {
             ));
         }
     }
-    if let Some(first) = lines.first().and_then(|line| serde_json::from_str::<Value>(line).ok()) {
+    if let Some(first) = lines.get(1).and_then(|line| serde_json::from_str::<Value>(line).ok()) {
         for (key, want) in [
             ("model", "gpt-test"),
             ("status", "completed"),

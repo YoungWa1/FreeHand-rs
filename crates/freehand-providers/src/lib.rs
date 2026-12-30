@@ -8,6 +8,7 @@ pub mod anthropic;
 pub mod anthropic_cache;
 pub mod calltrace;
 pub mod chat;
+pub mod chat_calls;
 pub mod chatgpt;
 pub mod cleanup;
 pub mod convert;

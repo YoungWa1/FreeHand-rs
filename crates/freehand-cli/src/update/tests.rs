@@ -278,3 +278,302 @@ fn a_manifest_with_the_wrong_digest_leaves_the_existing_binary_untouched() {
     assert!(leftovers.is_empty(), "no staging files left: {leftovers:?}");
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+// ---- 0.2.1: managed / pip_updates / tool_updates / auto_update ------------------------------------------------
+
+#[test]
+fn auto_update_needs_both_settings_true_and_a_newer_release() {
+    use crate::updates::auto_update_target;
+    fn settings(value: serde_json::Value) -> serde_json::Map<String, serde_json::Value> {
+        value.as_object().cloned().unwrap_or_default()
+    }
+    let none = serde_json::Map::new();
+    assert!(managed::allowed_with(&none), "absent settings mean on");
+    let off = settings(serde_json::json!({"auto_update": false}));
+    assert!(!managed::allowed_with(&off));
+    let check_off = settings(serde_json::json!({"update_check": false}));
+    assert!(!managed::allowed_with(&check_off));
+    // `is True` upstream: a non-boolean value is not permission.
+    let wrong = settings(serde_json::json!({"auto_update": "yes"}));
+    assert!(!managed::allowed_with(&wrong));
+    let both = settings(serde_json::json!({"auto_update": true, "update_check": true}));
+    assert!(managed::allowed_with(&both));
+
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", true, true, false), Some("managed"));
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, true, true), Some("pip"));
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, false, true), None);
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, true, false), None);
+    assert_eq!(auto_update_target("0.2.1", "0.2.1", true, true, true), None);
+    assert_eq!(auto_update_target("0.2.0", "0.2.1", true, true, true), None);
+    assert_eq!(auto_update_target("not a version", "0.2.1", true, true, true), None);
+}
+
+#[test]
+fn the_pip_upgrade_command_names_the_distribution_without_a_git_url() {
+    assert_eq!(
+        pip_upgrade_command(),
+        vec!["python", "-m", "pip", "install", "--upgrade", "freehand-ai"]
+    );
+}
+
+#[test]
+fn uv_tool_and_pipx_receipts_are_only_trusted_when_plain_and_unpinned() {
+    let root = scratch("receipts");
+    let uv_prefix = root.join("uv").join("freehand-ai");
+    std::fs::create_dir_all(&uv_prefix).unwrap();
+    std::fs::write(
+        uv_prefix.join("uv-receipt.toml"),
+        "[tool]\nrequirements = [{ name = \"freehand-ai\" }]\n",
+    )
+    .unwrap();
+    assert_eq!(tool_updates::manager_in(&uv_prefix, "0.2.1"), Some("uv".to_string()));
+    // A constraint or another requirement is not a plain install.
+    std::fs::write(
+        uv_prefix.join("uv-receipt.toml"),
+        "[tool]\nrequirements = [{ name = \"freehand-ai\" }]\nconstraints = [{ name = \"x\" }]\n",
+    )
+    .unwrap();
+    assert_eq!(tool_updates::manager_in(&uv_prefix, "0.2.1"), None);
+
+    let pipx_prefix = root.join("pipx").join("freehand-ai");
+    std::fs::create_dir_all(&pipx_prefix).unwrap();
+    let metadata = serde_json::json!({"main_package": {
+        "package": "freehand-ai",
+        "package_or_url": "freehand-ai",
+        "package_version": "0.2.1",
+    }});
+    std::fs::write(pipx_prefix.join("pipx_metadata.json"), metadata.to_string()).unwrap();
+    assert_eq!(
+        tool_updates::manager_in(&pipx_prefix, "0.2.1"),
+        Some("pipx".to_string())
+    );
+    assert_eq!(tool_updates::manager_in(&pipx_prefix, "0.2.0"), None, "version differs");
+    let pinned = serde_json::json!({"main_package": {
+        "package": "freehand-ai",
+        "package_or_url": "freehand-ai",
+        "package_version": "0.2.1",
+        "pinned": true,
+    }});
+    std::fs::write(pipx_prefix.join("pipx_metadata.json"), pinned.to_string()).unwrap();
+    assert_eq!(
+        tool_updates::manager_in(&pipx_prefix, "0.2.1"),
+        None,
+        "pinned is left alone"
+    );
+    // A prefix that is not named after the distribution is never adopted.
+    let other = root.join("other");
+    std::fs::create_dir_all(&other).unwrap();
+    assert_eq!(tool_updates::manager_in(&other, "0.2.1"), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pip_installations_are_recognised_by_their_installer_marker_only() {
+    let root = scratch("pip-detection");
+    std::fs::write(root.join("INSTALLER"), "pip\n").unwrap();
+    std::fs::write(root.join("REQUESTED"), "").unwrap();
+    assert_eq!(
+        pip_updates::installation_at(&root, &root),
+        Some((root.clone(), "pip".to_string()))
+    );
+    // A direct URL (checkout or pin) is never replaced by a PyPI wheel.
+    std::fs::write(root.join("direct_url.json"), "{}").unwrap();
+    assert_eq!(pip_updates::installation_at(&root, &root), None);
+    std::fs::remove_file(root.join("direct_url.json")).unwrap();
+    std::fs::write(root.join("INSTALLER"), "uv\n").unwrap();
+    assert_eq!(pip_updates::installation_at(&root, &root), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[cfg(unix)]
+#[test]
+fn a_managed_build_is_a_numbered_build_under_freehand_versions_with_a_uv_link() {
+    let root = scratch("managed");
+    let versions = root.join(".freehand-versions");
+    let build = versions.join("build.1");
+    let prefix = build.join("tools").join("freehand-ai");
+    let bin = prefix.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let exe = bin.join("freehand");
+    std::fs::write(&exe, "").unwrap();
+    assert_eq!(managed::layout_at(&exe), None, "no uv link yet");
+    managed::link(&root.join("uv-real"), &build.join("uv")).unwrap();
+    assert_eq!(managed::layout_at(&exe), Some(std::fs::canonicalize(&build).unwrap()));
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn rollback_accepts_only_a_previous_build_of_the_same_installation() {
+    let root = scratch("rollback-target");
+    let versions = root.join(".freehand-versions");
+    let build = versions.join("build.1");
+    let previous_build = versions.join("build.2");
+    let previous = previous_build
+        .join("tools")
+        .join("freehand-ai")
+        .join("bin")
+        .join("freehand");
+    std::fs::create_dir_all(previous.parent().unwrap()).unwrap();
+    std::fs::write(&previous, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&previous, std::fs::Permissions::from_mode(0o755));
+    }
+    assert_eq!(
+        managed::rollback_source(&build, &previous),
+        Some(previous_build.clone())
+    );
+    // The same build is not a rollback target.
+    let same = build.join("tools").join("freehand-ai").join("bin").join("freehand");
+    std::fs::create_dir_all(same.parent().unwrap()).unwrap();
+    std::fs::write(&same, "").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&same, std::fs::Permissions::from_mode(0o755));
+    }
+    assert_eq!(managed::rollback_source(&build, &same), None);
+    // A path that is not a build launcher is refused.
+    let odd = previous_build
+        .join("tools")
+        .join("freehand-ai")
+        .join("bin")
+        .join("other");
+    std::fs::write(&odd, "").unwrap();
+    assert_eq!(managed::rollback_source(&build, &odd), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+// ---- 0.2.1 follow-up: bounded updater children and real site-packages layouts -------------------------------
+
+#[test]
+fn updater_children_are_captured_and_killed_at_their_deadline() {
+    use std::time::{Duration, Instant};
+    let mut quick = if cfg!(windows) {
+        let mut command = freehand_core::win::command("cmd");
+        command.args(["/C", "echo hello"]);
+        command
+    } else {
+        let mut command = freehand_core::win::command("sh");
+        command.args(["-c", "printf hello"]);
+        command
+    };
+    let output = timeout::output(&mut quick, Duration::from_secs(5)).expect("the quick command completes");
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stdout).contains("hello"));
+    assert!(
+        timeout::succeeded(&mut quick, Duration::from_secs(5)),
+        "a second run still succeeds"
+    );
+
+    let mut slow = if cfg!(windows) {
+        let mut command = freehand_core::win::command("cmd");
+        command.args(["/C", "ping -n 30 127.0.0.1 > NUL"]);
+        command
+    } else {
+        let mut command = freehand_core::win::command("sh");
+        command.args(["-c", "sleep 30"]);
+        command
+    };
+    let started = Instant::now();
+    let error = timeout::output(&mut slow, Duration::from_millis(150)).expect_err("the slow command times out");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut, "{error}");
+    assert!(
+        started.elapsed() < Duration::from_secs(5),
+        "the child is killed at the deadline: {:?}",
+        started.elapsed()
+    );
+}
+
+#[test]
+fn pip_install_in_lib_python_site_packages_is_found_from_bin_launcher() {
+    let root = scratch("pip-unix-layout");
+    let prefix = root.join("env");
+    let exe = prefix.join("bin").join("freehand");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, "").unwrap();
+    let site = prefix.join("lib").join("python3.12").join("site-packages");
+    std::fs::create_dir_all(site.join("freehand")).unwrap();
+    std::fs::write(site.join("INSTALLER"), "pip\n").unwrap();
+    std::fs::write(site.join("REQUESTED"), "").unwrap();
+    assert_eq!(
+        pip_updates::installation_for_exe_in(&exe, &[]),
+        Some((site.clone(), "pip".to_string()))
+    );
+    // A direct-URL install is still refused in the real layout.
+    std::fs::write(site.join("direct_url.json"), "{}").unwrap();
+    assert_eq!(pip_updates::installation_for_exe_in(&exe, &[]), None);
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn pip_install_in_lib_site_packages_is_found_from_scripts_launcher() {
+    let root = scratch("pip-windows-layout");
+    let prefix = root.join("Python313");
+    let exe = prefix.join("Scripts").join("freehand.exe");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, "").unwrap();
+    let site = prefix.join("Lib").join("site-packages");
+    std::fs::create_dir_all(site.join("freehand")).unwrap();
+    std::fs::write(site.join("INSTALLER"), "pip\n").unwrap();
+    std::fs::write(site.join("REQUESTED"), "").unwrap();
+    assert_eq!(
+        pip_updates::installation_for_exe_in(&exe, &[]),
+        Some((site, "pip".to_string()))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn a_uv_tool_finds_its_site_packages_under_the_tool_prefix() {
+    let root = scratch("uv-tool-layout");
+    let prefix = root.join("tools").join("freehand-ai");
+    let exe = prefix.join("bin").join("freehand");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, "").unwrap();
+    let site = prefix.join("lib").join("python3.12").join("site-packages");
+    std::fs::create_dir_all(site.join("freehand")).unwrap();
+    std::fs::write(
+        prefix.join("uv-receipt.toml"),
+        "[tool]\nrequirements = [{ name = \"freehand-ai\" }]\n",
+    )
+    .unwrap();
+    assert_eq!(
+        pip_updates::installation_for_exe_in(&exe, &[]),
+        Some((site, "uv".to_string()))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}
+
+#[test]
+fn user_site_packages_follow_python_versions_and_platform_layouts() {
+    let root = scratch("user-site-roots");
+    let home = root.join("home");
+    let appdata = root.join("AppData").join("Roaming");
+    let unix_old = home.join(".local").join("lib").join("python3.11").join("site-packages");
+    let unix_new = home.join(".local").join("lib").join("python3.13").join("site-packages");
+    let windows_user = appdata.join("Python").join("Python313").join("site-packages");
+    for dir in [&unix_old, &unix_new, &windows_user] {
+        std::fs::create_dir_all(dir).unwrap();
+    }
+    let roots = pip_updates::user_site_roots_in(&home, Some(&appdata), None);
+    let position = |wanted: &PathBuf| roots.iter().position(|root| root == wanted);
+    let old = position(&unix_old).expect("python3.11 user site");
+    let new = position(&unix_new).expect("python3.13 user site");
+    assert!(new < old, "the newest Python version comes first: {roots:?}");
+    assert!(position(&windows_user).is_some(), "AppData user site: {roots:?}");
+
+    // A launcher outside any prefix site-packages still finds the user-site installation.
+    let exe = root.join("usr").join("bin").join("freehand");
+    std::fs::create_dir_all(exe.parent().unwrap()).unwrap();
+    std::fs::write(&exe, "").unwrap();
+    std::fs::create_dir_all(windows_user.join("freehand")).unwrap();
+    std::fs::write(windows_user.join("INSTALLER"), "pip\n").unwrap();
+    std::fs::write(windows_user.join("REQUESTED"), "").unwrap();
+    assert_eq!(
+        pip_updates::installation_for_exe_in(&exe, std::slice::from_ref(&windows_user)),
+        Some((windows_user, "pip".to_string()))
+    );
+    let _ = std::fs::remove_dir_all(&root);
+}

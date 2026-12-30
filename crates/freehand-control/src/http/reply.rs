@@ -22,11 +22,12 @@ Service health in Settings has diagnostics to copy.";
 pub fn reply(status: StatusCode, body: Bytes, ctype: &str, extra: &[(&str, String)], close: bool) -> Response {
     let length = body.len();
     let mut headers = HeaderMap::new();
-    headers.insert(header::CONTENT_TYPE, HeaderValue::from_str(ctype).unwrap());
-    headers.insert(
-        header::CONTENT_LENGTH,
-        HeaderValue::from_str(&length.to_string()).unwrap(),
-    );
+    if let Ok(value) = HeaderValue::from_str(ctype) {
+        headers.insert(header::CONTENT_TYPE, value);
+    }
+    if let Ok(value) = HeaderValue::from_str(&length.to_string()) {
+        headers.insert(header::CONTENT_LENGTH, value);
+    }
     headers.append(header::CACHE_CONTROL, HeaderValue::from_static("no-store"));
     headers.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
     headers.insert(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer"));

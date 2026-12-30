@@ -21,7 +21,7 @@
 //! The retry policy is not here: [`HttpOnce`] is a single POST, so the caller can decide whether a failure is worth
 //! another attempt with [`crate::retry`] and [`crate::transport::RetryPolicy`].
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::panic::AssertUnwindSafe;
 use std::path::PathBuf;
 use std::pin::Pin;
@@ -278,6 +278,8 @@ pub struct SendReply {
     /// imported context size the adapter reported, if any.
     pub provider_context_window: Option<u64>,
     pub provider_context_tokens: Option<u64>,
+    /// `input_transformations` (0.2.1): reasoning/thinking blocks the service says it dropped from the request.
+    pub input_transformations: Option<Value>,
 }
 
 impl SendReply {
@@ -305,6 +307,7 @@ impl SendReply {
         self.refusal = refusal;
         self.provider_context_window = data.get("_provider_context_window").and_then(jsonnum::to_u64);
         self.provider_context_tokens = data.get("_provider_context_tokens").and_then(jsonnum::to_u64);
+        self.input_transformations = data.get("input_transformations").cloned();
         self
     }
 }
@@ -469,7 +472,9 @@ pub async fn send_with_observer(
         // independent, Anthropic's relay keeps one block-kind map.
         let incremental =
             streamed && matches!(cfg.provider, Provider::Responses | Provider::Chat | Provider::Anthropic);
-        let chat_state = std::sync::Arc::new(std::sync::Mutex::new(ChatStreamState::default()));
+        let chat_state = std::sync::Arc::new(std::sync::Mutex::new(ChatStreamState::new(
+            crate::chat_calls::chat_used_call_ids(items),
+        )));
         let relay_state = std::sync::Arc::new(std::sync::Mutex::new(AnthropicRelayState::default()));
         // A frame that is not JSON cannot travel out of the callback; it is recorded here and raised before the reply
         // is assembled (X B18), instead of being skipped and surfacing later as "the stream ended early".
@@ -585,6 +590,7 @@ pub async fn send_with_observer(
             &response,
             streamed,
             if incremental { None } else { observer.as_deref() },
+            &crate::chat_calls::chat_used_call_ids(items),
         ) {
             Ok(out) => out,
             Err(error) => {
@@ -757,6 +763,7 @@ async fn send_with_steer_inner(
                 steered: result.steered,
                 provider_context_window: None,
                 provider_context_tokens: None,
+                input_transformations: None,
             })
         }
         // The gate declined, or the socket fell back before its first event: the ordinary HTTPS call decides.
@@ -1009,15 +1016,22 @@ pub fn request_key(cfg: &SendConfig) -> Result<Option<String>, ModelError> {
     Ok(key)
 }
 
-/// The headers one request carries, in upstream's order.
-///
-/// * every provider: `Content-Type` (`providers._post`, providers.api_key); the `User-Agent` is the transport's, not a
-///   provider's (`_post`, `providers.api_key`), and 0.1.3 deleted both the browser UA and `Accept`;
-/// * `Authorization: Bearer …` for the two OpenAI-shaped APIs when there is a key (`providers.Responses`, providers.api_key);
-/// * Responses: `session_id: {uuid}` while `prompt_cache_key` is on (`providers.Responses`);
-/// * Chat: `x-session-id` on OpenRouter and the retained `x-opencode-session` on OpenCode, decided by host;
-/// * Anthropic: `x-api-key` and `anthropic-version`, the two the SDK adds (`providers.Anthropic`). A missing key is
-///   the upstream `401` (`providers.Responses`) and is raised here, before a request is made.
+/// `_opencode_headers` (0.2.1): OpenCode routes each conversation by `x-opencode-session`.
+fn add_opencode_session(cfg: &SendConfig, headers: &mut Vec<(String, String)>) -> Result<(), ModelError> {
+    let host = chat::target(Some(&Value::String(cfg.api_base())), None).host;
+    let opencode = host == "opencode.ai" || host.ends_with(".opencode.ai");
+    let present = headers
+        .iter()
+        .any(|(name, _)| name.eq_ignore_ascii_case("x-opencode-session"));
+    if opencode && !present {
+        if let Some(session) = cfg.session_id() {
+            headers.push(("x-opencode-session".into(), normalize_or_error(session)?));
+        }
+    }
+    Ok(())
+}
+
+/// The headers one request carries, in upstream's order. A missing Anthropic key is the upstream `401`.
 pub fn request_headers(cfg: &SendConfig, key: Option<&str>) -> Result<Vec<(String, String)>, ModelError> {
     let mut headers: Vec<(String, String)> = vec![("Content-Type".into(), "application/json".into())];
     match cfg.provider {
@@ -1031,24 +1045,20 @@ pub fn request_headers(cfg: &SendConfig, key: Option<&str>) -> Result<Vec<(Strin
                     headers.push(("session_id".into(), normalize_or_error(session)?));
                 }
             }
+            add_opencode_session(cfg, &mut headers)?;
         }
         Provider::Chat => {
             if let Some(key) = key.filter(|key| !key.is_empty()) {
                 headers.push(("Authorization".into(), format!("Bearer {key}")));
             }
-            // `_chat_target`'s hostname (`providers._chat_target`), reused rather than re-parsed here. OpenRouter keeps
-            // `x-session-id`; OpenCode's `x-opencode-session` is the project's required local patch.
+            // `_chat_target`'s hostname (`providers._chat_target`), reused rather than re-parsed here.
             let host = chat::target(Some(&Value::String(cfg.api_base())), None).host;
-            let header = if host.contains("openrouter.ai") {
-                Some("x-session-id")
-            } else if host.contains("opencode.ai") {
-                Some("x-opencode-session")
-            } else {
-                None
-            };
-            if let (Some(header), Some(session)) = (header, cfg.session_id()) {
-                headers.push((header.into(), normalize_or_error(session)?));
+            if host.contains("openrouter.ai") {
+                if let Some(session) = cfg.session_id() {
+                    headers.push(("x-session-id".into(), normalize_or_error(session)?));
+                }
             }
+            add_opencode_session(cfg, &mut headers)?;
         }
         Provider::Anthropic => {
             let key = key.filter(|key| !key.is_empty()).ok_or_else(|| {
@@ -1071,6 +1081,7 @@ pub fn request_headers(cfg: &SendConfig, key: Option<&str>) -> Result<Vec<(Strin
                 headers.push(("x-api-key".into(), key.to_string()));
             }
             headers.push(("anthropic-version".into(), ANTHROPIC_VERSION.into()));
+            add_opencode_session(cfg, &mut headers)?;
         }
         // Copilot sends no HTTP request, so it sends no headers; `send_with_observer` routes it to the adapter before
         // this function is reached.
@@ -1137,6 +1148,7 @@ fn reply(
     response: &Response,
     streamed: bool,
     observer: Option<&(dyn Fn(&str, Value) + Send + Sync)>,
+    used_ids: &HashSet<String>,
 ) -> Result<SendReply, ModelError> {
     let content_type = response
         .headers
@@ -1147,7 +1159,7 @@ fn reply(
     let is_sse = content_type.contains("event-stream") || (streamed && !content_type.contains("json"));
     match provider {
         Provider::Responses => responses_reply(response, is_sse, observer),
-        Provider::Chat => chat_reply(response, is_sse, observer),
+        Provider::Chat => chat_reply(response, is_sse, observer, used_ids),
         Provider::Anthropic => anthropic_reply(response, is_sse, observer),
         // Unreachable: `send_with_observer` routes Copilot to the adapter. Reading the HTTP body as a normalised
         // reply keeps this match total without inventing behaviour a Copilot call could reach.
@@ -1247,13 +1259,14 @@ fn chat_reply(
     response: &Response,
     is_sse: bool,
     observer: Option<&(dyn Fn(&str, Value) + Send + Sync)>,
+    used_ids: &HashSet<String>,
 ) -> Result<SendReply, ModelError> {
     let data = if is_sse {
-        chat_assemble_stream(&response.body, observer)?
+        chat_assemble_stream_used(&response.body, observer, used_ids)?
     } else {
         let raw = response.json()?;
         let checked = check_json_reply(raw, chat_complete)?;
-        chat_from_json(&checked)
+        chat_from_json(&checked, used_ids)
     };
     Ok(reply_from_normalised(&data))
 }
@@ -1319,6 +1332,7 @@ fn anthropic_reply(
         reply.stop_reason = derived.1;
         reply.incomplete_details = derived.2;
         reply.refusal = derived.3;
+        reply.input_transformations = assembled.input_transformations;
         return Ok(reply);
     }
     let data = response.json()?;
@@ -1348,6 +1362,10 @@ fn anthropic_reply(
     reply.incomplete_details = derived.2;
     reply.refusal = derived.3;
     reply.stop_reason = stop;
+    reply.input_transformations = data
+        .get("input_transformations")
+        .filter(|value| !value.is_null())
+        .cloned();
     Ok(reply)
 }
 
@@ -1591,7 +1609,7 @@ fn chat_complete(data: &Value) -> bool {
 }
 
 /// `Chat.from_json` (`providers.Chat.from_json`): a buffered Chat reply in the shape `read_stream` would produce.
-fn chat_from_json(data: &Value) -> Value {
+fn chat_from_json(data: &Value, used_ids: &HashSet<String>) -> Value {
     let choice = data
         .get("choices")
         .and_then(Value::as_array)
@@ -1616,7 +1634,13 @@ fn chat_from_json(data: &Value) -> Value {
             .unwrap_or_else(|| Value::String(String::new())),
     );
     if let Some(calls) = message.get("tool_calls").filter(|value| py_truthy(value)) {
-        output.insert("tool_calls".into(), calls.clone());
+        output.insert(
+            "tool_calls".into(),
+            Value::Array(crate::chat_calls::fill_chat_call_ids(
+                calls.as_array().map(Vec::as_slice).unwrap_or(&[]),
+                used_ids,
+            )),
+        );
     }
     let reasoning = message
         .get("reasoning_content")
@@ -1690,7 +1714,8 @@ pub(crate) struct ChatStreamState {
     model: Option<Value>,
     finish: Option<Value>,
     reasoning_details: Vec<Value>,
-    calls: BTreeMap<i64, Value>,
+    calls: crate::chat_calls::ChatCallAssembler,
+    used_ids: HashSet<String>,
     usage: Value,
     done: bool,
     refused: bool,
@@ -1700,6 +1725,14 @@ pub(crate) struct ChatStreamState {
 }
 
 impl ChatStreamState {
+    /// The assembler starts knowing the transcript's tool-call ids, so fallback ids never collide.
+    pub(crate) fn new(used_ids: HashSet<String>) -> Self {
+        Self {
+            used_ids,
+            ..Self::default()
+        }
+    }
+
     /// One SSE event. `Ok(true)` means the stream ended with `[DONE]`.
     pub(crate) fn feed(
         &mut self,
@@ -1767,40 +1800,7 @@ impl ChatStreamState {
                 .cloned()
                 .unwrap_or_default()
             {
-                let index = call.get("index").and_then(py_int).unwrap_or(self.calls.len() as i64);
-                let slot = self.calls.entry(index).or_insert_with(
-                    || json!({"id": null, "type": "function", "function": {"name": "", "arguments": ""}}),
-                );
-                if let Some(id) = call.get("id").filter(|value| py_truthy(value)) {
-                    slot["id"] = id.clone();
-                }
-                let function = call
-                    .get("function")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                for key in ["name", "arguments"] {
-                    if let Some(Value::String(piece)) = function.get(key) {
-                        let existing = slot["function"][key].as_str().unwrap_or("").to_string();
-                        slot["function"][key] = Value::String(existing + piece);
-                    }
-                }
-                // Vendor fields (`extra_content.google.thought_signature`) are kept, dicts merged (`providers.Chat.normalize_parts.part`).
-                if let Value::Object(call) = &call {
-                    for (key, value) in call {
-                        if matches!(key.as_str(), "index" | "id" | "type" | "function") || value.is_null() {
-                            continue;
-                        }
-                        let existing = slot.get(key).filter(|value| value.is_object());
-                        if let (Some(Value::Object(existing)), Value::Object(incoming)) = (existing, value) {
-                            let mut merged = existing.clone();
-                            merged.extend(incoming.clone());
-                            slot[key] = Value::Object(merged);
-                        } else {
-                            slot[key] = value.clone();
-                        }
-                    }
-                }
+                self.calls.add(&call).map_err(interrupted)?;
             }
             if let Some(reason) = choice.get("finish_reason").filter(|value| py_truthy(value)) {
                 self.finish = Some(reason.clone());
@@ -1826,24 +1826,19 @@ impl ChatStreamState {
     pub(crate) fn into_value(mut self) -> Value {
         let mut message = Map::new();
         message.insert("role".into(), Value::String("assistant".into()));
+        let tool_calls = std::mem::take(&mut self.calls).finish(&self.used_ids);
         message.insert(
             "content".into(),
             if !self.content.is_empty() {
                 Value::String(self.content)
-            } else if self.calls.is_empty() {
+            } else if tool_calls.is_empty() {
                 Value::Null
             } else {
                 Value::String(String::new())
             },
         );
-        if !self.calls.is_empty() {
-            let mut list: Vec<Value> = std::mem::take(&mut self.calls).into_values().collect();
-            for (n, call) in list.iter_mut().enumerate() {
-                if !call.get("id").is_some_and(py_truthy) {
-                    call["id"] = Value::String(format!("call_{n}"));
-                }
-            }
-            message.insert("tool_calls".into(), Value::Array(list));
+        if !tool_calls.is_empty() {
+            message.insert("tool_calls".into(), Value::Array(tool_calls));
         }
         if !self.reasoning.is_empty() {
             message.insert("reasoning_content".into(), Value::String(self.reasoning));
@@ -1880,7 +1875,16 @@ pub fn chat_assemble_stream(
     body: &str,
     observer: Option<&(dyn Fn(&str, Value) + Send + Sync)>,
 ) -> Result<Value, ModelError> {
-    let mut state = ChatStreamState::default();
+    chat_assemble_stream_used(body, observer, &HashSet::new())
+}
+
+/// [`chat_assemble_stream`] with the transcript's tool-call ids known, so fallback ids never collide.
+fn chat_assemble_stream_used(
+    body: &str,
+    observer: Option<&(dyn Fn(&str, Value) + Send + Sync)>,
+    used_ids: &HashSet<String>,
+) -> Result<Value, ModelError> {
+    let mut state = ChatStreamState::new(used_ids.clone());
     for event in sse::iter_sse(body) {
         if state.feed(&event, observer)? {
             break;

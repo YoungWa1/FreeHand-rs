@@ -383,9 +383,14 @@ pub async fn post_stream_with_config(
 > {
     let (status, reply_headers, reply) = open(url, headers, body_bytes.into(), policy, log, config).await?;
     let stream = reply.bytes_stream().map(|chunk| {
-        chunk
-            .map(|bytes| bytes.to_vec())
-            .map_err(|_| BodyError::Interrupted("the connection was cut before the reply was finished".to_string()))
+        chunk.map(|bytes| bytes.to_vec()).map_err(|error| {
+            let message = if error.is_timeout() {
+                format!("ReadTimeout: {error}")
+            } else {
+                "the connection was cut before the reply was finished".to_string()
+            };
+            BodyError::Interrupted(message)
+        })
     });
     let limit = Duration::from_secs_f64(stall_timeout(config));
     let stream = StallStream::new(Box::pin(stream), limit);
@@ -820,7 +825,6 @@ mod tests {
         // `agent.user_agent = f"freehand/{VERSION}"` (`agent.VERSION`); VERSION is the workspace version, so the
         // header follows the code, not the session metadata.
         assert_eq!(USER_AGENT, concat!("freehand/", env!("CARGO_PKG_VERSION")));
-        assert_eq!(USER_AGENT, "freehand/0.2.0");
     }
 
     #[test]

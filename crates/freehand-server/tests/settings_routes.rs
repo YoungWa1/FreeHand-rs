@@ -200,6 +200,7 @@ async fn settings_document_has_every_documented_field() {
             "connection_name",
             "connection_credential",
             "values",
+            "global_conversation_settings",
             "mcp",
             "skills",
             "instructions",
@@ -230,8 +231,10 @@ async fn settings_document_has_every_documented_field() {
             "web_theme",
             "notify",
             "progress_updates",
+            "request_user_input",
             "next_question",
             "context_prompt",
+            "custom_context",
         ])
     );
     assert_eq!(keys(&body["paths"]), set(&["config", "sessions"]));

@@ -1,12 +1,9 @@
 //! The turn side of the controller: sending, steering, interrupting and the tool gate.
-
 use {super::*, freehand_core::keys as k};
-
 /// `osutil.NO_BASH`: why a turn cannot start on Windows without Git Bash. Same sentence `cli.windows_problem`
 /// prints (`freehand-cli`); duplicated because that crate's copy is private.
 pub const NO_BASH: &str = "no bash was found. Install Git for Windows (https://gitforwindows.org), which brings Git \
                            Bash, or set FREEHAND_BASH to the full path of bash.exe";
-
 /// `osutil.find_bash()`: whether the model's commands have a shell to run in. On Windows that is Git Bash
 /// (`FREEHAND_BASH`, then Git for Windows' install directories, then `PATH`); elsewhere the bash tool has its own
 /// fallbacks and the check is not made at all (`control.Controller.send` only asks on Windows).
@@ -16,6 +13,7 @@ fn has_bash() -> bool {
     }
     freehand_agent::bash::locate_bash(&|name| std::env::var_os(name), &|path| path.is_file()).is_some()
 }
+mod resume;
 
 impl Controller {
     /// `control.Controller.turn`: start a turn, or queue the message behind the running one.
@@ -109,7 +107,7 @@ impl Controller {
                 )))
             } else if let Some(failure) = runtime.failure.clone() {
                 Decision::Refused(agent_error(failure))
-            } else if let Some(mut agent) = runtime.agent.take() {
+            } else if let Some(agent) = runtime.agent.take() {
                 // `control.Controller.turn`: refuse before starting a turn that could only come back 401.
                 let problem = agent
                     .cfg
@@ -120,68 +118,13 @@ impl Controller {
                         runtime.agent = Some(agent);
                         Decision::Refused(RouteError::Settings { message: problem })
                     }
-                    None => {
-                        // `control.Controller.send`.
-                        agent.control.reset();
-                        // An interactive session never seeds from `task.md`: `Agent::run`'s `!resumed` branch is
-                        // the headless first turn (`agent.Agent`), and the person's message is already in the
-                        // transcript through `submit()`.
-                        agent.resumed = true;
-                        agent.headless = false;
-                        let tail = OutputTail::new(Arc::clone(self), Arc::clone(&self.log), self.dir.clone());
-                        let controller = Arc::clone(self);
-                        agent.observer = Some(Arc::new(move |kind: &str, data: Value| {
-                            // `control.Controller.turn`: a message the running call took from the inbox is shown as a
-                            // queued user turn, with the pictures stored and its queue id, not as an internal
-                            // `delivered` event the page does not know.
-                            if kind == "delivered" {
-                                let text = data.get("text").and_then(Value::as_str).unwrap_or("").to_string();
-                                let entry = controller.forget_waiting(&text, "steer");
-                                let mut pictures: Vec<Value> = Vec::new();
-                                for part in data.get("images").and_then(Value::as_array).into_iter().flatten() {
-                                    let payload = freehand_core::tokens::image_payload(part);
-                                    let data_url = payload.split_once(',').map(|(_, data)| data).unwrap_or(&payload);
-                                    use base64::Engine as _;
-                                    if let Ok(bytes) = base64::engine::general_purpose::STANDARD.decode(data_url) {
-                                        if let Ok(path) =
-                                            freehand_workbench::export::store_image(&controller.dir, &bytes)
-                                        {
-                                            pictures.push(json!(path
-                                                .file_name()
-                                                .map(|name| name.to_string_lossy().into_owned())));
-                                        }
-                                    }
-                                }
-                                tail.observe(json!({
-                                    "type": "user",
-                                    "text": text,
-                                    "queued": true,
-                                    "queue_id": entry.and_then(|entry| entry.get("id").cloned()).unwrap_or(Value::Null),
-                                    "images": pictures.len(),
-                                    "pictures": pictures,
-                                }));
-                                return;
-                            }
-                            controller.prepare_observation(kind);
-                            // A display problem must never stop the turn (`agent.Agent.log`).
-                            if let Some(event) = observed_event(kind, &data) {
-                                tail.observe(event);
-                            }
-                        }));
-                        *self.lock_cancel() = Some(agent.control.clone());
-                        runtime.steer = Some(agent.steer_handle());
-                        runtime.busy = true;
-                        runtime.stopping = false;
-                        runtime.asked_at = now_secs();
-                        Decision::Started(Box::new(agent))
-                    }
+                    None => Decision::Started(Box::new(self.arm_started_agent(&mut runtime, agent))),
                 }
             } else {
                 // The invariant "not busy implies an agent is here" is broken only by a bug; say so, do not panic.
                 Decision::Refused(agent_error("This session's agent is not available.".to_string()))
             }
         };
-
         match decision {
             Decision::Queued => {
                 // `control.Controller.send`: one `queue_changed`, outside the lock.
@@ -202,7 +145,7 @@ impl Controller {
                 }));
                 let this = Arc::clone(self);
                 // `control.Controller.turn`: the turn runs on a thread of its own; the HTTP reply does not wait for it.
-                let worker = tokio::task::spawn_blocking(move || work(this, text, images, *agent));
+                let worker = tokio::task::spawn_blocking(move || work(this, WorkStart::Message(text), images, *agent));
                 // Diagnostic only — no response and no turn behaviour depends on this. The reply has already been
                 // decided, so a panic in the turn's thread cannot become an envelope; but dropping the handle would
                 // discard the `JoinError` entirely and the only trace would be the default panic hook's line with
@@ -216,7 +159,6 @@ impl Controller {
             }
         }
     }
-
     /// `control.Controller.turn`: with `share`, the model gets what the person ran. Busy is upstream's
     /// `agent.queue_message`, but the worker owns the `Agent` here, so the text waits as the next turn's message
     /// instead (the same delivery point, one turn later; recorded in `docs/18` L-21).
@@ -247,7 +189,6 @@ impl Controller {
         }
         Ok(false)
     }
-
     /// `control.Controller.turn`: stop the running turn.
     ///
     /// Shell commands are not part of this build, so there is no `!command` branch: an idle session answers nothing,
@@ -282,11 +223,9 @@ impl Controller {
             control.cancel();
         }
     }
-
     pub fn lock_cancel(&self) -> std::sync::MutexGuard<'_, Option<Control>> {
         self.cancel.lock().unwrap_or_else(PoisonError::into_inner)
     }
-
     /// `control.Controller.turn`: the files' snapshot runs on a thread of its own while the model's first call goes out,
     /// and the gate it opens is what every `bash` command of the turn waits for (`agent.Agent.compact_context`, `A-M8-04`).
     ///
@@ -343,13 +282,11 @@ impl Controller {
         });
         (gate, recorded)
     }
-
     pub fn journal_size(&self) -> u64 {
         std::fs::metadata(self.dir.join("log").join("journal.jsonl"))
             .map(|meta| meta.len())
             .unwrap_or(0)
     }
-
     pub fn mark_journal(&self) {
         self.journal_seen
             .store(self.journal_size(), std::sync::atomic::Ordering::SeqCst);
@@ -530,6 +467,10 @@ impl Controller {
             }
             (removed_text, removed_id)
         };
+        // `control.Controller.unqueue` (0.2.1): an answer taken back goes back to its question, not to the input.
+        if let Some(questions) = self.questions.get() {
+            questions.reopen(&removed);
+        }
         let state = self.state();
         self.emit(json!({
             "type": "unqueued",
@@ -563,6 +504,8 @@ impl Controller {
 /// One turn's `messages.json` record, kept in step between the reply finishing and the checkpoint thread finishing.
 struct TurnRecord {
     entry: Value,
+    /// `resuming` (0.2.1): a `Try again` retry adds no new message to `messages.json`.
+    resuming: bool,
     state: Mutex<RecordState>,
 }
 
@@ -574,9 +517,10 @@ struct RecordState {
 }
 
 impl TurnRecord {
-    fn new(entry: Value) -> Arc<Self> {
+    fn new(entry: Value, resuming: bool) -> Arc<Self> {
         Arc::new(Self {
             entry,
+            resuming,
             state: Mutex::new(RecordState::default()),
         })
     }
@@ -594,14 +538,16 @@ fn record_message(this: &Controller, record: &TurnRecord, commit: Option<String>
         let mut records = read_messages(&this.dir);
         match state.slot {
             None => {
-                let mut entry = record.entry.clone();
-                entry["commit"] = commit.as_ref().map_or(Value::Null, |value| json!(value));
-                records.push(entry);
-                let _ = write_messages(&this.dir, &records);
+                if !record.resuming {
+                    let mut entry = record.entry.clone();
+                    entry["commit"] = commit.as_ref().map_or(Value::Null, |value| json!(value));
+                    records.push(entry);
+                    let _ = write_messages(&this.dir, &records);
+                }
             }
             Some(slot) => {
                 if let Some(commit) = commit.as_ref() {
-                    if slot < records.len() && records[slot] == record.entry {
+                    if !record.resuming && slot < records.len() && records[slot] == record.entry {
                         records[slot]["commit"] = json!(commit);
                         let _ = write_messages(&this.dir, &records);
                     }
@@ -625,8 +571,10 @@ fn finish_text_message(this: &Controller, record: &TurnRecord) {
         if !state.commit_set {
             let mut records = read_messages(&this.dir);
             state.slot = Some(records.len());
-            records.push(record.entry.clone());
-            let _ = write_messages(&this.dir, &records);
+            if !record.resuming {
+                records.push(record.entry.clone());
+                let _ = write_messages(&this.dir, &records);
+            }
         }
         finish_commit = state.commit.clone();
     }
@@ -752,7 +700,13 @@ fn turn_client_key(cfg: &Value, session_id: &str, auth_json: &Path) -> String {
 /// Runs on `spawn_blocking`: `Agent::submit` and the model call are blocking, and `Agent::run` is `async` only
 /// because the loop's `call_model` is. A current-thread runtime of its own is what lets one blocking thread drive it
 /// (`docs/06-impl-server.md` §4.2).
-pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>, mut agent: Agent) {
+/// The first turn a `work` worker runs (0.2.1): a message from the person, or `Try again` for the failed call.
+pub enum WorkStart {
+    Message(String),
+    Resume(u64),
+}
+
+pub fn work(this: Arc<Controller>, start: WorkStart, images: Vec<(String, Vec<u8>)>, mut agent: Agent) {
     // `Agent.start()`: the system prompt comes from `prompt.md` on every run, never from `config.json`
     // (`agent.Agent.start`). The server used to skip this and sent `content: null`, which the gateway rejected with
     // 422 "Input should be a valid string".
@@ -764,8 +718,10 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
     // `config.json` file keeps its creation-time copy (2026-12-18 review Z3).
     let live_settings = load_settings(this.settings_path.as_deref());
     apply_live_context_prompt(&mut agent.cfg, &live_settings);
-    freehand_agent::agent::load_prompt(&agent.dir.clone(), &mut agent.cfg);
-    let mut next = Some((text, images, Vec::<Value>::new()));
+    apply_conversation_settings(&mut agent.cfg, &live_settings);
+    // `Agent.reload_prompt` (0.2.1): prompt.md *and* the `request_user_input` tool follow the preferences.
+    agent.reload_prompt();
+    let mut next = Some((start, images, Vec::<Value>::new()));
     while let Some((message, message_images, pending_parts)) = next.take() {
         // Dropped before `finish_work` on the early-return paths below: `finish_work` makes the controller idle,
         // and a `send` that arrives at that moment must not see the lock still held by this (finished) turn —
@@ -784,12 +740,21 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
         // `control.Controller.turn`: `tools_before = self.agent.meta["tool_calls"]` decides whether this turn ran any
         // command; text-only turns close their checkpoint without waiting for the snapshot thread.
         let tools_before = agent.meta.get("tool_calls").and_then(Value::as_u64).unwrap_or(0);
-        let record = TurnRecord::new(json!({
-            "items": agent.store.items.len(),
-            "commit": Value::Null,
-            "text": message.chars().take(4000).collect::<String>(),
-            "time": now_secs(),
-        }));
+        // 0.2.1 (`control.Controller.turn`): a `Try again` retry is displayed as "Try again" and records no message.
+        let resuming = matches!(message, WorkStart::Resume(_));
+        let asked = match &message {
+            WorkStart::Message(text) => text.clone(),
+            WorkStart::Resume(_) => "Try again".to_string(),
+        };
+        let record = TurnRecord::new(
+            json!({
+                "items": agent.store.items.len(),
+                "commit": Value::Null,
+                "text": asked.chars().take(4000).collect::<String>(),
+                "time": now_secs(),
+            }),
+            resuming,
+        );
         let previous_gate = lock_or_recover(&this.snapshot)
             .as_ref()
             .map(|(gate, _)| Arc::clone(gate));
@@ -798,7 +763,7 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
         // before the message is even appended; nothing in `submit` runs a command, so only the first `bash` call
         // ever waits.
         let (snapshot_gate, snapshot_commit) =
-            start_turn_gate(&this, &snapshot_label(&message), Arc::clone(&record), previous_gate);
+            start_turn_gate(&this, &snapshot_label(&asked), Arc::clone(&record), previous_gate);
         *lock_or_recover(&this.snapshot) = Some((Arc::clone(&snapshot_gate), snapshot_commit));
         agent.tools_gate = Some(snapshot_gate);
         let cfg = agent.cfg.clone();
@@ -843,22 +808,31 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
                 .filter_map(|(_, data)| freehand_core::tokens::image_part(data)),
         );
         // `control.Controller.turn` (F87/F111): the first message of a session carries the `<context>` block.
-        let message = this.prepared_message(&agent, message);
+        let message = match message {
+            WorkStart::Message(text) => WorkStart::Message(this.prepared_message(&agent, text)),
+            resume => resume,
+        };
         let turn_started = now_secs();
-        if let Err(error) = agent.submit_keeping_cancel_with_images(&message, parts) {
+        let submitted = match &message {
+            WorkStart::Message(text) => agent.submit_keeping_cancel_with_images(text, parts),
+            WorkStart::Resume(turn) => agent.submit_resume(*turn),
+        };
+        if let Err(error) = submitted {
             if agent.control.is_cancelled() {
                 // The person stopped it before the message was even appended: the same receipt, from the same place.
                 finish_text_message(&this, &record);
                 let (dropped, returned_images) = pending_payload(&agent, &this);
                 let receipt = interrupted_receipt(&this, dropped, returned_images);
                 this.lock_runtime().interrupted = Some(receipt);
-                break;
+            } else {
+                this.emit(json!({
+                    "type": "turn_end",
+                    "status": "error",
+                    "summary": format!("the message could not be saved: {error}"),
+                }));
             }
-            this.emit(json!({
-                "type": "turn_end",
-                "status": "error",
-                "summary": format!("the message could not be saved: {error}"),
-            }));
+            // `control.Controller.turn` finally (0.2.1): the turn did not reply, so open drafts expire.
+            this.finish_question_turn(false);
             break;
         }
         let outcome = match crate::runtime::block_on(agent.run_interactive(Arc::clone(&client))) {
@@ -869,6 +843,7 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
                     "status": "error",
                     "summary": format!("could not start the turn runtime: {error}"),
                 }));
+                this.finish_question_turn(false);
                 break;
             }
         };
@@ -897,25 +872,29 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
             let _ = agent.interrupted();
             let receipt = interrupted_receipt(&this, dropped, returned_images);
             this.lock_runtime().interrupted = Some(receipt);
+            // `control.Controller.turn` finally (0.2.1): unanswered requests without a draft expire after the turn.
+            this.finish_question_turn(false);
             break;
-        }
-
-        // `control.Controller.turn`: wait for the snapshot and report changes only when a command ran; otherwise the
-        // reply closes its own placeholder record and its checkpoint with `end = commit`.
-        if tool_calls_now > tools_before {
-            let snapshot_commit = this.wait_snapshot(true);
-            let turn = agent.meta.get("turn").and_then(Value::as_u64).unwrap_or(0);
-            this.report_changes(snapshot_commit, turn);
-        } else {
-            finish_text_message(&this, &record);
         }
 
         // `control.Controller.work`: `replied` keeps the summary empty — the text is already on the page.
         let (status, summary) = turn_status(&outcome, &agent.last_summary);
+        // `control.Controller.turn` finally (0.2.1): a successful turn lets unanswered requests nobody drafted expire.
+        this.finish_question_turn(matches!(status, "replied" | "done"));
+        let turn = agent.meta.get("turn").cloned().unwrap_or_else(|| json!(0));
+        // `control.Controller.turn`: wait for the snapshot and report changes only when a command ran; otherwise the
+        // reply closes its own placeholder record and its checkpoint with `end = commit`.
+        if tool_calls_now > tools_before {
+            let snapshot_commit = this.wait_snapshot(true);
+            this.report_changes(snapshot_commit, turn.as_u64().unwrap_or(0));
+        } else {
+            finish_text_message(&this, &record);
+        }
         let elapsed_s = round1(now_secs() - turn_started);
         this.emit(json!({
             "type": "turn_end",
             "status": status,
+            "turn": turn,
             "summary": summary,
             "elapsed_s": elapsed_s,
             // `control.Controller.turn` (0.2.0): `"snapshot_warning": self.snaps.disabled if gate.expired else
@@ -944,6 +923,10 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
         // `control.Controller.work` (0.2.0): a model or effort chosen while this turn ran is applied **before** the
         // next follow-up is taken, so a switch that cannot be made hands that follow-up back unsent instead of
         // running it under a model the person no longer has.
+        // `control.Controller.work` (0.2.1): a stop that came while the finished turn's files were compared ends work.
+        if this.lock_runtime().stopping {
+            break;
+        }
         let changed = {
             let runtime = this.lock_runtime();
             !runtime.pending.is_empty()
@@ -959,7 +942,7 @@ pub fn work(this: Arc<Controller>, text: String, images: Vec<(String, Vec<u8>)>,
         }
         if let Some((text, images, mode, parts)) = take_queued_next(&this, &agent) {
             emit_queued_user(&this, &text, &images, &parts, &mode, changed);
-            next = Some((text, images, parts));
+            next = Some((WorkStart::Message(text), images, parts));
         } else {
             // `control.Controller.work` (0.2.0): no gap for a reply to queue between the last drain and going idle.
             drop(session_lock);
@@ -1172,6 +1155,8 @@ impl Controller {
     /// `apply_pending` (`control.Controller.apply_pending`): the model or effort chosen while the turn ran, set now that it is
     /// over. The first refusal stops the rest and is reported as `idle`'s `problem`, exactly as the source.
     fn apply_pending(&self) -> Option<String> {
+        // `control.Controller.apply_pending` (0.2.1): preferences changed between turns land before the pending model.
+        self.overlay_conversation_settings();
         let pending = {
             let mut runtime = self.lock_runtime();
             std::mem::take(&mut runtime.pending)
@@ -1422,7 +1407,7 @@ pub fn observed_event(kind: &str, data: &Value) -> Option<Value> {
             }
         }
         // `control.Controller.emit`: `self.emit({"type": kind})` for `compaction_start`.
-        "compaction_start" => Some(json!({ "type": "compaction_start" })),
+        "compaction_start" | "turn_resume" => Some(json!({ "type": kind })),
         "tool_start" => Some(json!({
             "type": "tool_start",
             "name": data.get("name").cloned().unwrap_or(Value::Null),
@@ -1438,6 +1423,7 @@ pub fn observed_event(kind: &str, data: &Value) -> Option<Value> {
             let mut ok = true;
             let mut status = String::new();
             let mut output = output;
+            let raw_output = output.clone();
             if name.as_str() == Some("request_user_input") {
                 // `control.Controller.observe` (0.2.0): `questions.receipt(output)` — the label and the body the page
                 // shows for a `request_user_input` result, and `ok = bool(status)`, so a result with no label (an
@@ -1447,13 +1433,27 @@ pub fn observed_event(kind: &str, data: &Value) -> Option<Value> {
                 status = label;
                 output = body;
             }
-            Some(json!({
+            let mut event = json!({
                 "type": "tool_end",
                 "name": name,
                 "output": clip(&output),
                 "ok": ok,
                 "status": status,
-            }))
+            });
+            if name.as_str() == Some("request_user_input") {
+                // `control.Controller.observe` (0.2.1): the answers and a pending request id for the page's own layout.
+                if let Some(map) = event.as_object_mut() {
+                    map.insert(
+                        "answers".to_string(),
+                        json!(freehand_agent::questions::answered(&raw_output)),
+                    );
+                    map.insert(
+                        "request".to_string(),
+                        json!(freehand_agent::questions::pending_id(&raw_output)),
+                    );
+                }
+            }
+            Some(event)
         }
         // A subtask child's streamed activity becomes live output on the running subtask tool call.
         "subtask" => {

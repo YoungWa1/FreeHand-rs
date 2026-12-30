@@ -166,3 +166,105 @@ pub fn set_trust(path: &Path, cwd: &Path, trusted: bool) -> Result<(), RouteErro
     data.insert("projects".to_string(), Value::Object(projects));
     write_settings_unlocked(path, &data)
 }
+
+/// `session.CONVERSATION_DEFAULTS` / `conversation_changes_prompt` (0.2.1): the shared definitions live in
+/// `freehand-session`, so the server, the CLI and this crate cannot drift apart.
+pub use freehand_session::settings::{conversation_changes_prompt, CONVERSATION_DEFAULTS};
+
+/// `session.apply_conversation_settings` over a JSON config `Value`: the shared overlay from
+/// `freehand_session::settings`, with the agent's config as its map.
+pub fn apply_conversation_settings(cfg: &mut Value, settings: &Map<String, Value>) -> Vec<String> {
+    match cfg.as_object_mut() {
+        Some(map) => freehand_session::settings::apply_conversation_settings(map, settings),
+        None => Vec::new(),
+    }
+}
+
+impl Controller {
+    /// `session.apply_conversation_settings` (0.2.1) over the controller's live settings: overlay the
+    /// conversation preferences and reload the prompt when `progress_updates` / `request_user_input` moved.
+    pub(crate) fn overlay_conversation_settings(&self) {
+        // `session.apply_conversation_settings`: a broken settings file keeps the last good choices; it must not
+        // silently reset every open conversation to the defaults.
+        let Ok(settings) = read_settings(self.settings_path.as_deref()) else {
+            return;
+        };
+        let mut runtime = self.lock_runtime();
+        if let Some(agent) = runtime.agent.as_mut() {
+            let changed = apply_conversation_settings(&mut agent.cfg, &settings);
+            if conversation_changes_prompt(&changed) {
+                agent.reload_prompt();
+            }
+        }
+    }
+
+    /// `control.Controller.refresh_conversation_settings` (0.2.1): pick up the user's conversation
+    /// preferences between turns. A move of `progress_updates` or `request_user_input` reloads the prompt;
+    /// turning `next_question` off stops a running suggestion; listeners are told the flags changed.
+    pub fn refresh_conversation_settings(&self) {
+        if self.closed() || self.busy() {
+            return;
+        }
+        let Ok(settings) = read_settings(self.settings_path.as_deref()) else {
+            return;
+        };
+        let (changed, was_enabled, enabled) = {
+            let mut runtime = self.lock_runtime();
+            let Some(agent) = runtime.agent.as_mut() else {
+                return;
+            };
+            let was_enabled = agent.cfg.get("next_question") == Some(&Value::Bool(true));
+            let changed = apply_conversation_settings(&mut agent.cfg, &settings);
+            if conversation_changes_prompt(&changed) {
+                agent.reload_prompt();
+            }
+            let enabled = agent.cfg.get("next_question") == Some(&Value::Bool(true));
+            (changed, was_enabled, enabled)
+        };
+        if changed.is_empty() {
+            return;
+        }
+        if was_enabled && !enabled {
+            lock_or_recover(&self.suggestions).cancel_running();
+        }
+        if self.listeners() > 0 {
+            let state = self.state();
+            self.emit(json!({"type": "flags", "state": state}));
+        }
+    }
+}
+
+impl Controller {
+    /// `session.custom_context_block()` (0.2.1) over the controller's live settings: the block put in front of a
+    /// later message, or "".
+    pub(crate) fn custom_context_block(&self) -> String {
+        freehand_session::skills::custom_context_block(&load_settings(self.settings_path.as_deref()))
+    }
+}
+
+/// `server.TEXT_SETTINGS` in `POST /api/settings` (0.2.1): `custom_context` is null or a string of at most
+/// [`freehand_session::skills::CUSTOM_CONTEXT_MAX`] characters; surrounding space is dropped and an empty string
+/// means "remove". Every other key is returned unchanged for the caller's own validation.
+pub fn clean_text_setting(key: &str, value: Value) -> Result<Value, String> {
+    if key != "custom_context" {
+        return Ok(value);
+    }
+    match value {
+        Value::Null => Ok(Value::Null),
+        Value::String(text) => {
+            if text.chars().count() > freehand_session::skills::CUSTOM_CONTEXT_MAX {
+                return Err(format!(
+                    "{key} is at most {} characters.",
+                    freehand_session::skills::CUSTOM_CONTEXT_MAX
+                ));
+            }
+            let trimmed = text.trim();
+            Ok(if trimmed.is_empty() {
+                Value::Null
+            } else {
+                Value::String(trimmed.to_string())
+            })
+        }
+        _ => Err(format!("{key} cannot be set to that here.")),
+    }
+}

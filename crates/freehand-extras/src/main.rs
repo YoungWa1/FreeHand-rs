@@ -97,6 +97,16 @@ fn parse_args(args: &[String]) -> Result<Invocation, String> {
             }
             "--help" | "-h" if !passthrough_started => set_mode(&mut inv, Mode::Help)?,
             "--version" | "-V" if !passthrough_started => set_mode(&mut inv, Mode::Version)?,
+            other if CORE_VALUE_OPTIONS.contains(&other) => {
+                // A core option's value belongs to the core even when it looks like a wrapper flag:
+                // `-p "--yolo"` is a task, not the wrapper's yolo switch.
+                passthrough_started = true;
+                inv.passthrough.push(other.to_string());
+                if let Some(value) = args.get(index).filter(|value| value.as_str() != "--") {
+                    inv.passthrough.push(value.clone());
+                    index += 1;
+                }
+            }
             "--yolo" => inv.yolo = true,
             "--route" => {
                 let Some(name) = args.get(index) else {
@@ -165,8 +175,18 @@ fn runs_task_with(passthrough: &[String], subtask_child: bool) -> bool {
     !subtask_child && freehand_cli::is_task_invocation(passthrough)
 }
 
-/// Core options (other than the endpoint flags themselves) whose next word is a value, never another option.
-const CORE_VALUE_OPTIONS: &[&str] = &["-p", "--print", "--effort", "--harbor-root"];
+/// Core options whose next word is a value, never another option. This mirrors `freehand_cli`'s `VALUE_OPTIONS`
+/// (plus the hidden `--harbor-root`): the wrapper must never claim a value that belongs to the core.
+const CORE_VALUE_OPTIONS: &[&str] = &[
+    "-p",
+    "--print",
+    "--model",
+    "--effort",
+    "--provider",
+    "--api-base",
+    "--api-key-env",
+    "--harbor-root",
+];
 
 /// The four flags that already choose an endpoint on the command line ("explicit --provider/--api-base/
 /// --api-key-env/--model flags do not use the pool", docs/26 section 10). When any of them is present the routing
@@ -328,6 +348,12 @@ fn main() -> std::process::ExitCode {
     if args.first().map(String::as_str) == Some("-lc") {
         return std::process::ExitCode::from(exit_status_u8(Some(gate::run(&args))));
     }
+    // 0.2.1 background updates spawn this executable with an internal environment marker and no arguments. The
+    // embedded core handles that entry before CLI parsing; the wrapper must not route it through the pool or gate.
+    if internal_update_child() {
+        let raw: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
+        return std::process::ExitCode::from(freehand_cli::main_entry_with(raw));
+    }
     let inv = match parse_args(&args) {
         Ok(inv) => inv,
         Err(error) => {
@@ -343,6 +369,7 @@ fn main() -> std::process::ExitCode {
     {
         std::env::remove_var("FREEHAND_EXTRAS_ROUTING");
         std::env::remove_var("FREEHAND_EXTRAS_PRIMARY");
+        std::env::remove_var("FREEHAND_EXTRAS_ROUTE_FORCED");
     }
     let home = freehand_session::paths::home();
     let stdout = std::io::stdout();
@@ -557,6 +584,20 @@ fn exit_status_u8(code: Option<i32>) -> u8 {
     // A relayed child status uses the core's mapping (`-1` -> 255, out of range -> 1); no code at all (a signal
     // ended the child) is a failure.
     code.map(freehand_core::exit_status_u8).unwrap_or(1)
+}
+
+/// Whether this process is a detached 0.2.1 update child. An empty marker is not an update request; strip it so the
+/// embedded core (whose internal entry checks presence) sees the same "absent" state as the wrapper.
+fn internal_update_child() -> bool {
+    let mut child = false;
+    for name in ["FREEHAND_MANAGED_UPDATE", "FREEHAND_PIP_UPDATE"] {
+        match std::env::var_os(name) {
+            Some(value) if value.is_empty() => std::env::remove_var(name),
+            Some(_) => child = true,
+            None => {}
+        }
+    }
+    child
 }
 
 #[cfg(test)]

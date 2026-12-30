@@ -7,7 +7,12 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+#[path = "fake_server.rs"]
+mod fake_server;
+
+use fake_server::{FakeServer, Script};
 use freehand_providers::provider::Provider;
+use freehand_providers::retry::stream_failure_parts_retryable;
 use freehand_providers::send::{send_with_observer, ReqwestHttp, SendConfig, StreamObserver};
 use serde_json::json;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -165,6 +170,60 @@ async fn keepalives_do_not_hide_a_stalled_stream() {
         error.body()
     );
     server.abort();
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn an_anthropic_body_read_timeout_is_a_retryable_stream_interruption() {
+    let server = FakeServer::start(
+        Script::sse(
+            "event: message_start\n\
+             data: {\"type\":\"message_start\",\"message\":{\"model\":\"claude-x\",\"usage\":{}}}\n\n",
+        )
+        .segment_body(
+            b"event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n".to_vec(),
+            Duration::from_millis(250),
+        ),
+    )
+    .await;
+    let mut cfg = SendConfig::new(
+        Provider::Anthropic,
+        json!({
+            "model": "claude-x",
+            "api_base": server.url(),
+            "stream": true,
+            "stream_idle_timeout_ms": 40,
+        }),
+    );
+    cfg.api_key = Some("sk-ant-test".into());
+    let http = ReqwestHttp::new(cfg.config.clone());
+    let error = send_with_observer(&[], &cfg, &[], &http, None)
+        .await
+        .expect_err("the stream read timed out");
+
+    assert_eq!(error.status(), 200);
+    assert!(error.body().contains("ReadTimeout"), "{}", error.body());
+    assert!(stream_failure_parts_retryable(error.code(), error.retry_after()));
+}
+
+#[tokio::test]
+async fn an_anthropic_protocol_error_is_a_retryable_stream_interruption() {
+    let server = FakeServer::start(Script::sse(
+        "event: message_start\ndata: {\"type\":\"message_start\",\"message\":}\n\n",
+    ))
+    .await;
+    let mut cfg = SendConfig::new(
+        Provider::Anthropic,
+        json!({"model": "claude-x", "api_base": server.url(), "stream": true}),
+    );
+    cfg.api_key = Some("sk-ant-test".into());
+    let http = ReqwestHttp::new(cfg.config.clone());
+    let error = send_with_observer(&[], &cfg, &[], &http, None)
+        .await
+        .expect_err("the stream event is not JSON");
+
+    assert_eq!(error.status(), 200);
+    assert!(error.body().contains("not valid JSON"), "{}", error.body());
+    assert!(stream_failure_parts_retryable(error.code(), error.retry_after()));
 }
 
 #[tokio::test(flavor = "multi_thread")]

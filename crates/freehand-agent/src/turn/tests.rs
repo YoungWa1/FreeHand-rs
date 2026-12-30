@@ -115,6 +115,7 @@ fn send_reply_converts_with_every_field() {
         steered: Vec::new(),
         provider_context_window: Some(200000),
         provider_context_tokens: Some(1234),
+        input_transformations: None,
     };
     let reply: ModelReply = sent.into();
     assert_eq!(reply.provider_context_window, Some(200000));
@@ -447,6 +448,14 @@ fn the_recovery_table_keeps_upstream_s_branch_order() {
     assert_eq!(
         classify_recovery(&reasoning, none),
         vec![Recovery::StripReasoning, Recovery::Report]
+    );
+
+    // A compaction the service rejected is restored after every repair branch and before the terminal states.
+    let rejected_compaction = failure(400, r#"{"error":{"message":"bad"}}"#, None);
+    let with_rollback = RecoveryInputs { rollback: true, ..none };
+    assert_eq!(
+        classify_recovery(&rejected_compaction, with_rollback),
+        vec![Recovery::RevertCompaction, Recovery::Report]
     );
 
     // `agent.Agent.run_turn`: the usage limit is terminal and comes before the context-length branch.

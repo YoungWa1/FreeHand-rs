@@ -20,11 +20,10 @@ use freehand_providers::transport::{
 };
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-/// `agent.user_agent` (`agent.VERSION`): `f"freehand/{VERSION}"`, typed out again on purpose.
+/// `agent.user_agent` (`agent.VERSION`): `f"freehand/{VERSION}"`, tied to the package version.
 ///
-/// This is the A-M2-11 reconciliation item: the header the Rust transport sends must be the upstream string
-/// character for character. Writing it twice (here and in the module) means a drift on either side fails.
-const UPSTREAM_USER_AGENT: &str = "freehand/0.2.0";
+/// This is the A-M2-11 reconciliation item: the wire header and the exported constant must both carry it.
+const UPSTREAM_USER_AGENT: &str = concat!("freehand/", env!("CARGO_PKG_VERSION"));
 
 /// A policy that retries promptly and without jitter, so the recorded waits are exact numbers.
 fn tight(max_retries: u32) -> RetryPolicy {

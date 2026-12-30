@@ -9,7 +9,6 @@ use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -131,14 +130,17 @@ fn process_alive(pid: u32) -> bool {
     #[cfg(windows)]
     {
         let filter = format!("PID eq {pid}");
-        match Command::new("tasklist").args(["/FI", &filter, "/NH"]).output() {
+        match freehand_core::win::command("tasklist")
+            .args(["/FI", &filter, "/NH"])
+            .output()
+        {
             Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()),
             Err(_) => false,
         }
     }
     #[cfg(unix)]
     {
-        Command::new("sh")
+        freehand_core::win::command("sh")
             .arg("-c")
             .arg(format!("kill -0 {pid} 2>/dev/null"))
             .status()

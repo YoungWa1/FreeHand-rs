@@ -32,8 +32,14 @@ impl BoundServer {
         let listener = TcpListener::bind(addr).await?;
         let local_addr = listener.local_addr()?;
         hub.set_port(local_addr.port());
+        let hub = Arc::new(hub);
+        // `server.make_server` (0.2.1): `hub.search_index.warm()` indexes in the background when the sessions
+        // folder exists, so the first search does not wait for the initial SQLite build.
+        if hub.freehand_home().join("sessions").is_dir() || hub.sessions_root().is_dir() {
+            hub.warm_search_index();
+        }
         Ok(Self {
-            hub: Arc::new(hub),
+            hub,
             listener,
             local_addr,
             shutdown: Arc::new(Notify::new()),

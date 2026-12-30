@@ -3,8 +3,8 @@ use super::*;
 /// `civil_from_days` on the two instants a test can check without a clock.
 #[test]
 fn civil_dates_match_the_epoch() {
-    assert_eq!(civil_from_days(0), (1970, 1, 1));
-    assert_eq!(civil_from_days(19_000), (2022, 1, 8));
+    assert_eq!(freehand_core::civil::civil_from_days(0), (1970, 1, 1));
+    assert_eq!(freehand_core::civil::civil_from_days(19_000), (2022, 1, 8));
 }
 
 /// The listing's `f"{n:,}"`: every third digit gets a separator.

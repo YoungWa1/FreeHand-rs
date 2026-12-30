@@ -163,3 +163,43 @@ fn an_empty_pipe_exits_without_blocking() {
     );
     assert!(output.is_empty());
 }
+
+#[test]
+fn right_and_middle_mouse_buttons_never_select() {
+    let mut app = App::new(40, 8);
+    app.log.push(vec!["hello world".to_string()]);
+    let before = app.frame();
+    // A right press/drag/release is not a selection (0.2.1 `tui.py:_mouse`).
+    dispatch(
+        &mut app,
+        Incoming::Mouse {
+            press: true,
+            drag: false,
+            button: 2,
+            row: 0,
+            col: 2,
+        },
+    );
+    dispatch(
+        &mut app,
+        Incoming::Mouse {
+            press: true,
+            drag: true,
+            button: 34,
+            row: 0,
+            col: 8,
+        },
+    );
+    dispatch(
+        &mut app,
+        Incoming::Mouse {
+            press: false,
+            drag: false,
+            button: 2,
+            row: 0,
+            col: 8,
+        },
+    );
+    assert_eq!(app.frame(), before, "no highlight from a non-left button");
+    assert!(!app.has_selection());
+}

@@ -154,8 +154,13 @@ impl Controller {
         force: bool,
     ) -> Result<Value, RouteError> {
         let _idle = self.idle_guard()?;
-        // `control.Controller.rewind`: rewind reads the same snapshot entries, so it waits the same way.
-        self.wait_snapshot(true);
+        self.invalidate_suggestion();
+        let code = matches!(what, "code" | "both");
+        let talk = matches!(what, "conversation" | "both");
+        // `control.Controller.rewind` (0.2.1): only a rewind that restores files waits for the checkpoint thread.
+        if code {
+            self.wait_snapshot(true);
+        }
         let asked = asked_messages(&self.dir);
         if n < 0 || what.is_empty() {
             return Err(control_error("There is no such message to go back to."));
@@ -187,85 +192,78 @@ impl Controller {
                 .unwrap_or_default();
             cut_point(&items, record.as_ref(), &text, nth)
         };
+        if talk && cut.is_none() {
+            return Err(control_error(
+                "A context edit took this message out of the transcript; only the files can go back.",
+            ));
+        }
         let commit = record
             .as_ref()
             .and_then(|record| record.get("commit"))
             .and_then(Value::as_str)
             .filter(|commit| !commit.is_empty())
             .map(str::to_string);
-        let disabled = store.and_then(snapshots::Store::disabled_reason);
-        let changes: Vec<Change> = match (store, commit.as_deref()) {
-            (Some(store), Some(commit)) if disabled.is_none() => changes_of(store, commit),
-            _ => Vec::new(),
-        };
-        let code = matches!(what, "code" | "both");
-        let talk = matches!(what, "conversation" | "both");
-        if talk && cut.is_none() {
-            return Err(control_error(
-                "A context edit took this message out of the transcript; only the files can go back.",
-            ));
-        }
-        if code && !talk && changes.is_empty() {
-            return Err(control_error("The files have not changed since this message."));
-        }
-        let mut restored = changes.clone();
-        let mut listed = listing(&restored);
-        if code && !changes.is_empty() {
+        let mut changes: Vec<Change> = Vec::new();
+        let mut overwritten = json!([]);
+        if code {
             if let (Some(store), Some(commit)) = (store, commit.as_deref()) {
-                restored = snapshots::restore_to(store, commit, true, force)
-                    .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
-                listed = listing(&restored);
+                if store.disabled_reason().is_none() && store.has_checkpoint(commit).unwrap_or(false) {
+                    changes = snapshots::restore_to(store, commit, true, force)
+                        .map_err(|error| control_error(format!("The files could not be restored: {error}")))?;
+                    overwritten = snapshots::overwritten(store)
+                        .map(|(_, paths)| Value::Array(paths.into_iter().map(Value::String).collect()))
+                        .unwrap_or_else(|| json!([]));
+                }
             }
         }
-        let mut given_back = String::new();
+        if !talk && changes.is_empty() {
+            return Err(control_error("The files have not changed since this message."));
+        }
         if talk {
             // `cut` is `Some` here: the `talk && cut.is_none()` branch above refused.
             let cut = cut.unwrap_or_default();
-            given_back = text;
-            let mut runtime = self.lock_runtime();
-            if let Some(agent) = runtime.agent.as_mut() {
-                // `control.Controller.rewind` (0.2.0): `self.agent.cut_items(cut)` — the cut also keeps the
-                // transcript's edit marker in step with the items that are left.
-                agent.cut_items(cut);
-                // `save_transcript()` defaults to `good=True` (`agent.Agent.save_transcript`).
-                let _ = save_transcript(&mut agent.store, &agent.dir.clone(), &mut agent.meta, true);
-                let turn = agent.meta.get("turn").cloned().unwrap_or(json!(0));
-                let _ = freehand_agent::journal::journal_event(
-                    &agent.dir.clone(),
-                    "rewind",
-                    json!({ "turn": turn, "users": n }),
-                );
-                let t0 = agent.meta.get("t0").and_then(Value::as_f64).unwrap_or_else(now_secs);
-                let _ = save_meta(&agent.dir.clone(), &mut agent.meta, t0);
+            {
+                // Truncate under the same `messages_lock` as `record()`: a background checkpoint may just have
+                // filled in an earlier message's placeholder, and the fresh read keeps it.
+                let _messages = lock_or_recover(&self.messages_lock);
+                let mut runtime = self.lock_runtime();
+                if let Some(agent) = runtime.agent.as_mut() {
+                    agent.cut_items(cut);
+                    let _ = save_transcript(&mut agent.store, &agent.dir.clone(), &mut agent.meta, true);
+                    if let Some(map) = agent.meta.as_object_mut() {
+                        map.insert("status".into(), json!("idle"));
+                        map.insert("finish_summary".into(), Value::Null);
+                    }
+                    let turn = agent.meta.get("turn").cloned().unwrap_or(json!(0));
+                    let _ = freehand_agent::journal::journal_event(
+                        &agent.dir.clone(),
+                        "rewind",
+                        json!({ "turn": turn, "users": n }),
+                    );
+                    let t0 = agent.meta.get("t0").and_then(Value::as_f64).unwrap_or_else(now_secs);
+                    let _ = save_meta(&agent.dir.clone(), &mut agent.meta, t0);
+                }
+                drop(runtime);
+                let current = read_messages(&self.dir);
+                let keep = at.max(0) as usize;
+                let _ = write_messages(&self.dir, &current[..keep.min(current.len())]);
             }
-            drop(runtime);
-            // `control.Controller.rewind` (0.2.0): `self.questions.clear()` — a question asked in the turns that were
-            // just taken back must not stay on the page. Outside the runtime lock: clearing notifies the page, whose
-            // `state()` reads the runtime again.
+            self.mark_journal();
+            // `self.questions.clear()`: outside the runtime lock, because clearing notifies the page, whose
+            // `state()` reads the runtime again (upstream's `RLock` is reentrant; this one is not).
             if let Some(questions) = self.questions.get() {
                 questions.clear();
             }
-            let keep = (at.max(0)) as usize;
-            let _ = write_messages(&self.dir, &records[..keep.min(records.len())]);
-            if !code && !restored.is_empty() {
-                self.note(format!(
-                    "[harness] the user rewound the conversation to before one of their messages; the files kept \
-                     the changes made after it: {listed}."
-                ));
-            }
-        } else if code && !restored.is_empty() {
+        } else if code && !changes.is_empty() {
             self.note(format!(
-                "[harness] the user put the files back as they were before their message “{}”: {listed}.",
-                firsts[index].chars().take(80).collect::<String>()
+                "[harness] the user put the files back as they were before their message “{}”: {}.",
+                firsts[index].chars().take(80).collect::<String>(),
+                listing(&changes)
             ));
         }
-        let overwritten = store
-            .and_then(snapshots::overwritten)
-            .map(|(_, paths)| Value::Array(paths.into_iter().map(Value::String).collect()))
-            .unwrap_or_else(|| json!([]));
         Ok(json!({
-            "text": if talk { Value::String(given_back) } else { Value::String(String::new()) },
-            "files": if code { restored.len() } else { 0 },
+            "text": if talk { Value::String(text) } else { Value::String(String::new()) },
+            "files": if code { changes.len() } else { 0 },
             "conversation": talk,
             "overwritten": overwritten,
         }))
@@ -485,6 +483,47 @@ impl Controller {
         settings_path: Option<&Path>,
     ) -> Result<(), RouteError> {
         let value = validate_setting(key, value)?;
+        // `control.Controller.configure` (0.2.1): a conversation preference is saved to the user settings only —
+        // never to the session's config.json — and pushed to every open conversation at once.
+        if CONVERSATION_DEFAULTS.iter().any(|(name, _)| *name == key) {
+            if let Some(path) = settings_path {
+                save_setting(path, key, value.clone())?;
+            }
+            self.refresh_conversation_settings();
+            if settings_path.is_none() || self.settings_path.as_deref() != settings_path {
+                // The preference was saved to a document other than the one this controller reads (or there is
+                // none): apply it to the live conversation too, exactly as the refresh above would have.
+                if !self.closed() && !self.busy() {
+                    let changed = {
+                        let mut runtime = self.lock_runtime();
+                        match runtime.agent.as_mut() {
+                            Some(agent) => {
+                                let map = agent.cfg.as_object_mut();
+                                let before = map.as_ref().and_then(|map| map.get(key).cloned());
+                                if let Some(map) = map {
+                                    map.insert(key.to_string(), value.clone());
+                                }
+                                before != Some(value.clone())
+                            }
+                            None => false,
+                        }
+                    };
+                    if changed {
+                        if key == "progress_updates" || key == "request_user_input" {
+                            let mut runtime = self.lock_runtime();
+                            if let Some(agent) = runtime.agent.as_mut() {
+                                agent.reload_prompt();
+                            }
+                        }
+                        if self.listeners() > 0 {
+                            let state = self.state();
+                            self.emit(json!({"type": "flags", "state": state}));
+                        }
+                    }
+                }
+            }
+            return Ok(());
+        }
         // `control.Controller.configure` (0.2.0): `if key != "model" or connection == (cfg.connection_id or
         // "current"): connection = None` — a model of this session's own connection is not a move.
         let current = config_of(&self.dir)
@@ -645,8 +684,8 @@ impl Controller {
                     }
                 }
                 // `control.Controller.context`: the prompt is rebuilt when what it says changed.
-                if key == "progress_updates" {
-                    freehand_agent::agent::load_prompt(&self.dir, &mut agent.cfg);
+                if key == "progress_updates" || key == "request_user_input" {
+                    agent.reload_prompt();
                 }
             }
         }
@@ -658,5 +697,56 @@ impl Controller {
         } else {
             save_setting(path, key, value)
         }
+    }
+}
+
+impl Controller {
+    /// `control.Controller.questions.report_drafts` (0.2.1): a live form reported the requests it holds text for.
+    pub fn report_question_drafts(&self, check: &str, ids: &[String]) {
+        if let Some(questions) = self.questions.get() {
+            questions.report_drafts(check, ids);
+        }
+    }
+
+    /// `server.Handler.events` + `control.Controller` (0.2.1): open one event stream, and while it is open make
+    /// this controller ask it for its question drafts when a turn finishes (`questions.watch(inbox.put)`). The
+    /// cleanup runs when the stream ends, matching `finally: c.questions.unwatch(inbox.put)`.
+    pub fn subscribe_hello(&self, after: Option<u64>) -> (crate::sse::Subscription, Value) {
+        let _gate = lock_or_recover(&self.question_gate);
+        let log = Arc::clone(&self.log);
+        let hook: Option<Box<dyn FnOnce() -> Box<dyn FnOnce() + Send + Sync> + Send>> =
+            self.questions.get().cloned().map(|questions| {
+                let hook: Box<dyn FnOnce() -> Box<dyn FnOnce() + Send + Sync> + Send> = Box::new(move || {
+                    let session = Arc::clone(&log);
+                    let notify = Arc::new(move |event: Value| session.broadcast(event));
+                    let id = questions.watch(notify);
+                    Box::new(move || questions.unwatch(id))
+                });
+                hook
+            });
+        self.log.subscribe_hello_with(after, hook)
+    }
+
+    pub fn subscribe(&self, after: Option<u64>) -> crate::sse::Subscription {
+        self.subscribe_hello(after).0
+    }
+
+    /// `questions.finish_turn` (0.2.1): serialized against a stream subscribing (so a new form cannot miss the
+    /// check that ends its turn) and called on every exit of a turn.
+    pub fn finish_question_turn(&self, success: bool) {
+        let _gate = lock_or_recover(&self.question_gate);
+        if let Some(questions) = self.questions.get() {
+            questions.finish_turn(success);
+        }
+    }
+
+    /// `self.asked_at`: when the person last sent a message that started a turn (`Hub.listed_sessions`).
+    pub fn asked_at(&self) -> f64 {
+        self.lock_runtime().asked_at
+    }
+
+    /// `self.elsewhere`: another Freehand process was running this session at the last look.
+    pub fn elsewhere(&self) -> bool {
+        self.elsewhere.load(Ordering::SeqCst)
     }
 }

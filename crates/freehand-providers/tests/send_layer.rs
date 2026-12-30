@@ -22,7 +22,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use freehand_providers::provider::{format_names, providers, Provider};
-use freehand_providers::send::{api_key, body_streamed, normalize_uuid, send, HttpOnce, SendConfig};
+use freehand_providers::send::{api_key, body_streamed, normalize_uuid, request_headers, send, HttpOnce, SendConfig};
 use freehand_providers::transport::{Response, USER_AGENT};
 use serde_json::{json, Value};
 mod common;
@@ -151,7 +151,7 @@ async fn responses_call_matches_the_python_request_fixture() {
     // 0.1.3 deleted `Accept` and the browser UA from the provider header lists; the UA is the transport's.
     assert_eq!(header(&call.headers, "Accept"), None);
     assert_eq!(header(&call.headers, "User-Agent"), None);
-    assert_eq!(USER_AGENT, "freehand/0.2.0");
+    assert_eq!(USER_AGENT, concat!("freehand/", env!("CARGO_PKG_VERSION")));
     assert_eq!(header(&call.headers, "Authorization"), Some("Bearer sk-test"));
     // The header is the normalised UUID; `prompt_cache_key` in the body must stay the raw string.
     assert_eq!(header(&call.headers, "session_id"), Some(SESSION_UUID));
@@ -970,4 +970,110 @@ async fn a_traced_send_writes_requests_and_responses() {
     reader.verify().expect("the trace is self-consistent");
     assert!(reader.dir().join(REQUESTS_FILE).is_file());
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn opencode_session_header_reaches_responses_anthropic_and_exact_opencode_hosts() {
+    for (provider, api_base, key) in [
+        (Provider::Responses, "https://opencode.ai/zen/v1", None),
+        (Provider::Chat, "https://api.opencode.ai/v1", Some("key")),
+        (Provider::Anthropic, "https://opencode.ai/zen/v1", Some("key")),
+    ] {
+        let config = json!({
+            "model": "m",
+            "api_base": api_base,
+            "prompt_cache_key": false,
+            "session_id": SESSION,
+        });
+        let headers = request_headers(&SendConfig::new(provider, config), key).expect("headers");
+        assert_eq!(
+            header(&headers, "x-opencode-session"),
+            Some(SESSION_UUID),
+            "{provider:?}"
+        );
+    }
+
+    // The helper is `_opencode_headers`, not a substring match: lookalike hosts receive nothing.
+    for host in [
+        "https://notopencode.ai/v1",
+        "https://opencode.ai.example/v1",
+        "https://evil-opencode.ai/v1",
+    ] {
+        let config = json!({"model": "m", "api_base": host, "session_id": SESSION});
+        let headers = request_headers(&SendConfig::new(Provider::Responses, config), None).expect("headers");
+        assert_eq!(header(&headers, "x-opencode-session"), None, "{host}");
+    }
+}
+
+#[tokio::test]
+async fn a_chat_stream_id_never_collides_with_an_id_already_in_the_transcript() {
+    let items = vec![
+        json!({
+            "role": "assistant",
+            "content": null,
+            "tool_calls": [{"id": "call_0", "type": "function",
+                            "function": {"name": "old", "arguments": "{}"}}],
+        }),
+        json!({"role": "tool", "tool_call_id": "call_0", "content": "done"}),
+        json!({"role": "user", "content": "again"}),
+    ];
+    let stream = [
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"function":{"name":"read","arguments":"{}"}}]}}]}"#,
+        "",
+        r#"data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "",
+        "data: [DONE]",
+        "",
+    ]
+    .join("\n");
+    let http = FakeOnce::new(response("text/event-stream", &stream));
+    let cfg = SendConfig::new(
+        Provider::Chat,
+        json!({
+            "model": "m",
+            "api_base": "https://openrouter.ai/api/v1",
+            "prompt": "p",
+            "stream": true,
+            "session_id": SESSION,
+        }),
+    );
+    let sent = send(&items, &cfg, &[], &http).await.expect("send");
+    assert_eq!(sent.items[0]["tool_calls"][0]["id"], "call_1");
+}
+
+#[tokio::test]
+async fn anthropic_replies_preserve_input_transformations_for_buffered_and_streamed_calls() {
+    let changes = json!([{"type": "thinking_dropped", "index": 3}]);
+    let buffered = json!({
+        "model": "claude-x",
+        "content": [],
+        "stop_reason": "end_turn",
+        "usage": {"input_tokens": 1, "output_tokens": 1},
+        "input_transformations": changes,
+    });
+    let http = FakeOnce::new(response("application/json", &buffered.to_string()));
+    let cfg = SendConfig {
+        api_key: Some("sk-ant-test".into()),
+        ..SendConfig::new(Provider::Anthropic, json!({"model": "claude-x", "prompt": "p"}))
+    };
+    let reply = send(&[], &cfg, &[], &http).await.expect("buffered Anthropic reply");
+    assert_eq!(reply.input_transformations, Some(changes.clone()));
+
+    let stream = [
+        "event: message_start",
+        "data: {\"type\":\"message_start\",\"message\":{\"usage\":{\"input_tokens\":1},\
+         \"input_transformations\":[{\"type\":\"thinking_dropped\",\"index\":3}]}}",
+        "",
+        "event: message_delta",
+        "data: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\"},\
+         \"usage\":{\"output_tokens\":1},\"input_transformations\":null}",
+        "",
+        "event: message_stop",
+        "data: {\"type\":\"message_stop\"}",
+        "",
+    ]
+    .join("\n");
+    let http = FakeOnce::new(response("text/event-stream", &stream));
+    let reply = send(&[], &cfg, &[], &http).await.expect("streamed Anthropic reply");
+    assert_eq!(reply.input_transformations, Some(changes));
 }

@@ -301,7 +301,8 @@ pub(super) fn check_auth_contract(repo: &mut Repo) -> Outcome {
     }
     let server = repo.text("crates/freehand-server/src/server.rs");
     let host = server.find("auth::host_is_own(&headers, &hub)");
-    let static_at = server.find("hub.static_files.get(&original)");
+    // 0.2.1: the static snapshot (STATIC + LANGUAGE_PACKS) is looked up through `StaticFiles::lookup`.
+    let static_at = server.find("hub.static_files.lookup(&original)");
     let read = server.find("auth::allowed_read(&headers, &uri, &hub)");
     let (Some(host), Some(static_at), Some(read)) = (host, static_at, read) else {
         return bad(
@@ -566,6 +567,7 @@ pub(super) fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
     let web_cmd = repo.text("crates/freehand-cli/tests/web_command.rs");
     let pipeline = repo.text("crates/freehand-server/tests/request_pipeline.rs");
     let agent_rs = repo.text("crates/freehand-agent/src/agent.rs");
+    let agent_submit = repo.text("crates/freehand-agent/src/agent/submit.rs");
     let cli_update_tests = repo.text("crates/freehand-cli/src/update/tests.rs");
     let turn_engine = repo.text("crates/freehand-server/tests/turn_engine.rs");
     let ipc_guards = shell_test
@@ -693,8 +695,8 @@ pub(super) fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
         "P0-DR-05" => anchor_verdict(cid, &[
             ("app.js 粘贴事件读 clipboardData.files 并 attach", app_js.contains("input.addEventListener(\"paste\"") && app_js.contains("event.clipboardData?.files") && app_js.contains("attach(files)")),
             ("图片进入附件并带缩略图路径", app_js.contains("drawThumbs()") && app_js.contains("desktop?.thumbnailFor") && preload_ts.contains("thumbnailFor:")),
-            ("agent 的 submit_with_images 接图片", agent_rs.contains("pub fn submit_with_images")),
-        ], "app.js 的 paste 处理从 clipboardData.files 取图并 attach（含 preload 的 thumbnailFor）；agent.rs 的 submit_with_images 接收图片进入 transcript"),
+            ("agent 的 submit_with_images 接图片", agent_rs.contains("mod submit;") && agent_submit.contains("pub fn submit_with_images") && agent_submit.contains("images: Vec<Value>")),
+        ], "app.js 的 paste 处理从 clipboardData.files 取图并 attach（含 preload 的 thumbnailFor）；agent.rs 声明 `mod submit`，agent/submit.rs 的 submit_with_images(images: Vec<Value>) 接收图片进入 transcript"),
         "P0-PK-01" => anchor_verdict(cid, &[
             ("打包脚本调用 makensis 与 electron-builder", package_ps.contains("installer.nsi") && package_ps.contains("makensis") && package_ps.contains("electron-builder")),
             ("Electron 包配置", package_json.contains("\"appId\"") && package_json.contains("\"electron\"") && package_json.contains("\"executableName\"")),

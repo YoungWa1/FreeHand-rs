@@ -236,6 +236,7 @@ fn entry_ts(entry: &TimelineEntry) -> f64 {
         | TimelineEntry::Reasoning { ts, .. }
         | TimelineEntry::Finish { ts, .. }
         | TimelineEntry::Interrupt { ts }
+        | TimelineEntry::TurnResume { ts }
         | TimelineEntry::TurnEnd { ts, .. } => Some(ts),
         _ => None,
     };

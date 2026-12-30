@@ -8,7 +8,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use freehand_workbench::workbench::ActionError;
@@ -56,7 +55,7 @@ pub fn failure(result: Result<serde_json::Value, ActionError>) -> ActionError {
 
 /// `git <args>` in `cwd`, asserting that it succeeded: these cases pin the command, not a mock of it.
 pub fn run_git(cwd: &Path, args: &[&str]) {
-    let status = Command::new("git")
+    let status = freehand_core::win::command("git")
         .args(args)
         .current_dir(cwd)
         .status()

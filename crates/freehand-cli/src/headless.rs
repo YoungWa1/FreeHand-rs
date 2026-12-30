@@ -12,15 +12,7 @@
 //!     ->  Agent::open  ->  session event (--json)  ->  run()  ->  finish()  ->  result event / summary
 //! ```
 //!
-//! Two of those steps are upstream byte contracts and must not be "tidied": `task.md` is
-//! `context_block + task.trim() + "\n"` with exactly one trailing newline (`cli.cmd_check`), and `--json` prints
-//! nothing but one JSON object per line — the summary goes into the `result` event and stdout stays parseable
-//! (`ui.Renderer.result`, `docs/06-impl-cli.md` §2.5).
-//!
-//! `Agent::run` returns the outcome but does not call `finish()` itself (the Python `run` does at `agent.Agent`),
-//! so this file is the caller that writes `log/result.md`, the final transcript and `meta.json`. Not calling it
-//! leaves `status: "running"` on disk and no `result.md`, which is exactly the half-finished state
-//! `docs/06-impl-agentloop.md` §2.3 warns about.
+//! `task.md` is `context_block + task.trim() + "\n"`, `--json` prints one object per line, and this file calls `finish()`.
 
 use std::future::Future;
 use std::io::{Read, Write};
@@ -376,6 +368,7 @@ async fn resume_session(
     let project = cfg.get(k::PROJECT_INSTRUCTIONS) != Some(&Value::Bool(false));
     let task = crate::usercommands::expand(&workdir, task, project, &taken_commands())
         .unwrap_or_else(|| task.trim().to_string());
+    let task = context::with_custom_context(&task);
     // `ui.run_headless(message=...)` takes the interactive branch: `agent.submit()` both appends the message and
     // runs one turn (`ui.run_headless`). That turn is `replied`, leaves `meta.status` idle and does not overwrite
     // `result.md`. The headless `run()` path below would instead report `done`, finish the session and replace the
@@ -414,6 +407,8 @@ async fn drive_turn(
 ) -> Result<i32, String> {
     let dir = agent.dir.clone();
     let cfg = agent.cfg.clone();
+    #[cfg(feature = "workbench")]
+    checkpoint::install(&mut agent, &dir, &cfg);
     // `ui.run_headless`: a headless run attaches the person's hooks too; `cwd` is the session's workdir, as upstream's
     // `ui.run_headless` uses. The settings file is the home's `config.json`, the one `load_settings` reads.
     let hook_cwd = cfg
@@ -1188,6 +1183,10 @@ fn json_str(value: &Value) -> String {
         other => other.to_string(),
     }
 }
+
+#[cfg(feature = "workbench")]
+mod checkpoint;
+mod context;
 
 #[cfg(test)]
 mod tests;

@@ -56,7 +56,7 @@ fn list(args: &SessionsArgs) -> Result<i32, String> {
     }
     for session in rows.iter().take(args.limit) {
         let meta = read_meta(&session.dir);
-        let when = local_stamp(session.meta.updated);
+        let when = local_stamp(session.meta.asked);
         let calls = meta.get("model_calls").and_then(Value::as_u64).unwrap_or(0);
         let input = meta.get("input_tokens").and_then(Value::as_u64).unwrap_or(0);
         let title = session_title(session);
@@ -503,26 +503,12 @@ fn local_stamp(updated: f64) -> String {
     let local = updated as i64 + offset * 60;
     let days = local.div_euclid(86_400);
     let seconds = local.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = freehand_core::civil::civil_from_days(days);
     format!(
         "{year:04}-{month:02}-{day:02} {:02}:{:02}",
         seconds / 3600,
         (seconds % 3600) / 60
     )
-}
-
-/// Howard Hinnant's `civil_from_days`: days since 1970-01-01 to a proleptic Gregorian date.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1_460 + doe / 36_524 - doe / 146_096) / 365;
-    let year = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let day = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month = (mp + if mp < 10 { 3 } else { -9 }) as u32;
-    ((year + i64::from(month <= 2)), month, day)
 }
 
 /// Python's `f"{n:,}"`.

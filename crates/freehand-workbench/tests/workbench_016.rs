@@ -3,7 +3,6 @@
 
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 
 use serde_json::json;
 
@@ -14,7 +13,7 @@ mod common;
 use common::Scratch;
 
 fn git_output(cwd: &Path, args: &[&str]) -> std::process::Output {
-    Command::new("git")
+    freehand_core::win::command("git")
         .args([
             "-c",
             "user.name=Test",

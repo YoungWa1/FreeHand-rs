@@ -17,6 +17,7 @@ use std::sync::{Condvar, Mutex};
 use std::time::Duration;
 
 use serde_json::{json, Value};
+mod extra;
 
 /// `self.ready.wait(0.1)`: how long a blocked call sleeps before it re-checks the stop button.
 pub const WAIT_POLL_S: f64 = 0.1;
@@ -26,7 +27,8 @@ pub fn spec() -> Value {
     json!({
         "type": "function",
         "name": "request_user_input",
-        "description": "Ask the person one to three questions. By default this returns immediately; continue independent work. Any reply arrives as a new user message with the request ID. Set wait to true if blocked: the tool then returns the answers instead. Options are suggestions; free text is always available. Silence is not consent.",
+        "strict": false,
+        "description": "Ask the user only when missing information, preferences, or genuine ambiguity cannot be resolved by exploration and would materially affect the outcome. Prefer reasonable assumptions over routine confirmation. Send one to three short, self-contained questions together; each accepts one option or free text. Set wait=true to wait for the reply now, or leave wait=false (default) to get a request_id and keep working on independent steps while replies arrive as user messages. If you later need an answer from a pending request, pass only request_id and wait=true instead of asking again. Unanswered requests without a draft expire when you finish the turn. While questions are pending, use append=true only for new, independent questions.",
         "parameters": {
             "type": "object",
             "properties": {
@@ -34,22 +36,38 @@ pub fn spec() -> Value {
                     "type": "boolean",
                     "description": "Wait for the answers instead of continuing. Default false.",
                 },
+                "request_id": {
+                    "type": "string",
+                    "description": "Pending request ID from an earlier wait=false call. Pass with wait=true and omit questions and append.",
+                },
+                "append": {
+                    "type": "boolean",
+                    "description": "Ask a separate group without replacing pending questions.",
+                },
                 "questions": {
                     "type": "array",
                     "minItems": 1,
                     "maxItems": 3,
+                    "description": "Present independent questions together in display order. Do not combine separate facts or decisions to ask fewer questions.",
                     "items": {
                         "type": "object",
                         "properties": {
-                            "title": {"type": "string", "description": "The complete question."},
-                            "options": {"type": "array", "items": {"type": "string"}, "maxItems": 6},
+                            "title": {
+                                "type": "string",
+                                "description": "One clear, concise question about a single fact or decision. Include the context needed to answer it.",
+                            },
+                            "options": {
+                                "type": "array",
+                                "items": {"type": "string"},
+                                "maxItems": 6,
+                                "description": "Suggested single-select answers. Each must directly answer the question. Keep choices concise, meaningful, and mutually exclusive. Do not combine independent decisions or add assumptions. Offer common answers when useful; omit options when free text alone is more appropriate. Do not include Other or a free-text placeholder. The UI provides free-text input automatically.",
+                            },
                         },
                         "required": ["title"],
                         "additionalProperties": false,
                     },
                 },
             },
-            "required": ["questions"],
             "additionalProperties": false,
         },
     })
@@ -72,10 +90,26 @@ pub fn validate(args: &Value) -> Result<(), String> {
     let Some(map) = args.as_object() else {
         return Err("expected questions and an optional boolean wait".to_string());
     };
-    if map.keys().any(|key| key != "questions" && key != "wait")
+    if let Some(key) = map.get("request_id") {
+        let shape_ok = map.len() == 2
+            && map.get("wait") == Some(&Value::Bool(true))
+            && key
+                .as_str()
+                .is_some_and(|text| !text.trim().is_empty() && printable(text));
+        if !shape_ok {
+            return Err("to wait for an existing request, provide only request_id and wait=true".to_string());
+        }
+        return Ok(());
+    }
+    if map
+        .keys()
+        .any(|key| !matches!(key.as_str(), "questions" | "wait" | "append"))
         || !matches!(map.get("wait"), None | Some(Value::Bool(_)))
     {
         return Err("expected questions and an optional boolean wait".to_string());
+    }
+    if !matches!(map.get("append"), None | Some(Value::Bool(_))) {
+        return Err("append must be a boolean".to_string());
     }
     let Some(questions) = map.get("questions").and_then(Value::as_array) else {
         return Err("provide one to three questions".to_string());
@@ -105,6 +139,60 @@ pub fn validate(args: &Value) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+/// `questions.Questions._already_pending` (0.2.1): new questions are refused while a group is still pending,
+/// unless `append=true` and every new title is distinct; nothing is silently merged or dropped.
+fn already_pending(pending: &[(String, Value)], args: &Value) -> Option<String> {
+    if pending.is_empty() {
+        return None;
+    }
+    let title_of = |item: &Value| item.get("title").and_then(Value::as_str).map(str::to_string);
+    let pending_titles: Vec<String> = pending
+        .iter()
+        .flat_map(|(_, request)| {
+            request
+                .get("questions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(title_of)
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    let requested: Vec<String> = args
+        .get("questions")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(title_of)
+        .collect();
+    let append = args.get("append").and_then(Value::as_bool).unwrap_or(false);
+    if append && requested.iter().all(|title| !pending_titles.contains(title)) {
+        return None;
+    }
+    let listed: Vec<Value> = pending
+        .iter()
+        .map(|(key, request)| {
+            let questions: Vec<Value> = request
+                .get("questions")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter_map(|question| question.get("title").cloned())
+                .collect();
+            json!({"request_id": key, "questions": questions})
+        })
+        .collect();
+    Some(freehand_core::jsonpy::dumps_sorted(
+        &json!({
+            "status": "already_pending",
+            "pending": listed,
+            "message": "Nothing added. Wait with request_id and wait=true, or use append=true with only new questions and distinct titles.",
+        }),
+        false,
+        false,
+    ))
 }
 
 /// `str.isprintable()`: no control character, no line/paragraph separator, no format character, and a separator
@@ -137,6 +225,11 @@ pub fn receipt(result: &str) -> (String, String) {
     };
     match data.get("status").and_then(Value::as_str) {
         Some("pending") => ("Asked".to_string(), "Sent to the conversation".to_string()),
+        Some("already_pending") => ("Pending".to_string(), "Questions already pending".to_string()),
+        Some("not_pending") => (
+            "Not pending".to_string(),
+            "No longer waiting for this request".to_string(),
+        ),
         Some("skipped") => ("Skipped".to_string(), "Skipped".to_string()),
         _ => {
             let answers = data
@@ -175,6 +268,8 @@ pub struct Questions {
     /// `self.send`: deliver a `Reply to <id>:` message into the conversation. `Err` puts the request back in the
     /// pending list, exactly as upstream's `except Exception: self.pending[key] = request; raise`.
     send: Box<dyn Fn(&str) -> Result<(), String> + Send + Sync>,
+    /// `self._checked` (0.2.1): wakes `finish_turn` when every watched window reported its drafts.
+    checked: Condvar,
 }
 
 #[derive(Default)]
@@ -185,6 +280,14 @@ struct Inner {
     waiting: Option<Value>,
     /// `self.ready`'s flag: `Event.clear()` / `Event.set()`.
     ready: bool,
+    /// `self._drafts` (0.2.1): whether the form of a non-waiting request holds typed text.
+    drafts: std::collections::HashMap<String, bool>,
+    /// `self._windows` / `self._checks` (0.2.1): live forms watching drafts, and the checks in flight.
+    windows: Vec<(u64, std::sync::Arc<dyn Fn(Value) + Send + Sync>)>,
+    checks: std::collections::HashMap<String, u64>,
+    window_seq: u64,
+    /// `self.replied` (0.2.1): requests answered without waiting, kept so a taken-back reply reopens them.
+    replied: Vec<(String, Value)>,
 }
 
 impl Questions {
@@ -197,6 +300,7 @@ impl Questions {
         Self {
             inner: Mutex::new(Inner::default()),
             ready: Condvar::new(),
+            checked: Condvar::new(),
             changed: Box::new(changed),
             send: Box::new(send),
         }
@@ -222,23 +326,45 @@ impl Questions {
     /// returned, which is the order upstream checks in.
     pub fn call(&self, args: &Value, cancelled: &dyn Fn() -> bool) -> Result<String, QuestionError> {
         validate(args).map_err(QuestionError::Invalid)?;
-        let key = random_hex12();
         let wait = args.get("wait").and_then(Value::as_bool).unwrap_or(false);
+        let key;
         {
             let mut inner = self.lock();
             if cancelled() {
                 return Err(QuestionError::Cancelled);
             }
+            if let Some(request_id) = args.get("request_id").and_then(Value::as_str) {
+                // 0.2.1 (`questions.Questions.__call__`): wait for a request already pending from `wait=false`.
+                let Some(index) = inner.pending.iter().position(|(key, _)| key == request_id) else {
+                    return Ok(freehand_core::jsonpy::dumps(&json!({
+                        "status": "not_pending",
+                        "request_id": request_id,
+                        "message": "Check for a reply with this ID. Do not infer an answer.",
+                    })));
+                };
+                if let Some(Value::Object(request)) = inner.pending.get_mut(index).map(|(_, request)| request) {
+                    request.insert("wait".to_string(), Value::Bool(true));
+                }
+                key = request_id.to_string();
+            } else {
+                if let Some(existing) = already_pending(&inner.pending, args) {
+                    return Ok(existing);
+                }
+                key = random_hex12();
+                let request = json!({
+                    "id": key,
+                    "wait": wait,
+                    "questions": args.get("questions").cloned().unwrap_or_else(|| json!([])),
+                });
+                inner.pending.push((key.clone(), request));
+                if !wait {
+                    inner.drafts.insert(key.clone(), false);
+                }
+            }
             if wait {
                 inner.ready = false;
                 inner.waiting = None;
             }
-            let request = json!({
-                "id": key,
-                "wait": wait,
-                "questions": args.get("questions").cloned().unwrap_or_else(|| json!([])),
-            });
-            inner.pending.push((key.clone(), request));
             drop(inner);
             (self.changed)();
         }
@@ -271,7 +397,7 @@ impl Questions {
         if cancelled() {
             return Err(QuestionError::Cancelled);
         }
-        Ok(freehand_core::jsonpy::dumps(&waiting))
+        Ok(freehand_core::jsonpy::dumps_sorted(&waiting, false, false))
     }
 
     /// `answer(key, answers)`: resolve one request. `None` is a skip; `Some` must answer every question.
@@ -336,6 +462,21 @@ impl Questions {
                 return Err(error);
             }
         }
+        {
+            let mut inner = self.lock();
+            inner.drafts.remove(key);
+            if !request.get("wait").and_then(Value::as_bool).unwrap_or(false) {
+                let mut stored = request.clone();
+                if let Some(map) = stored.as_object_mut() {
+                    let draft = match answers {
+                        None => Value::Null,
+                        Some(answers) => Value::Array(answers.iter().map(|answer| json!(answer.trim())).collect()),
+                    };
+                    map.insert("draft".to_string(), draft);
+                }
+                inner.replied.push((key.to_string(), stored));
+            }
+        }
         (self.changed)();
         Ok(())
     }
@@ -344,8 +485,11 @@ impl Questions {
     /// stop button — upstream clears `pending` only, never `waiting`/`ready`.
     pub fn clear(&self) {
         let mut inner = self.lock();
+        inner.checks.clear();
+        self.checked.notify_all();
         if !inner.pending.is_empty() {
             inner.pending.clear();
+            inner.drafts.clear();
             drop(inner);
             (self.changed)();
         }
@@ -375,6 +519,64 @@ fn random_hex12() -> String {
         .collect()
 }
 
+/// The three fields `control.history` (0.2.1) adds to a `request_user_input` tool entry: the `answers`, the
+/// pending `request` id, and when the question was asked (`asked_at`).
+pub fn decorate(entry: &mut Value, receipt: &str, asked_at: Option<&Value>) {
+    entry["answers"] = json!(answered(receipt));
+    entry["request"] = json!(pending_id(receipt));
+    entry["asked_at"] = asked_at.cloned().unwrap_or(Value::Null);
+}
+
+/// `questions.pending_id` (0.2.1): the id of a request that went on without waiting, which the later
+/// "Reply to <id>:" message names. Empty unless the result is a pending request.
+pub fn pending_id(result: &str) -> String {
+    let Ok(data) = serde_json::from_str::<Value>(result) else {
+        return String::new();
+    };
+    if data.get("status").and_then(Value::as_str) != Some("pending") {
+        return String::new();
+    }
+    match data.get("request_id") {
+        None | Some(Value::Null) | Some(Value::Bool(false)) => String::new(),
+        Some(Value::String(text)) if text.is_empty() => String::new(),
+        Some(Value::Number(number)) if number.as_f64() == Some(0.0) => String::new(),
+        Some(Value::Array(items)) if items.is_empty() => String::new(),
+        Some(Value::Object(map)) if map.is_empty() => String::new(),
+        Some(value) => freehand_core::py::py_str(value),
+    }
+}
+
+/// `questions.answered` (0.2.1): the questions with what the person answered, for a host that lays them out
+/// itself. Empty unless the result carries answers.
+pub fn answered(result: &str) -> Vec<Value> {
+    let Ok(data) = serde_json::from_str::<Value>(result) else {
+        return Vec::new();
+    };
+    let answers = data
+        .get("answers")
+        .and_then(Value::as_array)
+        .cloned()
+        .unwrap_or_default();
+    answers
+        .iter()
+        .filter(|answer| answer.is_object())
+        .map(|answer| {
+            let question = answer
+                .get("question")
+                .cloned()
+                .unwrap_or_else(|| Value::String(String::new()));
+            let reply = answer
+                .get("answer")
+                .cloned()
+                .unwrap_or_else(|| Value::String(String::new()));
+            json!({
+                "question": freehand_core::py::py_str(&question),
+                "answer": freehand_core::py::py_str(&reply),
+            })
+        })
+        .collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -389,9 +591,12 @@ mod tests {
         assert_eq!(spec["name"], "request_user_input");
         assert_eq!(spec["type"], "function");
         let params = &spec["parameters"];
-        assert_eq!(params["required"], json!(["questions"]));
+        assert_eq!(spec["strict"], json!(false));
+        assert!(params.get("required").is_none());
         assert_eq!(params["additionalProperties"], json!(false));
         assert_eq!(params["properties"]["wait"]["type"], "boolean");
+        assert_eq!(params["properties"]["request_id"]["type"], "string");
+        assert_eq!(params["properties"]["append"]["type"], "boolean");
         let questions = &params["properties"]["questions"];
         assert_eq!(
             (questions["minItems"].as_u64(), questions["maxItems"].as_u64()),
@@ -399,7 +604,10 @@ mod tests {
         );
         assert_eq!(questions["items"]["required"], json!(["title"]));
         assert_eq!(questions["items"]["properties"]["options"]["maxItems"], json!(6));
-        assert!(spec["description"].as_str().unwrap().contains("Silence is not consent"));
+        assert!(spec["description"]
+            .as_str()
+            .unwrap()
+            .contains("Ask the user only when missing information"));
     }
 
     #[test]
@@ -688,7 +896,9 @@ mod tests {
             std::thread::sleep(Duration::from_millis(5));
         }
         questions
-            .call(&json!({"questions": [{"title": "returning"}]}), &|| false)
+            .call(&json!({"questions": [{"title": "returning"}], "append": true}), &|| {
+                false
+            })
             .unwrap();
         let titles: Vec<String> = questions
             .snapshot()

@@ -19,8 +19,8 @@ use axum::Router;
 use serde_json::{json, Value};
 
 use freehand_server::http::routes_misc::{
-    self, action_with, icon_for, linked_file_action, norm, parse_mcp, plan_action, ActionExecutor, ActionFailure,
-    ActionPlan, ModelIcons,
+    self, action_with, icon_for, linked_file_action, norm, parse_mcp, plan_action, run_file_command_with,
+    ActionExecutor, ActionFailure, ActionPlan, ModelIcons,
 };
 use freehand_server::{Hub, ServerConfig};
 mod common;
@@ -373,7 +373,29 @@ async fn file_action_refuses_a_path_outside_the_session() {
     let outside = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(format!("misc-outside-{}.txt", Hub::token()));
     fs::write(&outside, b"outside").expect("outside file");
     let app = fixture.app();
-    let body = json!({ "path": outside.to_string_lossy(), "action": "reveal" });
+    // 0.2.1: revealing an explicitly named external file is allowed; every other action still refuses it.
+    let body = json!({ "path": outside.to_string_lossy(), "action": "open" });
+    let (status, answer) = post_json(&app, &fixture.hub, &format!("/api/sessions/{SID}/file-action"), body).await;
+    let _ = fs::remove_file(&outside);
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(
+        answer["error"],
+        "This file is outside the session's working, session and temporary directories."
+    );
+}
+
+#[tokio::test]
+async fn file_action_reveal_refuses_a_relative_path_that_leaves_the_session() {
+    let fixture = Fixture::new();
+    fixture.seed_session();
+    let app = fixture.app();
+    // A relative path with `..` is not an explicitly named location. The fixture root sits in a
+    // `freehand-*` temp folder (scoped temp), so the file is put directly in the OS temp directory.
+    let name = format!("misc-outside-{}.txt", Hub::token());
+    let outside = std::env::temp_dir().join(&name);
+    fs::write(&outside, b"outside").expect("outside file");
+    let relative = Path::new("..").join("..").join(&name);
+    let body = json!({ "path": relative.to_string_lossy(), "action": "reveal" });
     let (status, answer) = post_json(&app, &fixture.hub, &format!("/api/sessions/{SID}/file-action"), body).await;
     let _ = fs::remove_file(&outside);
     assert_eq!(status, StatusCode::NOT_FOUND);
@@ -540,8 +562,9 @@ fn file_action_runs_both_actions_through_the_executor() {
     let file = dir.join("note.txt");
     fs::write(&file, b"hello").expect("file");
 
+    // 0.2.1: `reveal` is run by `run_file_command`, outside `linked_file_action`'s action allowlist.
     let reveal = Recording::new(Recorded::Started);
-    action_with(&file, "reveal", "", "code", &reveal).expect("reveal is always allowed");
+    run_file_command_with(&file, "reveal", "", "code", &reveal).expect("reveal runs");
     assert_eq!(reveal.calls.borrow().len(), 1);
     if cfg!(windows) {
         assert!(matches!(reveal.calls.borrow()[0], ActionPlan::Spawn { .. }));
@@ -572,12 +595,18 @@ fn file_action_runs_both_actions_through_the_executor() {
     assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
 
     let missing = Recording::new(Recorded::Failed);
-    let error = action_with(&file, "reveal", "", "code", &missing).expect_err("a program that cannot start is 409");
+    let error =
+        run_file_command_with(&file, "reveal", "", "code", &missing).expect_err("a program that cannot start is 409");
     assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
 
     let timed_out = Recording::new(Recorded::TimedOut);
-    let error = action_with(&file, "reveal", "", "code", &timed_out).expect_err("a timeout is 409 too");
+    let error = run_file_command_with(&file, "reveal", "", "code", &timed_out).expect_err("a timeout is 409 too");
     assert_eq!(error.into_response().status(), StatusCode::CONFLICT);
+
+    // `linked_file_action` no longer accepts `reveal`: it is a 400 unknown action like any other word.
+    let error = action_with(&file, "reveal", "", "code", &Recording::new(Recorded::Started))
+        .expect_err("reveal left the allowlist");
+    assert_eq!(error.into_response().status(), StatusCode::BAD_REQUEST);
 
     let _ = fs::remove_dir_all(&dir);
 }

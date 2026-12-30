@@ -18,17 +18,22 @@ use std::process::Command;
 use freehand_core::hash::sha256_hex;
 use freehand_core::PRODUCT_VERSION;
 
+pub(crate) mod managed;
+pub(crate) mod pip_updates;
+mod timeout;
+pub(crate) mod tool_updates;
+
 /// The environment variable that turns on the native binary update.
 pub const MANIFEST_ENV: &str = "FREEHAND_UPDATE_MANIFEST";
 /// The largest asset the updater will fetch or unpack into memory (512 MiB).
 const ASSET_MAX: u64 = 512 * 1024 * 1024;
 
 /// `cli.DIST` `DIST`: the distribution name; the command and the package are called `freehand`.
-const DIST: &str = "freehand-ai";
+pub(crate) const DIST: &str = "freehand-ai";
 /// `cli.SOURCE` `SOURCE`: where upstream's `install.sh` builds the Python package from. It is only used by the
 /// pip fallback for a foreign-named binary; this project's own installers/updaters never install through pip, so
 /// this upstream URL is deliberate and is not the FreeHand-rs repository address.
-const SOURCE: &str = "git+https://github.com/microsoft/FreeHand";
+pub(crate) const SOURCE: &str = "git+https://github.com/microsoft/FreeHand";
 
 /// What `update` decided to do, kept apart from doing it so the decision is testable without spawning anything.
 #[derive(Debug, PartialEq, Eq)]
@@ -46,9 +51,22 @@ enum Plan {
 ///
 /// When `FREEHAND_UPDATE_MANIFEST` names a release manifest, the native binary update runs instead (see the module
 /// docs); everything else is upstream's plan.
-pub fn run() -> Result<i32, String> {
+pub fn run(rollback: bool) -> Result<i32, String> {
     if let Some(source) = manifest_from_env() {
         return run_native(&source);
+    }
+    // 0.2.1 (`cli.cmd_update`): managed installs switch builds or roll back before any other installer runs.
+    if managed::layout().is_some() {
+        if managed::upgrade(None, rollback) {
+            println!("Freehand updated. Start a new session to use it.");
+            return Ok(0);
+        }
+        eprintln!("Update skipped or failed; the existing launcher was not replaced.");
+        return Ok(1);
+    }
+    if rollback {
+        eprintln!("Rollback requires a managed install.sh installation.");
+        return Ok(1);
     }
     match plan()? {
         Plan::SourceCheckout(root) => {
@@ -59,7 +77,14 @@ pub fn run() -> Result<i32, String> {
             );
             Ok(0)
         }
-        Plan::Command(command) => execute(&command),
+        Plan::Command(command) => {
+            let command = if pip_updates::location().is_some() {
+                pip_upgrade_command()
+            } else {
+                command
+            };
+            execute(&command)
+        }
         Plan::Reinstall => {
             println!(
                 "FreeHand-rs {} was installed from a release package without a package-manager receipt.",
@@ -138,6 +163,14 @@ fn pip_command() -> Vec<String> {
     .into_iter()
     .map(str::to_string)
     .collect()
+}
+
+/// `cli.cmd_update`: a pip installation is upgraded by name from PyPI (`pip_updates.location()`).
+fn pip_upgrade_command() -> Vec<String> {
+    ["python", "-m", "pip", "install", "--upgrade", DIST]
+        .into_iter()
+        .map(str::to_string)
+        .collect()
 }
 
 // ---- native binary update (FREEHAND_UPDATE_MANIFEST) ---------------------------------------------------------------

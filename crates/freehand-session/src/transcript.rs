@@ -429,27 +429,46 @@ impl TranscriptStore {
 
         let path = paths::transcript_json(dir);
         if path.exists() {
-            let read = match std::fs::read(&path) {
-                Ok(raw) => match parse_transcript_items(&raw) {
+            let read = std::fs::read(&path);
+            if let Ok(mut raw) = read {
+                let mut raw_sha = sha256_hex(&raw);
+                let good = TranscriptStore::last_good_path(dir);
+                let saved_sha = disk_map
+                    .get("transcript_sha")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default();
+                // 0.2.1 (`agent.Agent.load_state`): an offline edit leaves the counters behind. Start from the
+                // last accepted context so the usual between-turn edit path can validate the change and keep
+                // the new user message on rejection.
+                if !saved_sha.is_empty() && saved_sha != raw_sha && good.is_file() {
+                    if let Ok(good_raw) = std::fs::read(&good) {
+                        raw = good_raw;
+                        raw_sha = sha256_hex(&raw);
+                    }
+                }
+                match parse_transcript_items(&raw) {
                     Ok(items) => {
                         store.items = items;
-                        store.transcript_sha = sha256_hex(&raw);
-                        Ok(())
+                        store.transcript_sha = raw_sha;
                     }
-                    Err(_) => Err(()),
-                },
-                Err(error) => {
-                    store.read_failed = Some(error.to_string());
-                    Err(())
+                    Err(_) => {
+                        // A broken transcript is recoverable only from `last_good`, and the hash must not claim
+                        // the broken bytes are ours (`agent.Agent.load_state`).
+                        if let Ok(good_raw) = std::fs::read(&good) {
+                            raw = good_raw;
+                        }
+                        store.items = parse_transcript_items(&raw).unwrap_or_default();
+                        store.transcript_sha = String::new();
+                    }
                 }
-            };
-            if read.is_err() {
-                // A broken transcript is recoverable only from `last_good`, and the hash must not claim the
-                // broken bytes are ours (`agent.Agent.load_state`).
+                store.saved_bytes = raw.len();
+                store.saved_len = store.items.len();
+            } else if let Err(error) = read {
+                store.read_failed = Some(error.to_string());
                 store.items = read_last_good_items(dir).unwrap_or_default();
                 store.transcript_sha = String::new();
+                store.saved_len = store.items.len();
             }
-            store.saved_len = store.items.len();
         }
         if !store.items.is_empty() && !disk_map.contains_key("cost_usd") {
             if let Some(map) = meta.as_object_mut() {

@@ -404,9 +404,11 @@ pub(super) fn apply_ui_patch(
                 if !newer(&format!("{key}\u{1f}{name}"))? {
                     continue;
                 }
-                if item.is_null() {
+                // The browser evicts the oldest text drafts in key order, including after a reload.
+                if item.is_null() || key == "freehand.drafts" {
                     merged.remove(name);
-                } else {
+                }
+                if !item.is_null() {
                     merged.insert(name.clone(), item.clone());
                 }
             }

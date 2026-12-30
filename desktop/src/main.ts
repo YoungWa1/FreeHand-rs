@@ -1,7 +1,12 @@
 // FreeHand-rs desktop app (Electron): a window around the local `freehand-rs web --background` runtime.
 // The shell has no agent logic; the Rust `freehand-rs` runtime (core CLI + productization layer) outlives it.
-import { app, BrowserWindow, Menu, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } from "electron";
-import type { MenuItemConstructorOptions, MessageBoxOptions, WebContents } from "electron";
+import { app, BrowserWindow, Menu, Tray, dialog, ipcMain, shell, nativeImage, nativeTheme, screen } from "electron";
+import type {
+  BrowserWindowConstructorOptions,
+  MenuItemConstructorOptions,
+  MessageBoxOptions,
+  WebContents,
+} from "electron";
 import { spawn } from "node:child_process";
 import * as fs from "node:fs";
 import * as os from "node:os";
@@ -10,13 +15,18 @@ import * as recovery from "./recovery";
 import { install as installDevelopmentProtocol } from "./development";
 import { ensureExtrasConfig } from "./extras-config";
 import { createNotices, type NoticeNote } from "./notice";
+import { createBackground } from "./background-updates";
 import {
   AUTO_CHECK_KEY,
   PENDING_UPDATE_KEY,
-  autoCheckOnStartup,
+  autoCheckEnabled,
   checkedUpdates,
   cleanupTempDownloads,
+  downloadInstaller,
   installUpdate,
+  updateFeed,
+  verifiedUpdateDigest,
+  type CheckResult,
   type MessageBoxRequest,
   type PendingUpdate,
   type UpdateEnv,
@@ -283,19 +293,25 @@ function startServer(bin: string): Promise<ServerInfo> {
 }
 
 let win: BrowserWindow | null = null;
+let tray: Tray | null = null;
+let quittingFully = false;
 let unseenTurns = 0;
+let taskbarArt: string | undefined;
 let serviceBin: string | null = null;
 let restarting: Promise<void> | null = null;
 let serviceStale = false;
 let address: string | null = null;
 let allowedOrigin: string | null = null;
+let installedUpdates = false;
+let backgroundUpdates: ReturnType<typeof createBackground> | null = null;
+let applyingUpdate = false;
 
 // While the app is open it keeps the server alive and recovers it if it stops answering.
 function keepServer(bin: string): void {
   let misses = 0;
   let checking = false;
   setInterval(async () => {
-    if (!address || !win || restarting || checking) return;
+    if (!address || !win || restarting || checking || applyingUpdate || quittingFully) return;
     checking = true;
     try {
       let replace = false;
@@ -326,12 +342,10 @@ function keepServer(bin: string): void {
 
 function showServiceUpdate(): void {
   if (!win || !serviceStale) return;
+  const message = "The app was updated. The local service will switch to the new version when running tasks finish.";
+  // The running service may still be serving a page from before language packs were added.
   void win.webContents
-    .executeJavaScript(
-      "notice(document.documentElement.lang === 'zh-CN' ? " +
-        "'应用已更新，本地服务将在当前任务结束后自动切换到新版。' : " +
-        "'The app was updated. The local service will switch to the new version when running tasks finish.');",
-    )
+    .executeJavaScript(`notice(window.freehandI18n?.translate(${JSON.stringify(message)}) ?? ${JSON.stringify(message)});`)
     .catch(() => {});
 }
 
@@ -346,6 +360,103 @@ async function pickFolder(): Promise<string | null> {
   if (picked.canceled || !picked.filePaths.length) return null;
   rememberFolder(picked.filePaths[0]);
   return picked.filePaths[0];
+}
+
+// ---- window chrome, tray & full quit --------------------------------------------------------------------------- //
+
+// The window's own top edge. macOS: no title bar, the window's buttons sit in the sidebar. Windows: no title bar and
+// no menu bar (its shortcuts still work), only the three window buttons over the page's top strip: the system's light
+// title bar and a white menu bar sat on a dark page. Linux keeps what its desktop draws.
+// The buttons have no background of their own, so the page shows behind them, dimmed with it under a dialog; a
+// colour of theirs stayed a bright block in the corner.
+const TITLE_BAR_HEIGHT = 32;
+const TITLE_BAR_CLEAR = "#00000000";
+type WindowChrome = Pick<BrowserWindowConstructorOptions, "titleBarStyle" | "titleBarOverlay">;
+
+function titleBarColors(dark: boolean | undefined): { color: string; symbolColor: string } {
+  return { color: TITLE_BAR_CLEAR, symbolColor: dark ? "#ededef" : "#18181b" };
+}
+function windowChrome(platform: NodeJS.Platform, dark: boolean | undefined): WindowChrome {
+  if (platform === "darwin") return { titleBarStyle: "hiddenInset" };
+  if (platform !== "win32") return {};
+  return { titleBarStyle: "hidden", titleBarOverlay: { ...titleBarColors(dark), height: TITLE_BAR_HEIGHT } };
+}
+
+function showWindow(): void {
+  if (!win) return;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+}
+
+const chinese = (): boolean => {
+  const lang = readState().lang;
+  if (typeof lang === "string" && lang) return lang.toLowerCase().startsWith("zh");
+  return app.getLocale().toLowerCase().startsWith("zh");
+};
+const quitLabel = (): string => (chinese() ? `完全退出 ${APP_NAME}` : `Quit ${APP_NAME} completely`);
+
+function createWindowsTray(): void {
+  try {
+    tray = new Tray(ICON);
+    tray.setToolTip(APP_NAME);
+    tray.on("click", showWindow);
+    tray.on("balloon-click", showWindow);
+    tray.setContextMenu(
+      Menu.buildFromTemplate([
+        { label: chinese() ? `打开 ${APP_NAME}` : `Open ${APP_NAME}`, click: showWindow },
+        { type: "separator" },
+        { label: quitLabel(), click: () => void quitFreehand() },
+      ]),
+    );
+  } catch {
+    // Never hide the window if Windows could not create a way back in.
+    tray?.destroy();
+    tray = null;
+  }
+}
+
+async function saveWindowDrafts(): Promise<void> {
+  if (!win || win.isDestroyed()) throw new Error("No window to save");
+  const saved: unknown = await win.webContents.executeJavaScript(
+    "keepDraft(); saveDrafts(); window.freehandStorage.flush()",
+  );
+  if (saved !== true) throw new Error("Drafts were not saved");
+}
+
+async function quitFreehand(): Promise<void> {
+  if (!win || quittingFully || applyingUpdate) return;
+  const zh = chinese();
+  if (restarting) {
+    showWindow();
+    return;
+  }
+  quittingFully = true;
+  win.setEnabled(false);
+  let message = zh ? "无法连接本机服务，请稍后重试。" : "Could not reach the local service. Try again shortly.";
+  try {
+    const health = (await callService("/api/ping")) as { busy?: boolean };
+    message = zh
+      ? `请先结束正在运行的任务并关闭内置终端，再完全退出 ${APP_NAME}。`
+      : `Finish running tasks and close integrated terminals before quitting ${APP_NAME}.`;
+    if (health.busy !== false) throw new Error("Service busy");
+    message = zh ? "未能保存草稿，请检查草稿后重试。" : "Could not save drafts. Check your drafts and try again.";
+    await saveWindowDrafts();
+    message = zh ? "本机服务未能停止。请检查是否有任务或终端正在运行。" : "Could not stop the local service. Check for running tasks or terminals.";
+    await callService("/api/shutdown", { only_if_idle: true });
+  } catch {
+    win.setEnabled(true);
+    showWindow();
+    await dialog.showMessageBox(win, { type: "warning", title: APP_NAME, message });
+    quittingFully = false;
+    return;
+  }
+  // A queued installer must not try to save drafts or stop the same service twice.
+  try {
+    await backgroundUpdates?.apply({ serviceStopped: true });
+  } finally {
+    app.quit();
+  }
 }
 
 // ---- localization & menu --------------------------------------------------------------------------------------- //
@@ -369,13 +480,8 @@ function accelerator(shortcuts: Record<string, string>, name: string, fallback: 
   return (shortcuts[name] || fallback).replace(/Mod/g, "CmdOrCtrl");
 }
 
-async function checkUpdatesFromMenu(): Promise<void> {
-  const result = await checkedUpdates(updateEnv());
+async function promptInstallUpdate(result: CheckResult): Promise<void> {
   const title = t("Check for Updates", "检查更新");
-  if (!result.available || !result.url) {
-    await dialog.showMessageBox(win ?? undefined!, { type: "info", title, message: result.message });
-    return;
-  }
   const lang = pageLang();
   const answer = await dialog.showMessageBox(win ?? undefined!, {
     type: "info",
@@ -392,7 +498,13 @@ async function checkUpdatesFromMenu(): Promise<void> {
         ? `现在安装 ${result.latest} 吗？下载后会先按发布页的 SHA-256 校验，再运行安装器。`
         : `Install ${result.latest} now? The download is verified against the release's SHA-256 before it runs.`),
     buttons: [
-      lang === "zh" ? (result.signed ? "安装更新" : "安装未签名更新") : result.signed ? "Install update" : "Install unsigned update",
+      lang === "zh"
+        ? result.signed
+          ? "安装更新"
+          : "安装未签名更新"
+        : result.signed
+          ? "Install update"
+          : "Install unsigned update",
       lang === "zh" ? "稍后" : "Later",
     ],
     defaultId: 0,
@@ -400,13 +512,50 @@ async function checkUpdatesFromMenu(): Promise<void> {
   });
   if (answer.response !== 0) return;
   const outcome = await installUpdate(updateEnv());
-  if (!outcome.ok) {
+  if (outcome.ok) installedUpdates = true;
+  else {
     await dialog.showMessageBox(win ?? undefined!, {
       type: "error",
       title,
       message: outcome.error || t("The update could not be installed.", "无法安装更新。"),
     });
   }
+}
+
+async function checkUpdatesFromMenu(): Promise<void> {
+  const title = t("Check for Updates", "检查更新");
+  if (await backgroundUpdates?.showDownloaded()) {
+    await dialog.showMessageBox(win ?? undefined!, {
+      type: "info",
+      title,
+      message: t("Open the downloaded disk image to install.", "打开已下载的磁盘映像以完成安装。"),
+    });
+    return;
+  }
+  if (backgroundUpdates?.ready()) {
+    await dialog.showMessageBox(win ?? undefined!, {
+      type: "info",
+      title,
+      message: t(
+        "Update downloaded. Quit FreeHand-rs when idle to install it.",
+        "更新已下载。空闲时完全退出 FreeHand-rs 即可安装。",
+      ),
+    });
+    return;
+  }
+  const result = await checkedUpdates(updateEnv());
+  if (!result.available || !result.url) {
+    await dialog.showMessageBox(win ?? undefined!, { type: "info", title, message: result.message });
+    return;
+  }
+  await promptInstallUpdate(result);
+}
+
+/// With automatic updates off the startup check only tells the person an update exists (no background download).
+async function checkForUpdateNotice(): Promise<void> {
+  if (!win || win.isDestroyed() || installedUpdates || backgroundUpdates) return;
+  const result = await checkedUpdates(updateEnv());
+  if (result.available && result.url) await promptInstallUpdate(result);
 }
 
 function buildMenu(): void {
@@ -418,6 +567,21 @@ function buildMenu(): void {
     accelerator: accel("settings", "Mod+,"),
     click: () => tell("settings", null),
   };
+  const quit: MenuItemConstructorOptions =
+    process.platform === "win32"
+      ? { label: quitLabel(), accelerator: "Ctrl+Q", click: () => void quitFreehand() }
+      : { role: "quit" };
+  // Electron's zoomIn answers to Ctrl+Plus, which a keyboard types as Ctrl+Shift+=: zooming out worked and zooming in
+  // did not. Ctrl+= zooms in as it does in a browser, and so do the number pad's keys.
+  const zoomKeys: MenuItemConstructorOptions[] = mac
+    ? []
+    : (
+        [
+          ["zoomIn", "CmdOrCtrl+="],
+          ["zoomIn", "CmdOrCtrl+numadd"],
+          ["zoomOut", "CmdOrCtrl+numsub"],
+        ] as const
+      ).map(([role, accelerator]) => ({ role, accelerator, visible: false }));
   const template: MenuItemConstructorOptions[] = [
     ...(mac
       ? [
@@ -451,7 +615,7 @@ function buildMenu(): void {
         },
         { label: t("Go Anywhere…", "快速跳转…"), accelerator: accel("switcher", "Mod+K"), click: () => tell("find", null) },
         ...(!mac
-          ? ([{ type: "separator" }, settings, { type: "separator" }, { role: "quit" }] as MenuItemConstructorOptions[])
+          ? ([{ type: "separator" }, settings, { type: "separator" }, quit] as MenuItemConstructorOptions[])
           : []),
       ],
     },
@@ -500,6 +664,7 @@ function buildMenu(): void {
         { role: "resetZoom" },
         { role: "zoomIn" },
         { role: "zoomOut" },
+        ...zoomKeys,
         { type: "separator" },
         { role: "togglefullscreen" },
       ],
@@ -546,7 +711,7 @@ function createWindow(url: string): void {
     title: APP_NAME,
     icon: ICON,
     backgroundColor: nativeTheme?.shouldUseDarkColors ? "#0f0f11" : "#ffffff",
-    ...(process.platform === "darwin" ? { titleBarStyle: "hiddenInset" as const } : {}),
+    ...windowChrome(process.platform, nativeTheme?.shouldUseDarkColors),
     webPreferences: {
       preload: path.join(__dirname, "preload.js"),
       contextIsolation: true,
@@ -554,6 +719,7 @@ function createWindow(url: string): void {
       sandbox: true,
     },
   });
+  if (process.platform === "win32" && !SMOKE) createWindowsTray();
   if (!app.isPackaged) {
     installDevelopmentProtocol(
       win.webContents.session,
@@ -561,14 +727,29 @@ function createWindow(url: string): void {
       () => allowedOrigin ?? "",
     );
   }
-  win.on("close", () => {
-    if (win && !SMOKE && !win.isFullScreen()) remember({ bounds: win.getNormalBounds() });
-  });
   win.on("focus", () => {
     notices.clear();
-    unseenTurns = 0;
     if (app.dock) app.dock.setBadge("");
-    win?.flashFrame(false);
+    else if (process.platform === "win32") {
+      if (unseenTurns) win?.setIcon(ICON);
+    } else win?.flashFrame(false);
+    unseenTurns = 0;
+  });
+  win.webContents.on("context-menu", (_, { isEditable, selectionText, editFlags }) => {
+    if (isEditable) {
+      Menu.buildFromTemplate([
+        { role: "undo", enabled: editFlags.canUndo },
+        { role: "redo", enabled: editFlags.canRedo },
+        { type: "separator" },
+        { role: "cut", enabled: editFlags.canCut },
+        { role: "copy", enabled: editFlags.canCopy },
+        { role: "paste", enabled: editFlags.canPaste },
+        { type: "separator" },
+        { role: "selectAll", enabled: editFlags.canSelectAll },
+      ]).popup(win ? { window: win } : {});
+    } else if (selectionText && editFlags.canCopy) {
+      Menu.buildFromTemplate([{ role: "copy" }]).popup(win ? { window: win } : {});
+    }
   });
   // The window shows FreeHand-rs's own page and nothing else: links the model writes open in the browser.
   win.webContents.setWindowOpenHandler(({ url: target }) => {
@@ -626,7 +807,45 @@ function createWindow(url: string): void {
       }
     }
   });
+  let explainedTray = false;
+  // A normal window close can precede before-quit. Keep the renderer alive until its drafts are flushed.
+  win.on("close", (event) => {
+    const current = win;
+    if (!current) return;
+    if (!SMOKE && !current.isFullScreen()) remember({ bounds: current.getNormalBounds() });
+    const isQuitting = Boolean((app as unknown as { isQuitting?: boolean }).isQuitting);
+    if (quittingFully && isQuitting) return;
+    if (applyingUpdate || quittingFully) {
+      event.preventDefault();
+      return;
+    }
+    if (tray && !isQuitting) {
+      event.preventDefault();
+      current.hide();
+      if (!explainedTray) {
+        explainedTray = true;
+        tray.displayBalloon({
+          title: APP_NAME,
+          noSound: true,
+          content: chinese()
+            ? `${APP_NAME} 仍在后台运行。右键点击托盘图标可完全退出。`
+            : `${APP_NAME} is still running. Right-click its tray icon to quit completely.`,
+        });
+      }
+      return;
+    }
+    if (!backgroundUpdates?.ready()) return;
+    event.preventDefault();
+    applyingUpdate = true;
+    current.setEnabled(false);
+    void backgroundUpdates.apply().finally(() => {
+      applyingUpdate = false;
+      app.quit();
+    });
+  });
   win.on("closed", () => {
+    tray?.destroy();
+    tray = null;
     win = null;
     notices.close();
   });
@@ -710,23 +929,102 @@ function autoUpdateDelayMs(): number {
   return Number.isFinite(seconds) && seconds >= 0 ? seconds * 1000 : 15_000;
 }
 
+function updateOptions(): {
+  currentVersion: string;
+  channel: string;
+  macSigned: boolean;
+  platform: NodeJS.Platform;
+  arch: string;
+  packageType: string;
+  callService: (route: string, body?: unknown) => Promise<unknown>;
+  saveDrafts: () => Promise<void>;
+} {
+  const metadata = packageMetadata();
+  let packageType = process.env.APPIMAGE ? "AppImage" : "";
+  if (process.platform === "linux" && !packageType) {
+    try {
+      packageType = fs.readFileSync(path.join(process.resourcesPath, "package-type"), "utf8").trim();
+    } catch {
+      /* unpacked Linux builds use manual downloads */
+    }
+  }
+  return {
+    currentVersion: productVersion(),
+    channel: typeof metadata.freehandUpdateChannel === "string" ? metadata.freehandUpdateChannel : "stable",
+    macSigned: metadata.freehandMacSigned === true,
+    platform: process.platform,
+    arch: app.runningUnderARM64Translation ? "arm64" : process.arch,
+    packageType,
+    callService,
+    saveDrafts: saveWindowDrafts,
+  };
+}
+
+/// Settings → About → Automatic updates: on unless turned off (also honours the earlier UI preference key).
+function automaticUpdates(): boolean {
+  const state = readState();
+  if (typeof state.automaticUpdates === "boolean") return state.automaticUpdates;
+  if (AUTO_CHECK_KEY in state) return autoCheckEnabled(state);
+  return true;
+}
+
+function checkAfterLaunch(): void {
+  if (!win || win.isDestroyed() || installedUpdates || backgroundUpdates) return;
+  if (automaticUpdates()) {
+    void startBackgroundUpdates();
+    return;
+  }
+  void checkForUpdateNotice().catch((error: unknown) => {
+    shellLog(`update: startup check failed: ${error instanceof Error ? error.message : String(error)}`);
+  });
+}
+
+function startBackgroundUpdates(): Promise<void> | undefined {
+  if (SMOKE || installedUpdates || !automaticUpdates()) return;
+  if (DEVELOPMENT && process.env.FREEHAND_AUTO_UPDATE_DEV !== "1") return;
+  const options = updateOptions();
+  if (options.platform === "darwin" && options.macSigned) return checkUpdatesFromMenu();
+  backgroundUpdates ??= createBackground({
+    // The repository's updates cache lives under the runtime home (the NSIS installer cleans it after an upgrade);
+    // upstream uses userData/updates, which here would be the disposable .electron profile.
+    directory: path.join(serviceHome(), "updates"),
+    platform: options.platform,
+    arch: options.arch,
+    packageType: options.packageType,
+    currentVersion: options.currentVersion,
+    enabled: () => !installedUpdates && !restarting && automaticUpdates(),
+    callService: (route, body) => callService(route, body),
+    saveDrafts: saveWindowDrafts,
+    reveal: (file) => shell.showItemInFolder(file),
+    showMac: async (version) => {
+      if (!win || win.isDestroyed()) return false;
+      const answer = await dialog.showMessageBox(win, {
+        type: "info",
+        message: `${APP_NAME} ${version} downloaded`,
+        detail: `Quit ${APP_NAME}, then open the disk image and drag ${APP_NAME} to Applications to finish installing.`,
+        buttons: ["Show in Finder", "Later"],
+        cancelId: 1,
+      });
+      return answer.response === 0;
+    },
+    feed: () => updateFeed(updateEnv()),
+    verifySigned: (feed, assetName) => verifiedUpdateDigest(updateEnv(), feed, assetName),
+    download: (url, file, size) => downloadInstaller(url, file, size),
+    log: shellLog,
+  });
+  return backgroundUpdates.check();
+}
+
 function scheduleAutoUpdate(): void {
   if (SMOKE || (DEVELOPMENT && process.env.FREEHAND_AUTO_UPDATE_DEV !== "1")) return;
-  setTimeout(() => {
-    void autoCheckOnStartup(updateEnv()).catch((error: unknown) => {
-      shellLog(`update: automatic check failed: ${error instanceof Error ? error.message : String(error)}`);
-    });
-  }, autoUpdateDelayMs());
+  setTimeout(checkAfterLaunch, autoUpdateDelayMs());
 }
 
 const notices = createNotices({
   BrowserWindow,
   screen,
   onOpen(id) {
-    if (!win) return;
-    if (win.isMinimized()) win.restore();
-    win.show();
-    win.focus();
+    showWindow();
     if (id) tell("session", id);
   },
 });
@@ -743,11 +1041,14 @@ ipcMain.on("folder", (event, folder) => {
   if (trusted(event)) rememberFolder(folder);
 });
 ipcMain.on("focus", (event) => {
-  if (!trusted(event) || !win) return;
-  if (win.isMinimized()) win.restore();
-  win.show();
-  win.focus();
+  if (trusted(event)) showWindow();
 });
+if (process.platform === "win32") {
+  ipcMain.handle("quit-freehand", (event) => {
+    assertTrusted(event);
+    return quitFreehand();
+  });
+}
 ipcMain.on("notify", (event, title, body, id, look) => {
   if (!trusted(event) || !win || win.isFocused()) return;
   const payload = look && typeof look === "object" ? (look as Record<string, unknown>) : {};
@@ -768,7 +1069,17 @@ ipcMain.on("attention", (event) => {
   if (!trusted(event) || !win || win.isFocused()) return;
   unseenTurns += 1;
   if (app.dock) app.dock.setBadge(String(unseenTurns));
-  else win.flashFrame(true);
+  else if (process.platform === "win32") {
+    // Windows fixes native overlays at the lower right. Compose the window icon for an upper-right count.
+    taskbarArt ??= nativeImage.createFromPath(ICON).resize({ width: 128 }).toDataURL();
+    win.webContents.send("taskbar-badge", unseenTurns, taskbarArt);
+  } else win.flashFrame(true);
+});
+ipcMain.on("taskbar-badge", (event, count, png) => {
+  // Drawing in the renderer takes a round trip. A focus change or another turn can supersede it.
+  if (process.platform !== "win32" || !trusted(event) || !win || win.isFocused() || !unseenTurns) return;
+  if (count !== unseenTurns || typeof png !== "string" || !png.startsWith("data:image/png;base64,")) return;
+  win.setIcon(nativeImage.createFromDataURL(png));
 });
 ipcMain.on("language", (event, lang) => {
   if (!trusted(event)) return;
@@ -817,14 +1128,63 @@ ipcMain.handle("ack-ui-state", async (event, changes) => {
   assertTrusted(event);
   await recovery.ack(recoveryPath(), changes);
 });
+function updateStatus(message: string): CheckResult {
+  return {
+    available: true,
+    version: productVersion(),
+    latest: "",
+    url: "",
+    notes: "",
+    sha256: "",
+    signed: false,
+    message,
+  };
+}
+ipcMain.handle("automatic-updates", (event, value) => {
+  assertTrusted(event);
+  if (value !== undefined) {
+    if (typeof value !== "boolean") throw new Error("Invalid update preference");
+    remember({ automaticUpdates: value });
+    if (automaticUpdates() !== value) throw new Error("Could not save update preference");
+    if (value) void startBackgroundUpdates();
+    else backgroundUpdates?.clear();
+  }
+  return automaticUpdates();
+});
 ipcMain.handle("check-updates", async (event) => {
   assertTrusted(event);
+  if (await backgroundUpdates?.showDownloaded()) {
+    return updateStatus(t("Open the downloaded disk image to install.", "打开已下载的磁盘映像以完成安装。"));
+  }
+  if (backgroundUpdates?.ready()) {
+    return updateStatus(
+      t(
+        "Update downloaded. Quit FreeHand-rs when idle to install it.",
+        "更新已下载。空闲时完全退出 FreeHand-rs 即可安装。",
+      ),
+    );
+  }
   return await checkedUpdates(updateEnv());
 });
 ipcMain.handle("install-update", async (event) => {
   assertTrusted(event);
   // The URL and SHA-256 are held by the main process (`checkedUpdates`); an argument from the renderer is ignored.
-  return await installUpdate(updateEnv());
+  const result = await installUpdate(updateEnv());
+  if (result.ok) installedUpdates = true;
+  return result;
+});
+// The page's theme can differ from the system's: the window's buttons on Windows are drawn in the page's ink.
+ipcMain.on("title-bar", (event, symbolColor) => {
+  if (
+    !trusted(event) ||
+    process.platform !== "win32" ||
+    !win ||
+    typeof symbolColor !== "string" ||
+    !/^#[0-9a-f]{6}$/i.test(symbolColor)
+  ) {
+    return;
+  }
+  win.setTitleBarOverlay({ color: TITLE_BAR_CLEAR, symbolColor, height: TITLE_BAR_HEIGHT });
 });
 ipcMain.handle("set-shortcuts", (event, keys) => {
   if (!trusted(event) || !keys || typeof keys !== "object" || Array.isArray(keys)) {
@@ -885,6 +1245,7 @@ async function replayRecovery(): Promise<void> {
 }
 
 async function restartService(stop = true, bin: string | null = serviceBin): Promise<void> {
+  if (quittingFully) return;
   if (restarting) return restarting;
   restarting = (async () => {
     const hash = win ? new URL(win.webContents.getURL()).hash : String(readState().session || "");
@@ -982,13 +1343,7 @@ try {
 if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
-  app.on("second-instance", () => {
-    if (win) {
-      if (win.isMinimized()) win.restore();
-      win.show();
-      win.focus();
-    }
-  });
+  app.on("second-instance", showWindow);
   app.on("before-quit", () => {
     (app as unknown as { isQuitting?: boolean }).isQuitting = true;
   });

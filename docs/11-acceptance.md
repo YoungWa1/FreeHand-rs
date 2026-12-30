@@ -272,7 +272,7 @@
 | `A-M9-03` | 进程树终止 | 超时后无残留（`tasklist` 比对前后） |
 | `A-M9-04` | 会话锁 | **终态**：Windows 上无条件 `LockFileEx`（显式标注为**新增语义**，上游 Windows 不加锁）；Unix 用 `flock` 与上游一致；不提供 `FREEHAND_LOCK` 运行期开关（见台账 41/182） |
 | `A-M9-05` | 剪贴板/取图 | 文本与图片各一条链路 |
-| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（0.2.0 报告已满足：124/124，A-M9-06 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
+| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（`parity-0.2.1-2026-12-30.json` 满足 124/124，与 0.2.1 锁匹配，2026-12-30 重录后恢复 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
 
 **门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（`crates/freehand-gates/src/acceptance.rs`）机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
 
@@ -334,7 +334,7 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-28 上游 0.2.0 差分重录后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。`A-M9-06` 在 2026-12-27 因 `UPSTREAM.lock` 升到 0.2.0 与旧 0.1.6 报告不匹配而回退 manual；2026-12-28 修复 `E:/Agent/FreeHand/.venv` 依赖、从 git 历史恢复台架并用 0.2.0 上游重录后，由新的 `parity/reports/parity-0.2.0-2026-12-28.json`（124/124，0 fail / 0 drift，来源与锁一致）恢复 auto-pass（见 `docs/17`、`parity/reports/README.md`）。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；46 条实判的构成见下方 §8.1。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
+**自动化进展（2026-12-30 上游 0.2.1 同步及 parity 重录后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。`parity/reports/parity-0.2.1-2026-12-30.json` 用 0.2.1 上游重录 124 条（0 fail / 0 drift），`A-M9-06` 恢复 auto-pass（见 `docs/17`、`parity/reports/README.md`）。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；46 条实判的构成见下方 §8.1。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
 M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
 其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`crates/freehand-gates/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
 
@@ -348,7 +348,7 @@ M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；
 * **真实 web 服务**（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实
   SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
 
-汇总口径（0.2.0 同步与 2026-12-28 差分重录后）：**46 auto-pass（实判）/ 73 existence / 0 auto-fail / 0 manual**（119）。46 = 原有 25 条（18 static + 7 runtime）+ 新增 21 条 runtime（A-M9-06 已由 0.2.0 parity 报告恢复 auto-pass）；`acceptance_gate_passes` 用例耗时约 10 s。
+汇总口径（0.2.1 同步与 parity 重录后，2026-12-30 实跑）：**46 auto-pass（实判）/ 73 existence / 0 auto-fail / 0 manual**（119）。46 = 原有 25 条（18 static + 7 runtime）+ 新增 21 条 runtime（含 `A-M9-06` 由 0.2.1 parity 报告实判）；`acceptance_gate_passes` 用例耗时约 10 s。
 
 **仍然留在 `existence` 档的 73 条，以及为什么**（不硬凑）：
 
@@ -359,7 +359,7 @@ M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；
 | 需要逐条回放上游 golden（模型/传输层） | `A-M2-01..12`、`A-M3-07..12`、`A-M8-01..07` | 要么需要上游 Python 侧逐字节样本（`UPSTREAM.lock` 的 vendor 树没有解释器），要么需要假模型发出多轮工具调用；本门禁只跑了单轮假 Reply（`A-M3-01..06` 已覆盖单轮的字节与计数） |
 | 需要 TUI/终端 | `A-M5-01..04/06/07` | 要真实 TTY/conpty 渲染；`A-M5-05` 的管道降级已实判 |
 | 需要实时时序 | `A-M6-03/05` | 心跳要等 15 s、并发压测要 8 客户端反复重连；属运行时序，由 `sse_timing.rs` 覆盖 |
-| 需要 Windows 实机语义 | `A-M9-01..06`（`A-M9-06` 已是实判） | 进程树/剪贴板/会话锁/上游对照要实机或上游侧；`A-M9-02/03/05` 在 CI 的 Linux 上也不成立 |
+| 需要 Windows 实机语义 | `A-M9-01..06`（`A-M9-06` 已由 0.2.1 parity 报告实判） | 进程树/剪贴板/会话锁/上游对照要实机或上游侧；`A-M9-02/03/05` 在 CI 的 Linux 上也不成立 |
 | 只核对夹具清单 | `A-M0-01` | 夹具的**内容契约**由 `A-M1-01..10` 逐条判（52 项定价、15 组 base_model、sha256 `c8edec…` 等），这一条只回答"文件齐不齐" |
 
 | 编号 | 判据 | 方式 |

@@ -172,7 +172,7 @@ impl Fixture {
             std::fs::create_dir_all(dir).expect("temp dir");
         }
         let settings = root.join("config.json");
-        std::fs::write(&settings, br#"{"web_theme":"dark"}"#).expect("settings");
+        std::fs::write(&settings, br#"{"web_theme":"dark","next_question":true}"#).expect("settings");
         let auth = root.join("auth.json");
         std::fs::write(&auth, br#"{}"#).expect("auth");
 
@@ -627,6 +627,12 @@ async fn next_question_off_is_disabled_and_never_reaches_the_model() {
     let fixture = Fixture::new(Arc::clone(&client));
     fixture.seed();
     let app = fixture.app();
+    // 0.2.1: `next_question` is a global conversation preference; the session value is overlaid by it.
+    std::fs::write(
+        fixture.root.join("config.json"),
+        br#"{"web_theme":"dark","next_question":false}"#,
+    )
+    .expect("settings");
     let turn = fixture.turn_end("replied");
 
     let dir = fixture.session_dir();

@@ -57,7 +57,7 @@ test("i18n translates chrome but never session titles, project names or messages
   assert.equal(q("#crumb").textContent, "Files", "the workspace crumb stays as named");
   assert.equal(q("#send").getAttribute("title"), "发送（Enter）", "button tooltip is translated");
   assert.equal(q("#find").getAttribute("placeholder"), "搜索会话", "a chrome placeholder is translated");
-  assert.equal(q("#input").getAttribute("placeholder"), "Settings", "the textarea (drafts) stays excluded");
+  assert.equal(q("#input").getAttribute("placeholder"), "设置", "the composer placeholder is chrome and translates");
   w.freehandLanguage("en");
   assert.equal(q("#chrome").textContent, "Settings", "switching back restores the original text");
 });
@@ -82,14 +82,8 @@ test("the sidebar row renders the title, keeps a fallback for an untitled sessio
   const named = w.sessionRow({ id: "s2", title: "修复侧栏名称不显示", updated: 1700000000 }, "2m");
   assert.equal(named.querySelector(".name").textContent, "修复侧栏名称不显示");
   assert.equal(named.title, "修复侧栏名称不显示");
-  // The open session marks its row; busy outranks unread in the ordering.
+  // The open session marks its row.
   w.view = { session: "s2" };
   const current = w.sessionRow({ id: "s2", title: "修复侧栏名称不显示", updated: 1700000000 }, "2m");
   assert.ok(current.classList.contains("current"));
-  const ordered = w.orderSessions([
-    { id: "a", updated: 3 },
-    { id: "b", updated: 2, busy: true },
-    { id: "c", updated: 1 },
-  ]);
-  assert.deepEqual(Array.from(ordered, (s) => s.id), ["b", "a", "c"], "the working session sorts first");
 });

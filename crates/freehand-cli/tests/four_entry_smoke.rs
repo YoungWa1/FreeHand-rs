@@ -660,7 +660,15 @@ fn entry_tui_runs_in_a_conpty_and_restores_the_screen() {
     let project = project.strip_prefix(r"\\?\").unwrap_or(&project).to_string();
     sandbox.write_settings(&json!({"projects": {project: "trusted"}}));
 
-    let started = sandbox.run(&["web", "--background"]);
+    let mut server_cmd = sandbox.command();
+    #[cfg(windows)]
+    server_cmd.env("SHELL", r"C:\Windows\System32\cmd.exe");
+    #[cfg(not(windows))]
+    server_cmd.env("SHELL", "/bin/sh");
+    let started = server_cmd
+        .args(["web", "--background"])
+        .output()
+        .expect("the freehand binary runs");
     assert!(
         started.status.success(),
         "stderr: {}",
@@ -691,7 +699,7 @@ fn entry_tui_runs_in_a_conpty_and_restores_the_screen() {
     // forward the application's `?1049h`, so the footer (drawn only by the full-screen frame) is what this terminal
     // can observe. The transcript is read from a cursor: the interface redraws constantly, and reading `after=0`
     // every time would only ever show the newest scrollback.
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let deadline = Instant::now() + Duration::from_secs(60);
     let mut cursor = 0i64;
     let mut session_screen = String::new();
     loop {

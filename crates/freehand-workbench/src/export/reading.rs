@@ -293,6 +293,8 @@ pub enum TimelineEntry {
         text: String,
         partial: bool,
         ts: Value,
+        /// `export._timeline` (0.2.1): the turn the reply belongs to.
+        turn: Value,
     },
     Reasoning {
         text: String,
@@ -303,6 +305,8 @@ pub enum TimelineEntry {
         args: Map<String, Value>,
         result: Option<Map<String, Value>>,
         stopped: bool,
+        /// `export._timeline` (0.2.1): when the tool call started (`ev.get("ts")`).
+        called: Value,
     },
     Finish {
         summary: String,
@@ -338,7 +342,12 @@ pub enum TimelineEntry {
     Refusal {
         details: Value,
     },
+    /// `turn_resume` (0.2.1): the model resumed a failed request.
+    TurnResume {
+        ts: Value,
+    },
     TurnEnd {
+        turn: Value,
         status: Value,
         summary: String,
         ts: Value,
@@ -535,6 +544,7 @@ fn fold_timeline(dir: &Path, events: &[Value]) -> Vec<Folded> {
             "assistant" => {
                 let body = py_str_or(event.get("text"), "");
                 let ts = event.get("ts").cloned().unwrap_or(Value::Null);
+                let turn = event.get("turn").cloned().unwrap_or(Value::Null);
                 let mut whole = None;
                 if body.chars().count() == OLD_TEXT_CUT {
                     if known.is_none() {
@@ -552,11 +562,13 @@ fn fold_timeline(dir: &Path, events: &[Value]) -> Vec<Folded> {
                         text: whole,
                         partial: false,
                         ts,
+                        turn,
                     },
                     None => TimelineEntry::Assistant {
                         text: body.clone(),
                         partial: body.chars().count() == OLD_TEXT_CUT,
                         ts,
+                        turn,
                     },
                 }));
             }
@@ -584,6 +596,7 @@ fn fold_timeline(dir: &Path, events: &[Value]) -> Vec<Folded> {
                         args,
                         result: None,
                         stopped: false,
+                        called: event.get("ts").cloned().unwrap_or(Value::Null),
                     });
                 }
             }
@@ -638,7 +651,11 @@ fn fold_timeline(dir: &Path, events: &[Value]) -> Vec<Folded> {
             "refusal" => out.push(Folded::Entry(TimelineEntry::Refusal {
                 details: event.get("details").cloned().unwrap_or(Value::Null),
             })),
+            "turn_resume" => out.push(Folded::Entry(TimelineEntry::TurnResume {
+                ts: event.get("ts").cloned().unwrap_or(Value::Null),
+            })),
             "turn_end" => out.push(Folded::Entry(TimelineEntry::TurnEnd {
+                turn: event.get("turn").cloned().unwrap_or(Value::Null),
                 status: event.get("status").cloned().unwrap_or(Value::Null),
                 summary: py_str_or(event.get("summary"), ""),
                 ts: event.get("ts").cloned().unwrap_or(Value::Null),

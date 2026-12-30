@@ -202,7 +202,7 @@ fn a_retry_after_header_fills_the_failure_and_drives_the_decision() {
 fn http_date_from_seconds(seconds: f64) -> String {
     let days = (seconds / 86_400.0).floor() as i64;
     let rest = seconds - days as f64 * 86_400.0;
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = freehand_core::civil::civil_from_days(days);
     let hour = (rest / 3600.0) as u32;
     let minute = ((rest - f64::from(hour) * 3600.0) / 60.0) as u32;
     let second = (rest - f64::from(hour) * 3600.0 - f64::from(minute) * 60.0) as u32;
@@ -211,22 +211,4 @@ fn http_date_from_seconds(seconds: f64) -> String {
         "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
     ][(month - 1) as usize];
     format!("{weekday}, {day:02} {month_name} {year} {hour:02}:{minute:02}:{second:02} GMT")
-}
-
-/// The inverse of [`days_from_civil`].
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let day_of_era = z - era * 146_097;
-    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let year = year_of_era + era * 400;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let month_index = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
-    let month = if month_index < 10 {
-        month_index + 3
-    } else {
-        month_index - 9
-    };
-    (if month <= 2 { year + 1 } else { year }, month as u32, day as u32)
 }

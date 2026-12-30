@@ -55,8 +55,13 @@ fn a_forced_plan_skips_the_threshold_but_keeps_every_other_decision() {
 /// `compaction.overflow`: status, code, the provider spellings, and rate limits first.
 #[test]
 fn overflow_recognises_the_status_code_and_gateway_spellings_but_not_rate_limits() {
-    // Status 413 and the OpenAI error code win without a body pattern.
-    assert!(overflow(413, None, ""));
+    // HTTP 413 alone is a byte limit, not a context overflow; a 413 whose body names a token limit is.
+    assert!(!overflow(413, None, ""));
+    assert!(overflow(
+        413,
+        None,
+        "Copilot prompt token limit exceeded (205,000 > 200,000 tokens)."
+    ));
     assert!(overflow(400, Some("context_length_exceeded"), ""));
     // The gateway spellings of "the context no longer fits".
     for body in [

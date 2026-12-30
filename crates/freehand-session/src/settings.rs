@@ -15,7 +15,7 @@ use crate::paths;
 use crate::store;
 
 /// `session.USER_SETTINGS`: what a session copies from the settings as they are.
-pub const USER_SETTINGS: [&str; 25] = [
+pub const USER_SETTINGS: [&str; 26] = [
     "model",
     "reasoning_effort",
     "api_base",
@@ -31,6 +31,7 @@ pub const USER_SETTINGS: [&str; 25] = [
     "stream_idle_timeout_ms",
     "compaction",
     "progress_updates",
+    "request_user_input",
     "next_question",
     "send_reasoning",
     "image_max_bytes",
@@ -56,6 +57,44 @@ pub const PROVIDER_SETTINGS: [&str; 10] = [
     "model_options",
     "service_tier",
 ];
+
+/// `session.CONVERSATION_DEFAULTS` (0.2.1): the preferences overlaid on every interactive run between turns
+/// without rewriting any session's `config.json`.
+pub const CONVERSATION_DEFAULTS: [(&str, bool); 3] = [
+    ("progress_updates", true),
+    ("request_user_input", true),
+    ("next_question", false),
+];
+
+/// `session.apply_conversation_settings` (0.2.1): overlay the user's conversation preferences on the agent's
+/// config. Returns the keys whose value changed; any non-boolean saved value is ignored so a bad edit cannot break
+/// the running conversation.
+pub fn apply_conversation_settings(cfg: &mut Map<String, Value>, settings: &Map<String, Value>) -> Vec<String> {
+    let mut changed = Vec::new();
+    for (key, default) in CONVERSATION_DEFAULTS {
+        let value = settings.get(key).cloned().unwrap_or_else(|| Value::Bool(default));
+        if value.is_boolean() && cfg.get(key) != Some(&value) {
+            cfg.insert(key.to_string(), value);
+            changed.push(key.to_string());
+        }
+    }
+    changed
+}
+
+/// [`apply_conversation_settings`] over `$FREEHAND_HOME/config.json`. An unreadable or invalid settings file keeps the
+/// last good choices (`session.apply_conversation_settings` catches `SettingsError` and returns false).
+pub fn apply_conversation_settings_from_disk(cfg: &mut Map<String, Value>) -> Vec<String> {
+    let settings = load_settings();
+    apply_conversation_settings(cfg, &settings)
+}
+
+/// Whether a changed-key list from [`apply_conversation_settings`] calls for a prompt reload (`progress_updates` or
+/// `request_user_input` appear in the system prompt).
+pub fn conversation_changes_prompt(changed: &[String]) -> bool {
+    changed
+        .iter()
+        .any(|key| key == "progress_updates" || key == "request_user_input")
+}
 
 /// `session.SettingsError`: `config.json` is there but cannot be used.
 #[derive(Debug, Clone, PartialEq, Eq)]

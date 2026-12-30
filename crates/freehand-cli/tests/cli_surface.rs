@@ -176,6 +176,11 @@ fn the_help_surface_has_the_upstream_flags() {
     assert!(stats.contains("--days") && stats.contains("--by-model"), "{stats}");
     let gc = help(&["gc", "--help"]);
     assert!(gc.contains("--days"), "{gc}");
+    let update = help(&["update", "--help"]);
+    assert!(
+        update.contains("--rollback") && update.contains("restore the previous managed installation"),
+        "0.2.1 update declares --rollback:\n{update}"
+    );
     let check = help(&["check", "--help"]);
     for flag in ["--provider", "--api-base", "--api-key-env", "--model", "--effort"] {
         assert!(check.contains(flag), "check help is missing {flag}:\n{check}");
@@ -211,8 +216,18 @@ fn update_reports_the_source_checkout_and_asks_for_git_pull() {
     assert_eq!(stdout(&output), expected);
 }
 
-// ---------------------------------------------------------------------------------------------------------------------
-// `first_message` (`cli.first_message`, acceptance A-M4-10)
+/// 0.2.1: `--rollback` without a managed `install.sh` installation is refused, not accepted silently.
+#[test]
+fn update_rollback_without_a_managed_installation_is_refused() {
+    let sandbox = Sandbox::new("update-rollback");
+    let output = sandbox.run(&["update", "--rollback"]);
+    assert_exit(&output, 1);
+    assert_eq!(
+        stderr(&output),
+        "Rollback requires a managed install.sh installation.\n"
+    );
+    assert_eq!(stdout(&output), "");
+}
 
 /// The upstream sentence is the whole answer for a bare word on a character-device stdin (exit 1: Python's
 /// `isatty()` says yes, the interactive entry goes on and prompt_toolkit dies on the missing console).

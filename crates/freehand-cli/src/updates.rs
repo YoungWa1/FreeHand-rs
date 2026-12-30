@@ -1,5 +1,4 @@
-//! `updates`: newer releases — a daily check in the background and one line in the terminal that names
-//! `freehand update` (0.2.0, `updates.py`).
+//! `updates`: daily release checks, notices and background updates for managed installations (`updates.py`, 0.2.1).
 //!
 //! Only the interactive terminal session calls this; headless runs never do (`ui.Interactive.run`). The check asks
 //! the index at most once a day, keeps what it found in `$FREEHAND_HOME/update.json`, and the *next* start shows it:
@@ -184,7 +183,7 @@ pub fn check_later(settings: &Map<String, Value>, home: &Path) -> Option<std::th
     std::thread::Builder::new()
         .name("freehand-update-check".to_string())
         .spawn(move || {
-            let _ = run_check(&home, fetch_index);
+            let _ = run_check_inner(&home, fetch_index, true);
         })
         .ok()
 }
@@ -195,8 +194,8 @@ fn due(settings: &Map<String, Value>, home: &Path, disabled_by_env: bool, upgrad
 }
 
 /// [`check_later`]'s body with the HTTP call injected, so the daily claim and the state file are testable without a
-/// network.
-fn run_check(home: &Path, fetch: impl FnOnce(&str) -> Option<String>) -> bool {
+/// network. `auto` is false in unit tests so they never spawn a real updater.
+fn run_check_inner(home: &Path, fetch: impl FnOnce(&str) -> Option<String>, auto: bool) -> bool {
     if !claim_check(home) {
         return false;
     }
@@ -207,9 +206,58 @@ fn run_check(home: &Path, fetch: impl FnOnce(&str) -> Option<String>) -> bool {
         return false;
     }
     let mut current = state(home);
-    current.insert("latest".to_string(), Value::String(latest));
+    current.insert("latest".to_string(), Value::String(latest.clone()));
     write_state(home, &current);
+    if auto {
+        after_check(&latest);
+    }
     true
+}
+
+#[cfg(test)]
+fn run_check(home: &Path, fetch: impl FnOnce(&str) -> Option<String>) -> bool {
+    run_check_inner(home, fetch, false)
+}
+
+/// What a new release found by the daily check should start (`updates.check_later`, 0.2.1): a managed installation
+/// switches builds; any other installation allowed to update does so in place when pip, uv tool or pipx installed it.
+pub(crate) fn auto_update_target(
+    latest: &str,
+    current: &str,
+    managed_enabled: bool,
+    managed_allowed: bool,
+    pip_installed: bool,
+) -> Option<&'static str> {
+    let found = version(latest)?;
+    let running = version(current)?;
+    if found <= running {
+        return None;
+    }
+    if managed_enabled {
+        Some("managed")
+    } else if managed_allowed && pip_installed {
+        Some("pip")
+    } else {
+        None
+    }
+}
+
+/// `updates.check_later`: start the in-place update the fresh release calls for (`managed.start` or
+/// `pip_updates.start`). `auto_update: false` leaves only the notice.
+fn after_check(latest: &str) {
+    use crate::update::{managed, pip_updates};
+    let target = auto_update_target(
+        latest,
+        freehand_core::PRODUCT_VERSION,
+        managed::enabled(),
+        managed::allowed(),
+        pip_updates::installation().is_some(),
+    );
+    match target {
+        Some("managed") => managed::start(latest),
+        Some("pip") => pip_updates::start(latest),
+        _ => {}
+    }
 }
 
 /// `urllib.request.urlopen(INDEX, timeout=10)` and `json.load(resp)["info"]["version"]`. Any failure — offline, a

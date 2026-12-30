@@ -775,3 +775,46 @@ fn an_error_event_without_fields_still_reports_the_event() {
         );
     }
 }
+
+#[test]
+fn input_transformations_follow_the_sdk_snapshot_rules() {
+    let initial = json!([{"type": "thinking_dropped", "index": 0}]);
+    let reply = assemble(&[
+        (
+            "message_start",
+            json!({"type": "message_start", "message": {
+                "usage": {"input_tokens": 1}, "input_transformations": initial,
+            }}),
+        ),
+        (
+            "message_delta",
+            json!({
+                "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                "usage": {"output_tokens": 1}, "input_transformations": null,
+            }),
+        ),
+        ("message_stop", json!({"type": "message_stop"})),
+    ])
+    .expect("complete stream");
+    assert_eq!(reply.input_transformations, Some(initial.clone()));
+
+    let replacement = json!([{"type": "thinking_mismatch_allowed", "index": 1}]);
+    let reply = assemble(&[
+        (
+            "message_start",
+            json!({"type": "message_start", "message": {
+                "usage": {}, "input_transformations": initial,
+            }}),
+        ),
+        (
+            "message_delta",
+            json!({
+                "type": "message_delta", "delta": {"stop_reason": "end_turn"},
+                "usage": {}, "input_transformations": replacement,
+            }),
+        ),
+        ("message_stop", json!({"type": "message_stop"})),
+    ])
+    .expect("complete stream after fallback");
+    assert_eq!(reply.input_transformations, Some(replacement));
+}

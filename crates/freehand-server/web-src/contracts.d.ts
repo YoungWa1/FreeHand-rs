@@ -40,6 +40,7 @@ interface SessionLoad {
   previews?: unknown[];
   /** The reply still being written, when the conversation is opened mid-turn. */
   said?: string;
+  said_turn?: number;
   asset_ticket?: string;
   asset_ticket_expires_in?: number;
 }
@@ -69,7 +70,8 @@ type SseEventType =
   | "shared" | "title" | "shell_start" | "shell" | "model_call" | "text" | "assistant" | "reasoning"
   | "thought" | "block_end" | "tool_start" | "tool_output" | "tool_end" | "tool" | "compaction_start"
   | "compaction" | "context_edit" | "finish" | "changes" | "external" | "flags" | "interrupt" | "stopping"
-  | "retry" | "retry_end" | "transport_fallback" | "turn_end" | "questions_changed";
+  | "retry" | "retry_end" | "transport_fallback" | "turn_end" | "questions_changed" | "question_drafts"
+  | "turn_resume";
 
 /**
  * One event of the stream, as app.ts show()/showEvent() read it. The server sends a flat JSON object per event and
@@ -132,6 +134,19 @@ interface SseEvent {
   history?: SseEvent[];
   /** `turn_end`: the journal snapshot could not be written beside the turn's end. */
   snapshot_warning?: string;
+  /** turn number of a turn_end / model_call / assistant text, and of the resume ("continue from the last step") answer. */
+  turn?: number;
+  /** `tool` / `tool_end`: when a blocking question was asked (seconds since the epoch). */
+  asked_at?: number;
+  /** `text`: buffered history followed `hello` before `bufferedThrough`; shown at once. */
+  buffered?: boolean;
+  /** `question_drafts`: the check token echoed back to POST /api/sessions/:id/question-draft. */
+  check?: string;
+  /** `tool` / `tool_end`: the question request id; `question_drafts` answer ids; `answer` pairs. */
+  request?: string;
+  answers?: unknown;
+  questions?: unknown;
+  draft?: unknown;
 }
 
 // ---- the desktop shell's preload bridge (desktop/src/preload.ts -> window.freehandDesktop) ------------------------
@@ -192,6 +207,10 @@ interface DesktopBridge {
   thumbnailFor?(file: File): Promise<string>;
   /** Menu commands: (name, value) such as ("new", null) or ("workbench", "files"). */
   onCommand?(listener: (name: string, value: unknown) => void): void;
+  /** Windows title bar overlay colour (desktop/src/main.ts), follows the page's theme. */
+  setTitleBar?(color: string): void;
+  automaticUpdates?(value?: boolean): Promise<boolean>;
+  quitFreehand?(): Promise<unknown>;
 }
 
 // ---- what the scripts hand each other through `window` ------------------------------------------------------------
@@ -200,7 +219,16 @@ interface DesktopBridge {
 type FreehandAuthHeaders = () => Record<string, string>;
 
 /** window.freehandLanguage (i18n.ts): the interface language ("zh" or "en") chosen in the workbench. */
-type FreehandLanguage = (value: string) => void;
+type FreehandLanguage = (value: string) => Promise<void> | void;
+
+/** window.freehandI18n (i18n.ts): the locale packs and the page's translation helpers. */
+interface FreehandI18n {
+  languages: Map<string, string>;
+  browserLanguage(): string;
+  dateLocale(): string | undefined;
+  translate(source: string): string;
+  tr(english: string, ...values: unknown[]): string;
+}
 
 /** window.freehandNewSession (panels.ts): the extra fields POST /api/sessions takes for a new conversation. */
 type FreehandNewSession = () => { worktree?: string };
@@ -282,6 +310,8 @@ interface Window {
   freehandAuthHeaders: FreehandAuthHeaders;
   /** i18n.ts. */
   freehandLanguage?: FreehandLanguage;
+  /** i18n.ts, set when the script runs. */
+  freehandI18n: FreehandI18n;
   /** panels.ts. */
   freehandNewSession?: FreehandNewSession;
   freehandOutline?: FreehandOutline;

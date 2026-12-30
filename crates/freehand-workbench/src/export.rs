@@ -147,26 +147,7 @@ pub fn escape_html(text: &str) -> String {
 
 /// Standard base64 with padding (Python's `base64.b64encode`).
 pub fn base64_encode(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let first = chunk[0];
-        let second = chunk.get(1).copied().unwrap_or(0);
-        let third = chunk.get(2).copied().unwrap_or(0);
-        out.push(ALPHABET[(first >> 2) as usize] as char);
-        out.push(ALPHABET[(((first & 0x03) << 4) | (second >> 4)) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[(((second & 0x0f) << 2) | (third >> 6)) as usize] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[(third & 0x3f) as usize] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    freehand_core::encoding::base64_encode(data)
 }
 
 /// `export.store_image`: keep an attached image in the session's `images/` folder and return its path.

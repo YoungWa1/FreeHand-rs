@@ -7,7 +7,7 @@ use freehand_core::keys as k;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::paths;
 
@@ -325,6 +325,28 @@ pub const LISTED_CHARS_EXPORT: usize = LISTED_CHARS;
 /// The visible `<context>` block (`session.context_block`): environment, user/project
 /// instruction files, skills and the MCP server names. `mcp_names` is what the caller knows (the person's settings
 /// plus, for ACP, the session's private servers); `own_command` is how the model's bash reaches them.
+/// `session.CUSTOM_CONTEXT_MAX` (0.2.1): characters kept of the `custom_context` setting.
+pub const CUSTOM_CONTEXT_MAX: usize = 20_000;
+
+/// `session.custom_context` (0.2.1): the person's `custom_context` setting, trimmed; empty when unset.
+pub fn custom_context(settings: &Map<String, Value>) -> String {
+    settings
+        .get("custom_context")
+        .and_then(Value::as_str)
+        .map(|text| text.trim().to_string())
+        .unwrap_or_default()
+}
+
+/// `session.custom_context_block` (0.2.1): the setting as the block put in front of a later message, or "".
+pub fn custom_context_block(settings: &Map<String, Value>) -> String {
+    let text = custom_context(settings);
+    if text.is_empty() {
+        String::new()
+    } else {
+        format!("<custom_context>\n{text}\n</custom_context>\n\n")
+    }
+}
+
 pub fn context_block(
     cwd: &Path,
     max_chars: usize,
@@ -332,7 +354,13 @@ pub fn context_block(
     mcp_names: Option<&[String]>,
     own_command: &str,
 ) -> String {
-    let mut parts = vec![format!("<environment>\n{}\n</environment>", environment(cwd))];
+    let settings = crate::settings::load_settings();
+    let mut parts: Vec<String> = Vec::new();
+    let own_context = custom_context(&settings);
+    if !own_context.is_empty() {
+        parts.push(format!("<custom_context>\n{own_context}\n</custom_context>"));
+    }
+    parts.push(format!("<environment>\n{}\n</environment>", environment(cwd)));
     let mut files: Vec<(PathBuf, &str)> = Vec::new();
     if let Some(user) = user_file() {
         files.push((user, "user_instructions"));
@@ -359,7 +387,7 @@ pub fn context_block(
     parts.extend(skills_section(cwd, project));
     let names: Vec<String> = match mcp_names {
         Some(names) => names.to_vec(),
-        None => mcp_server_names(&crate::settings::load_settings()),
+        None => mcp_server_names(&settings),
     };
     if !names.is_empty() {
         parts.push(mcp_note(&names, own_command));

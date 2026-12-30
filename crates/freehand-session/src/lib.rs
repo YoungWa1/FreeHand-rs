@@ -6,13 +6,19 @@
 
 pub mod config;
 pub mod console;
+pub mod gc;
+pub mod info;
 pub mod lock;
 pub mod models;
 pub mod paths;
 pub mod presets;
 mod py;
+pub mod session_search;
 pub mod settings;
+pub mod sidebar;
 pub mod skills;
+pub mod snapshot_gc;
+pub mod stamp;
 pub mod store;
 pub mod transcript;
 

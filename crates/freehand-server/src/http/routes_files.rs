@@ -27,7 +27,7 @@
 //! digits only. A session image is always named by `export.store_image`, so the difference is unreachable in practice.
 
 use std::io::Read;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::sync::Arc;
 
 use axum::body::Bytes;
@@ -128,174 +128,12 @@ fn is_picture(name: &str) -> bool {
         && matches!(extension, "png" | "jpg" | "gif" | "webp")
 }
 
-const BAD_PATH: &str = "That is not a local file path.";
-const OUTSIDE: &str = "This file is outside the session's working, session and temporary directories.";
-const NOT_A_FILE: &str = "This file no longer exists, or is not a regular file.";
+/// `linked_file`: the one gate `file-info`, `file-preview`, `download` and `pdf` share (moved to
+/// [`super::routes_linked`] in 0.2.1, when the `purpose` split arrived).
+pub use crate::http::routes_linked::{file_location, linked_file, linked_file_for, FilePurpose};
+use crate::http::routes_linked::{in_scoped_temp, roots};
+
 const UNREADABLE: &str = "This file could not be found or read.";
-
-fn bad_path() -> RouteError {
-    RouteError::api(StatusCode::BAD_REQUEST, BAD_PATH)
-}
-
-// ---- path resolution: `linked_file` (`server.linked_file`) ------------------------------------------------------
-
-/// The roots a session may read from, resolved: its working directory and its own folder.
-///
-/// The OS temp directory is **not** a root as a whole (2026-12-23 security review M5): [`in_scoped_temp`] allows
-/// only entries named `freehand-*`/`fh-*` directly under it, which is where this project's tools put their scratch
-/// folders. A file dropped directly in `%TEMP%` by another program is out of bounds.
-fn roots(controller: &Controller, workdir: &Path) -> Vec<PathBuf> {
-    vec![workdir.to_path_buf(), control::resolve_path(controller.dir())]
-}
-
-/// Whether *path* (already resolved) sits in a `freehand-*`/`fh-*` entry directly under the OS temp directory.
-///
-/// Both spellings `std::env::temp_dir()` and `/tmp` are checked like the old roots were; `/tmp` resolves to a path
-/// no real Windows path starts with, the same as upstream.
-fn in_scoped_temp(path: &Path) -> bool {
-    for base in [std::env::temp_dir(), PathBuf::from("/tmp")] {
-        let base = control::resolve_path(&base);
-        let Ok(relative) = path.strip_prefix(&base) else {
-            continue;
-        };
-        let Some(first) = relative.components().next() else {
-            continue;
-        };
-        let name = first.as_os_str().to_string_lossy().to_ascii_lowercase();
-        if name.starts_with("freehand-") || name.starts_with("fh-") {
-            return true;
-        }
-    }
-    false
-}
-
-/// `linked_file`: the one gate `file-info`, `file-preview`, `download` and (later) `pdf` share.
-///
-/// The steps are the source's, in its order, because each one refuses a different input: a non-string or a
-/// control character (400), a `file:` URL that is not local (400), any other scheme (400), `//` or `\` after
-/// decoding (400), a resolved path outside the roots (404), a path that is not a regular file (404).
-pub fn linked_file(controller: &Controller, raw: &str) -> Result<PathBuf, RouteError> {
-    if raw.is_empty() || raw.chars().any(|ch| (ch as u32) < 32) {
-        return Err(bad_path());
-    }
-    let mut text = raw.to_string();
-    if text.to_ascii_lowercase().starts_with("file:") {
-        // `urlsplit`: `file:///C:/x` is an empty host and the path `/C:/x`; `file://localhost/x` is a local host.
-        let rest = &text[5..];
-        let (netloc, path) = match rest.strip_prefix("//") {
-            Some(after) => match after.find('/') {
-                Some(at) => (&after[..at], &after[at..]),
-                None => (after, ""),
-            },
-            None => ("", rest),
-        };
-        if !(netloc.is_empty() || netloc == "localhost") || !path.starts_with('/') {
-            return Err(bad_path());
-        }
-        text = path.to_string();
-        // `/C:/…` is how a Windows `file:` URL spells a drive; the leading slash is not part of the path.
-        if cfg!(windows) && drive_after_slash(&text) {
-            text = text[1..].to_string();
-        }
-    } else if has_scheme(&text) && !(cfg!(windows) && drive_path(&text)) {
-        return Err(bad_path());
-    }
-    let decoded = percent_decode(&text);
-    if decoded.starts_with("//") || decoded.starts_with('\\') || decoded.chars().any(|ch| (ch as u32) < 32) {
-        return Err(bad_path());
-    }
-    let workdir = control::session_workdir(controller.dir(), controller.cwd());
-    let workdir = control::resolve_path(&workdir);
-    let allowed = roots(controller, &workdir);
-    let expanded = control::expand_user(&decoded, &control::home_dir());
-    let candidate = if expanded.is_absolute() {
-        expanded
-    } else {
-        workdir.join(&expanded)
-    };
-    // `Path.resolve()`: `..` and symlinks are gone by here, so the comparison below is between real paths.
-    let path = control::resolve_path(&candidate);
-    let trusted_project = controller
-        .settings_path
-        .as_deref()
-        .and_then(|settings| control::read_settings(Some(settings)).ok())
-        .and_then(|settings| control::trust_for(&workdir, &settings))
-        == Some(true);
-    let inside = allowed
-        .iter()
-        .any(|root| &path == root || path.starts_with(root))
-        || in_scoped_temp(&path)
-        // 0.1.4: a reply may also name a file in a sibling worktree of the same repository, but only when the person
-        // explicitly trusted that project (2026-12-23 security review M5): `.git/worktrees` is repository-controlled.
-        || (trusted_project && freehand_workbench::workbench::flow::in_related_worktree(&workdir, &path));
-    if !inside {
-        return Err(RouteError::api(StatusCode::NOT_FOUND, OUTSIDE));
-    }
-    if !path.is_file() {
-        return Err(RouteError::api(StatusCode::NOT_FOUND, NOT_A_FILE));
-    }
-    Ok(path)
-}
-
-/// `^[a-zA-Z][a-zA-Z0-9+.-]*:` — `http:`, `data:`, `ftp:` … but not `C:\` or `C:/`.
-fn has_scheme(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    let Some(first) = bytes.first() else {
-        return false;
-    };
-    if !first.is_ascii_alphabetic() {
-        return false;
-    }
-    for &byte in &bytes[1..] {
-        match byte {
-            b':' => return true,
-            _ if byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'.' | b'-') => continue,
-            _ => return false,
-        }
-    }
-    false
-}
-
-/// `^[a-zA-Z]:[/\\]`.
-fn drive_path(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    bytes.len() >= 3 && bytes[0].is_ascii_alphabetic() && bytes[1] == b':' && (bytes[2] == b'/' || bytes[2] == b'\\')
-}
-
-/// `^/[a-zA-Z]:/`.
-fn drive_after_slash(raw: &str) -> bool {
-    let bytes = raw.as_bytes();
-    bytes.len() >= 4 && bytes[0] == b'/' && bytes[1].is_ascii_alphabetic() && bytes[2] == b':' && bytes[3] == b'/'
-}
-
-/// `urllib.parse.unquote`: `%XX` to a byte, the bytes read as UTF-8 with invalid sequences replaced; a lone `%`
-/// and a `%` without two hex digits stay as they are.
-fn percent_decode(raw: &str) -> String {
-    let bytes = raw.as_bytes();
-    let mut out: Vec<u8> = Vec::with_capacity(bytes.len());
-    let mut index = 0;
-    while index < bytes.len() {
-        if bytes[index] == b'%' && index + 2 < bytes.len() {
-            if let (Some(high), Some(low)) = (hex_value(bytes[index + 1]), hex_value(bytes[index + 2])) {
-                out.push(high << 4 | low);
-                index += 3;
-                continue;
-            }
-        }
-        out.push(bytes[index]);
-        index += 1;
-    }
-    String::from_utf8_lossy(&out).into_owned()
-}
-
-fn hex_value(byte: u8) -> Option<u8> {
-    match byte {
-        b'0'..=b'9' => Some(byte - b'0'),
-        b'a'..=b'f' => Some(byte - b'a' + 10),
-        b'A'..=b'F' => Some(byte - b'A' + 10),
-        _ => None,
-    }
-}
 
 // ---- G16 / G17: a session's own images ------------------------------------------------------------------------
 
@@ -400,11 +238,11 @@ pub(crate) async fn g_file(
     uri: Uri,
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
-    let raw = crate::server::query_first(&uri)
-        .get("path")
-        .cloned()
-        .unwrap_or_default();
-    let (data, kind) = image_file(&controller, &raw).await?;
+    let query = crate::server::query_first(&uri);
+    let raw = query.get("path").cloned().unwrap_or_default();
+    let reply = query.get("reply").map(String::as_str).unwrap_or("");
+    // 0.2.1 `control.Controller.reply_image`: freeze only inline images the page asked for by a model-call turn.
+    let (data, kind) = super::routes_reply_image::reply_image(&controller, &raw, reply).await?;
     Ok(reply::reply(
         StatusCode::OK,
         Bytes::from(data),
@@ -418,7 +256,7 @@ pub(crate) async fn g_file(
 ///
 /// Note what is missing compared with [`linked_file`]: no `file:` URL handling (only a literal `file://` prefix is
 /// stripped), no scheme rejection, and one 404 for "outside" and "not a file" alike.
-async fn image_file(controller: &Controller, raw: &str) -> Result<(Vec<u8>, &'static str), RouteError> {
+pub(crate) async fn image_file(controller: &Controller, raw: &str) -> Result<(Vec<u8>, &'static str), RouteError> {
     let workdir = control::resolve_path(&control::session_workdir(controller.dir(), controller.cwd()));
     let stripped = raw.strip_prefix("file://").unwrap_or(raw);
     let expanded = control::expand_user(stripped, &control::home_dir());
@@ -461,7 +299,8 @@ pub(crate) async fn g_file_info(
 ) -> Result<Response, RouteError> {
     let controller = hub.controller_async(&sid).await?;
     let raw = path_query(&uri);
-    let path = linked_file(&controller, &raw)?;
+    // 0.2.1: `file-info` asks with `purpose="menu"` so an external non-symlink path carries its location in the 404.
+    let path = linked_file_for(&controller, &raw, FilePurpose::Menu)?;
     // `file_info` stats the path (`can_open` needs the executable bit off Unix); that is file IO, not reactor work.
     let info = blocking::run(move || Ok::<_, RouteError>(file_info(&path))).await?;
     Ok(reply::json(StatusCode::OK, info))
@@ -480,15 +319,21 @@ pub fn file_info(path: &Path) -> Value {
         .unwrap_or_default();
     let can_open = OPEN_FILES.contains(&suffix.as_str()) && (cfg!(windows) || !is_executable(path));
     let can_preview = can_open && cfg!(target_os = "macos") && PREVIEW_FILES.contains(&suffix.as_str());
-    json!({
-        "path": path.to_string_lossy(),
-        "name": name,
-        "can_open": can_open,
-        "can_browse": crate::html_preview::HTML_FILES.contains(&suffix.as_str()),
-        "can_edit": EDITOR_FILES.contains(&suffix.as_str()) || name == "Makefile" || name == "Dockerfile",
-        "can_preview": can_preview,
-        "reveal_label": if cfg!(target_os = "macos") { "Show in Finder" } else { "Show in folder" },
-    })
+    let mut info = match file_location(path) {
+        Value::Object(map) => map,
+        _ => serde_json::Map::new(),
+    };
+    info.insert("can_open".to_string(), json!(can_open));
+    info.insert(
+        "can_browse".to_string(),
+        json!(crate::html_preview::HTML_FILES.contains(&suffix.as_str())),
+    );
+    info.insert(
+        "can_edit".to_string(),
+        json!(EDITOR_FILES.contains(&suffix.as_str()) || name == "Makefile" || name == "Dockerfile"),
+    );
+    info.insert("can_preview".to_string(), json!(can_preview));
+    Value::Object(info)
 }
 
 /// `path.suffix.lower()`: the extension with its dot, lowercased; `""` when there is none.
@@ -870,29 +715,6 @@ mod tests {
         ] {
             assert!(!is_picture(bad), "{bad}");
         }
-    }
-
-    #[test]
-    fn schemes_are_told_from_drive_letters() {
-        assert!(has_scheme("http://x"));
-        assert!(has_scheme("data:text/plain,a"));
-        // `C:/x` does look like a scheme to the regex; the caller rules it out with `drive_path` on Windows.
-        assert!(has_scheme("C:/x"));
-        assert!(drive_path("C:/x"));
-        assert!(!has_scheme("./a:b"));
-        assert!(!has_scheme("/a:b"));
-        assert!(drive_path(r"C:\x"));
-        assert!(!drive_path("C:x"));
-        assert!(drive_after_slash("/C:/x"));
-        assert!(!drive_after_slash("/C:x"));
-    }
-
-    #[test]
-    fn percent_decoding_matches_the_url_parser() {
-        assert_eq!(percent_decode("%2Fa"), "/a");
-        assert_eq!(percent_decode("%E4%B8%AD"), "中");
-        assert_eq!(percent_decode("a%zz"), "a%zz");
-        assert_eq!(percent_decode("100%"), "100%");
     }
 
     #[test]

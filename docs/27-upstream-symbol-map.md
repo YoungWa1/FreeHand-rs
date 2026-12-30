@@ -1,18 +1,19 @@
-# 上游符号映射表（FreeHand 0.2.0）
+# 上游符号映射表（FreeHand 0.2.1）
 
 源码注释不再写 `agent.py:1805` 这类行号，而是写上游符号路径（如 `agent.Agent.run_turn`）。
-本表由符号扫描脚本从 `vendor/freehand-0.2.0/src/freehand`（以及 `vendor/freehand-0.2.0/tests`）生成；
+本表由符号扫描脚本从 `vendor/freehand-0.2.1/src/freehand`（以及 `vendor/freehand-0.2.1/tests`）生成；
 升级上游时先更新 `vendor/` 与 `UPSTREAM.lock`，再重新生成本表，并用仓库门禁确认 Rust 源里没有残留的 `*.py:行号`。
-行号是 vendored 0.2.0 的当前行号；注释里的符号名与行号漂移无关。
+行号是 vendored 0.2.1 的当前行号；注释里的符号名与行号漂移无关。
 
 ## __init__.py（`src/freehand/__init__.py`，3 行）
 
 - `__init__` — 模块（`src/freehand/__init__.py:1-3`）
 - `__init__.__version__` — `src/freehand/__init__.py:3-3`
 
-## __main__.py（`src/freehand/__main__.py`，5 行）
+## __main__.py（`src/freehand/__main__.py`，12 行）
 
-- `__main__` — 模块（`src/freehand/__main__.py:1-5`）
+- `__main__` — 模块（`src/freehand/__main__.py:1-12`）
+- `__main__.main` — `src/freehand/__main__.py:4-8`
 
 ## acp.py（`src/freehand/acp.py`，460 行）
 
@@ -102,9 +103,9 @@
 - `brand.slogan` — `src/freehand/brand.py:46-48`
 - `brand.banner` — `src/freehand/brand.py:51-65`
 
-## cli.py（`src/freehand/cli.py`，1523 行）
+## cli.py（`src/freehand/cli.py`，1537 行）
 
-- `cli` — 模块（`src/freehand/cli.py:1-1523`）
+- `cli` — 模块（`src/freehand/cli.py:1-1537`）
 - `cli.PROMPT` — `src/freehand/cli.py:21-21`
 - `cli.DIST` — `src/freehand/cli.py:22-22`
 - `cli.SOURCE` — `src/freehand/cli.py:23-23`
@@ -159,119 +160,122 @@
 - `cli.cmd_gc.remove` — `src/freehand/cli.py:1165-1181`
 - `cli.cmd_stats` — `src/freehand/cli.py:1255-1263`
 - `cli.update_command` — `src/freehand/cli.py:1266-1275`
-- `cli.cmd_update` — `src/freehand/cli.py:1278-1308`
-- `cli.NO_CONSOLE` — `src/freehand/cli.py:1312-1312`
-- `cli.utf8_when_redirected` — `src/freehand/cli.py:1316-1329`
-- `cli.windows_problem` — `src/freehand/cli.py:1332-1340`
-- `cli.main` — `src/freehand/cli.py:1343-1520`
+- `cli.cmd_update` — `src/freehand/cli.py:1278-1321`
+- `cli.NO_CONSOLE` — `src/freehand/cli.py:1325-1325`
+- `cli.utf8_when_redirected` — `src/freehand/cli.py:1329-1342`
+- `cli.windows_problem` — `src/freehand/cli.py:1345-1353`
+- `cli.main` — `src/freehand/cli.py:1356-1534`
 
-## connections.py（`src/freehand/connections.py`，441 行）
+## connections.py（`src/freehand/connections.py`，460 行）
 
-- `connections` — 模块（`src/freehand/connections.py:1-441`）
-- `connections.config_of` — `src/freehand/connections.py:18-19`
-- `connections.label` — `src/freehand/connections.py:22-31`
-- `connections.identity` — `src/freehand/connections.py:34-42`
-- `connections.materialize` — `src/freehand/connections.py:45-60`
-- `connections.activate` — `src/freehand/connections.py:63-73`
-- `connections.switch_provider` — `src/freehand/connections.py:76-89`
-- `connections.credential` — `src/freehand/connections.py:92-115`
-- `connections.service_preset` — `src/freehand/connections.py:118-132`
-- `connections.overview` — `src/freehand/connections.py:135-153`
-- `connections.validate` — `src/freehand/connections.py:156-183`
-- `connections.clean_models` — `src/freehand/connections.py:186-206`
-- `connections.saved_models` — `src/freehand/connections.py:209-225`
-- `connections.mutate` — `src/freehand/connections.py:228-316`
-- `connections.picker_config` — `src/freehand/connections.py:319-340`
-- `connections.session_route` — `src/freehand/connections.py:343-365`
-- `connections.move_session` — `src/freehand/connections.py:368-387`
-- `connections.write_session_route` — `src/freehand/connections.py:390-395`
-- `connections.models` — `src/freehand/connections.py:398-408`
-- `connections.DiscoveryGuidance` — `src/freehand/connections.py:411-411`
-- `connections.discovery_error` — `src/freehand/connections.py:415-441`
+- `connections` — 模块（`src/freehand/connections.py:1-460`）
+- `connections.valid_icon` — `src/freehand/connections.py:18-23`
+- `connections.config_of` — `src/freehand/connections.py:26-27`
+- `connections.label` — `src/freehand/connections.py:30-39`
+- `connections.identity` — `src/freehand/connections.py:42-50`
+- `connections.materialize` — `src/freehand/connections.py:53-68`
+- `connections.activate` — `src/freehand/connections.py:71-81`
+- `connections.switch_provider` — `src/freehand/connections.py:84-97`
+- `connections.credential` — `src/freehand/connections.py:100-123`
+- `connections.service_preset` — `src/freehand/connections.py:126-140`
+- `connections.overview` — `src/freehand/connections.py:143-162`
+- `connections.validate` — `src/freehand/connections.py:165-192`
+- `connections.clean_models` — `src/freehand/connections.py:195-215`
+- `connections.saved_models` — `src/freehand/connections.py:218-234`
+- `connections.mutate` — `src/freehand/connections.py:237-335`
+- `connections.picker_config` — `src/freehand/connections.py:338-359`
+- `connections.session_route` — `src/freehand/connections.py:362-384`
+- `connections.move_session` — `src/freehand/connections.py:387-406`
+- `connections.write_session_route` — `src/freehand/connections.py:409-414`
+- `connections.models` — `src/freehand/connections.py:417-427`
+- `connections.DiscoveryGuidance` — `src/freehand/connections.py:430-430`
+- `connections.discovery_error` — `src/freehand/connections.py:434-460`
 
-## control.py（`src/freehand/control.py`，1428 行）
+## control.py（`src/freehand/control.py`，1508 行）
 
-- `control` — 模块（`src/freehand/control.py:1-1428`）
-- `control.OUTPUT_MAX` — `src/freehand/control.py:28-28`
-- `control.TAIL_EVERY_S` — `src/freehand/control.py:29-29`
-- `control.WATCH_EVERY_S` — `src/freehand/control.py:30-30`
-- `control.IMAGES_MAX` — `src/freehand/control.py:31-31`
-- `control.doing` — `src/freehand/control.py:35-62`
-- `control.ControlError` — `src/freehand/control.py:64-64`
-- `control.ControlError.__init__` — `src/freehand/control.py:68-70`
-- `control.clip` — `src/freehand/control.py:73-76`
-- `control.edit_event` — `src/freehand/control.py:79-84`
-- `control.TurnStart` — `src/freehand/control.py:87-87`
-- `control.TurnStart.offset` — `src/freehand/control.py:88-88`
-- `control.TurnStart.line` — `src/freehand/control.py:89-89`
-- `control.TurnStart.images` — `src/freehand/control.py:90-90`
-- `control.TurnStart.preview` — `src/freehand/control.py:91-91`
-- `control.TurnStart.at` — `src/freehand/control.py:92-92`
-- `control.HistoryIndex` — `src/freehand/control.py:95-95`
-- `control.HistoryIndex.LINES` — `src/freehand/control.py:101-101`
-- `control.HistoryIndex.BYTES` — `src/freehand/control.py:102-102`
-- `control.HistoryIndex.TURNS` — `src/freehand/control.py:103-103`
-- `control.HistoryIndex.__init__` — `src/freehand/control.py:105-110`
-- `control.HistoryIndex._extend` — `src/freehand/control.py:112-148`
-- `control.HistoryIndex.page` — `src/freehand/control.py:150-189`
-- `control.history` — `src/freehand/control.py:192-246`
-- `control.item_summary` — `src/freehand/control.py:249-287`
-- `control.said_item` — `src/freehand/control.py:290-290`
-- `control.Controller` — `src/freehand/control.py:293-293`
-- `control.Controller.__init__` — `src/freehand/control.py:294-350`
-- `control.Controller.emit` — `src/freehand/control.py:353-390`
-- `control.Controller._reply_written` — `src/freehand/control.py:392-407`
-- `control.Controller.opening_history` — `src/freehand/control.py:409-424`
-- `control.Controller.replay_after` — `src/freehand/control.py:426-435`
-- `control.Controller.state` — `src/freehand/control.py:437-465`
-- `control.Controller.questions_changed` — `src/freehand/control.py:467-468`
-- `control.Controller.answer` — `src/freehand/control.py:470-477`
-- `control.Controller.invalidate_suggestion` — `src/freehand/control.py:479-492`
-- `control.Controller.suggest` — `src/freehand/control.py:494-503`
-- `control.Controller.publish_suggestion` — `src/freehand/control.py:505-509`
-- `control.Controller.account` — `src/freehand/control.py:511-519`
-- `control.Controller._journal_size` — `src/freehand/control.py:522-526`
-- `control.Controller.locked_elsewhere` — `src/freehand/control.py:528-546`
-- `control.Controller.mine` — `src/freehand/control.py:548-550`
-- `control.Controller.watch` — `src/freehand/control.py:552-582`
-- `control.Controller.observe` — `src/freehand/control.py:584-634`
-- `control.Controller.follow_output` — `src/freehand/control.py:636-677`
-- `control.Controller.follow_output.read` — `src/freehand/control.py:646-674`
-- `control.Controller.send` — `src/freehand/control.py:680-719`
-- `control.Controller.forget_waiting` — `src/freehand/control.py:721-728`
-- `control.Controller.unqueue` — `src/freehand/control.py:730-759`
-- `control.Controller.name` — `src/freehand/control.py:761-765`
-- `control.Controller.asked` — `src/freehand/control.py:767-769`
-- `control.Controller.asked_count` — `src/freehand/control.py:771-773`
-- `control.Controller.work` — `src/freehand/control.py:775-815`
-- `control.Controller._finish_work` — `src/freehand/control.py:817-835`
-- `control.Controller.return_waiting` — `src/freehand/control.py:837-858`
-- `control.Controller.apply_pending` — `src/freehand/control.py:860-871`
-- `control.Controller.turn` — `src/freehand/control.py:873-992`
-- `control.Controller.turn.record` — `src/freehand/control.py:881-893`
-- `control.Controller.turn.finish_text` — `src/freehand/control.py:895-906`
-- `control.Controller.turn.stopped` — `src/freehand/control.py:927-941`
-- `control.Controller.report_changes` — `src/freehand/control.py:994-1005`
-- `control.Controller.messages` — `src/freehand/control.py:1007-1011`
-- `control.Controller.save_messages` — `src/freehand/control.py:1013-1015`
-- `control.Controller.interrupt` — `src/freehand/control.py:1017-1034`
-- `control.Controller._wait_snapshot` — `src/freehand/control.py:1036-1039`
-- `control.Controller.idle` — `src/freehand/control.py:1041-1043`
-- `control.Controller.shell` — `src/freehand/control.py:1046-1090`
-- `control.Controller.shell.started` — `src/freehand/control.py:1060-1064`
-- `control.Controller.changes` — `src/freehand/control.py:1092-1109`
-- `control.Controller.undo` — `src/freehand/control.py:1111-1129`
-- `control.Controller.revert_files` — `src/freehand/control.py:1131-1156`
-- `control.Controller.cut_point` — `src/freehand/control.py:1158-1166`
-- `control.Controller.rewind_preview` — `src/freehand/control.py:1168-1184`
-- `control.Controller.rewind` — `src/freehand/control.py:1186-1242`
-- `control.Controller.put_back` — `src/freehand/control.py:1244-1270`
-- `control.Controller.branch` — `src/freehand/control.py:1272-1319`
-- `control.Controller.IMAGE_FILE_MAX` — `src/freehand/control.py:1321-1321`
-- `control.Controller.image_file` — `src/freehand/control.py:1323-1344`
-- `control.Controller.context` — `src/freehand/control.py:1346-1354`
-- `control.Controller.move` — `src/freehand/control.py:1356-1370`
-- `control.Controller.configure` — `src/freehand/control.py:1372-1428`
+- `control` — 模块（`src/freehand/control.py:1-1508`）
+- `control.OUTPUT_MAX` — `src/freehand/control.py:30-30`
+- `control.TAIL_EVERY_S` — `src/freehand/control.py:31-31`
+- `control.WATCH_EVERY_S` — `src/freehand/control.py:32-32`
+- `control.IMAGES_MAX` — `src/freehand/control.py:33-33`
+- `control.doing` — `src/freehand/control.py:36-63`
+- `control.ControlError` — `src/freehand/control.py:65-65`
+- `control.ControlError.__init__` — `src/freehand/control.py:69-71`
+- `control.clip` — `src/freehand/control.py:74-77`
+- `control.edit_event` — `src/freehand/control.py:80-85`
+- `control.TurnStart` — `src/freehand/control.py:88-88`
+- `control.TurnStart.offset` — `src/freehand/control.py:89-89`
+- `control.TurnStart.line` — `src/freehand/control.py:90-90`
+- `control.TurnStart.images` — `src/freehand/control.py:91-91`
+- `control.TurnStart.preview` — `src/freehand/control.py:92-92`
+- `control.TurnStart.at` — `src/freehand/control.py:93-93`
+- `control.HistoryIndex` — `src/freehand/control.py:96-96`
+- `control.HistoryIndex.LINES` — `src/freehand/control.py:102-102`
+- `control.HistoryIndex.BYTES` — `src/freehand/control.py:103-103`
+- `control.HistoryIndex.TURNS` — `src/freehand/control.py:104-104`
+- `control.HistoryIndex.__init__` — `src/freehand/control.py:106-111`
+- `control.HistoryIndex._extend` — `src/freehand/control.py:113-149`
+- `control.HistoryIndex.page` — `src/freehand/control.py:151-190`
+- `control.history` — `src/freehand/control.py:193-253`
+- `control.item_summary` — `src/freehand/control.py:256-294`
+- `control.said_item` — `src/freehand/control.py:297-297`
+- `control.Controller` — `src/freehand/control.py:300-300`
+- `control.Controller.__init__` — `src/freehand/control.py:301-359`
+- `control.Controller.emit` — `src/freehand/control.py:362-399`
+- `control.Controller._reply_written` — `src/freehand/control.py:401-416`
+- `control.Controller.opening_history` — `src/freehand/control.py:418-434`
+- `control.Controller.replay_after` — `src/freehand/control.py:436-445`
+- `control.Controller.state` — `src/freehand/control.py:447-476`
+- `control.Controller.questions_changed` — `src/freehand/control.py:478-479`
+- `control.Controller.answer` — `src/freehand/control.py:481-488`
+- `control.Controller.invalidate_suggestion` — `src/freehand/control.py:490-503`
+- `control.Controller.refresh_conversation_settings` — `src/freehand/control.py:505-514`
+- `control.Controller.suggest` — `src/freehand/control.py:516-527`
+- `control.Controller.publish_suggestion` — `src/freehand/control.py:529-533`
+- `control.Controller.account` — `src/freehand/control.py:535-543`
+- `control.Controller._journal_size` — `src/freehand/control.py:546-550`
+- `control.Controller.locked_elsewhere` — `src/freehand/control.py:552-570`
+- `control.Controller.mine` — `src/freehand/control.py:572-574`
+- `control.Controller.watch` — `src/freehand/control.py:576-606`
+- `control.Controller.observe` — `src/freehand/control.py:608-662`
+- `control.Controller.follow_output` — `src/freehand/control.py:664-705`
+- `control.Controller.follow_output.read` — `src/freehand/control.py:674-702`
+- `control.Controller.send` — `src/freehand/control.py:708-754`
+- `control.Controller.forget_waiting` — `src/freehand/control.py:756-763`
+- `control.Controller.unqueue` — `src/freehand/control.py:765-796`
+- `control.Controller.name` — `src/freehand/control.py:798-802`
+- `control.Controller.asked` — `src/freehand/control.py:804-806`
+- `control.Controller.asked_count` — `src/freehand/control.py:808-810`
+- `control.Controller.work` — `src/freehand/control.py:812-854`
+- `control.Controller._finish_work` — `src/freehand/control.py:856-874`
+- `control.Controller.return_waiting` — `src/freehand/control.py:876-897`
+- `control.Controller.apply_pending` — `src/freehand/control.py:899-911`
+- `control.Controller.turn` — `src/freehand/control.py:913-1047`
+- `control.Controller.turn.record` — `src/freehand/control.py:924-939`
+- `control.Controller.turn.finish_text` — `src/freehand/control.py:941-953`
+- `control.Controller.turn.stopped` — `src/freehand/control.py:978-992`
+- `control.Controller.report_changes` — `src/freehand/control.py:1049-1060`
+- `control.Controller.messages` — `src/freehand/control.py:1062-1066`
+- `control.Controller.save_messages` — `src/freehand/control.py:1068-1070`
+- `control.Controller.interrupt` — `src/freehand/control.py:1072-1089`
+- `control.Controller._wait_snapshot` — `src/freehand/control.py:1091-1094`
+- `control.Controller.idle` — `src/freehand/control.py:1096-1098`
+- `control.Controller.shell` — `src/freehand/control.py:1101-1145`
+- `control.Controller.shell.started` — `src/freehand/control.py:1115-1119`
+- `control.Controller.changes` — `src/freehand/control.py:1147-1164`
+- `control.Controller.undo` — `src/freehand/control.py:1166-1184`
+- `control.Controller.revert_files` — `src/freehand/control.py:1186-1211`
+- `control.Controller.cut_point` — `src/freehand/control.py:1213-1221`
+- `control.Controller.rewind_preview` — `src/freehand/control.py:1223-1239`
+- `control.Controller.rewind` — `src/freehand/control.py:1241-1291`
+- `control.Controller.put_back` — `src/freehand/control.py:1293-1319`
+- `control.Controller.branch` — `src/freehand/control.py:1321-1368`
+- `control.Controller.IMAGE_FILE_MAX` — `src/freehand/control.py:1370-1370`
+- `control.Controller.reply_image` — `src/freehand/control.py:1372-1400`
+- `control.Controller.image_file` — `src/freehand/control.py:1402-1422`
+- `control.Controller.context` — `src/freehand/control.py:1424-1432`
+- `control.Controller.move` — `src/freehand/control.py:1434-1448`
+- `control.Controller.configure` — `src/freehand/control.py:1450-1508`
 
 ## copilot_bridge.py（`src/freehand/copilot_bridge.py`，412 行）
 
@@ -308,9 +312,9 @@
 - `daemon.serve` — `src/freehand/daemon.py:161-200`
 - `daemon.serve.watch` — `src/freehand/daemon.py:180-185`
 
-## export.py（`src/freehand/export.py`，570 行）
+## export.py（`src/freehand/export.py`，576 行）
 
-- `export` — 模块（`src/freehand/export.py:1-570`）
+- `export` — 模块（`src/freehand/export.py:1-576`）
 - `export.MAX_OUTPUT_LINES` — `src/freehand/export.py:21-21`
 - `export._journal_lines` — `src/freehand/export.py:24-31`
 - `export.journal` — `src/freehand/export.py:34-39`
@@ -320,30 +324,31 @@
 - `export._known_calls` — `src/freehand/export.py:75-94`
 - `export._KIND_FIRST` — `src/freehand/export.py:97-97`
 - `export._KIND_JOURNAL` — `src/freehand/export.py:98-98`
-- `export.asked_count` — `src/freehand/export.py:102-122`
-- `export.timeline` — `src/freehand/export.py:125-133`
-- `export.after_rewinds` — `src/freehand/export.py:136-151`
-- `export._timeline` — `src/freehand/export.py:154-220`
-- `export.bash_output` — `src/freehand/export.py:223-232`
-- `export._with_pictures` — `src/freehand/export.py:235-246`
-- `export.stored_images` — `src/freehand/export.py:249-251`
-- `export.store_image` — `src/freehand/export.py:254-266`
-- `export.LIGHT` — `src/freehand/export.py:272-272`
-- `export.DARK` — `src/freehand/export.py:276-276`
-- `export._vars` — `src/freehand/export.py:282-283`
-- `export.CSS` — `src/freehand/export.py:286-286`
-- `export.HIGHLIGHT_LIMIT` — `src/freehand/export.py:356-356`
-- `export._code` — `src/freehand/export.py:359-379`
-- `export._fence` — `src/freehand/export.py:382-387`
-- `export._link` — `src/freehand/export.py:390-396`
-- `export._md` — `src/freehand/export.py:399-404`
-- `export._img` — `src/freehand/export.py:407-415`
-- `export._tool` — `src/freehand/export.py:418-423`
-- `export._folded` — `src/freehand/export.py:426-441`
-- `export._diff` — `src/freehand/export.py:444-452`
-- `export.export_html` — `src/freehand/export.py:455-570`
-- `export.export_html.rel` — `src/freehand/export.py:465-467`
-- `export.export_html.step` — `src/freehand/export.py:473-474`
+- `export.journal_kind` — `src/freehand/export.py:102-105`
+- `export.asked_count` — `src/freehand/export.py:108-126`
+- `export.timeline` — `src/freehand/export.py:129-137`
+- `export.after_rewinds` — `src/freehand/export.py:140-155`
+- `export._timeline` — `src/freehand/export.py:158-226`
+- `export.bash_output` — `src/freehand/export.py:229-238`
+- `export._with_pictures` — `src/freehand/export.py:241-252`
+- `export.stored_images` — `src/freehand/export.py:255-257`
+- `export.store_image` — `src/freehand/export.py:260-272`
+- `export.LIGHT` — `src/freehand/export.py:278-278`
+- `export.DARK` — `src/freehand/export.py:282-282`
+- `export._vars` — `src/freehand/export.py:288-289`
+- `export.CSS` — `src/freehand/export.py:292-292`
+- `export.HIGHLIGHT_LIMIT` — `src/freehand/export.py:362-362`
+- `export._code` — `src/freehand/export.py:365-385`
+- `export._fence` — `src/freehand/export.py:388-393`
+- `export._link` — `src/freehand/export.py:396-402`
+- `export._md` — `src/freehand/export.py:405-410`
+- `export._img` — `src/freehand/export.py:413-421`
+- `export._tool` — `src/freehand/export.py:424-429`
+- `export._folded` — `src/freehand/export.py:432-447`
+- `export._diff` — `src/freehand/export.py:450-458`
+- `export.export_html` — `src/freehand/export.py:461-576`
+- `export.export_html.rel` — `src/freehand/export.py:471-473`
+- `export.export_html.step` — `src/freehand/export.py:479-480`
 
 ## gitflow.py（`src/freehand/gitflow.py`，277 行）
 
@@ -509,6 +514,18 @@
 - `limits.INSTALLERS` — `src/freehand/limits.py:171-171`
 - `limits.install` — `src/freehand/limits.py:174-182`
 - `limits.read` — `src/freehand/limits.py:185-198`
+
+## managed.py（`src/freehand/managed.py`，119 行）
+
+- `managed` — 模块（`src/freehand/managed.py:1-119`）
+- `managed.layout` — `src/freehand/managed.py:15-24`
+- `managed._active` — `src/freehand/managed.py:27-29`
+- `managed.enabled` — `src/freehand/managed.py:32-34`
+- `managed.allowed` — `src/freehand/managed.py:37-44`
+- `managed.start` — `src/freehand/managed.py:47-51`
+- `managed._link` — `src/freehand/managed.py:54-58`
+- `managed.upgrade` — `src/freehand/managed.py:61-87`
+- `managed._stage` — `src/freehand/managed.py:90-115`
 
 ## mcp.py（`src/freehand/mcp.py`，589 行）
 
@@ -679,27 +696,50 @@
 - `modelmetadata.bundled` — `src/freehand/modelmetadata.py:161-168`
 - `modelmetadata.lookup` — `src/freehand/modelmetadata.py:171-172`
 
-## questions.py（`src/freehand/questions.py`，135 行）
+## pip_updates.py（`src/freehand/pip_updates.py`，154 行）
 
-- `questions` — 模块（`src/freehand/questions.py:1-135`）
+- `pip_updates` — 模块（`src/freehand/pip_updates.py:1-154`）
+- `pip_updates.DIST` — `src/freehand/pip_updates.py:20-20`
+- `pip_updates.sites` — `src/freehand/pip_updates.py:23-28`
+- `pip_updates.installation` — `src/freehand/pip_updates.py:31-51`
+- `pip_updates.location` — `src/freehand/pip_updates.py:54-56`
+- `pip_updates.using_installation` — `src/freehand/pip_updates.py:60-73`
+- `pip_updates.start` — `src/freehand/pip_updates.py:76-89`
+- `pip_updates.install` — `src/freehand/pip_updates.py:92-103`
+- `pip_updates._idle` — `src/freehand/pip_updates.py:107-120`
+- `pip_updates._stage` — `src/freehand/pip_updates.py:123-150`
+- `pip_updates._stage.run` — `src/freehand/pip_updates.py:129-130`
+
+## questions.py（`src/freehand/questions.py`，293 行）
+
+- `questions` — 模块（`src/freehand/questions.py:1-293`）
 - `questions.SPEC` — `src/freehand/questions.py:10-10`
-- `questions.validate` — `src/freehand/questions.py:39-53`
-- `questions.receipt` — `src/freehand/questions.py:56-65`
-- `questions.Questions` — `src/freehand/questions.py:68-68`
-- `questions.Questions.spec` — `src/freehand/questions.py:69-69`
-- `questions.Questions.__init__` — `src/freehand/questions.py:71-77`
-- `questions.Questions.snapshot` — `src/freehand/questions.py:79-81`
-- `questions.Questions.__call__` — `src/freehand/questions.py:83-100`
-- `questions.Questions.answer` — `src/freehand/questions.py:102-129`
-- `questions.Questions.clear` — `src/freehand/questions.py:131-135`
+- `questions.validate` — `src/freehand/questions.py:74-96`
+- `questions.receipt` — `src/freehand/questions.py:99-112`
+- `questions.pending_id` — `src/freehand/questions.py:115-121`
+- `questions.answered` — `src/freehand/questions.py:124-132`
+- `questions.Questions` — `src/freehand/questions.py:135-135`
+- `questions.Questions.spec` — `src/freehand/questions.py:136-136`
+- `questions.Questions.__init__` — `src/freehand/questions.py:138-150`
+- `questions.Questions.snapshot` — `src/freehand/questions.py:152-154`
+- `questions.Questions.draft` — `src/freehand/questions.py:156-159`
+- `questions.Questions.watch` — `src/freehand/questions.py:161-163`
+- `questions.Questions.unwatch` — `src/freehand/questions.py:165-169`
+- `questions.Questions.report_drafts` — `src/freehand/questions.py:171-177`
+- `questions.Questions.finish_turn` — `src/freehand/questions.py:179-196`
+- `questions.Questions._already_pending` — `src/freehand/questions.py:198-209`
+- `questions.Questions.__call__` — `src/freehand/questions.py:211-240`
+- `questions.Questions.answer` — `src/freehand/questions.py:242-272`
+- `questions.Questions.reopen` — `src/freehand/questions.py:274-284`
+- `questions.Questions.clear` — `src/freehand/questions.py:286-293`
 
 ## __init__.py（`src/freehand/runtime/__init__.py`，1 行）
 
 - `__init__` — 模块（`src/freehand/runtime/__init__.py:1-1`）
 
-## agent.py（`src/freehand/runtime/agent.py`，2228 行）
+## agent.py（`src/freehand/runtime/agent.py`，2276 行）
 
-- `agent` — 模块（`src/freehand/runtime/agent.py:1-2228`）
+- `agent` — 模块（`src/freehand/runtime/agent.py:1-2276`）
 - `agent.image_mime` — `src/freehand/runtime/agent.py:69-69`
 - `agent.VERSION` — `src/freehand/runtime/agent.py:71-71`
 - `agent.H` — `src/freehand/runtime/agent.py:72-72`
@@ -758,78 +798,82 @@
 - `agent.connection_failure` — `src/freehand/runtime/agent.py:685-688`
 - `agent.network_error` — `src/freehand/runtime/agent.py:691-693`
 - `agent.Cancelled` — `src/freehand/runtime/agent.py:696-696`
-- `agent.SessionBusy` — `src/freehand/runtime/agent.py:700-700`
-- `agent.plan_signs` — `src/freehand/runtime/agent.py:705-720`
-- `agent.supports_persistent` — `src/freehand/runtime/agent.py:723-728`
-- `agent.latest_deadline` — `src/freehand/runtime/agent.py:731-732`
-- `agent.PERSISTENT_UNAVAILABLE` — `src/freehand/runtime/agent.py:735-735`
-- `agent.DEADLINE_EXPIRED` — `src/freehand/runtime/agent.py:736-736`
-- `agent.Agent` — `src/freehand/runtime/agent.py:739-739`
-- `agent.Agent.user_agent` — `src/freehand/runtime/agent.py:741-741`
-- `agent.Agent.__init__` — `src/freehand/runtime/agent.py:743-806`
-- `agent.Agent.tools` — `src/freehand/runtime/agent.py:809-813`
-- `agent.Agent.log` — `src/freehand/runtime/agent.py:816-822`
-- `agent.Agent.observe` — `src/freehand/runtime/agent.py:824-829`
-- `agent.Agent.reset_cancel` — `src/freehand/runtime/agent.py:832-834`
-- `agent.Agent._set_abort` — `src/freehand/runtime/agent.py:836-844`
-- `agent.Agent.cancel` — `src/freehand/runtime/agent.py:846-869`
-- `agent.Agent._check_cancel` — `src/freehand/runtime/agent.py:871-873`
-- `agent.Agent._sleep` — `src/freehand/runtime/agent.py:875-877`
-- `agent.Agent.queue_message` — `src/freehand/runtime/agent.py:879-886`
-- `agent.Agent.steered` — `src/freehand/runtime/agent.py:888-896`
-- `agent.Agent.unqueue` — `src/freehand/runtime/agent.py:898-899`
-- `agent.Agent.withdraw_pending` — `src/freehand/runtime/agent.py:901-911`
-- `agent.Agent.take_pending` — `src/freehand/runtime/agent.py:913-918`
-- `agent.Agent.take_inbox` — `src/freehand/runtime/agent.py:920-922`
-- `agent.Agent._on_stream` — `src/freehand/runtime/agent.py:924-937`
-- `agent.Agent.journal` — `src/freehand/runtime/agent.py:939-942`
-- `agent.Agent.load_config` — `src/freehand/runtime/agent.py:944-965`
-- `agent.Agent.load_prompt` — `src/freehand/runtime/agent.py:967-981`
-- `agent.Agent.switch_api` — `src/freehand/runtime/agent.py:983-1011`
-- `agent.Agent.append_note` — `src/freehand/runtime/agent.py:1013-1016`
-- `agent.Agent.flush_notes` — `src/freehand/runtime/agent.py:1018-1021`
-- `agent.Agent.repair_tool_pairs` — `src/freehand/runtime/agent.py:1023-1032`
-- `agent.Agent.handle_refusal` — `src/freehand/runtime/agent.py:1035-1054`
-- `agent.Agent.save_transcript` — `src/freehand/runtime/agent.py:1056-1071`
-- `agent.Agent.load_transcript_if_edited` — `src/freehand/runtime/agent.py:1073-1118`
-- `agent.Agent.sync` — `src/freehand/runtime/agent.py:1120-1135`
-- `agent.Agent.save_meta` — `src/freehand/runtime/agent.py:1137-1139`
-- `agent.Agent._transcript_items` — `src/freehand/runtime/agent.py:1142-1147`
-- `agent.Agent._recover_turn` — `src/freehand/runtime/agent.py:1149-1166`
-- `agent.Agent.load_state` — `src/freehand/runtime/agent.py:1168-1193`
-- `agent.Agent.credentials` — `src/freehand/runtime/agent.py:1196-1209`
-- `agent.Agent._retry_limit` — `src/freehand/runtime/agent.py:1211-1214`
-- `agent.Agent._backoff` — `src/freehand/runtime/agent.py:1216-1231`
-- `agent.Agent.fallback_http` — `src/freehand/runtime/agent.py:1233-1237`
-- `agent.Agent._send_once` — `src/freehand/runtime/agent.py:1239-1259`
-- `agent.Agent._send_request` — `src/freehand/runtime/agent.py:1261-1293`
-- `agent.Agent._gave_up` — `src/freehand/runtime/agent.py:1295-1310`
-- `agent.Agent.failure_text` — `src/freehand/runtime/agent.py:1312-1351`
-- `agent.Agent.call_model` — `src/freehand/runtime/agent.py:1353-1451`
-- `agent.Agent.sending` — `src/freehand/runtime/agent.py:1453-1456`
-- `agent.Agent._outcome` — `src/freehand/runtime/agent.py:1458-1460`
-- `agent.Agent._rates` — `src/freehand/runtime/agent.py:1462-1465`
-- `agent.Agent.account` — `src/freehand/runtime/agent.py:1467-1516`
-- `agent.Agent._budget_stop` — `src/freehand/runtime/agent.py:1518-1528`
-- `agent.Agent.compaction_event` — `src/freehand/runtime/agent.py:1530-1532`
-- `agent.Agent.compact_context` — `src/freehand/runtime/agent.py:1534-1644`
-- `agent.Agent.out_path` — `src/freehand/runtime/agent.py:1647-1648`
-- `agent.Agent.tool_bash` — `src/freehand/runtime/agent.py:1650-1726`
-- `agent.Agent._wait_command` — `src/freehand/runtime/agent.py:1728-1762`
-- `agent.Agent._refresh_cache` — `src/freehand/runtime/agent.py:1764-1796`
-- `agent.Agent._refresh_cache.send` — `src/freehand/runtime/agent.py:1769-1776`
-- `agent.Agent._session_lock` — `src/freehand/runtime/agent.py:1799-1815`
-- `agent.Agent.status_line` — `src/freehand/runtime/agent.py:1818-1827`
-- `agent.Agent.finish` — `src/freehand/runtime/agent.py:1829-1837`
-- `agent.Agent.start` — `src/freehand/runtime/agent.py:1839-1854`
-- `agent.Agent.run` — `src/freehand/runtime/agent.py:1856-1871`
-- `agent.Agent._append_user` — `src/freehand/runtime/agent.py:1873-1881`
-- `agent.Agent.cut_items` — `src/freehand/runtime/agent.py:1883-1888`
-- `agent.Agent.add_user_context` — `src/freehand/runtime/agent.py:1890-1901`
-- `agent.Agent.submit` — `src/freehand/runtime/agent.py:1903-1935`
-- `agent.Agent.interrupted` — `src/freehand/runtime/agent.py:1937-1947`
-- `agent.Agent.run_turn` — `src/freehand/runtime/agent.py:1949-2198`
-- `agent.main` — `src/freehand/runtime/agent.py:2201-2224`
+- `agent.Resume` — `src/freehand/runtime/agent.py:700-700`
+- `agent.Resume.turn` — `src/freehand/runtime/agent.py:702-702`
+- `agent.SessionBusy` — `src/freehand/runtime/agent.py:705-705`
+- `agent.plan_signs` — `src/freehand/runtime/agent.py:710-725`
+- `agent.supports_persistent` — `src/freehand/runtime/agent.py:728-733`
+- `agent.latest_deadline` — `src/freehand/runtime/agent.py:736-737`
+- `agent.PERSISTENT_UNAVAILABLE` — `src/freehand/runtime/agent.py:740-740`
+- `agent.DEADLINE_EXPIRED` — `src/freehand/runtime/agent.py:741-741`
+- `agent.Agent` — `src/freehand/runtime/agent.py:744-744`
+- `agent.Agent.user_agent` — `src/freehand/runtime/agent.py:746-746`
+- `agent.Agent.__init__` — `src/freehand/runtime/agent.py:748-812`
+- `agent.Agent._user_input_enabled` — `src/freehand/runtime/agent.py:815-816`
+- `agent.Agent.tools` — `src/freehand/runtime/agent.py:819-823`
+- `agent.Agent.log` — `src/freehand/runtime/agent.py:826-832`
+- `agent.Agent.observe` — `src/freehand/runtime/agent.py:834-839`
+- `agent.Agent.reset_cancel` — `src/freehand/runtime/agent.py:842-844`
+- `agent.Agent._set_abort` — `src/freehand/runtime/agent.py:846-854`
+- `agent.Agent.cancel` — `src/freehand/runtime/agent.py:856-879`
+- `agent.Agent._check_cancel` — `src/freehand/runtime/agent.py:881-883`
+- `agent.Agent._sleep` — `src/freehand/runtime/agent.py:885-887`
+- `agent.Agent.queue_message` — `src/freehand/runtime/agent.py:889-896`
+- `agent.Agent.steered` — `src/freehand/runtime/agent.py:898-906`
+- `agent.Agent.unqueue` — `src/freehand/runtime/agent.py:908-909`
+- `agent.Agent.withdraw_pending` — `src/freehand/runtime/agent.py:911-921`
+- `agent.Agent.take_pending` — `src/freehand/runtime/agent.py:923-928`
+- `agent.Agent.take_inbox` — `src/freehand/runtime/agent.py:930-932`
+- `agent.Agent._on_stream` — `src/freehand/runtime/agent.py:934-947`
+- `agent.Agent.journal` — `src/freehand/runtime/agent.py:949-952`
+- `agent.Agent.load_config` — `src/freehand/runtime/agent.py:954-976`
+- `agent.Agent.load_prompt` — `src/freehand/runtime/agent.py:978-992`
+- `agent.Agent.switch_api` — `src/freehand/runtime/agent.py:994-1022`
+- `agent.Agent.append_note` — `src/freehand/runtime/agent.py:1024-1027`
+- `agent.Agent.flush_notes` — `src/freehand/runtime/agent.py:1029-1032`
+- `agent.Agent.repair_tool_pairs` — `src/freehand/runtime/agent.py:1034-1043`
+- `agent.Agent.handle_refusal` — `src/freehand/runtime/agent.py:1046-1065`
+- `agent.Agent.save_transcript` — `src/freehand/runtime/agent.py:1067-1082`
+- `agent.Agent.load_transcript_if_edited` — `src/freehand/runtime/agent.py:1084-1129`
+- `agent.Agent.sync` — `src/freehand/runtime/agent.py:1131-1146`
+- `agent.Agent.save_meta` — `src/freehand/runtime/agent.py:1148-1150`
+- `agent.Agent._transcript_items` — `src/freehand/runtime/agent.py:1153-1158`
+- `agent.Agent._recover_turn` — `src/freehand/runtime/agent.py:1160-1177`
+- `agent.Agent.load_state` — `src/freehand/runtime/agent.py:1179-1213`
+- `agent.Agent.credentials` — `src/freehand/runtime/agent.py:1216-1229`
+- `agent.Agent._retry_limit` — `src/freehand/runtime/agent.py:1231-1234`
+- `agent.Agent._backoff` — `src/freehand/runtime/agent.py:1236-1251`
+- `agent.Agent.fallback_http` — `src/freehand/runtime/agent.py:1253-1257`
+- `agent.Agent._send_once` — `src/freehand/runtime/agent.py:1259-1279`
+- `agent.Agent._send_request` — `src/freehand/runtime/agent.py:1281-1313`
+- `agent.Agent._gave_up` — `src/freehand/runtime/agent.py:1315-1330`
+- `agent.Agent.failure_text` — `src/freehand/runtime/agent.py:1332-1373`
+- `agent.Agent.call_model` — `src/freehand/runtime/agent.py:1375-1473`
+- `agent.Agent.sending` — `src/freehand/runtime/agent.py:1475-1478`
+- `agent.Agent._outcome` — `src/freehand/runtime/agent.py:1480-1482`
+- `agent.Agent._rates` — `src/freehand/runtime/agent.py:1484-1487`
+- `agent.Agent.account` — `src/freehand/runtime/agent.py:1489-1538`
+- `agent.Agent._budget_stop` — `src/freehand/runtime/agent.py:1540-1550`
+- `agent.Agent.compaction_event` — `src/freehand/runtime/agent.py:1552-1554`
+- `agent.Agent.compact_context` — `src/freehand/runtime/agent.py:1556-1666`
+- `agent.Agent.out_path` — `src/freehand/runtime/agent.py:1669-1670`
+- `agent.Agent.tool_bash` — `src/freehand/runtime/agent.py:1672-1748`
+- `agent.Agent._wait_command` — `src/freehand/runtime/agent.py:1750-1784`
+- `agent.Agent._refresh_cache` — `src/freehand/runtime/agent.py:1786-1818`
+- `agent.Agent._refresh_cache.send` — `src/freehand/runtime/agent.py:1791-1798`
+- `agent.Agent._session_lock` — `src/freehand/runtime/agent.py:1821-1837`
+- `agent.Agent.status_line` — `src/freehand/runtime/agent.py:1840-1849`
+- `agent.Agent.finish` — `src/freehand/runtime/agent.py:1851-1859`
+- `agent.Agent.start` — `src/freehand/runtime/agent.py:1861-1876`
+- `agent.Agent.run` — `src/freehand/runtime/agent.py:1878-1896`
+- `agent.Agent._append_user` — `src/freehand/runtime/agent.py:1898-1906`
+- `agent.Agent.cut_items` — `src/freehand/runtime/agent.py:1908-1913`
+- `agent.Agent.add_user_context` — `src/freehand/runtime/agent.py:1915-1926`
+- `agent.Agent.can_resume` — `src/freehand/runtime/agent.py:1928-1929`
+- `agent.Agent.submit` — `src/freehand/runtime/agent.py:1931-1980`
+- `agent.Agent.interrupted` — `src/freehand/runtime/agent.py:1982-1992`
+- `agent.Agent.run_turn` — `src/freehand/runtime/agent.py:1994-2246`
+- `agent.main` — `src/freehand/runtime/agent.py:2249-2272`
 
 ## auth.py（`src/freehand/runtime/auth.py`，561 行）
 
@@ -914,9 +958,9 @@
 - `calltrace.Reader.check` — `src/freehand/runtime/calltrace.py:175-176`
 - `calltrace.Reader.output` — `src/freehand/runtime/calltrace.py:178-182`
 
-## compaction.py（`src/freehand/runtime/compaction.py`，261 行）
+## compaction.py（`src/freehand/runtime/compaction.py`，262 行）
 
-- `compaction` — 模块（`src/freehand/runtime/compaction.py:1-261`）
+- `compaction` — 模块（`src/freehand/runtime/compaction.py:1-262`）
 - `compaction.DEFAULTS` — `src/freehand/runtime/compaction.py:13-13`
 - `compaction.PREFIX` — `src/freehand/runtime/compaction.py:14-14`
 - `compaction.SUFFIX` — `src/freehand/runtime/compaction.py:15-15`
@@ -942,7 +986,7 @@
 - `compaction.prepare` — `src/freehand/runtime/compaction.py:175-207`
 - `compaction.serialize` — `src/freehand/runtime/compaction.py:210-241`
 - `compaction.prompt` — `src/freehand/runtime/compaction.py:244-248`
-- `compaction.overflow` — `src/freehand/runtime/compaction.py:251-261`
+- `compaction.overflow` — `src/freehand/runtime/compaction.py:251-262`
 
 ## copilot.py（`src/freehand/runtime/copilot.py`，328 行）
 
@@ -1057,9 +1101,9 @@
 - `progress.Reminder.observe` — `src/freehand/runtime/progress.py:36-41`
 - `progress.Reminder.note` — `src/freehand/runtime/progress.py:43-52`
 
-## providers.py（`src/freehand/runtime/providers.py`，1986 行）
+## providers.py（`src/freehand/runtime/providers.py`，2136 行）
 
-- `providers` — 模块（`src/freehand/runtime/providers.py:1-1986`）
+- `providers` — 模块（`src/freehand/runtime/providers.py:1-2136`）
 - `providers.COPILOT` — `src/freehand/runtime/providers.py:50-50`
 - `providers.StreamFailure` — `src/freehand/runtime/providers.py:54-54`
 - `providers.StreamFailure.__init__` — `src/freehand/runtime/providers.py:57-68`
@@ -1102,136 +1146,147 @@
 - `providers.Responses.prune_transformations` — `src/freehand/runtime/providers.py:319-336`
 - `providers.Responses.UNSENT_ID` — `src/freehand/runtime/providers.py:341-341`
 - `providers.Responses.sendable` — `src/freehand/runtime/providers.py:344-348`
-- `providers.Responses.body` — `src/freehand/runtime/providers.py:350-379`
-- `providers.Responses.send` — `src/freehand/runtime/providers.py:381-411`
-- `providers.Responses.steerable` — `src/freehand/runtime/providers.py:414-427`
-- `providers.Responses.send_ws` — `src/freehand/runtime/providers.py:429-541`
-- `providers._wsclient` — `src/freehand/runtime/providers.py:544-549`
-- `providers._abort_socket` — `src/freehand/runtime/providers.py:552-554`
-- `providers._SocketTracker` — `src/freehand/runtime/providers.py:557-557`
-- `providers._SocketTracker.__init__` — `src/freehand/runtime/providers.py:560-564`
-- `providers._SocketTracker.track` — `src/freehand/runtime/providers.py:566-574`
-- `providers._SocketTracker.abort` — `src/freehand/runtime/providers.py:576-581`
-- `providers._SocketTracker.__enter__` — `src/freehand/runtime/providers.py:583-587`
-- `providers._SocketTracker.__exit__` — `src/freehand/runtime/providers.py:589-592`
-- `providers._KEEPALIVE_DATA` — `src/freehand/runtime/providers.py:595-595`
-- `providers._StallWatch` — `src/freehand/runtime/providers.py:598-598`
-- `providers._StallWatch.__init__` — `src/freehand/runtime/providers.py:607-612`
-- `providers._StallWatch.data` — `src/freehand/runtime/providers.py:614-615`
-- `providers._StallWatch.lines` — `src/freehand/runtime/providers.py:617-623`
-- `providers._StallWatch.ended` — `src/freehand/runtime/providers.py:625-628`
-- `providers._StallWatch.error` — `src/freehand/runtime/providers.py:630-631`
-- `providers._StallWatch._run` — `src/freehand/runtime/providers.py:633-645`
-- `providers._StallWatch.start` — `src/freehand/runtime/providers.py:647-650`
-- `providers._StallWatch.stop` — `src/freehand/runtime/providers.py:652-654`
-- `providers._StallWatch.__enter__` — `src/freehand/runtime/providers.py:656-657`
-- `providers._StallWatch.__exit__` — `src/freehand/runtime/providers.py:659-663`
-- `providers._abortable_opener` — `src/freehand/runtime/providers.py:666-667`
-- `providers._TrackedNetStream` — `src/freehand/runtime/providers.py:670-670`
-- `providers._TrackedNetStream.__init__` — `src/freehand/runtime/providers.py:673-679`
-- `providers._TrackedNetStream.start_tls` — `src/freehand/runtime/providers.py:681-682`
-- `providers._TrackedNetStream.__getattr__` — `src/freehand/runtime/providers.py:684-685`
-- `providers._hook_httpx_sockets` — `src/freehand/runtime/providers.py:688-707`
-- `providers._post` — `src/freehand/runtime/providers.py:710-737`
-- `providers._INTERLEAVED_HOSTS` — `src/freehand/runtime/providers.py:741-741`
-- `providers._INTERLEAVED_RE` — `src/freehand/runtime/providers.py:743-743`
-- `providers._MISTRAL_MODELS` — `src/freehand/runtime/providers.py:746-746`
-- `providers._chat_target` — `src/freehand/runtime/providers.py:749-753`
-- `providers._chat_sends_reasoning` — `src/freehand/runtime/providers.py:756-770`
-- `providers._chat_effort` — `src/freehand/runtime/providers.py:773-838`
-- `providers._mistral_id` — `src/freehand/runtime/providers.py:841-852`
-- `providers._merge_stream_list` — `src/freehand/runtime/providers.py:855-871`
-- `providers._chat_mark_anthropic_cache` — `src/freehand/runtime/providers.py:874-886`
-- `providers.Chat` — `src/freehand/runtime/providers.py:889-889`
-- `providers.Chat.name` — `src/freehand/runtime/providers.py:893-893`
-- `providers.Chat.api_base` — `src/freehand/runtime/providers.py:894-894`
-- `providers.Chat.api_key_env` — `src/freehand/runtime/providers.py:895-895`
-- `providers.Chat.image_part` — `src/freehand/runtime/providers.py:896-896`
-- `providers.Chat.user` — `src/freehand/runtime/providers.py:898-907`
-- `providers.Chat.note` — `src/freehand/runtime/providers.py:909-910`
-- `providers.Chat.add_note` — `src/freehand/runtime/providers.py:912-913`
-- `providers.Chat.tool_result` — `src/freehand/runtime/providers.py:915-916`
-- `providers.Chat.pair_calls` — `src/freehand/runtime/providers.py:918-929`
-- `providers.Chat.digest` — `src/freehand/runtime/providers.py:931-938`
-- `providers.Chat.open_calls` — `src/freehand/runtime/providers.py:940-943`
-- `providers.Chat.strip_images` — `src/freehand/runtime/providers.py:945-957`
-- `providers.Chat.strip_reasoning` — `src/freehand/runtime/providers.py:959-966`
-- `providers.Chat.tools` — `src/freehand/runtime/providers.py:968-970`
-- `providers.Chat.normalize_parts` — `src/freehand/runtime/providers.py:973-1012`
-- `providers.Chat.normalize_parts.part` — `src/freehand/runtime/providers.py:976-1009`
-- `providers.Chat.body` — `src/freehand/runtime/providers.py:1014-1056`
-- `providers.Chat.send` — `src/freehand/runtime/providers.py:1058-1084`
-- `providers.Chat.from_json` — `src/freehand/runtime/providers.py:1086-1100`
-- `providers.Chat.usage` — `src/freehand/runtime/providers.py:1103-1116`
-- `providers.Chat.read_stream` — `src/freehand/runtime/providers.py:1118-1189`
-- `providers.MAX_TOKENS` — `src/freehand/runtime/providers.py:1196-1196`
-- `providers.CACHE_BREAKPOINTS` — `src/freehand/runtime/providers.py:1197-1197`
-- `providers.SYSTEM_MESSAGES` — `src/freehand/runtime/providers.py:1199-1199`
-- `providers.claude_name` — `src/freehand/runtime/providers.py:1203-1207`
-- `providers.deployment` — `src/freehand/runtime/providers.py:1210-1219`
-- `providers.takes_system` — `src/freehand/runtime/providers.py:1222-1226`
-- `providers.NO_ADAPTIVE_THINKING` — `src/freehand/runtime/providers.py:1229-1229`
-- `providers.VERTEX` — `src/freehand/runtime/providers.py:1233-1233`
-- `providers.anthropic_client` — `src/freehand/runtime/providers.py:1236-1259`
-- `providers.Anthropic` — `src/freehand/runtime/providers.py:1262-1262`
-- `providers.Anthropic.name` — `src/freehand/runtime/providers.py:1266-1266`
-- `providers.Anthropic.api_base` — `src/freehand/runtime/providers.py:1267-1267`
-- `providers.Anthropic.api_key_env` — `src/freehand/runtime/providers.py:1268-1268`
-- `providers.Anthropic.image_part` — `src/freehand/runtime/providers.py:1269-1269`
-- `providers.Anthropic.user` — `src/freehand/runtime/providers.py:1271-1279`
-- `providers.Anthropic.note` — `src/freehand/runtime/providers.py:1281-1283`
-- `providers.Anthropic.add_note` — `src/freehand/runtime/providers.py:1285-1296`
-- `providers.Anthropic.pair_calls` — `src/freehand/runtime/providers.py:1298-1316`
-- `providers.Anthropic.cache_points` — `src/freehand/runtime/providers.py:1319-1346`
-- `providers.Anthropic.cache_points.cacheable` — `src/freehand/runtime/providers.py:1328-1334`
-- `providers.Anthropic.tool_result` — `src/freehand/runtime/providers.py:1348-1349`
-- `providers.Anthropic.clean_block` — `src/freehand/runtime/providers.py:1352-1353`
-- `providers.Anthropic.digest` — `src/freehand/runtime/providers.py:1355-1366`
-- `providers.Anthropic.open_calls` — `src/freehand/runtime/providers.py:1368-1372`
-- `providers.Anthropic.strip_images` — `src/freehand/runtime/providers.py:1374-1393`
-- `providers.Anthropic.strip_images.clean` — `src/freehand/runtime/providers.py:1377-1388`
-- `providers.Anthropic.strip_reasoning` — `src/freehand/runtime/providers.py:1395-1402`
-- `providers.Anthropic.sendable` — `src/freehand/runtime/providers.py:1405-1431`
-- `providers.Anthropic.sendable.ok` — `src/freehand/runtime/providers.py:1409-1419`
-- `providers.Anthropic.joined_results` — `src/freehand/runtime/providers.py:1434-1448`
-- `providers.Anthropic.joined_results.results` — `src/freehand/runtime/providers.py:1438-1441`
-- `providers.Anthropic.tools` — `src/freehand/runtime/providers.py:1450-1453`
-- `providers.Anthropic.valid_image_source` — `src/freehand/runtime/providers.py:1456-1464`
-- `providers.Anthropic.materialize_images` — `src/freehand/runtime/providers.py:1466-1498`
-- `providers.Anthropic.materialize_images.image` — `src/freehand/runtime/providers.py:1468-1485`
-- `providers.Anthropic.materialize_images.content` — `src/freehand/runtime/providers.py:1487-1496`
-- `providers.Anthropic.params` — `src/freehand/runtime/providers.py:1500-1529`
-- `providers.Anthropic.send` — `src/freehand/runtime/providers.py:1531-1609`
-- `providers.Anthropic.usage` — `src/freehand/runtime/providers.py:1612-1617`
-- `providers.Anthropic.keepalive` — `src/freehand/runtime/providers.py:1619-1626`
-- `providers.Anthropic.relay` — `src/freehand/runtime/providers.py:1629-1651`
-- `providers.Copilot` — `src/freehand/runtime/providers.py:1654-1654`
-- `providers.Copilot.name` — `src/freehand/runtime/providers.py:1657-1657`
-- `providers.Copilot.api_base` — `src/freehand/runtime/providers.py:1658-1658`
-- `providers.Copilot.api_key_env` — `src/freehand/runtime/providers.py:1659-1659`
-- `providers.Copilot.__init__` — `src/freehand/runtime/providers.py:1661-1664`
-- `providers.Copilot.apply_window` — `src/freehand/runtime/providers.py:1666-1682`
-- `providers.Copilot.close` — `src/freehand/runtime/providers.py:1684-1686`
-- `providers.Copilot.send` — `src/freehand/runtime/providers.py:1688-1723`
-- `providers.Copilot.send.notify` — `src/freehand/runtime/providers.py:1707-1710`
-- `providers.PROVIDERS` — `src/freehand/runtime/providers.py:1726-1726`
-- `providers.FORMAT_NAMES` — `src/freehand/runtime/providers.py:1730-1730`
-- `providers._OTHER_URL_IMAGE` — `src/freehand/runtime/providers.py:1731-1731`
-- `providers._ANTHROPIC_TOOL_ID` — `src/freehand/runtime/providers.py:1732-1732`
-- `providers._anthropic_id` — `src/freehand/runtime/providers.py:1735-1746`
-- `providers._plain` — `src/freehand/runtime/providers.py:1749-1753`
-- `providers._anthropic_parts` — `src/freehand/runtime/providers.py:1756-1775`
-- `providers.to_anthropic` — `src/freehand/runtime/providers.py:1778-1811`
-- `providers.to_anthropic.push` — `src/freehand/runtime/providers.py:1784-1790`
-- `providers._responses_parts` — `src/freehand/runtime/providers.py:1814-1834`
-- `providers.to_responses` — `src/freehand/runtime/providers.py:1837-1875`
-- `providers.responses_to_chat` — `src/freehand/runtime/providers.py:1878-1909`
-- `providers.chat_to_responses` — `src/freehand/runtime/providers.py:1912-1934`
-- `providers.convert` — `src/freehand/runtime/providers.py:1937-1945`
-- `providers.get` — `src/freehand/runtime/providers.py:1947-1951`
-- `providers.key_env` — `src/freehand/runtime/providers.py:1954-1962`
-- `providers.api_key` — `src/freehand/runtime/providers.py:1965-1976`
-- `providers.request_key` — `src/freehand/runtime/providers.py:1979-1985`
+- `providers.Responses.body` — `src/freehand/runtime/providers.py:350-385`
+- `providers.Responses.send` — `src/freehand/runtime/providers.py:387-418`
+- `providers.Responses.steerable` — `src/freehand/runtime/providers.py:421-434`
+- `providers.Responses.send_ws` — `src/freehand/runtime/providers.py:436-548`
+- `providers._wsclient` — `src/freehand/runtime/providers.py:551-556`
+- `providers._abort_socket` — `src/freehand/runtime/providers.py:559-561`
+- `providers._SocketTracker` — `src/freehand/runtime/providers.py:564-564`
+- `providers._SocketTracker.__init__` — `src/freehand/runtime/providers.py:567-571`
+- `providers._SocketTracker.track` — `src/freehand/runtime/providers.py:573-581`
+- `providers._SocketTracker.abort` — `src/freehand/runtime/providers.py:583-588`
+- `providers._SocketTracker.__enter__` — `src/freehand/runtime/providers.py:590-594`
+- `providers._SocketTracker.__exit__` — `src/freehand/runtime/providers.py:596-599`
+- `providers._KEEPALIVE_DATA` — `src/freehand/runtime/providers.py:602-602`
+- `providers._StallWatch` — `src/freehand/runtime/providers.py:605-605`
+- `providers._StallWatch.__init__` — `src/freehand/runtime/providers.py:614-619`
+- `providers._StallWatch.data` — `src/freehand/runtime/providers.py:621-622`
+- `providers._StallWatch.lines` — `src/freehand/runtime/providers.py:624-630`
+- `providers._StallWatch.ended` — `src/freehand/runtime/providers.py:632-635`
+- `providers._StallWatch.error` — `src/freehand/runtime/providers.py:637-638`
+- `providers._StallWatch._run` — `src/freehand/runtime/providers.py:640-652`
+- `providers._StallWatch.start` — `src/freehand/runtime/providers.py:654-657`
+- `providers._StallWatch.stop` — `src/freehand/runtime/providers.py:659-661`
+- `providers._StallWatch.__enter__` — `src/freehand/runtime/providers.py:663-664`
+- `providers._StallWatch.__exit__` — `src/freehand/runtime/providers.py:666-670`
+- `providers._abortable_opener` — `src/freehand/runtime/providers.py:673-674`
+- `providers._TrackedNetStream` — `src/freehand/runtime/providers.py:677-677`
+- `providers._TrackedNetStream.__init__` — `src/freehand/runtime/providers.py:680-686`
+- `providers._TrackedNetStream.start_tls` — `src/freehand/runtime/providers.py:688-689`
+- `providers._TrackedNetStream.__getattr__` — `src/freehand/runtime/providers.py:691-692`
+- `providers._hook_httpx_sockets` — `src/freehand/runtime/providers.py:695-714`
+- `providers._opencode_headers` — `src/freehand/runtime/providers.py:717-721`
+- `providers._post` — `src/freehand/runtime/providers.py:724-752`
+- `providers._INTERLEAVED_HOSTS` — `src/freehand/runtime/providers.py:756-756`
+- `providers._INTERLEAVED_RE` — `src/freehand/runtime/providers.py:758-758`
+- `providers._MISTRAL_MODELS` — `src/freehand/runtime/providers.py:761-761`
+- `providers._chat_target` — `src/freehand/runtime/providers.py:764-768`
+- `providers._chat_sends_reasoning` — `src/freehand/runtime/providers.py:771-785`
+- `providers._chat_effort` — `src/freehand/runtime/providers.py:788-853`
+- `providers._mistral_id` — `src/freehand/runtime/providers.py:856-867`
+- `providers._merge_stream_list` — `src/freehand/runtime/providers.py:870-886`
+- `providers._chat_used_call_ids` — `src/freehand/runtime/providers.py:889-897`
+- `providers._fill_chat_call_ids` — `src/freehand/runtime/providers.py:900-913`
+- `providers._ChatCallAssembler` — `src/freehand/runtime/providers.py:916-916`
+- `providers._ChatCallAssembler.__init__` — `src/freehand/runtime/providers.py:919-924`
+- `providers._ChatCallAssembler._parse_index` — `src/freehand/runtime/providers.py:927-933`
+- `providers._ChatCallAssembler._complete_json` — `src/freehand/runtime/providers.py:936-943`
+- `providers._ChatCallAssembler._new_slot` — `src/freehand/runtime/providers.py:945-953`
+- `providers._ChatCallAssembler._pick_slot` — `src/freehand/runtime/providers.py:955-993`
+- `providers._ChatCallAssembler.add` — `src/freehand/runtime/providers.py:995-1016`
+- `providers._ChatCallAssembler.finish` — `src/freehand/runtime/providers.py:1018-1020`
+- `providers._chat_mark_anthropic_cache` — `src/freehand/runtime/providers.py:1023-1035`
+- `providers.Chat` — `src/freehand/runtime/providers.py:1038-1038`
+- `providers.Chat.name` — `src/freehand/runtime/providers.py:1042-1042`
+- `providers.Chat.api_base` — `src/freehand/runtime/providers.py:1043-1043`
+- `providers.Chat.api_key_env` — `src/freehand/runtime/providers.py:1044-1044`
+- `providers.Chat.image_part` — `src/freehand/runtime/providers.py:1045-1045`
+- `providers.Chat.user` — `src/freehand/runtime/providers.py:1047-1056`
+- `providers.Chat.note` — `src/freehand/runtime/providers.py:1058-1059`
+- `providers.Chat.add_note` — `src/freehand/runtime/providers.py:1061-1062`
+- `providers.Chat.tool_result` — `src/freehand/runtime/providers.py:1064-1065`
+- `providers.Chat.pair_calls` — `src/freehand/runtime/providers.py:1067-1078`
+- `providers.Chat.digest` — `src/freehand/runtime/providers.py:1080-1087`
+- `providers.Chat.open_calls` — `src/freehand/runtime/providers.py:1089-1092`
+- `providers.Chat.strip_images` — `src/freehand/runtime/providers.py:1094-1106`
+- `providers.Chat.strip_reasoning` — `src/freehand/runtime/providers.py:1108-1115`
+- `providers.Chat.tools` — `src/freehand/runtime/providers.py:1117-1119`
+- `providers.Chat.normalize_parts` — `src/freehand/runtime/providers.py:1122-1161`
+- `providers.Chat.normalize_parts.part` — `src/freehand/runtime/providers.py:1125-1158`
+- `providers.Chat.body` — `src/freehand/runtime/providers.py:1163-1205`
+- `providers.Chat.send` — `src/freehand/runtime/providers.py:1207-1234`
+- `providers.Chat.from_json` — `src/freehand/runtime/providers.py:1236-1250`
+- `providers.Chat.usage` — `src/freehand/runtime/providers.py:1253-1266`
+- `providers.Chat.read_stream` — `src/freehand/runtime/providers.py:1268-1326`
+- `providers.MAX_TOKENS` — `src/freehand/runtime/providers.py:1333-1333`
+- `providers.CACHE_BREAKPOINTS` — `src/freehand/runtime/providers.py:1334-1334`
+- `providers.SYSTEM_MESSAGES` — `src/freehand/runtime/providers.py:1336-1336`
+- `providers.claude_name` — `src/freehand/runtime/providers.py:1340-1344`
+- `providers.deployment` — `src/freehand/runtime/providers.py:1347-1356`
+- `providers.takes_system` — `src/freehand/runtime/providers.py:1359-1363`
+- `providers.NO_ADAPTIVE_THINKING` — `src/freehand/runtime/providers.py:1366-1366`
+- `providers.VERTEX` — `src/freehand/runtime/providers.py:1370-1370`
+- `providers.anthropic_client` — `src/freehand/runtime/providers.py:1373-1398`
+- `providers.Anthropic` — `src/freehand/runtime/providers.py:1401-1401`
+- `providers.Anthropic.name` — `src/freehand/runtime/providers.py:1405-1405`
+- `providers.Anthropic.api_base` — `src/freehand/runtime/providers.py:1406-1406`
+- `providers.Anthropic.api_key_env` — `src/freehand/runtime/providers.py:1407-1407`
+- `providers.Anthropic.image_part` — `src/freehand/runtime/providers.py:1408-1408`
+- `providers.Anthropic.user` — `src/freehand/runtime/providers.py:1410-1418`
+- `providers.Anthropic.note` — `src/freehand/runtime/providers.py:1420-1422`
+- `providers.Anthropic.add_note` — `src/freehand/runtime/providers.py:1424-1435`
+- `providers.Anthropic.pair_calls` — `src/freehand/runtime/providers.py:1437-1455`
+- `providers.Anthropic.cache_points` — `src/freehand/runtime/providers.py:1458-1485`
+- `providers.Anthropic.cache_points.cacheable` — `src/freehand/runtime/providers.py:1467-1473`
+- `providers.Anthropic.tool_result` — `src/freehand/runtime/providers.py:1487-1488`
+- `providers.Anthropic.clean_block` — `src/freehand/runtime/providers.py:1491-1492`
+- `providers.Anthropic.digest` — `src/freehand/runtime/providers.py:1494-1505`
+- `providers.Anthropic.open_calls` — `src/freehand/runtime/providers.py:1507-1511`
+- `providers.Anthropic.strip_images` — `src/freehand/runtime/providers.py:1513-1532`
+- `providers.Anthropic.strip_images.clean` — `src/freehand/runtime/providers.py:1516-1527`
+- `providers.Anthropic.strip_reasoning` — `src/freehand/runtime/providers.py:1534-1541`
+- `providers.Anthropic.sendable` — `src/freehand/runtime/providers.py:1544-1570`
+- `providers.Anthropic.sendable.ok` — `src/freehand/runtime/providers.py:1548-1558`
+- `providers.Anthropic.joined_results` — `src/freehand/runtime/providers.py:1573-1587`
+- `providers.Anthropic.joined_results.results` — `src/freehand/runtime/providers.py:1577-1580`
+- `providers.Anthropic.tools` — `src/freehand/runtime/providers.py:1589-1592`
+- `providers.Anthropic.valid_image_source` — `src/freehand/runtime/providers.py:1595-1603`
+- `providers.Anthropic.materialize_images` — `src/freehand/runtime/providers.py:1605-1637`
+- `providers.Anthropic.materialize_images.image` — `src/freehand/runtime/providers.py:1607-1624`
+- `providers.Anthropic.materialize_images.content` — `src/freehand/runtime/providers.py:1626-1635`
+- `providers.Anthropic.params` — `src/freehand/runtime/providers.py:1639-1668`
+- `providers.Anthropic.send` — `src/freehand/runtime/providers.py:1670-1756`
+- `providers.Anthropic.usage` — `src/freehand/runtime/providers.py:1759-1764`
+- `providers.Anthropic.keepalive` — `src/freehand/runtime/providers.py:1766-1776`
+- `providers.Anthropic.relay` — `src/freehand/runtime/providers.py:1779-1801`
+- `providers.Copilot` — `src/freehand/runtime/providers.py:1804-1804`
+- `providers.Copilot.name` — `src/freehand/runtime/providers.py:1807-1807`
+- `providers.Copilot.api_base` — `src/freehand/runtime/providers.py:1808-1808`
+- `providers.Copilot.api_key_env` — `src/freehand/runtime/providers.py:1809-1809`
+- `providers.Copilot.__init__` — `src/freehand/runtime/providers.py:1811-1814`
+- `providers.Copilot.apply_window` — `src/freehand/runtime/providers.py:1816-1832`
+- `providers.Copilot.close` — `src/freehand/runtime/providers.py:1834-1836`
+- `providers.Copilot.send` — `src/freehand/runtime/providers.py:1838-1873`
+- `providers.Copilot.send.notify` — `src/freehand/runtime/providers.py:1857-1860`
+- `providers.PROVIDERS` — `src/freehand/runtime/providers.py:1876-1876`
+- `providers.FORMAT_NAMES` — `src/freehand/runtime/providers.py:1880-1880`
+- `providers._OTHER_URL_IMAGE` — `src/freehand/runtime/providers.py:1881-1881`
+- `providers._ANTHROPIC_TOOL_ID` — `src/freehand/runtime/providers.py:1882-1882`
+- `providers._anthropic_id` — `src/freehand/runtime/providers.py:1885-1896`
+- `providers._plain` — `src/freehand/runtime/providers.py:1899-1903`
+- `providers._anthropic_parts` — `src/freehand/runtime/providers.py:1906-1925`
+- `providers.to_anthropic` — `src/freehand/runtime/providers.py:1928-1961`
+- `providers.to_anthropic.push` — `src/freehand/runtime/providers.py:1934-1940`
+- `providers._responses_parts` — `src/freehand/runtime/providers.py:1964-1984`
+- `providers.to_responses` — `src/freehand/runtime/providers.py:1987-2025`
+- `providers.responses_to_chat` — `src/freehand/runtime/providers.py:2028-2059`
+- `providers.chat_to_responses` — `src/freehand/runtime/providers.py:2062-2084`
+- `providers.convert` — `src/freehand/runtime/providers.py:2087-2095`
+- `providers.get` — `src/freehand/runtime/providers.py:2097-2101`
+- `providers.key_env` — `src/freehand/runtime/providers.py:2104-2112`
+- `providers.api_key` — `src/freehand/runtime/providers.py:2115-2126`
+- `providers.request_key` — `src/freehand/runtime/providers.py:2129-2135`
 
 ## pylaunch.py（`src/freehand/runtime/pylaunch.py`，39 行）
 
@@ -1284,279 +1339,348 @@
 - `safepath.write_bytes` — `src/freehand/safepath.py:63-76`
 - `safepath.remove` — `src/freehand/safepath.py:79-95`
 
-## server.py（`src/freehand/server.py`，1427 行）
+## server.py（`src/freehand/server.py`，1583 行）
 
-- `server` — 模块（`src/freehand/server.py:1-1427`）
-- `server.WEB` — `src/freehand/server.py:44-44`
-- `server.TYPES` — `src/freehand/server.py:45-45`
-- `server.STATIC` — `src/freehand/server.py:49-49`
-- `server.themed` — `src/freehand/server.py:51-60`
-- `server.PING_S` — `src/freehand/server.py:63-63`
-- `server.TICKET_TTL_S` — `src/freehand/server.py:64-64`
-- `server.TICKET_ROUTES` — `src/freehand/server.py:65-65`
-- `server.BODY_MAX` — `src/freehand/server.py:66-66`
-- `server.IMAGE_MAX` — `src/freehand/server.py:67-67`
-- `server.FILES_MAX` — `src/freehand/server.py:68-68`
-- `server.MAX_LISTED` — `src/freehand/server.py:70-70`
-- `server.PICTURE` — `src/freehand/server.py:71-71`
-- `server.PAGE_COMMANDS` — `src/freehand/server.py:73-73`
-- `server.SETTINGS` — `src/freehand/server.py:75-75`
-- `server.KEYS` — `src/freehand/server.py:78-78`
-- `server.ApiError` — `src/freehand/server.py:82-82`
-- `server.ApiError.__init__` — `src/freehand/server.py:83-85`
-- `server.PREVIEW_FILES` — `src/freehand/server.py:89-89`
-- `server.OPEN_FILES` — `src/freehand/server.py:90-90`
-- `server.EDITOR_FILES` — `src/freehand/server.py:92-92`
-- `server.DOWNLOAD_MAX` — `src/freehand/server.py:96-96`
-- `server.TEXT_PREVIEW_MAX` — `src/freehand/server.py:97-97`
-- `server.linked_file` — `src/freehand/server.py:100-137`
-- `server.linked_file_info` — `src/freehand/server.py:140-147`
-- `server.file_preview` — `src/freehand/server.py:150-195`
-- `server.linked_file_action` — `src/freehand/server.py:198-238`
-- `server.Hub` — `src/freehand/server.py:241-241`
-- `server.Hub.__init__` — `src/freehand/server.py:244-256`
-- `server.Hub.issue_ticket` — `src/freehand/server.py:258-269`
-- `server.Hub.ticket_allows` — `src/freehand/server.py:271-283`
-- `server.Hub.busy` — `src/freehand/server.py:285-287`
-- `server.Hub.idle_for` — `src/freehand/server.py:289-296`
-- `server.Hub.folder` — `src/freehand/server.py:298-304`
-- `server.Hub.location` — `src/freehand/server.py:306-310`
-- `server.Hub.file_search_location` — `src/freehand/server.py:312-320`
-- `server.Hub.controller` — `src/freehand/server.py:322-329`
-- `server.Hub.listed_sessions` — `src/freehand/server.py:331-341`
-- `server.Hub.projects` — `src/freehand/server.py:343-377`
-- `server.Hub.row` — `src/freehand/server.py:379-388`
-- `server.Hub.flag` — `src/freehand/server.py:390-403`
-- `server.Hub.search` — `src/freehand/server.py:405-436`
-- `server.Hub.list_project` — `src/freehand/server.py:438-448`
-- `server.Hub.found_projects` — `src/freehand/server.py:450-456`
-- `server.Hub.sidebar` — `src/freehand/server.py:458-477`
-- `server.Hub.overview` — `src/freehand/server.py:479-517`
-- `server.Hub.ready` — `src/freehand/server.py:519-527`
-- `server.Hub.credentials` — `src/freehand/server.py:529-555`
-- `server.Hub.current_service` — `src/freehand/server.py:558-572`
-- `server.Hub.settings` — `src/freehand/server.py:574-592`
-- `server.Hub.save_key` — `src/freehand/server.py:594-606`
-- `server.Hub.use_service` — `src/freehand/server.py:608-618`
-- `server.Hub.preset` — `src/freehand/server.py:621-631`
-- `server.Hub.sign_out` — `src/freehand/server.py:633-646`
-- `server.Hub.sign_in_copilot` — `src/freehand/server.py:648-683`
-- `server.Hub.sign_in_copilot.notify` — `src/freehand/server.py:660-663`
-- `server.Hub.sign_in_copilot.run` — `src/freehand/server.py:665-676`
-- `server.Hub.sign_in` — `src/freehand/server.py:685-706`
-- `server.Hub.sign_in.opened` — `src/freehand/server.py:691-693`
-- `server.Hub.sign_in.run` — `src/freehand/server.py:695-701`
-- `server.Hub.remove` — `src/freehand/server.py:708-728`
-- `server.Hub._files_in` — `src/freehand/server.py:731-746`
-- `server.Hub.files` — `src/freehand/server.py:748-768`
-- `server.Hub.files.rank` — `src/freehand/server.py:764-766`
-- `server.Hub.commands` — `src/freehand/server.py:770-776`
-- `server.Hub.expand` — `src/freehand/server.py:778-784`
-- `server.Hub.pictures` — `src/freehand/server.py:786-794`
-- `server.Hub.create` — `src/freehand/server.py:796-820`
-- `server.unexpected` — `src/freehand/server.py:823-828`
-- `server.Handler` — `src/freehand/server.py:831-831`
-- `server.Handler.server_version` — `src/freehand/server.py:832-832`
-- `server.Handler.protocol_version` — `src/freehand/server.py:833-833`
-- `server.Handler.hub` — `src/freehand/server.py:834-834`
-- `server.Handler.log_message` — `src/freehand/server.py:836-837`
-- `server.Handler.own_origin` — `src/freehand/server.py:840-842`
-- `server.Handler.own_host` — `src/freehand/server.py:844-846`
-- `server.Handler.allowed` — `src/freehand/server.py:848-864`
-- `server.Handler.reply` — `src/freehand/server.py:867-879`
-- `server.Handler.json` — `src/freehand/server.py:881-882`
-- `server.Handler.body` — `src/freehand/server.py:884-900`
-- `server.Handler.do_GET` — `src/freehand/server.py:903-951`
-- `server.Handler.get` — `src/freehand/server.py:953-1132`
-- `server.Handler.events` — `src/freehand/server.py:1134-1182`
-- `server.Handler._discard_refused_body` — `src/freehand/server.py:1184-1200`
-- `server.Handler.do_POST` — `src/freehand/server.py:1202-1220`
-- `server.Handler.post` — `src/freehand/server.py:1222-1403`
-- `server.make_server` — `src/freehand/server.py:1406-1423`
-- `server.make_server.close_workbench` — `src/freehand/server.py:1414-1420`
-- `server.address` — `src/freehand/server.py:1426-1427`
+- `server` — 模块（`src/freehand/server.py:1-1583`）
+- `server.WEB` — `src/freehand/server.py:48-48`
+- `server.TYPES` — `src/freehand/server.py:49-49`
+- `server.STATIC` — `src/freehand/server.py:53-53`
+- `server.LANGUAGE_PACKS` — `src/freehand/server.py:56-56`
+- `server.themed` — `src/freehand/server.py:59-68`
+- `server.PING_S` — `src/freehand/server.py:71-71`
+- `server.TICKET_TTL_S` — `src/freehand/server.py:72-72`
+- `server.TICKET_ROUTES` — `src/freehand/server.py:73-73`
+- `server.BODY_MAX` — `src/freehand/server.py:74-74`
+- `server.IMAGE_MAX` — `src/freehand/server.py:75-75`
+- `server.FILES_MAX` — `src/freehand/server.py:76-76`
+- `server.MAX_LISTED` — `src/freehand/server.py:78-78`
+- `server.PICTURE` — `src/freehand/server.py:79-79`
+- `server.PAGE_COMMANDS` — `src/freehand/server.py:81-81`
+- `server.SETTINGS` — `src/freehand/server.py:83-83`
+- `server.TEXT_SETTINGS` — `src/freehand/server.py:86-86`
+- `server.KEYS` — `src/freehand/server.py:87-87`
+- `server.sidebar_limits` — `src/freehand/server.py:91-96`
+- `server.ApiError` — `src/freehand/server.py:99-99`
+- `server.ApiError.__init__` — `src/freehand/server.py:100-102`
+- `server.PREVIEW_FILES` — `src/freehand/server.py:106-106`
+- `server.OPEN_FILES` — `src/freehand/server.py:107-107`
+- `server.EDITOR_FILES` — `src/freehand/server.py:109-109`
+- `server.DOWNLOAD_MAX` — `src/freehand/server.py:113-113`
+- `server.TEXT_PREVIEW_MAX` — `src/freehand/server.py:114-114`
+- `server.file_location` — `src/freehand/server.py:117-119`
+- `server.linked_file` — `src/freehand/server.py:122-165`
+- `server.linked_file_info` — `src/freehand/server.py:168-174`
+- `server.file_preview` — `src/freehand/server.py:177-222`
+- `server.linked_file_action` — `src/freehand/server.py:225-237`
+- `server.run_file_command` — `src/freehand/server.py:240-269`
+- `server.project_names` — `src/freehand/server.py:272-286`
+- `server.project_matches` — `src/freehand/server.py:289-290`
+- `server.open_settings_file` — `src/freehand/server.py:293-305`
+- `server._interactive` — `src/freehand/server.py:308-309`
+- `server.Hub` — `src/freehand/server.py:312-312`
+- `server.Hub.__init__` — `src/freehand/server.py:315-329`
+- `server.Hub.issue_ticket` — `src/freehand/server.py:331-342`
+- `server.Hub.ticket_allows` — `src/freehand/server.py:344-356`
+- `server.Hub.busy` — `src/freehand/server.py:358-360`
+- `server.Hub.idle_for` — `src/freehand/server.py:362-369`
+- `server.Hub.folder` — `src/freehand/server.py:371-377`
+- `server.Hub.location` — `src/freehand/server.py:379-383`
+- `server.Hub.file_search_location` — `src/freehand/server.py:385-393`
+- `server.Hub.controller` — `src/freehand/server.py:395-402`
+- `server.Hub.listed_sessions` — `src/freehand/server.py:404-415`
+- `server.Hub.projects` — `src/freehand/server.py:417-454`
+- `server.Hub.row` — `src/freehand/server.py:456-466`
+- `server.Hub.flag` — `src/freehand/server.py:468-481`
+- `server.Hub.search` — `src/freehand/server.py:483-507`
+- `server.Hub.list_project` — `src/freehand/server.py:509-521`
+- `server.Hub.rename_project` — `src/freehand/server.py:523-536`
+- `server.Hub.search_results` — `src/freehand/server.py:538-546`
+- `server.Hub.sidebar` — `src/freehand/server.py:548-568`
+- `server.Hub.overview` — `src/freehand/server.py:570-617`
+- `server.Hub.ready` — `src/freehand/server.py:619-627`
+- `server.Hub.credentials` — `src/freehand/server.py:629-655`
+- `server.Hub.current_service` — `src/freehand/server.py:658-672`
+- `server.Hub.refresh_conversation_settings` — `src/freehand/server.py:674-678`
+- `server.Hub.settings` — `src/freehand/server.py:680-699`
+- `server.Hub.save_key` — `src/freehand/server.py:701-713`
+- `server.Hub.use_service` — `src/freehand/server.py:715-725`
+- `server.Hub.preset` — `src/freehand/server.py:728-738`
+- `server.Hub.sign_out` — `src/freehand/server.py:740-753`
+- `server.Hub.sign_in_copilot` — `src/freehand/server.py:755-790`
+- `server.Hub.sign_in_copilot.notify` — `src/freehand/server.py:767-770`
+- `server.Hub.sign_in_copilot.run` — `src/freehand/server.py:772-783`
+- `server.Hub.sign_in` — `src/freehand/server.py:792-813`
+- `server.Hub.sign_in.opened` — `src/freehand/server.py:798-800`
+- `server.Hub.sign_in.run` — `src/freehand/server.py:802-808`
+- `server.Hub.remove` — `src/freehand/server.py:815-835`
+- `server.Hub._files_in` — `src/freehand/server.py:838-853`
+- `server.Hub.files` — `src/freehand/server.py:855-875`
+- `server.Hub.files.rank` — `src/freehand/server.py:871-873`
+- `server.Hub.commands` — `src/freehand/server.py:877-883`
+- `server.Hub.expand` — `src/freehand/server.py:885-891`
+- `server.Hub.pictures` — `src/freehand/server.py:893-901`
+- `server.Hub.create` — `src/freehand/server.py:903-927`
+- `server.unexpected` — `src/freehand/server.py:930-935`
+- `server.Handler` — `src/freehand/server.py:938-938`
+- `server.Handler.server_version` — `src/freehand/server.py:939-939`
+- `server.Handler.protocol_version` — `src/freehand/server.py:940-940`
+- `server.Handler.hub` — `src/freehand/server.py:941-941`
+- `server.Handler.log_message` — `src/freehand/server.py:943-944`
+- `server.Handler.own_origin` — `src/freehand/server.py:947-949`
+- `server.Handler.own_host` — `src/freehand/server.py:951-953`
+- `server.Handler.allowed` — `src/freehand/server.py:955-971`
+- `server.Handler.reply` — `src/freehand/server.py:974-986`
+- `server.Handler.json` — `src/freehand/server.py:988-989`
+- `server.Handler.body` — `src/freehand/server.py:991-1007`
+- `server.Handler.do_GET` — `src/freehand/server.py:1010-1061`
+- `server.Handler.get` — `src/freehand/server.py:1063-1251`
+- `server.Handler.events` — `src/freehand/server.py:1253-1303`
+- `server.Handler._discard_refused_body` — `src/freehand/server.py:1305-1321`
+- `server.Handler.do_POST` — `src/freehand/server.py:1323-1341`
+- `server.Handler.post` — `src/freehand/server.py:1343-1556`
+- `server.make_server` — `src/freehand/server.py:1559-1579`
+- `server.make_server.close_workbench` — `src/freehand/server.py:1568-1576`
+- `server.address` — `src/freehand/server.py:1582-1583`
 
-## session.py（`src/freehand/session.py`，1375 行）
+## session.py（`src/freehand/session.py`，1507 行）
 
-- `session` — 模块（`src/freehand/session.py:1-1375`）
-- `session.PROMPT` — `src/freehand/session.py:24-24`
-- `session.DEFAULT_MODEL` — `src/freehand/session.py:25-25`
-- `session.DEFAULT_MODELS` — `src/freehand/session.py:26-26`
-- `session.DEFAULT_CATALOG_URL` — `src/freehand/session.py:28-28`
-- `session.TRASHED_AT` — `src/freehand/session.py:29-29`
-- `session.DISPLAY_NOTE` — `src/freehand/session.py:32-32`
-- `session.INTERACTIVE_NOTE` — `src/freehand/session.py:40-40`
-- `session.USER_SETTINGS` — `src/freehand/session.py:42-42`
-- `session.RETRY_BUDGET_S` — `src/freehand/session.py:48-48`
-- `session.PROVIDER_SETTINGS` — `src/freehand/session.py:49-49`
-- `session.INSTRUCTION_FALLBACKS` — `src/freehand/session.py:51-51`
-- `session.SERVICES` — `src/freehand/session.py:54-54`
-- `session.PLACES` — `src/freehand/session.py:116-116`
-- `session.CONTEXT_WINDOWS` — `src/freehand/session.py:120-120`
-- `session.MODELS_TTL_S` — `src/freehand/session.py:143-143`
-- `session.sessions_dir` — `src/freehand/session.py:146-147`
-- `session.SettingsError` — `src/freehand/session.py:150-150`
-- `session.settings_path` — `src/freehand/session.py:154-155`
-- `session.read_settings` — `src/freehand/session.py:158-181`
-- `session.load_settings` — `src/freehand/session.py:184-190`
-- `session.gateway` — `src/freehand/session.py:193-198`
-- `session.gateway_route` — `src/freehand/session.py:201-213`
-- `session._settings_lock` — `src/freehand/session.py:217-226`
-- `session._atomic_write_json` — `src/freehand/session.py:229-233`
-- `session.write_settings` — `src/freehand/session.py:236-238`
-- `session.CONNECTION_SETTINGS` — `src/freehand/session.py:241-241`
-- `session.sync_connection` — `src/freehand/session.py:244-249`
-- `session.synced_efforts` — `src/freehand/session.py:252-255`
-- `session.model_efforts` — `src/freehand/session.py:258-269`
-- `session.fit_effort` — `src/freehand/session.py:272-282`
-- `session.model_changes` — `src/freehand/session.py:285-310`
-- `session.apply_run_overrides` — `src/freehand/session.py:313-324`
-- `session.save_setting` — `src/freehand/session.py:327-333`
-- `session.additional_directories` — `src/freehand/session.py:336-342`
-- `session.set_additional_directory` — `src/freehand/session.py:345-385`
-- `session.file_search_roots` — `src/freehand/session.py:388-397`
-- `session.save_session_setting` — `src/freehand/session.py:400-414`
-- `session.service_places` — `src/freehand/session.py:417-429`
-- `session.place_problem` — `src/freehand/session.py:432-437`
-- `session.service_settings` — `src/freehand/session.py:440-455`
-- `session.service_of` — `src/freehand/session.py:458-468`
-- `session.set_default_provider` — `src/freehand/session.py:471-479`
-- `session.credentials_problem` — `src/freehand/session.py:482-515`
-- `session.models_cache` — `src/freehand/session.py:518-523`
-- `session.refresh_models` — `src/freehand/session.py:526-557`
-- `session._catalog_price` — `src/freehand/session.py:560-575`
-- `session.catalog_prices` — `src/freehand/session.py:578-596`
-- `session.sync_catalog` — `src/freehand/session.py:599-634`
-- `session.CATALOG_TTL_S` — `src/freehand/session.py:637-637`
-- `session.CATALOG_RETRY_S` — `src/freehand/session.py:638-638`
-- `session.CATALOG_AUTO` — `src/freehand/session.py:639-639`
-- `session._catalog_lock` — `src/freehand/session.py:640-640`
-- `session._catalog_job` — `src/freehand/session.py:641-641`
-- `session.catalog_due` — `src/freehand/session.py:644-654`
-- `session.catalog_due.since` — `src/freehand/session.py:651-652`
-- `session.sync_catalog_later` — `src/freehand/session.py:657-681`
-- `session.models_stale` — `src/freehand/session.py:684-685`
-- `session.context_window` — `src/freehand/session.py:688-694`
-- `session.model_metadata` — `src/freehand/session.py:697-704`
-- `session.new_config` — `src/freehand/session.py:707-748`
-- `session.create` — `src/freehand/session.py:751-779`
-- `session.project_path` — `src/freehand/session.py:782-784`
-- `session.info` — `src/freehand/session.py:787-813`
-- `session._transcript_items` — `src/freehand/session.py:816-825`
-- `session.first_user_text` — `src/freehand/session.py:828-842`
-- `session.clip_title` — `src/freehand/session.py:845-853`
-- `session.all_sessions` — `src/freehand/session.py:856-864`
-- `session.matching_sessions` — `src/freehand/session.py:867-869`
-- `session.find` — `src/freehand/session.py:872-874`
-- `session.copy_journal` — `src/freehand/session.py:877-891`
-- `session.fork` — `src/freehand/session.py:894-942`
-- `session._file_lock` — `src/freehand/session.py:946-969`
-- `session.checkpointing` — `src/freehand/session.py:972-974`
-- `session.locked` — `src/freehand/session.py:978-981`
-- `session.session_lock_path` — `src/freehand/session.py:984-986`
-- `session.trash` — `src/freehand/session.py:989-993`
-- `session._move_to_trash` — `src/freehand/session.py:996-1005`
-- `session.set_title` — `src/freehand/session.py:1008-1012`
-- `session.TITLE_PROMPT` — `src/freehand/session.py:1015-1015`
-- `session.auto_titles` — `src/freehand/session.py:1020-1021`
-- `session.auto_title` — `src/freehand/session.py:1024-1060`
-- `session.clean_title` — `src/freehand/session.py:1063-1068`
-- `session.export_markdown` — `src/freehand/session.py:1071-1143`
-- `session.for_cwd` — `src/freehand/session.py:1146-1153`
-- `session.GIT` — `src/freehand/session.py:1159-1159`
-- `session.git_root` — `src/freehand/session.py:1162-1169`
-- `session.project_key` — `src/freehand/session.py:1172-1174`
-- `session.trust` — `src/freehand/session.py:1177-1183`
-- `session.set_trust` — `src/freehand/session.py:1186-1192`
-- `session.project_files` — `src/freehand/session.py:1195-1218`
-- `session.environment` — `src/freehand/session.py:1221-1230`
-- `session.user_file` — `src/freehand/session.py:1233-1236`
-- `session.front_matter` — `src/freehand/session.py:1239-1242`
-- `session._parse_header` — `src/freehand/session.py:1245-1267`
-- `session.skill_dirs` — `src/freehand/session.py:1270-1286`
-- `session._skill_lines` — `src/freehand/session.py:1289-1301`
-- `session.skills` — `src/freehand/session.py:1304-1328`
-- `session._model_invocation` — `src/freehand/session.py:1331-1334`
-- `session.context_block` — `src/freehand/session.py:1337-1360`
-- `session.own_command` — `src/freehand/session.py:1363-1375`
+- `session` — 模块（`src/freehand/session.py:1-1507`）
+- `session.PROMPT` — `src/freehand/session.py:25-25`
+- `session.DEFAULT_MODEL` — `src/freehand/session.py:26-26`
+- `session.DEFAULT_MODELS` — `src/freehand/session.py:27-27`
+- `session.DEFAULT_CATALOG_URL` — `src/freehand/session.py:29-29`
+- `session.TRASHED_AT` — `src/freehand/session.py:30-30`
+- `session.DISPLAY_NOTE` — `src/freehand/session.py:33-33`
+- `session.INTERACTIVE_NOTE` — `src/freehand/session.py:41-41`
+- `session.USER_SETTINGS` — `src/freehand/session.py:43-43`
+- `session.RETRY_BUDGET_S` — `src/freehand/session.py:49-49`
+- `session.PROVIDER_SETTINGS` — `src/freehand/session.py:50-50`
+- `session.INSTRUCTION_FALLBACKS` — `src/freehand/session.py:52-52`
+- `session.SERVICES` — `src/freehand/session.py:55-55`
+- `session.PLACES` — `src/freehand/session.py:117-117`
+- `session.CONTEXT_WINDOWS` — `src/freehand/session.py:121-121`
+- `session.MODELS_TTL_S` — `src/freehand/session.py:144-144`
+- `session.sessions_dir` — `src/freehand/session.py:147-148`
+- `session.SettingsError` — `src/freehand/session.py:151-151`
+- `session.settings_path` — `src/freehand/session.py:155-156`
+- `session.read_settings` — `src/freehand/session.py:159-182`
+- `session.load_settings` — `src/freehand/session.py:185-191`
+- `session.CONVERSATION_DEFAULTS` — `src/freehand/session.py:194-194`
+- `session.apply_conversation_settings` — `src/freehand/session.py:197-211`
+- `session.gateway` — `src/freehand/session.py:214-219`
+- `session.gateway_route` — `src/freehand/session.py:222-234`
+- `session._settings_lock` — `src/freehand/session.py:238-247`
+- `session._atomic_write_json` — `src/freehand/session.py:250-254`
+- `session.write_settings` — `src/freehand/session.py:257-259`
+- `session.CONNECTION_SETTINGS` — `src/freehand/session.py:262-262`
+- `session.sync_connection` — `src/freehand/session.py:265-270`
+- `session.synced_efforts` — `src/freehand/session.py:273-275`
+- `session.model_efforts` — `src/freehand/session.py:278-289`
+- `session.fit_effort` — `src/freehand/session.py:292-302`
+- `session.model_changes` — `src/freehand/session.py:305-330`
+- `session.apply_run_overrides` — `src/freehand/session.py:333-344`
+- `session.save_setting` — `src/freehand/session.py:347-353`
+- `session.additional_directories` — `src/freehand/session.py:356-362`
+- `session.set_additional_directory` — `src/freehand/session.py:365-405`
+- `session.file_search_roots` — `src/freehand/session.py:408-417`
+- `session.save_session_setting` — `src/freehand/session.py:420-434`
+- `session.service_places` — `src/freehand/session.py:437-449`
+- `session.place_problem` — `src/freehand/session.py:452-457`
+- `session.service_settings` — `src/freehand/session.py:460-475`
+- `session.service_of` — `src/freehand/session.py:478-488`
+- `session.set_default_provider` — `src/freehand/session.py:491-499`
+- `session.credentials_problem` — `src/freehand/session.py:502-535`
+- `session._read_models` — `src/freehand/session.py:538-543`
+- `session._models_lock` — `src/freehand/session.py:546-546`
+- `session._models_at` — `src/freehand/session.py:550-554`
+- `session.models_cache` — `src/freehand/session.py:557-564`
+- `session.refresh_models` — `src/freehand/session.py:567-598`
+- `session._catalog_price` — `src/freehand/session.py:601-616`
+- `session.catalog_prices` — `src/freehand/session.py:619-637`
+- `session.sync_catalog` — `src/freehand/session.py:640-675`
+- `session.CATALOG_TTL_S` — `src/freehand/session.py:678-678`
+- `session.CATALOG_RETRY_S` — `src/freehand/session.py:679-679`
+- `session.CATALOG_AUTO` — `src/freehand/session.py:680-680`
+- `session._catalog_lock` — `src/freehand/session.py:681-681`
+- `session._catalog_job` — `src/freehand/session.py:682-682`
+- `session.catalog_due` — `src/freehand/session.py:685-695`
+- `session.catalog_due.since` — `src/freehand/session.py:692-693`
+- `session.sync_catalog_later` — `src/freehand/session.py:698-722`
+- `session.models_stale` — `src/freehand/session.py:725-726`
+- `session.context_window` — `src/freehand/session.py:729-735`
+- `session.model_metadata` — `src/freehand/session.py:738-745`
+- `session.new_config` — `src/freehand/session.py:748-789`
+- `session.create` — `src/freehand/session.py:792-820`
+- `session.project_path` — `src/freehand/session.py:823-825`
+- `session._header` — `src/freehand/session.py:828-833`
+- `session.info` — `src/freehand/session.py:836-838`
+- `session._details` — `src/freehand/session.py:841-861`
+- `session._transcript_items` — `src/freehand/session.py:864-873`
+- `session.first_user_text` — `src/freehand/session.py:876-890`
+- `session.clip_title` — `src/freehand/session.py:893-901`
+- `session.all_sessions` — `src/freehand/session.py:904-912`
+- `session._stamp` — `src/freehand/session.py:915-921`
+- `session._SidebarEntry` — `src/freehand/session.py:924-924`
+- `session._SidebarEntry.__init__` — `src/freehand/session.py:925-929`
+- `session._SidebarEntry.read` — `src/freehand/session.py:931-938`
+- `session.SidebarIndex` — `src/freehand/session.py:941-941`
+- `session.SidebarIndex.__init__` — `src/freehand/session.py:944-946`
+- `session.SidebarIndex.read` — `src/freehand/session.py:948-975`
+- `session.matching_sessions` — `src/freehand/session.py:978-980`
+- `session.find` — `src/freehand/session.py:983-985`
+- `session.copy_journal` — `src/freehand/session.py:988-1002`
+- `session.fork` — `src/freehand/session.py:1005-1053`
+- `session._file_lock` — `src/freehand/session.py:1057-1080`
+- `session.checkpointing` — `src/freehand/session.py:1083-1085`
+- `session.locked` — `src/freehand/session.py:1089-1092`
+- `session.session_lock_path` — `src/freehand/session.py:1095-1097`
+- `session.trash` — `src/freehand/session.py:1100-1104`
+- `session._move_to_trash` — `src/freehand/session.py:1107-1116`
+- `session.set_title` — `src/freehand/session.py:1119-1123`
+- `session.TITLE_PROMPT` — `src/freehand/session.py:1126-1126`
+- `session.auto_titles` — `src/freehand/session.py:1131-1132`
+- `session.auto_title` — `src/freehand/session.py:1135-1171`
+- `session.clean_title` — `src/freehand/session.py:1174-1179`
+- `session.export_markdown` — `src/freehand/session.py:1182-1254`
+- `session.for_cwd` — `src/freehand/session.py:1257-1264`
+- `session.GIT` — `src/freehand/session.py:1270-1270`
+- `session.git_root` — `src/freehand/session.py:1273-1280`
+- `session.project_key` — `src/freehand/session.py:1283-1285`
+- `session.trust` — `src/freehand/session.py:1288-1294`
+- `session.set_trust` — `src/freehand/session.py:1297-1303`
+- `session.project_files` — `src/freehand/session.py:1306-1329`
+- `session.environment` — `src/freehand/session.py:1332-1341`
+- `session.user_file` — `src/freehand/session.py:1344-1347`
+- `session.front_matter` — `src/freehand/session.py:1350-1353`
+- `session._parse_header` — `src/freehand/session.py:1356-1378`
+- `session.skill_dirs` — `src/freehand/session.py:1381-1397`
+- `session._skill_lines` — `src/freehand/session.py:1400-1412`
+- `session.skills` — `src/freehand/session.py:1415-1439`
+- `session._model_invocation` — `src/freehand/session.py:1442-1445`
+- `session.CUSTOM_CONTEXT_MAX` — `src/freehand/session.py:1448-1448`
+- `session.custom_context` — `src/freehand/session.py:1451-1455`
+- `session.custom_context_block` — `src/freehand/session.py:1458-1461`
+- `session.context_block` — `src/freehand/session.py:1464-1492`
+- `session.own_command` — `src/freehand/session.py:1495-1507`
 
-## snapshots.py（`src/freehand/snapshots.py`，870 行）
+## session_search.py（`src/freehand/session_search.py`，149 行）
 
-- `snapshots` — 模块（`src/freehand/snapshots.py:1-870`）
-- `snapshots.TIMEOUT_S` — `src/freehand/snapshots.py:30-30`
-- `snapshots.TOOL_WAIT_BY_SYSTEM` — `src/freehand/snapshots.py:33-33`
-- `snapshots.TOOL_WAIT_S` — `src/freehand/snapshots.py:34-34`
-- `snapshots.SKIPPED` — `src/freehand/snapshots.py:35-35`
-- `snapshots.MAX_FILE_BYTES` — `src/freehand/snapshots.py:39-39`
-- `snapshots.ALWAYS_LEFT_OUT` — `src/freehand/snapshots.py:40-40`
-- `snapshots.GIT` — `src/freehand/snapshots.py:43-43`
-- `snapshots.IDENTITY` — `src/freehand/snapshots.py:44-44`
-- `snapshots.SnapshotError` — `src/freehand/snapshots.py:47-47`
-- `snapshots.SnapshotTimeout` — `src/freehand/snapshots.py:51-51`
-- `snapshots.SnapshotConflict` — `src/freehand/snapshots.py:55-55`
-- `snapshots.SnapshotConflict.__init__` — `src/freehand/snapshots.py:58-62`
-- `snapshots.SnapshotBlocked` — `src/freehand/snapshots.py:65-65`
-- `snapshots.SnapshotBlocked.__init__` — `src/freehand/snapshots.py:69-75`
-- `snapshots.store_for` — `src/freehand/snapshots.py:78-86`
-- `snapshots.ignores_case` — `src/freehand/snapshots.py:89-109`
-- `snapshots._at_root` — `src/freehand/snapshots.py:112-113`
-- `snapshots.CheckpointGate` — `src/freehand/snapshots.py:116-116`
-- `snapshots.CheckpointGate.__init__` — `src/freehand/snapshots.py:119-126`
-- `snapshots.CheckpointGate.wait` — `src/freehand/snapshots.py:128-143`
-- `snapshots.CheckpointGate.finish` — `src/freehand/snapshots.py:145-151`
-- `snapshots.warm_async` — `src/freehand/snapshots.py:154-176`
-- `snapshots.warm_async.run` — `src/freehand/snapshots.py:156-172`
-- `snapshots._Store` — `src/freehand/snapshots.py:179-179`
-- `snapshots._Store.__init__` — `src/freehand/snapshots.py:180-193`
-- `snapshots._Store._clear_stale_index_lock` — `src/freehand/snapshots.py:195-199`
-- `snapshots._Store._locked` — `src/freehand/snapshots.py:202-231`
-- `snapshots._Store._command` — `src/freehand/snapshots.py:233-243`
-- `snapshots._Store._batches` — `src/freehand/snapshots.py:245-249`
-- `snapshots._Store._checkout_plan` — `src/freehand/snapshots.py:251-256`
-- `snapshots._Store._check_expired` — `src/freehand/snapshots.py:258-261`
-- `snapshots._Store._git` — `src/freehand/snapshots.py:263-283`
-- `snapshots._Store._stage` — `src/freehand/snapshots.py:285-297`
-- `snapshots._Store._reuse_index` — `src/freehand/snapshots.py:299-313`
-- `snapshots._Store._borrow_objects` — `src/freehand/snapshots.py:315-329`
-- `snapshots._Store._has_commit` — `src/freehand/snapshots.py:331-337`
-- `snapshots._Store._skipped_paths` — `src/freehand/snapshots.py:339-366`
-- `snapshots.Snapshots` — `src/freehand/snapshots.py:369-369`
-- `snapshots.Snapshots.__init__` — `src/freehand/snapshots.py:370-375`
-- `snapshots.Snapshots.entries` — `src/freehand/snapshots.py:377-381`
-- `snapshots.Snapshots.has_checkpoint` — `src/freehand/snapshots.py:383-385`
-- `snapshots.Snapshots._checkpoint_index` — `src/freehand/snapshots.py:389-393`
-- `snapshots.Snapshots._save` — `src/freehand/snapshots.py:395-405`
-- `snapshots.Snapshots._commit` — `src/freehand/snapshots.py:407-411`
-- `snapshots.Snapshots.checkpoint_async` — `src/freehand/snapshots.py:413-440`
-- `snapshots.Snapshots.checkpoint_async.run` — `src/freehand/snapshots.py:421-433`
-- `snapshots.Snapshots.checkpoint` — `src/freehand/snapshots.py:442-472`
-- `snapshots.Snapshots.drop` — `src/freehand/snapshots.py:474-482`
-- `snapshots.Snapshots.finish` — `src/freehand/snapshots.py:484-491`
-- `snapshots.Snapshots.plan` — `src/freehand/snapshots.py:493-554`
-- `snapshots.Snapshots._in_the_way` — `src/freehand/snapshots.py:557-582`
-- `snapshots.Snapshots._tree` — `src/freehand/snapshots.py:584-593`
-- `snapshots.Snapshots._blob` — `src/freehand/snapshots.py:595-601`
-- `snapshots.Snapshots._text` — `src/freehand/snapshots.py:603-607`
-- `snapshots.Snapshots._merge` — `src/freehand/snapshots.py:609-623`
-- `snapshots.Snapshots.changes_since` — `src/freehand/snapshots.py:625-631`
-- `snapshots.Snapshots.diff` — `src/freehand/snapshots.py:633-659`
-- `snapshots.Snapshots._pairs` — `src/freehand/snapshots.py:662-664`
-- `snapshots.Snapshots.undo` — `src/freehand/snapshots.py:666-680`
-- `snapshots.Snapshots.preview_restore_to` — `src/freehand/snapshots.py:682-708`
-- `snapshots.Snapshots.restore_to` — `src/freehand/snapshots.py:710-722`
-- `snapshots.Snapshots._apply` — `src/freehand/snapshots.py:724-751`
-- `snapshots.Snapshots.restore_paths` — `src/freehand/snapshots.py:753-755`
-- `snapshots.Snapshots.restore_selected` — `src/freehand/snapshots.py:757-766`
-- `snapshots.Snapshots.restore` — `src/freehand/snapshots.py:768-771`
-- `snapshots.Snapshots._check_restore` — `src/freehand/snapshots.py:773-814`
-- `snapshots.Snapshots._check_restore.check` — `src/freehand/snapshots.py:775-784`
-- `snapshots.Snapshots._check_restore.unreadable` — `src/freehand/snapshots.py:786-787`
-- `snapshots.Snapshots._remove` — `src/freehand/snapshots.py:816-822`
-- `snapshots.Snapshots._clear_dir` — `src/freehand/snapshots.py:824-827`
-- `snapshots.Snapshots._restore` — `src/freehand/snapshots.py:829-850`
-- `snapshots._status` — `src/freehand/snapshots.py:853-855`
-- `snapshots._counts` — `src/freehand/snapshots.py:858-864`
-- `snapshots._literal` — `src/freehand/snapshots.py:867-870`
+- `session_search` — 模块（`src/freehand/session_search.py:1-149`）
+- `session_search.Session` — `src/freehand/session_search.py:16-16`
+- `session_search.Snapshot` — `src/freehand/session_search.py:17-17`
+- `session_search._stamp` — `src/freehand/session_search.py:20-25`
+- `session_search._messages` — `src/freehand/session_search.py:28-52`
+- `session_search._refresh` — `src/freehand/session_search.py:55-89`
+- `session_search._lines` — `src/freehand/session_search.py:92-109`
+- `session_search.Index` — `src/freehand/session_search.py:112-112`
+- `session_search.Index.__init__` — `src/freehand/session_search.py:113-117`
+- `session_search.Index._query` — `src/freehand/session_search.py:119-125`
+- `session_search.Index.lookup` — `src/freehand/session_search.py:127-144`
+- `session_search.Index.warm` — `src/freehand/session_search.py:146-149`
+
+## snapshot_gc.py（`src/freehand/snapshot_gc.py`，154 行）
+
+- `snapshot_gc` — 模块（`src/freehand/snapshot_gc.py:1-154`）
+- `snapshot_gc.DAY` — `src/freehand/snapshot_gc.py:15-15`
+- `snapshot_gc.PIN` — `src/freehand/snapshot_gc.py:16-16`
+- `snapshot_gc._live` — `src/freehand/snapshot_gc.py:19-50`
+- `snapshot_gc._temporaries` — `src/freehand/snapshot_gc.py:53-67`
+- `snapshot_gc.maintain` — `src/freehand/snapshot_gc.py:70-128`
+- `snapshot_gc.schedule` — `src/freehand/snapshot_gc.py:131-154`
+- `snapshot_gc.schedule.run` — `src/freehand/snapshot_gc.py:144-152`
+
+## snapshots.py（`src/freehand/snapshots.py`，1083 行）
+
+- `snapshots` — 模块（`src/freehand/snapshots.py:1-1083`）
+- `snapshots.TIMEOUT_S` — `src/freehand/snapshots.py:34-34`
+- `snapshots.TOOL_WAIT_BY_SYSTEM` — `src/freehand/snapshots.py:37-37`
+- `snapshots.TOOL_WAIT_S` — `src/freehand/snapshots.py:38-38`
+- `snapshots.SKIPPED` — `src/freehand/snapshots.py:39-39`
+- `snapshots.MAX_FILE_BYTES` — `src/freehand/snapshots.py:40-40`
+- `snapshots.MAX_TURN_BYTES` — `src/freehand/snapshots.py:41-41`
+- `snapshots.MIN_FREE_BYTES` — `src/freehand/snapshots.py:42-42`
+- `snapshots.MAX_CHECKPOINTS` — `src/freehand/snapshots.py:43-43`
+- `snapshots.RETENTION_DAYS` — `src/freehand/snapshots.py:44-44`
+- `snapshots.DOWNLOAD_SUFFIXES` — `src/freehand/snapshots.py:45-45`
+- `snapshots.ALWAYS_LEFT_OUT` — `src/freehand/snapshots.py:46-46`
+- `snapshots.GIT` — `src/freehand/snapshots.py:49-49`
+- `snapshots.LEFT_OUT` — `src/freehand/snapshots.py:50-50`
+- `snapshots.IDENTITY` — `src/freehand/snapshots.py:51-51`
+- `snapshots.SnapshotError` — `src/freehand/snapshots.py:54-54`
+- `snapshots.SnapshotLimit` — `src/freehand/snapshots.py:58-58`
+- `snapshots.SnapshotTimeout` — `src/freehand/snapshots.py:62-62`
+- `snapshots.SnapshotConflict` — `src/freehand/snapshots.py:66-66`
+- `snapshots.SnapshotConflict.__init__` — `src/freehand/snapshots.py:69-73`
+- `snapshots.SnapshotBlocked` — `src/freehand/snapshots.py:76-76`
+- `snapshots.SnapshotBlocked.__init__` — `src/freehand/snapshots.py:80-86`
+- `snapshots.store_for` — `src/freehand/snapshots.py:89-97`
+- `snapshots.ignores_case` — `src/freehand/snapshots.py:100-120`
+- `snapshots._at_root` — `src/freehand/snapshots.py:123-124`
+- `snapshots.CheckpointGate` — `src/freehand/snapshots.py:127-127`
+- `snapshots.CheckpointGate.__init__` — `src/freehand/snapshots.py:130-137`
+- `snapshots.CheckpointGate.wait` — `src/freehand/snapshots.py:139-154`
+- `snapshots.CheckpointGate.finish` — `src/freehand/snapshots.py:156-162`
+- `snapshots.warm_async` — `src/freehand/snapshots.py:165-192`
+- `snapshots.warm_async.run` — `src/freehand/snapshots.py:167-188`
+- `snapshots._Store` — `src/freehand/snapshots.py:195-195`
+- `snapshots._Store.__init__` — `src/freehand/snapshots.py:196-214`
+- `snapshots._Store._clear_stale_index_lock` — `src/freehand/snapshots.py:216-220`
+- `snapshots._Store._locked` — `src/freehand/snapshots.py:223-252`
+- `snapshots._Store._command` — `src/freehand/snapshots.py:254-264`
+- `snapshots._Store._batches` — `src/freehand/snapshots.py:266-270`
+- `snapshots._Store._checkout_plan` — `src/freehand/snapshots.py:272-277`
+- `snapshots._Store._check_expired` — `src/freehand/snapshots.py:279-282`
+- `snapshots._Store._git` — `src/freehand/snapshots.py:284-305`
+- `snapshots._Store._stage` — `src/freehand/snapshots.py:307-314`
+- `snapshots._Store._stage_changes` — `src/freehand/snapshots.py:316-425`
+- `snapshots._Store._copy_bounded` — `src/freehand/snapshots.py:427-445`
+- `snapshots._Store._upgrade_excludes` — `src/freehand/snapshots.py:447-458`
+- `snapshots._Store._seed_from_project` — `src/freehand/snapshots.py:460-470`
+- `snapshots._Store._borrow_objects` — `src/freehand/snapshots.py:472-486`
+- `snapshots._Store._nested_head` — `src/freehand/snapshots.py:488-494`
+- `snapshots._too_large` — `src/freehand/snapshots.py:497-502`
+- `snapshots.retained` — `src/freehand/snapshots.py:505-512`
+- `snapshots.Snapshots` — `src/freehand/snapshots.py:515-515`
+- `snapshots.Snapshots.__init__` — `src/freehand/snapshots.py:516-522`
+- `snapshots.Snapshots.entries` — `src/freehand/snapshots.py:524-528`
+- `snapshots.Snapshots.has_checkpoint` — `src/freehand/snapshots.py:530-532`
+- `snapshots.Snapshots._checkpoint_index` — `src/freehand/snapshots.py:536-540`
+- `snapshots.Snapshots._save` — `src/freehand/snapshots.py:542-552`
+- `snapshots.Snapshots._commit` — `src/freehand/snapshots.py:554-567`
+- `snapshots.Snapshots._ignored` — `src/freehand/snapshots.py:569-574`
+- `snapshots.Snapshots._left_out` — `src/freehand/snapshots.py:576-581`
+- `snapshots.Snapshots._was_left_out` — `src/freehand/snapshots.py:583-587`
+- `snapshots.Snapshots.checkpoint_async` — `src/freehand/snapshots.py:589-616`
+- `snapshots.Snapshots.checkpoint_async.run` — `src/freehand/snapshots.py:597-609`
+- `snapshots.Snapshots.checkpoint` — `src/freehand/snapshots.py:618-648`
+- `snapshots.Snapshots.drop` — `src/freehand/snapshots.py:650-658`
+- `snapshots.Snapshots.finish` — `src/freehand/snapshots.py:660-669`
+- `snapshots.Snapshots.plan` — `src/freehand/snapshots.py:671-739`
+- `snapshots.Snapshots._in_the_way` — `src/freehand/snapshots.py:742-767`
+- `snapshots.Snapshots._tree` — `src/freehand/snapshots.py:769-778`
+- `snapshots.Snapshots._blob` — `src/freehand/snapshots.py:780-786`
+- `snapshots.Snapshots._text` — `src/freehand/snapshots.py:788-792`
+- `snapshots.Snapshots._merge` — `src/freehand/snapshots.py:794-808`
+- `snapshots.Snapshots.changes_since` — `src/freehand/snapshots.py:810-815`
+- `snapshots.Snapshots._omitted_change` — `src/freehand/snapshots.py:817-819`
+- `snapshots.Snapshots._capture_end` — `src/freehand/snapshots.py:821-836`
+- `snapshots.Snapshots.diff` — `src/freehand/snapshots.py:838-870`
+- `snapshots.Snapshots._pairs` — `src/freehand/snapshots.py:873-875`
+- `snapshots.Snapshots.undo` — `src/freehand/snapshots.py:877-891`
+- `snapshots.Snapshots.preview_restore_to` — `src/freehand/snapshots.py:893-919`
+- `snapshots.Snapshots.restore_to` — `src/freehand/snapshots.py:921-934`
+- `snapshots.Snapshots._apply` — `src/freehand/snapshots.py:936-963`
+- `snapshots.Snapshots.restore_paths` — `src/freehand/snapshots.py:965-967`
+- `snapshots.Snapshots.restore_selected` — `src/freehand/snapshots.py:969-978`
+- `snapshots.Snapshots.restore` — `src/freehand/snapshots.py:980-983`
+- `snapshots.Snapshots._check_restore` — `src/freehand/snapshots.py:985-1033`
+- `snapshots.Snapshots._check_restore.check` — `src/freehand/snapshots.py:987-996`
+- `snapshots.Snapshots._check_restore.unreadable` — `src/freehand/snapshots.py:998-999`
+- `snapshots.Snapshots._remove` — `src/freehand/snapshots.py:1035-1041`
+- `snapshots.Snapshots._clear_dir` — `src/freehand/snapshots.py:1043-1046`
+- `snapshots.Snapshots._restore` — `src/freehand/snapshots.py:1048-1069`
+- `snapshots._status` — `src/freehand/snapshots.py:1072-1074`
+- `snapshots._counts` — `src/freehand/snapshots.py:1077-1083`
 
 ## stats.py（`src/freehand/stats.py`，151 行）
 
@@ -1653,9 +1777,16 @@
 - `terminals.Terminal.resize` — `src/freehand/terminals.py:129-138`
 - `terminals.Terminal.close` — `src/freehand/terminals.py:140-156`
 
-## tui.py（`src/freehand/tui.py`，2027 行）
+## tool_updates.py（`src/freehand/tool_updates.py`，67 行）
 
-- `tui` — 模块（`src/freehand/tui.py:1-2027`）
+- `tool_updates` — 模块（`src/freehand/tool_updates.py:1-67`）
+- `tool_updates.DIST` — `src/freehand/tool_updates.py:13-13`
+- `tool_updates.manager` — `src/freehand/tool_updates.py:16-40`
+- `tool_updates.upgrade` — `src/freehand/tool_updates.py:43-67`
+
+## tui.py（`src/freehand/tui.py`，2136 行）
+
+- `tui` — 模块（`src/freehand/tui.py:1-2136`）
 - `tui.Fragments` — `src/freehand/tui.py:52-52`
 - `tui.SHORTCUTS` — `src/freehand/tui.py:53-53`
 - `tui.MENU_ROWS` — `src/freehand/tui.py:59-59`
@@ -1732,149 +1863,158 @@
 - `tui.LogControl` — `src/freehand/tui.py:579-579`
 - `tui.LogControl.__init__` — `src/freehand/tui.py:580-581`
 - `tui.LogControl.create_content` — `src/freehand/tui.py:583-588`
-- `tui.LogControl.mouse_handler` — `src/freehand/tui.py:590-604`
-- `tui.LogControl.is_focusable` — `src/freehand/tui.py:606-607`
-- `tui.copy_to_clipboard` — `src/freehand/tui.py:610-626`
-- `tui.ShellMark` — `src/freehand/tui.py:629-629`
-- `tui.ShellMark.apply_transformation` — `src/freehand/tui.py:633-641`
-- `tui.default_editor` — `src/freehand/tui.py:644-648`
-- `tui.editor_command` — `src/freehand/tui.py:651-670`
-- `tui.InputBuffer` — `src/freehand/tui.py:673-673`
-- `tui.InputBuffer._restoring` — `src/freehand/tui.py:676-676`
-- `tui.InputBuffer.span` — `src/freehand/tui.py:678-684`
-- `tui.InputBuffer.set_document` — `src/freehand/tui.py:686-703`
-- `tui.InputBuffer.text` — `src/freehand/tui.py:706-707`
-- `tui.InputBuffer.restore_document` — `src/freehand/tui.py:709-711`
-- `tui.InputBuffer.insert_text` — `src/freehand/tui.py:713-723`
-- `tui.InputBuffer.paste_clipboard_data` — `src/freehand/tui.py:725-736`
-- `tui.InputBuffer.undo` — `src/freehand/tui.py:738-743`
-- `tui.InputBuffer.redo` — `src/freehand/tui.py:745-750`
-- `tui.InputBuffer.cut_tokens` — `src/freehand/tui.py:752-768`
-- `tui.InputBuffer.copy_selection` — `src/freehand/tui.py:770-775`
-- `tui.InputBuffer.delete_before_cursor` — `src/freehand/tui.py:777-783`
-- `tui.InputBuffer.delete` — `src/freehand/tui.py:785-791`
-- `tui.InputArea` — `src/freehand/tui.py:794-794`
-- `tui.InputArea.__init__` — `src/freehand/tui.py:797-838`
-- `tui.InputArea._animate` — `src/freehand/tui.py:840-847`
-- `tui.InputArea.read` — `src/freehand/tui.py:850-858`
-- `tui.InputArea.vim` — `src/freehand/tui.py:861-862`
-- `tui.InputArea.set_vim` — `src/freehand/tui.py:864-866`
-- `tui.InputArea.start_find` — `src/freehand/tui.py:869-876`
-- `tui.InputArea._find_changed` — `src/freehand/tui.py:878-881`
-- `tui.InputArea.step_find` — `src/freehand/tui.py:883-885`
-- `tui.InputArea.end_find` — `src/freehand/tui.py:887-895`
-- `tui.InputArea.edit_in_editor` — `src/freehand/tui.py:897-938`
-- `tui.InputArea.edit_in_editor.run` — `src/freehand/tui.py:914-922`
-- `tui.InputArea.edit_in_editor.edit` — `src/freehand/tui.py:924-937`
-- `tui.InputArea.play_slam` — `src/freehand/tui.py:940-957`
-- `tui.InputArea.play_slam.tick` — `src/freehand/tui.py:946-956`
-- `tui.InputArea.clear_input` — `src/freehand/tui.py:959-965`
-- `tui.InputArea.give_back` — `src/freehand/tui.py:967-978`
-- `tui.InputArea.give_back.put` — `src/freehand/tui.py:969-973`
-- `tui.InputArea.flash` — `src/freehand/tui.py:980-982`
-- `tui.InputArea.shell_mode` — `src/freehand/tui.py:984-985`
-- `tui.InputArea._text_changed` — `src/freehand/tui.py:987-990`
-- `tui.InputArea._suggest` — `src/freehand/tui.py:992-1012`
-- `tui.InputArea.menu_visible` — `src/freehand/tui.py:1014-1015`
-- `tui.InputArea._accept_menu` — `src/freehand/tui.py:1017-1024`
-- `tui.InputArea._submit` — `src/freehand/tui.py:1026-1035`
-- `tui.InputArea._placeholder` — `src/freehand/tui.py:1037-1044`
-- `tui.InputArea._pending_questions` — `src/freehand/tui.py:1047-1049`
-- `tui.InputArea._close_question` — `src/freehand/tui.py:1051-1053`
-- `tui.InputArea._question_text` — `src/freehand/tui.py:1055-1072`
-- `tui.InputArea._bindings` — `src/freehand/tui.py:1074-1402`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1085-1091`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1095-1096`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1100-1106`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1110-1123`
-- `tui.InputArea._bindings.token_operator` — `src/freehand/tui.py:1126-1157`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1167-1179`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1182-1187`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1190-1191`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1197-1202`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1206-1207`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1211-1212`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1215-1216`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1219-1220`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1224-1225`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1231-1234`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1237-1240`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1244-1246`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1249-1264`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1267-1270`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1274-1279`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1282-1295`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1298-1306`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1309-1311`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1314-1315`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1318-1319`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1322-1325`
+- `tui.LogControl.mouse_handler` — `src/freehand/tui.py:590-610`
+- `tui.LogControl._cell` — `src/freehand/tui.py:612-619`
+- `tui.LogControl.is_focusable` — `src/freehand/tui.py:621-622`
+- `tui.copy_to_clipboard` — `src/freehand/tui.py:625-641`
+- `tui.ShellMark` — `src/freehand/tui.py:644-644`
+- `tui.ShellMark.apply_transformation` — `src/freehand/tui.py:648-656`
+- `tui.default_editor` — `src/freehand/tui.py:659-663`
+- `tui.editor_command` — `src/freehand/tui.py:666-685`
+- `tui.InputBuffer` — `src/freehand/tui.py:688-688`
+- `tui.InputBuffer._restoring` — `src/freehand/tui.py:691-691`
+- `tui.InputBuffer.span` — `src/freehand/tui.py:693-699`
+- `tui.InputBuffer.set_document` — `src/freehand/tui.py:701-718`
+- `tui.InputBuffer.text` — `src/freehand/tui.py:721-722`
+- `tui.InputBuffer.restore_document` — `src/freehand/tui.py:724-726`
+- `tui.InputBuffer.insert_text` — `src/freehand/tui.py:728-738`
+- `tui.InputBuffer.paste_clipboard_data` — `src/freehand/tui.py:740-751`
+- `tui.InputBuffer.undo` — `src/freehand/tui.py:753-758`
+- `tui.InputBuffer.redo` — `src/freehand/tui.py:760-765`
+- `tui.InputBuffer.cut_tokens` — `src/freehand/tui.py:767-783`
+- `tui.InputBuffer.copy_selection` — `src/freehand/tui.py:785-790`
+- `tui.InputBuffer.delete_before_cursor` — `src/freehand/tui.py:792-798`
+- `tui.InputBuffer.delete` — `src/freehand/tui.py:800-806`
+- `tui.InputArea` — `src/freehand/tui.py:809-809`
+- `tui.InputArea.__init__` — `src/freehand/tui.py:812-856`
+- `tui.InputArea._animate` — `src/freehand/tui.py:858-865`
+- `tui.InputArea.read` — `src/freehand/tui.py:868-876`
+- `tui.InputArea.vim` — `src/freehand/tui.py:879-880`
+- `tui.InputArea.set_vim` — `src/freehand/tui.py:882-884`
+- `tui.InputArea.start_find` — `src/freehand/tui.py:887-894`
+- `tui.InputArea._find_changed` — `src/freehand/tui.py:896-899`
+- `tui.InputArea.step_find` — `src/freehand/tui.py:901-903`
+- `tui.InputArea.end_find` — `src/freehand/tui.py:905-913`
+- `tui.InputArea.edit_in_editor` — `src/freehand/tui.py:915-956`
+- `tui.InputArea.edit_in_editor.run` — `src/freehand/tui.py:932-940`
+- `tui.InputArea.edit_in_editor.edit` — `src/freehand/tui.py:942-955`
+- `tui.InputArea.play_slam` — `src/freehand/tui.py:958-975`
+- `tui.InputArea.play_slam.tick` — `src/freehand/tui.py:964-974`
+- `tui.InputArea.clear_input` — `src/freehand/tui.py:977-983`
+- `tui.InputArea.give_back` — `src/freehand/tui.py:985-996`
+- `tui.InputArea.give_back.put` — `src/freehand/tui.py:987-991`
+- `tui.InputArea.flash` — `src/freehand/tui.py:998-1000`
+- `tui.InputArea.shell_mode` — `src/freehand/tui.py:1002-1003`
+- `tui.InputArea._text_changed` — `src/freehand/tui.py:1005-1008`
+- `tui.InputArea._suggest` — `src/freehand/tui.py:1010-1030`
+- `tui.InputArea.menu_visible` — `src/freehand/tui.py:1032-1033`
+- `tui.InputArea._accept_menu` — `src/freehand/tui.py:1035-1042`
+- `tui.InputArea._submit` — `src/freehand/tui.py:1044-1053`
+- `tui.InputArea._placeholder` — `src/freehand/tui.py:1055-1062`
+- `tui.InputArea._pending_questions` — `src/freehand/tui.py:1065-1067`
+- `tui.InputArea._answer_changed` — `src/freehand/tui.py:1069-1072`
+- `tui.InputArea._sync_question` — `src/freehand/tui.py:1074-1080`
+- `tui.InputArea._close_question` — `src/freehand/tui.py:1082-1084`
+- `tui.InputArea._drafts` — `src/freehand/tui.py:1086-1092`
+- `tui.InputArea._open_question` — `src/freehand/tui.py:1094-1098`
+- `tui.InputArea._show_question` — `src/freehand/tui.py:1100-1102`
+- `tui.InputArea._picked` — `src/freehand/tui.py:1104-1107`
+- `tui.InputArea._question_text` — `src/freehand/tui.py:1109-1156`
+- `tui.InputArea._bindings` — `src/freehand/tui.py:1158-1506`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1169-1172`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1176-1177`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1181-1187`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1198-1202`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1206-1222`
+- `tui.InputArea._bindings.token_operator` — `src/freehand/tui.py:1225-1256`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1266-1278`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1281-1286`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1289-1290`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1296-1306`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1310-1311`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1315-1316`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1319-1320`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1323-1324`
 - `tui.InputArea._bindings._` — `src/freehand/tui.py:1328-1329`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1332-1334`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1337-1341`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1344-1348`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1352-1353`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1357-1359`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1363-1365`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1369-1370`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1377-1379`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1384-1386`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1389-1390`
-- `tui.InputArea._bindings._` — `src/freehand/tui.py:1393-1400`
-- `tui.InputArea._layout` — `src/freehand/tui.py:1405-1453`
-- `tui.InputArea._layout.prefix` — `src/freehand/tui.py:1409-1412`
-- `tui.InputArea._layout.placeholder` — `src/freehand/tui.py:1414-1417`
-- `tui.InputArea._width` — `src/freehand/tui.py:1455-1459`
-- `tui.InputArea._menu` — `src/freehand/tui.py:1461-1481`
-- `tui.InputArea._help` — `src/freehand/tui.py:1483-1512`
-- `tui.InputArea._hints` — `src/freehand/tui.py:1514-1528`
-- `tui.InputArea._status_line` — `src/freehand/tui.py:1530-1534`
-- `tui.InputArea._status_row` — `src/freehand/tui.py:1536-1543`
-- `tui.InputArea._footer` — `src/freehand/tui.py:1545-1586`
-- `tui.InputArea._footer.build` — `src/freehand/tui.py:1561-1571`
-- `tui.InputArea._stage` — `src/freehand/tui.py:1588-1597`
-- `tui.PICKER_ROWS` — `src/freehand/tui.py:1601-1601`
-- `tui.PICKER_SHORT` — `src/freehand/tui.py:1602-1602`
-- `tui.PICKER_LABEL` — `src/freehand/tui.py:1603-1603`
-- `tui.wrap` — `src/freehand/tui.py:1606-1621`
-- `tui.tab_line` — `src/freehand/tui.py:1624-1640`
-- `tui.picker_body` — `src/freehand/tui.py:1643-1711`
-- `tui._modal` — `src/freehand/tui.py:1714-1730`
-- `tui._modal._` — `src/freehand/tui.py:1718-1719`
-- `tui._columns` — `src/freehand/tui.py:1733-1737`
-- `tui.select` — `src/freehand/tui.py:1740-1871`
-- `tui.select.here` — `src/freehand/tui.py:1759-1760`
-- `tui.select.offered` — `src/freehand/tui.py:1762-1764`
-- `tui.select.every` — `src/freehand/tui.py:1766-1774`
-- `tui.select.shown` — `src/freehand/tui.py:1776-1783`
-- `tui.select.body` — `src/freehand/tui.py:1785-1796`
-- `tui.select.turn` — `src/freehand/tui.py:1800-1806`
-- `tui.select.move` — `src/freehand/tui.py:1814-1818`
-- `tui.select._` — `src/freehand/tui.py:1828-1832`
-- `tui.select._` — `src/freehand/tui.py:1843-1844`
-- `tui.select._` — `src/freehand/tui.py:1850-1854`
-- `tui.confirm` — `src/freehand/tui.py:1874-1876`
-- `tui.secret` — `src/freehand/tui.py:1879-1883`
-- `tui.ask` — `src/freehand/tui.py:1886-1931`
-- `tui.ask.head` — `src/freehand/tui.py:1892-1896`
-- `tui.ask.foot` — `src/freehand/tui.py:1898-1900`
-- `tui.ask._` — `src/freehand/tui.py:1905-1907`
-- `tui.ask._` — `src/freehand/tui.py:1913-1914`
-- `tui.ask._` — `src/freehand/tui.py:1917-1919`
-- `tui.TAIL_LINES` — `src/freehand/tui.py:1934-1934`
-- `tui.wait` — `src/freehand/tui.py:1937-2002`
-- `tui.wait.body` — `src/freehand/tui.py:1947-1961`
-- `tui.wait._` — `src/freehand/tui.py:1968-1969`
-- `tui.wait._` — `src/freehand/tui.py:1972-1973`
-- `tui.wait.finish` — `src/freehand/tui.py:1978-1980`
-- `tui.wait.run` — `src/freehand/tui.py:1982-1991`
-- `tui._rows` — `src/freehand/tui.py:2005-2009`
-- `tui.ago` — `src/freehand/tui.py:2012-2022`
-- `tui.duration` — `src/freehand/tui.py:2025-2027`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1335-1338`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1341-1344`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1348-1350`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1353-1368`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1371-1374`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1378-1383`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1386-1399`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1402-1410`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1413-1415`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1418-1419`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1422-1423`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1426-1429`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1432-1433`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1436-1438`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1441-1445`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1448-1452`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1456-1457`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1461-1463`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1467-1469`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1473-1474`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1481-1483`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1488-1490`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1493-1494`
+- `tui.InputArea._bindings._` — `src/freehand/tui.py:1497-1504`
+- `tui.InputArea._layout` — `src/freehand/tui.py:1509-1562`
+- `tui.InputArea._layout.prefix` — `src/freehand/tui.py:1513-1516`
+- `tui.InputArea._layout.placeholder` — `src/freehand/tui.py:1518-1521`
+- `tui.InputArea._layout.answer_placeholder` — `src/freehand/tui.py:1532-1534`
+- `tui.InputArea._width` — `src/freehand/tui.py:1564-1568`
+- `tui.InputArea._menu` — `src/freehand/tui.py:1570-1590`
+- `tui.InputArea._help` — `src/freehand/tui.py:1592-1621`
+- `tui.InputArea._hints` — `src/freehand/tui.py:1623-1637`
+- `tui.InputArea._status_line` — `src/freehand/tui.py:1639-1643`
+- `tui.InputArea._status_row` — `src/freehand/tui.py:1645-1652`
+- `tui.InputArea._footer` — `src/freehand/tui.py:1654-1695`
+- `tui.InputArea._footer.build` — `src/freehand/tui.py:1670-1680`
+- `tui.InputArea._stage` — `src/freehand/tui.py:1697-1706`
+- `tui.PICKER_ROWS` — `src/freehand/tui.py:1710-1710`
+- `tui.PICKER_SHORT` — `src/freehand/tui.py:1711-1711`
+- `tui.PICKER_LABEL` — `src/freehand/tui.py:1712-1712`
+- `tui.wrap` — `src/freehand/tui.py:1715-1730`
+- `tui.tab_line` — `src/freehand/tui.py:1733-1749`
+- `tui.picker_body` — `src/freehand/tui.py:1752-1820`
+- `tui._modal` — `src/freehand/tui.py:1823-1839`
+- `tui._modal._` — `src/freehand/tui.py:1827-1828`
+- `tui._columns` — `src/freehand/tui.py:1842-1846`
+- `tui.select` — `src/freehand/tui.py:1849-1980`
+- `tui.select.here` — `src/freehand/tui.py:1868-1869`
+- `tui.select.offered` — `src/freehand/tui.py:1871-1873`
+- `tui.select.every` — `src/freehand/tui.py:1875-1883`
+- `tui.select.shown` — `src/freehand/tui.py:1885-1892`
+- `tui.select.body` — `src/freehand/tui.py:1894-1905`
+- `tui.select.turn` — `src/freehand/tui.py:1909-1915`
+- `tui.select.move` — `src/freehand/tui.py:1923-1927`
+- `tui.select._` — `src/freehand/tui.py:1937-1941`
+- `tui.select._` — `src/freehand/tui.py:1952-1953`
+- `tui.select._` — `src/freehand/tui.py:1959-1963`
+- `tui.confirm` — `src/freehand/tui.py:1983-1985`
+- `tui.secret` — `src/freehand/tui.py:1988-1992`
+- `tui.ask` — `src/freehand/tui.py:1995-2040`
+- `tui.ask.head` — `src/freehand/tui.py:2001-2005`
+- `tui.ask.foot` — `src/freehand/tui.py:2007-2009`
+- `tui.ask._` — `src/freehand/tui.py:2014-2016`
+- `tui.ask._` — `src/freehand/tui.py:2022-2023`
+- `tui.ask._` — `src/freehand/tui.py:2026-2028`
+- `tui.TAIL_LINES` — `src/freehand/tui.py:2043-2043`
+- `tui.wait` — `src/freehand/tui.py:2046-2111`
+- `tui.wait.body` — `src/freehand/tui.py:2056-2070`
+- `tui.wait._` — `src/freehand/tui.py:2077-2078`
+- `tui.wait._` — `src/freehand/tui.py:2081-2082`
+- `tui.wait.finish` — `src/freehand/tui.py:2087-2089`
+- `tui.wait.run` — `src/freehand/tui.py:2091-2100`
+- `tui._rows` — `src/freehand/tui.py:2114-2118`
+- `tui.ago` — `src/freehand/tui.py:2121-2131`
+- `tui.duration` — `src/freehand/tui.py:2134-2136`
 
-## ui.py（`src/freehand/ui.py`，3709 行）
+## ui.py（`src/freehand/ui.py`，3861 行）
 
-- `ui` — 模块（`src/freehand/ui.py:1-3709`）
+- `ui` — 模块（`src/freehand/ui.py:1-3861`）
 - `ui.EFFORTS` — `src/freehand/ui.py:52-52`
 - `ui.COMMAND_GROUPS` — `src/freehand/ui.py:54-54`
 - `ui.COMMANDS` — `src/freehand/ui.py:89-89`
@@ -1950,206 +2090,216 @@
 - `ui.tail_lines` — `src/freehand/ui.py:499-504`
 - `ui._rich_wrap` — `src/freehand/ui.py:507-507`
 - `ui._wrap` — `src/freehand/ui.py:510-537`
-- `ui.gutter` — `src/freehand/ui.py:543-569`
-- `ui._shaded` — `src/freehand/ui.py:572-574`
-- `ui.shimmer` — `src/freehand/ui.py:577-579`
-- `ui.Spinner` — `src/freehand/ui.py:583-583`
-- `ui.Spinner.__init__` — `src/freehand/ui.py:586-594`
-- `ui.Spinner.start` — `src/freehand/ui.py:596-611`
-- `ui.Spinner.start.spin` — `src/freehand/ui.py:603-609`
-- `ui.Spinner.stop` — `src/freehand/ui.py:613-620`
-- `ui.Renderer` — `src/freehand/ui.py:623-623`
-- `ui.Renderer.THINKING` — `src/freehand/ui.py:627-627`
-- `ui.Renderer.TITLE` — `src/freehand/ui.py:628-628`
-- `ui.Renderer.__init__` — `src/freehand/ui.py:630-664`
-- `ui.Renderer.paint_spinner` — `src/freehand/ui.py:666-670`
-- `ui.Renderer.doing` — `src/freehand/ui.py:672-685`
-- `ui.Renderer.live_tail` — `src/freehand/ui.py:687-706`
-- `ui.Renderer.output_so_far` — `src/freehand/ui.py:708-715`
-- `ui.Renderer.set_theme` — `src/freehand/ui.py:717-725`
-- `ui.Renderer.gap` — `src/freehand/ui.py:728-737`
-- `ui.Renderer.close_turn` — `src/freehand/ui.py:739-744`
-- `ui.Renderer.lead` — `src/freehand/ui.py:746-748`
-- `ui.Renderer.threaded` — `src/freehand/ui.py:750-753`
-- `ui.Renderer.fit` — `src/freehand/ui.py:755-756`
-- `ui.Renderer.rel` — `src/freehand/ui.py:758-763`
-- `ui.Renderer.elbow` — `src/freehand/ui.py:765-771`
-- `ui.Renderer.close_line` — `src/freehand/ui.py:774-780`
-- `ui.Renderer.flush_md` — `src/freehand/ui.py:782-786`
-- `ui.Renderer.reply` — `src/freehand/ui.py:788-800`
-- `ui.Renderer.write` — `src/freehand/ui.py:802-816`
-- `ui.Renderer.emit` — `src/freehand/ui.py:818-836`
-- `ui.Renderer.retry` — `src/freehand/ui.py:838-873`
-- `ui.Renderer.__call__` — `src/freehand/ui.py:875-923`
-- `ui.Renderer.find_title` — `src/freehand/ui.py:925-935`
-- `ui.Renderer.settle` — `src/freehand/ui.py:937-954`
-- `ui.Renderer.user` — `src/freehand/ui.py:957-974`
-- `ui.Renderer.user.band_` — `src/freehand/ui.py:967-972`
-- `ui.Renderer.command` — `src/freehand/ui.py:976-981`
-- `ui.Renderer.shell` — `src/freehand/ui.py:983-992`
-- `ui.Renderer.info` — `src/freehand/ui.py:994-999`
-- `ui.Renderer.notice` — `src/freehand/ui.py:1001-1004`
-- `ui.Renderer.interrupted` — `src/freehand/ui.py:1006-1012`
-- `ui.Renderer.header_parts` — `src/freehand/ui.py:1015-1031`
-- `ui.Renderer.header` — `src/freehand/ui.py:1033-1046`
-- `ui.Renderer.tool_start` — `src/freehand/ui.py:1048-1071`
-- `ui.Renderer.tool_end` — `src/freehand/ui.py:1073-1100`
-- `ui.Renderer.end_group` — `src/freehand/ui.py:1102-1111`
-- `ui.Renderer.group_text` — `src/freehand/ui.py:1113-1139`
-- `ui.Renderer.failure` — `src/freehand/ui.py:1141-1151`
-- `ui.Renderer.group_detail` — `src/freehand/ui.py:1153-1181`
-- `ui.Renderer.result` — `src/freehand/ui.py:1183-1187`
-- `ui.Renderer.output_lines` — `src/freehand/ui.py:1189-1203`
-- `ui.Renderer.output_lines.build` — `src/freehand/ui.py:1196-1202`
-- `ui.Renderer.expand_last` — `src/freehand/ui.py:1205-1212`
-- `ui.Renderer.context_edit` — `src/freehand/ui.py:1214-1223`
-- `ui.Renderer.images_viewed` — `src/freehand/ui.py:1225-1232`
-- `ui.Renderer.cut_note` — `src/freehand/ui.py:1235-1237`
-- `ui.Renderer.replay` — `src/freehand/ui.py:1239-1286`
-- `ui.said_item` — `src/freehand/ui.py:1290-1299`
-- `ui.Interactive` — `src/freehand/ui.py:1302-1302`
-- `ui.Interactive.BUSY_OK` — `src/freehand/ui.py:1306-1306`
-- `ui.Interactive.__init__` — `src/freehand/ui.py:1309-1367`
-- `ui.Interactive.end_session` — `src/freehand/ui.py:1369-1370`
-- `ui.Interactive.open` — `src/freehand/ui.py:1372-1397`
-- `ui.Interactive.observe` — `src/freehand/ui.py:1399-1418`
-- `ui.Interactive.context_edited` — `src/freehand/ui.py:1420-1436`
-- `ui.Interactive.release` — `src/freehand/ui.py:1438-1444`
-- `ui.Interactive.wait_stage` — `src/freehand/ui.py:1446-1452`
-- `ui.Interactive.style` — `src/freehand/ui.py:1455-1456`
-- `ui.Interactive.apply_theme` — `src/freehand/ui.py:1458-1470`
-- `ui.Interactive.terminal_appearance` — `src/freehand/ui.py:1472-1475`
-- `ui.Interactive.activity` — `src/freehand/ui.py:1478-1517`
-- `ui.Interactive.palette` — `src/freehand/ui.py:1520-1521`
-- `ui.Interactive.context_level` — `src/freehand/ui.py:1523-1526`
-- `ui.Interactive.footer_parts` — `src/freehand/ui.py:1528-1530`
-- `ui.Interactive.status_payload` — `src/freehand/ui.py:1532-1551`
-- `ui.Interactive.status_line_text` — `src/freehand/ui.py:1553-1555`
-- `ui.Interactive.interrupt` — `src/freehand/ui.py:1557-1562`
-- `ui.Interactive._wait_snapshot` — `src/freehand/ui.py:1564-1567`
-- `ui.Interactive.add_image` — `src/freehand/ui.py:1569-1577`
-- `ui.Interactive.expand_pastes` — `src/freehand/ui.py:1579-1582`
-- `ui.Interactive.for_history` — `src/freehand/ui.py:1584-1590`
-- `ui.Interactive.paste_image` — `src/freehand/ui.py:1592-1599`
-- `ui.Interactive.on_paste` — `src/freehand/ui.py:1601-1613`
-- `ui.Interactive.expand_last` — `src/freehand/ui.py:1615-1628`
-- `ui.Interactive.flash` — `src/freehand/ui.py:1630-1632`
-- `ui.Interactive.file_project` — `src/freehand/ui.py:1635-1637`
-- `ui.Interactive.make_prompt` — `src/freehand/ui.py:1639-1648`
-- `ui.Interactive.banner` — `src/freehand/ui.py:1650-1664`
-- `ui.Interactive.print_banner` — `src/freehand/ui.py:1666-1684`
-- `ui.Interactive.replay` — `src/freehand/ui.py:1686-1719`
-- `ui.Interactive.replay.close` — `src/freehand/ui.py:1701-1704`
-- `ui.Interactive.refresh_models_later` — `src/freehand/ui.py:1721-1731`
-- `ui.Interactive.refresh_models_later.work` — `src/freehand/ui.py:1722-1730`
-- `ui.Interactive.run` — `src/freehand/ui.py:1733-1774`
-- `ui.Interactive.goodbye` — `src/freehand/ui.py:1776-1782`
-- `ui.Interactive.follow_output` — `src/freehand/ui.py:1784-1792`
-- `ui.Interactive.loop` — `src/freehand/ui.py:1794-1840`
-- `ui.Interactive.compose` — `src/freehand/ui.py:1842-1868`
-- `ui.Interactive.handle` — `src/freehand/ui.py:1870-1932`
-- `ui.Interactive.shell` — `src/freehand/ui.py:1934-1976`
-- `ui.Interactive.trusted` — `src/freehand/ui.py:1978-1980`
-- `ui.Interactive.menu_commands` — `src/freehand/ui.py:1982-1990`
-- `ui.Interactive.send_answer` — `src/freehand/ui.py:1992-1999`
-- `ui.Interactive.start_turn` — `src/freehand/ui.py:2001-2039`
-- `ui.Interactive.start_turn.finish` — `src/freehand/ui.py:2008-2012`
-- `ui.Interactive.start_turn.work` — `src/freehand/ui.py:2014-2036`
-- `ui.Interactive.return_pending` — `src/freehand/ui.py:2041-2059`
-- `ui.Interactive.search_history` — `src/freehand/ui.py:2061-2074`
-- `ui.Interactive.take_back` — `src/freehand/ui.py:2076-2082`
-- `ui.Interactive.notify` — `src/freehand/ui.py:2084-2095`
-- `ui.Interactive.refresh` — `src/freehand/ui.py:2097-2101`
-- `ui.Interactive.send` — `src/freehand/ui.py:2103-2192`
-- `ui.Interactive.send.record` — `src/freehand/ui.py:2108-2111`
-- `ui.Interactive.send.stopped` — `src/freehand/ui.py:2126-2138`
-- `ui.Interactive.set_session_config` — `src/freehand/ui.py:2195-2200`
-- `ui.Interactive.set_config` — `src/freehand/ui.py:2202-2206`
-- `ui.Interactive.select` — `src/freehand/ui.py:2208-2215`
-- `ui.Interactive.secret` — `src/freehand/ui.py:2217-2224`
-- `ui.Interactive.wait` — `src/freehand/ui.py:2226-2234`
-- `ui.Interactive.ask` — `src/freehand/ui.py:2236-2242`
-- `ui.Interactive.say` — `src/freehand/ui.py:2244-2245`
-- `ui.Interactive.messages` — `src/freehand/ui.py:2248-2253`
-- `ui.Interactive.save_messages` — `src/freehand/ui.py:2255-2256`
-- `ui.Interactive.cut_point` — `src/freehand/ui.py:2258-2267`
-- `ui.Interactive.rewind` — `src/freehand/ui.py:2269-2342`
-- `ui.Interactive.redraw_conversation` — `src/freehand/ui.py:2344-2355`
-- `ui.Interactive.finish_snapshot` — `src/freehand/ui.py:2357-2364`
-- `ui.Interactive.overwrite_ok` — `src/freehand/ui.py:2366-2371`
-- `ui.Interactive.put_back` — `src/freehand/ui.py:2373-2391`
-- `ui.Interactive.undo` — `src/freehand/ui.py:2393-2437`
-- `ui.Interactive.help` — `src/freehand/ui.py:2439-2467`
-- `ui.Interactive.help.build` — `src/freehand/ui.py:2441-2466`
-- `ui.Interactive.credentials` — `src/freehand/ui.py:2469-2490`
-- `ui.Interactive.status` — `src/freehand/ui.py:2492-2514`
-- `ui.Interactive.additional_directory` — `src/freehand/ui.py:2516-2541`
-- `ui.Interactive.command` — `src/freehand/ui.py:2543-2781`
-- `ui.Interactive.permissions` — `src/freehand/ui.py:2783-2785`
-- `ui.Interactive.login` — `src/freehand/ui.py:2788-2837`
-- `ui.Interactive.login_chatgpt` — `src/freehand/ui.py:2839-2872`
-- `ui.Interactive.login_chatgpt.notify` — `src/freehand/ui.py:2843-2852`
-- `ui.Interactive.ask_places` — `src/freehand/ui.py:2874-2890`
-- `ui.Interactive.login_google` — `src/freehand/ui.py:2892-2907`
-- `ui.Interactive.login_key` — `src/freehand/ui.py:2909-2946`
-- `ui.Interactive.adopt_credentials` — `src/freehand/ui.py:2948-2963`
-- `ui.Interactive.logout` — `src/freehand/ui.py:2965-2999`
-- `ui.Interactive.mcp` — `src/freehand/ui.py:3002-3041`
-- `ui.Interactive.mcp.ask` — `src/freehand/ui.py:3024-3026`
-- `ui.Interactive.diff` — `src/freehand/ui.py:3043-3071`
-- `ui.Interactive.replies` — `src/freehand/ui.py:3073-3080`
-- `ui.Interactive.copy` — `src/freehand/ui.py:3082-3115`
-- `ui.Interactive.forget_inputs` — `src/freehand/ui.py:3117-3120`
-- `ui.Interactive.start_over` — `src/freehand/ui.py:3122-3144`
-- `ui.Interactive.fork` — `src/freehand/ui.py:3146-3159`
-- `ui.Interactive.resume` — `src/freehand/ui.py:3161-3211`
-- `ui.Interactive.models` — `src/freehand/ui.py:3213-3235`
-- `ui.Interactive.other_connection_models` — `src/freehand/ui.py:3237-3280`
-- `ui.Interactive.other_connection_models.fetch` — `src/freehand/ui.py:3245-3254`
-- `ui.Interactive.other_connection_models.fetch_all` — `src/freehand/ui.py:3256-3277`
-- `ui.Interactive.move_connection` — `src/freehand/ui.py:3282-3303`
-- `ui.Interactive.switch_connection` — `src/freehand/ui.py:3305-3333`
-- `ui.label_text` — `src/freehand/ui.py:3336-3340`
-- `ui.urlparse_host` — `src/freehand/ui.py:3343-3345`
-- `ui.MODELS_FRESH_S` — `src/freehand/ui.py:3350-3350`
-- `ui.WARM` — `src/freehand/ui.py:3351-3351`
-- `ui._models_seen` — `src/freehand/ui.py:3352-3352`
-- `ui._models_warming` — `src/freehand/ui.py:3353-3353`
-- `ui._models_lock` — `src/freehand/ui.py:3354-3354`
-- `ui.models_key` — `src/freehand/ui.py:3357-3363`
-- `ui.models_scope` — `src/freehand/ui.py:3366-3369`
-- `ui.list_models` — `src/freehand/ui.py:3372-3378`
-- `ui.effort_label` — `src/freehand/ui.py:3381-3385`
-- `ui.efforts_text` — `src/freehand/ui.py:3388-3390`
-- `ui.standard_prices` — `src/freehand/ui.py:3393-3418`
-- `ui.standard_prices.amount` — `src/freehand/ui.py:3401-3404`
-- `ui.price_hint` — `src/freehand/ui.py:3421-3425`
-- `ui.models_reply` — `src/freehand/ui.py:3428-3436`
-- `ui.models_now` — `src/freehand/ui.py:3439-3445`
-- `ui.offered_models` — `src/freehand/ui.py:3448-3451`
-- `ui.warm_models` — `src/freehand/ui.py:3454-3471`
-- `ui.warm_models.fetch` — `src/freehand/ui.py:3463-3470`
-- `ui._fetch_models` — `src/freehand/ui.py:3474-3502`
-- `ui.discard` — `src/freehand/ui.py:3505-3511`
-- `ui.file_changes` — `src/freehand/ui.py:3514-3519`
-- `ui.diff_view` — `src/freehand/ui.py:3522-3569`
-- `ui.code_blocks` — `src/freehand/ui.py:3572-3575`
-- `ui.session_rows` — `src/freehand/ui.py:3578-3593`
-- `ui.JsonEvents` — `src/freehand/ui.py:3596-3596`
-- `ui.JsonEvents.STREAM` — `src/freehand/ui.py:3599-3599`
-- `ui.JsonEvents.__init__` — `src/freehand/ui.py:3601-3602`
-- `ui.JsonEvents.emit` — `src/freehand/ui.py:3604-3606`
-- `ui.JsonEvents.__call__` — `src/freehand/ui.py:3608-3622`
-- `ui.JsonEvents.close_line` — `src/freehand/ui.py:3624-3625`
-- `ui.JsonEvents.settle` — `src/freehand/ui.py:3627-3628`
-- `ui.JSON_SCHEMA` — `src/freehand/ui.py:3631-3631`
-- `ui.run_headless` — `src/freehand/ui.py:3634-3709`
-- `ui.run_headless.startup_error` — `src/freehand/ui.py:3656-3661`
-- `ui.run_headless.stopped` — `src/freehand/ui.py:3663-3670`
+- `ui.banded` — `src/freehand/ui.py:543-549`
+- `ui.REPLY` — `src/freehand/ui.py:552-552`
+- `ui.Answered` — `src/freehand/ui.py:555-555`
+- `ui.Answered.__init__` — `src/freehand/ui.py:559-560`
+- `ui.Answered.__rich_console__` — `src/freehand/ui.py:562-573`
+- `ui.reply_pairs` — `src/freehand/ui.py:576-601`
+- `ui.gutter` — `src/freehand/ui.py:604-630`
+- `ui._shaded` — `src/freehand/ui.py:633-635`
+- `ui.shimmer` — `src/freehand/ui.py:638-640`
+- `ui.Spinner` — `src/freehand/ui.py:644-644`
+- `ui.Spinner.__init__` — `src/freehand/ui.py:647-655`
+- `ui.Spinner.start` — `src/freehand/ui.py:657-672`
+- `ui.Spinner.start.spin` — `src/freehand/ui.py:664-670`
+- `ui.Spinner.stop` — `src/freehand/ui.py:674-681`
+- `ui.Renderer` — `src/freehand/ui.py:684-684`
+- `ui.Renderer.THINKING` — `src/freehand/ui.py:688-688`
+- `ui.Renderer.TITLE` — `src/freehand/ui.py:689-689`
+- `ui.Renderer.__init__` — `src/freehand/ui.py:691-727`
+- `ui.Renderer.paint_spinner` — `src/freehand/ui.py:729-733`
+- `ui.Renderer.doing` — `src/freehand/ui.py:735-748`
+- `ui.Renderer.live_tail` — `src/freehand/ui.py:750-769`
+- `ui.Renderer.output_so_far` — `src/freehand/ui.py:771-778`
+- `ui.Renderer.set_theme` — `src/freehand/ui.py:780-788`
+- `ui.Renderer.gap` — `src/freehand/ui.py:791-800`
+- `ui.Renderer.close_turn` — `src/freehand/ui.py:802-807`
+- `ui.Renderer.lead` — `src/freehand/ui.py:809-811`
+- `ui.Renderer.threaded` — `src/freehand/ui.py:813-816`
+- `ui.Renderer.fit` — `src/freehand/ui.py:818-819`
+- `ui.Renderer.rel` — `src/freehand/ui.py:821-826`
+- `ui.Renderer.elbow` — `src/freehand/ui.py:828-834`
+- `ui.Renderer.close_line` — `src/freehand/ui.py:837-843`
+- `ui.Renderer.flush_md` — `src/freehand/ui.py:845-849`
+- `ui.Renderer.reply` — `src/freehand/ui.py:851-863`
+- `ui.Renderer.write` — `src/freehand/ui.py:865-879`
+- `ui.Renderer.emit` — `src/freehand/ui.py:881-899`
+- `ui.Renderer.retry` — `src/freehand/ui.py:901-936`
+- `ui.Renderer.__call__` — `src/freehand/ui.py:938-986`
+- `ui.Renderer.find_title` — `src/freehand/ui.py:988-998`
+- `ui.Renderer.settle` — `src/freehand/ui.py:1000-1017`
+- `ui.Renderer.user` — `src/freehand/ui.py:1020-1043`
+- `ui.Renderer.command` — `src/freehand/ui.py:1045-1050`
+- `ui.Renderer.shell` — `src/freehand/ui.py:1052-1061`
+- `ui.Renderer.info` — `src/freehand/ui.py:1063-1068`
+- `ui.Renderer.notice` — `src/freehand/ui.py:1070-1073`
+- `ui.Renderer.exchange` — `src/freehand/ui.py:1075-1101`
+- `ui.Renderer.interrupted` — `src/freehand/ui.py:1103-1109`
+- `ui.Renderer.header_parts` — `src/freehand/ui.py:1112-1128`
+- `ui.Renderer.header` — `src/freehand/ui.py:1130-1143`
+- `ui.Renderer.tool_start` — `src/freehand/ui.py:1145-1168`
+- `ui.Renderer.tool_end` — `src/freehand/ui.py:1170-1198`
+- `ui.Renderer.end_group` — `src/freehand/ui.py:1200-1209`
+- `ui.Renderer.group_text` — `src/freehand/ui.py:1211-1237`
+- `ui.Renderer.failure` — `src/freehand/ui.py:1239-1249`
+- `ui.Renderer.group_detail` — `src/freehand/ui.py:1251-1279`
+- `ui.Renderer.result` — `src/freehand/ui.py:1281-1285`
+- `ui.Renderer.output_lines` — `src/freehand/ui.py:1287-1301`
+- `ui.Renderer.output_lines.build` — `src/freehand/ui.py:1294-1300`
+- `ui.Renderer.expand_last` — `src/freehand/ui.py:1303-1310`
+- `ui.Renderer.context_edit` — `src/freehand/ui.py:1312-1321`
+- `ui.Renderer.images_viewed` — `src/freehand/ui.py:1323-1330`
+- `ui.Renderer.cut_note` — `src/freehand/ui.py:1333-1335`
+- `ui.Renderer.replay` — `src/freehand/ui.py:1337-1384`
+- `ui.said_item` — `src/freehand/ui.py:1388-1397`
+- `ui.Interactive` — `src/freehand/ui.py:1400-1400`
+- `ui.Interactive.BUSY_OK` — `src/freehand/ui.py:1404-1404`
+- `ui.Interactive.__init__` — `src/freehand/ui.py:1407-1465`
+- `ui.Interactive.end_session` — `src/freehand/ui.py:1467-1468`
+- `ui.Interactive.open` — `src/freehand/ui.py:1470-1496`
+- `ui.Interactive.observe` — `src/freehand/ui.py:1498-1517`
+- `ui.Interactive.context_edited` — `src/freehand/ui.py:1519-1535`
+- `ui.Interactive.release` — `src/freehand/ui.py:1537-1543`
+- `ui.Interactive.wait_stage` — `src/freehand/ui.py:1545-1551`
+- `ui.Interactive.style` — `src/freehand/ui.py:1554-1555`
+- `ui.Interactive.apply_theme` — `src/freehand/ui.py:1557-1569`
+- `ui.Interactive.terminal_appearance` — `src/freehand/ui.py:1571-1574`
+- `ui.Interactive.activity` — `src/freehand/ui.py:1577-1619`
+- `ui.Interactive.palette` — `src/freehand/ui.py:1622-1623`
+- `ui.Interactive.context_level` — `src/freehand/ui.py:1625-1628`
+- `ui.Interactive.footer_parts` — `src/freehand/ui.py:1630-1632`
+- `ui.Interactive.status_payload` — `src/freehand/ui.py:1634-1653`
+- `ui.Interactive.status_line_text` — `src/freehand/ui.py:1655-1657`
+- `ui.Interactive.interrupt` — `src/freehand/ui.py:1659-1664`
+- `ui.Interactive._wait_snapshot` — `src/freehand/ui.py:1666-1669`
+- `ui.Interactive.add_image` — `src/freehand/ui.py:1671-1679`
+- `ui.Interactive.expand_pastes` — `src/freehand/ui.py:1681-1684`
+- `ui.Interactive.for_history` — `src/freehand/ui.py:1686-1692`
+- `ui.Interactive.paste_image` — `src/freehand/ui.py:1694-1701`
+- `ui.Interactive.on_paste` — `src/freehand/ui.py:1703-1715`
+- `ui.Interactive.expand_last` — `src/freehand/ui.py:1717-1730`
+- `ui.Interactive.flash` — `src/freehand/ui.py:1732-1734`
+- `ui.Interactive.file_project` — `src/freehand/ui.py:1737-1739`
+- `ui.Interactive.make_prompt` — `src/freehand/ui.py:1741-1750`
+- `ui.Interactive.banner` — `src/freehand/ui.py:1752-1766`
+- `ui.Interactive.print_banner` — `src/freehand/ui.py:1768-1786`
+- `ui.Interactive.replay` — `src/freehand/ui.py:1788-1821`
+- `ui.Interactive.replay.close` — `src/freehand/ui.py:1803-1806`
+- `ui.Interactive.refresh_models_later` — `src/freehand/ui.py:1823-1833`
+- `ui.Interactive.refresh_models_later.work` — `src/freehand/ui.py:1824-1832`
+- `ui.Interactive.run` — `src/freehand/ui.py:1835-1876`
+- `ui.Interactive.goodbye` — `src/freehand/ui.py:1878-1884`
+- `ui.Interactive.follow_output` — `src/freehand/ui.py:1886-1894`
+- `ui.Interactive.loop` — `src/freehand/ui.py:1896-1942`
+- `ui.Interactive.compose` — `src/freehand/ui.py:1944-1970`
+- `ui.Interactive.handle` — `src/freehand/ui.py:1972-2034`
+- `ui.Interactive.shell` — `src/freehand/ui.py:2036-2078`
+- `ui.Interactive.trusted` — `src/freehand/ui.py:2080-2082`
+- `ui.Interactive.menu_commands` — `src/freehand/ui.py:2084-2092`
+- `ui.Interactive.send_answer` — `src/freehand/ui.py:2094-2101`
+- `ui.Interactive.start_turn` — `src/freehand/ui.py:2103-2141`
+- `ui.Interactive.start_turn.finish` — `src/freehand/ui.py:2110-2114`
+- `ui.Interactive.start_turn.work` — `src/freehand/ui.py:2116-2138`
+- `ui.Interactive.return_pending` — `src/freehand/ui.py:2143-2161`
+- `ui.Interactive.search_history` — `src/freehand/ui.py:2163-2176`
+- `ui.Interactive.take_back` — `src/freehand/ui.py:2178-2186`
+- `ui.Interactive.notify` — `src/freehand/ui.py:2188-2199`
+- `ui.Interactive.refresh` — `src/freehand/ui.py:2201-2205`
+- `ui.Interactive.send` — `src/freehand/ui.py:2207-2304`
+- `ui.Interactive.send.record` — `src/freehand/ui.py:2213-2216`
+- `ui.Interactive.send.stopped` — `src/freehand/ui.py:2234-2246`
+- `ui.Interactive.set_session_config` — `src/freehand/ui.py:2307-2312`
+- `ui.Interactive.set_config` — `src/freehand/ui.py:2314-2318`
+- `ui.Interactive.select` — `src/freehand/ui.py:2320-2327`
+- `ui.Interactive.secret` — `src/freehand/ui.py:2329-2336`
+- `ui.Interactive.wait` — `src/freehand/ui.py:2338-2346`
+- `ui.Interactive.ask` — `src/freehand/ui.py:2348-2354`
+- `ui.Interactive.say` — `src/freehand/ui.py:2356-2357`
+- `ui.Interactive.messages` — `src/freehand/ui.py:2360-2365`
+- `ui.Interactive.save_messages` — `src/freehand/ui.py:2367-2368`
+- `ui.Interactive.cut_point` — `src/freehand/ui.py:2370-2379`
+- `ui.Interactive.rewind` — `src/freehand/ui.py:2381-2454`
+- `ui.Interactive.redraw_conversation` — `src/freehand/ui.py:2456-2467`
+- `ui.Interactive.finish_snapshot` — `src/freehand/ui.py:2469-2476`
+- `ui.Interactive.overwrite_ok` — `src/freehand/ui.py:2478-2483`
+- `ui.Interactive.put_back` — `src/freehand/ui.py:2485-2503`
+- `ui.Interactive.undo` — `src/freehand/ui.py:2505-2549`
+- `ui.Interactive.help` — `src/freehand/ui.py:2551-2579`
+- `ui.Interactive.help.build` — `src/freehand/ui.py:2553-2578`
+- `ui.Interactive.credentials` — `src/freehand/ui.py:2581-2602`
+- `ui.Interactive.status` — `src/freehand/ui.py:2604-2626`
+- `ui.Interactive.additional_directory` — `src/freehand/ui.py:2628-2653`
+- `ui.Interactive.command` — `src/freehand/ui.py:2655-2893`
+- `ui.Interactive.permissions` — `src/freehand/ui.py:2895-2897`
+- `ui.Interactive.login` — `src/freehand/ui.py:2900-2949`
+- `ui.Interactive.login_chatgpt` — `src/freehand/ui.py:2951-2984`
+- `ui.Interactive.login_chatgpt.notify` — `src/freehand/ui.py:2955-2964`
+- `ui.Interactive.ask_places` — `src/freehand/ui.py:2986-3002`
+- `ui.Interactive.login_google` — `src/freehand/ui.py:3004-3019`
+- `ui.Interactive.login_key` — `src/freehand/ui.py:3021-3058`
+- `ui.Interactive.adopt_credentials` — `src/freehand/ui.py:3060-3075`
+- `ui.Interactive.logout` — `src/freehand/ui.py:3077-3111`
+- `ui.Interactive.mcp` — `src/freehand/ui.py:3114-3153`
+- `ui.Interactive.mcp.ask` — `src/freehand/ui.py:3136-3138`
+- `ui.Interactive.diff` — `src/freehand/ui.py:3155-3183`
+- `ui.Interactive.replies` — `src/freehand/ui.py:3185-3192`
+- `ui.Interactive.copy` — `src/freehand/ui.py:3194-3227`
+- `ui.Interactive.forget_inputs` — `src/freehand/ui.py:3229-3232`
+- `ui.Interactive.start_over` — `src/freehand/ui.py:3234-3256`
+- `ui.Interactive.fork` — `src/freehand/ui.py:3258-3271`
+- `ui.Interactive.resume` — `src/freehand/ui.py:3273-3323`
+- `ui.Interactive.models` — `src/freehand/ui.py:3325-3347`
+- `ui.Interactive.other_connection_models` — `src/freehand/ui.py:3349-3392`
+- `ui.Interactive.other_connection_models.fetch` — `src/freehand/ui.py:3357-3366`
+- `ui.Interactive.other_connection_models.fetch_all` — `src/freehand/ui.py:3368-3389`
+- `ui.Interactive.move_connection` — `src/freehand/ui.py:3394-3415`
+- `ui.Interactive.switch_connection` — `src/freehand/ui.py:3417-3445`
+- `ui.label_text` — `src/freehand/ui.py:3448-3452`
+- `ui.urlparse_host` — `src/freehand/ui.py:3455-3457`
+- `ui.MODELS_FRESH_S` — `src/freehand/ui.py:3462-3462`
+- `ui.WARM` — `src/freehand/ui.py:3463-3463`
+- `ui._models_seen` — `src/freehand/ui.py:3464-3464`
+- `ui._models_warming` — `src/freehand/ui.py:3465-3465`
+- `ui._models_lock` — `src/freehand/ui.py:3466-3466`
+- `ui.models_key` — `src/freehand/ui.py:3469-3475`
+- `ui.models_scope` — `src/freehand/ui.py:3478-3481`
+- `ui.list_models` — `src/freehand/ui.py:3484-3490`
+- `ui.effort_label` — `src/freehand/ui.py:3493-3497`
+- `ui.efforts_text` — `src/freehand/ui.py:3500-3502`
+- `ui.standard_prices` — `src/freehand/ui.py:3505-3530`
+- `ui.standard_prices.amount` — `src/freehand/ui.py:3513-3516`
+- `ui.price_hint` — `src/freehand/ui.py:3533-3537`
+- `ui.models_reply` — `src/freehand/ui.py:3540-3548`
+- `ui.models_now` — `src/freehand/ui.py:3551-3557`
+- `ui.offered_models` — `src/freehand/ui.py:3560-3563`
+- `ui.warm_models` — `src/freehand/ui.py:3566-3583`
+- `ui.warm_models.fetch` — `src/freehand/ui.py:3575-3582`
+- `ui._fetch_models` — `src/freehand/ui.py:3586-3614`
+- `ui.discard` — `src/freehand/ui.py:3617-3623`
+- `ui.file_changes` — `src/freehand/ui.py:3626-3631`
+- `ui.diff_view` — `src/freehand/ui.py:3634-3681`
+- `ui.code_blocks` — `src/freehand/ui.py:3684-3687`
+- `ui.session_rows` — `src/freehand/ui.py:3690-3705`
+- `ui.JsonEvents` — `src/freehand/ui.py:3708-3708`
+- `ui.JsonEvents.STREAM` — `src/freehand/ui.py:3711-3711`
+- `ui.JsonEvents.__init__` — `src/freehand/ui.py:3713-3714`
+- `ui.JsonEvents.emit` — `src/freehand/ui.py:3716-3718`
+- `ui.JsonEvents.__call__` — `src/freehand/ui.py:3720-3734`
+- `ui.JsonEvents.close_line` — `src/freehand/ui.py:3736-3737`
+- `ui.JsonEvents.settle` — `src/freehand/ui.py:3739-3740`
+- `ui.JSON_SCHEMA` — `src/freehand/ui.py:3743-3743`
+- `ui._headless_record` — `src/freehand/ui.py:3746-3749`
+- `ui._headless_message` — `src/freehand/ui.py:3752-3761`
+- `ui._headless_finish` — `src/freehand/ui.py:3764-3770`
+- `ui.run_headless` — `src/freehand/ui.py:3773-3861`
+- `ui.run_headless.startup_error` — `src/freehand/ui.py:3795-3800`
+- `ui.run_headless.stopped` — `src/freehand/ui.py:3802-3809`
+- `ui.run_headless.checkpoint` — `src/freehand/ui.py:3812-3820`
 
-## updates.py（`src/freehand/updates.py`，98 行）
+## updates.py（`src/freehand/updates.py`，107 行）
 
-- `updates` — 模块（`src/freehand/updates.py:1-98`）
+- `updates` — 模块（`src/freehand/updates.py:1-107`）
 - `updates.INDEX` — `src/freehand/updates.py:19-19`
 - `updates.DAY_S` — `src/freehand/updates.py:20-20`
 - `updates.MAX_VERSION_LENGTH` — `src/freehand/updates.py:21-21`
@@ -2159,9 +2309,9 @@
 - `updates._claim_check` — `src/freehand/updates.py:50-57`
 - `updates.enabled` — `src/freehand/updates.py:60-64`
 - `updates.newer` — `src/freehand/updates.py:67-71`
-- `updates.check_later` — `src/freehand/updates.py:74-92`
-- `updates.check_later.work` — `src/freehand/updates.py:79-89`
-- `updates.notice` — `src/freehand/updates.py:95-98`
+- `updates.check_later` — `src/freehand/updates.py:74-101`
+- `updates.check_later.work` — `src/freehand/updates.py:79-98`
+- `updates.notice` — `src/freehand/updates.py:104-107`
 
 ## usercommands.py（`src/freehand/usercommands.py`，161 行）
 
@@ -2261,15 +2411,15 @@
 - `workbench.Workbench.terminals_running` — `src/freehand/workbench.py:915-916`
 - `workbench.Workbench.close` — `src/freehand/workbench.py:918-920`
 
-## workbench_state.py（`src/freehand/workbench_state.py`，89 行）
+## workbench_state.py（`src/freehand/workbench_state.py`，90 行）
 
-- `workbench_state` — 模块（`src/freehand/workbench_state.py:1-89`）
+- `workbench_state` — 模块（`src/freehand/workbench_state.py:1-90`）
 - `workbench_state.KEYS` — `src/freehand/workbench_state.py:12-12`
 - `workbench_state.LIMIT` — `src/freehand/workbench_state.py:13-13`
 - `workbench_state.connect` — `src/freehand/workbench_state.py:17-29`
 - `workbench_state.read` — `src/freehand/workbench_state.py:32-34`
-- `workbench_state.patch` — `src/freehand/workbench_state.py:37-84`
-- `workbench_state.size` — `src/freehand/workbench_state.py:87-89`
+- `workbench_state.patch` — `src/freehand/workbench_state.py:37-85`
+- `workbench_state.size` — `src/freehand/workbench_state.py:88-90`
 
 ## acp_sdk_smoke.py（`tests/acp_sdk_smoke.py`，74 行）
 
@@ -2512,9 +2662,9 @@
 - `test_asked_count.test_asked_count_matches_timeline_for_empty_missing_and_malformed_journals` — `tests/test_asked_count.py:42-62`
 - `test_asked_count.test_controller_asked_count_matches_asked_list_and_skips_the_timeline` — `tests/test_asked_count.py:65-85`
 
-## test_auth.py（`tests/test_auth.py`，185 行）
+## test_auth.py（`tests/test_auth.py`，220 行）
 
-- `test_auth` — 模块（`tests/test_auth.py:1-185`）
+- `test_auth` — 模块（`tests/test_auth.py:1-220`）
 - `test_auth.fake_auth` — `tests/test_auth.py:19-23`
 - `test_auth.browser` — `tests/test_auth.py:26-41`
 - `test_auth.browser.open_browser` — `tests/test_auth.py:28-40`
@@ -2532,6 +2682,9 @@
 - `test_auth.test_list_models_shows_only_listed_plan_models_and_reads_api_key_lists` — `tests/test_auth.py:152-156`
 - `test_auth.test_a_chatgpt_sign_in_is_never_sent_to_another_address_or_over_a_named_key` — `tests/test_auth.py:159-170`
 - `test_auth.test_the_home_is_private_to_its_owner_even_if_an_older_version_left_it_open` — `tests/test_auth.py:173-185`
+- `test_auth.test_store_write_private_uses_distinct_temp_files_across_threads` — `tests/test_auth.py:188-220`
+- `test_auth.test_store_write_private_uses_distinct_temp_files_across_threads.synced_replace` — `tests/test_auth.py:198-202`
+- `test_auth.test_store_write_private_uses_distinct_temp_files_across_threads.worker` — `tests/test_auth.py:206-210`
 
 ## test_azure.py（`tests/test_azure.py`，118 行）
 
@@ -2563,9 +2716,9 @@
 - `test_bedrock.test_claude_on_bedrock_gets_the_key_as_the_anthropic_sdk_sends_it_and_the_model_id_verbatim` — `tests/test_bedrock.py:92-103`
 - `test_bedrock.test_gpt_oss_on_bedrock_gets_the_key_as_a_bearer_token_and_the_model_id_with_its_colon` — `tests/test_bedrock.py:106-118`
 
-## test_brand_assets.py（`tests/test_brand_assets.py`，94 行）
+## test_brand_assets.py（`tests/test_brand_assets.py`，131 行）
 
-- `test_brand_assets` — 模块（`tests/test_brand_assets.py:1-94`）
+- `test_brand_assets` — 模块（`tests/test_brand_assets.py:1-131`）
 - `test_brand_assets.ROOT` — `tests/test_brand_assets.py:13-13`
 - `test_brand_assets.NS` — `tests/test_brand_assets.py:14-14`
 - `test_brand_assets.PALETTE` — `tests/test_brand_assets.py:15-15`
@@ -2573,10 +2726,13 @@
 - `test_brand_assets.colors` — `tests/test_brand_assets.py:23-24`
 - `test_brand_assets.test_signature_and_original_spectrum_match_in_both_themes_and_readme` — `tests/test_brand_assets.py:27-48`
 - `test_brand_assets.test_desktop_rasters_are_current_and_have_the_expected_canvas` — `tests/test_brand_assets.py:51-62`
-- `test_brand_assets.test_desktop_packages_use_the_current_icons` — `tests/test_brand_assets.py:65-69`
-- `test_brand_assets.test_web_serves_the_same_brand_assets_that_ship_on_disk` — `tests/test_brand_assets.py:72-76`
-- `test_brand_assets.test_readme_references_both_updated_headers_with_a_shared_cache_version` — `tests/test_brand_assets.py:79-87`
-- `test_brand_assets.test_readme_shows_the_benchmark_chart_after_the_title` — `tests/test_brand_assets.py:90-94`
+- `test_brand_assets.tiff_pages` — `tests/test_brand_assets.py:65-84`
+- `test_brand_assets.tiff_pages.read` — `tests/test_brand_assets.py:69-70`
+- `test_brand_assets.test_disk_image_background_is_current_and_fills_the_window_at_both_densities` — `tests/test_brand_assets.py:87-99`
+- `test_brand_assets.test_desktop_packages_use_the_current_icons` — `tests/test_brand_assets.py:102-106`
+- `test_brand_assets.test_web_serves_the_same_brand_assets_that_ship_on_disk` — `tests/test_brand_assets.py:109-113`
+- `test_brand_assets.test_readme_references_both_updated_headers_with_a_shared_cache_version` — `tests/test_brand_assets.py:116-124`
+- `test_brand_assets.test_readme_shows_the_benchmark_chart_after_the_title` — `tests/test_brand_assets.py:127-131`
 
 ## test_browser_driver.py（`tests/test_browser_driver.py`，163 行）
 
@@ -2636,9 +2792,9 @@
 - `test_calltrace.test_removing_a_session_that_is_running_elsewhere_is_refused` — `tests/test_calltrace.py:101-112`
 - `test_calltrace.test_removing_a_session_without_confirmation_keeps_it` — `tests/test_calltrace.py:115-122`
 
-## test_catalog_auto_sync.py（`tests/test_catalog_auto_sync.py`，111 行）
+## test_catalog_auto_sync.py（`tests/test_catalog_auto_sync.py`，162 行）
 
-- `test_catalog_auto_sync` — 模块（`tests/test_catalog_auto_sync.py:1-111`）
+- `test_catalog_auto_sync` — 模块（`tests/test_catalog_auto_sync.py:1-162`）
 - `test_catalog_auto_sync.listing` — `tests/test_catalog_auto_sync.py:13-15`
 - `test_catalog_auto_sync.CATALOG` — `tests/test_catalog_auto_sync.py:19-19`
 - `test_catalog_auto_sync.catalog` — `tests/test_catalog_auto_sync.py:33-48`
@@ -2650,6 +2806,11 @@
 - `test_catalog_auto_sync.test_a_failed_sync_is_silent_and_waits_an_hour` — `tests/test_catalog_auto_sync.py:89-97`
 - `test_catalog_auto_sync.test_no_catalog_address_turns_it_off` — `tests/test_catalog_auto_sync.py:100-102`
 - `test_catalog_auto_sync.test_a_services_model_list_keeps_what_the_catalog_gave` — `tests/test_catalog_auto_sync.py:105-111`
+- `test_catalog_auto_sync.test_opening_a_session_reuses_the_catalog_until_the_file_changes` — `tests/test_catalog_auto_sync.py:114-148`
+- `test_catalog_auto_sync.test_opening_a_session_reuses_the_catalog_until_the_file_changes.catalog` — `tests/test_catalog_auto_sync.py:120-122`
+- `test_catalog_auto_sync.test_opening_a_session_reuses_the_catalog_until_the_file_changes.watch` — `tests/test_catalog_auto_sync.py:127-130`
+- `test_catalog_auto_sync.test_failed_model_list_write_cannot_change_the_cached_catalog` — `tests/test_catalog_auto_sync.py:151-162`
+- `test_catalog_auto_sync.test_failed_model_list_write_cannot_change_the_cached_catalog.fail` — `tests/test_catalog_auto_sync.py:155-156`
 
 ## test_chat_images.py（`tests/test_chat_images.py`，299 行）
 
@@ -2732,9 +2893,9 @@
 - `test_ci.test_only_non_windows_browser_jobs_download_chrome_for_testing` — `tests/test_ci.py:454-459`
 - `test_ci.test_windows_chrome_entrypoint_does_not_need_a_download` — `tests/test_ci.py:462-475`
 
-## test_compaction.py（`tests/test_compaction.py`，664 行）
+## test_compaction.py（`tests/test_compaction.py`，688 行）
 
-- `test_compaction` — 模块（`tests/test_compaction.py:1-664`）
+- `test_compaction` — 模块（`tests/test_compaction.py:1-688`）
 - `test_compaction.user` — `tests/test_compaction.py:16-17`
 - `test_compaction.history` — `tests/test_compaction.py:20-23`
 - `test_compaction.agent` — `tests/test_compaction.py:26-39`
@@ -2783,11 +2944,19 @@
 - `test_compaction.summarizing.respond` — `tests/test_compaction.py:582-585`
 - `test_compaction.test_with_summaries_off_a_fallback_waits_for_the_window_edge` — `tests/test_compaction.py:590-604`
 - `test_compaction.test_fallback_needs_a_known_window_before_the_overflow` — `tests/test_compaction.py:607-611`
-- `test_compaction.test_fallback_summarizes_once_on_overflow_then_retries` — `tests/test_compaction.py:614-625`
-- `test_compaction.test_fallback_summarizes_once_on_overflow_then_retries.respond` — `tests/test_compaction.py:617-622`
-- `test_compaction.test_unknown_cost_blocks_the_next_request_and_survives_restart` — `tests/test_compaction.py:629-644`
-- `test_compaction.test_unknown_cost_without_cap_allows_continuation` — `tests/test_compaction.py:647-654`
-- `test_compaction.test_zero_budget_prevents_even_the_first_summary` — `tests/test_compaction.py:657-664`
+- `test_compaction.test_http_413_preserves_images_without_summarizing_or_retrying` — `tests/test_compaction.py:615-630`
+- `test_compaction.test_fallback_summarizes_once_on_overflow_then_retries` — `tests/test_compaction.py:638-649`
+- `test_compaction.test_fallback_summarizes_once_on_overflow_then_retries.respond` — `tests/test_compaction.py:641-646`
+- `test_compaction.test_unknown_cost_blocks_the_next_request_and_survives_restart` — `tests/test_compaction.py:653-668`
+- `test_compaction.test_unknown_cost_without_cap_allows_continuation` — `tests/test_compaction.py:671-678`
+- `test_compaction.test_zero_budget_prevents_even_the_first_summary` — `tests/test_compaction.py:681-688`
+
+## test_config_schema.py（`tests/test_config_schema.py`，35 行）
+
+- `test_config_schema` — 模块（`tests/test_config_schema.py:1-35`）
+- `test_config_schema.DOCS` — `tests/test_config_schema.py:8-8`
+- `test_config_schema.test_editor_schema_covers_user_and_connection_settings` — `tests/test_config_schema.py:11-21`
+- `test_config_schema.test_documented_sidebar_settings_match_the_editor_and_server` — `tests/test_config_schema.py:24-35`
 
 ## test_connection_checks.py（`tests/test_connection_checks.py`，147 行）
 
@@ -2803,9 +2972,9 @@
 - `test_connection_checks.test_anthropic_discovery_does_not_retry_or_follow_pages.make_client` — `tests/test_connection_checks.py:133-135`
 - `test_connection_checks.test_empty_model_list_is_not_an_authentication_failure` — `tests/test_connection_checks.py:144-147`
 
-## test_connections.py（`tests/test_connections.py`，293 行）
+## test_connections.py（`tests/test_connections.py`，311 行）
 
-- `test_connections` — 模块（`tests/test_connections.py:1-293`）
+- `test_connections` — 模块（`tests/test_connections.py:1-311`）
 - `test_connections.client` — `tests/test_connections.py:14-14`
 - `test_connections.post` — `tests/test_connections.py:17-18`
 - `test_connections.state` — `tests/test_connections.py:21-24`
@@ -2834,6 +3003,7 @@
 - `test_connections.test_saved_profile_readiness_distinguishes_missing_key_from_explicit_no_auth` — `tests/test_connections.py:272-278`
 - `test_connections.test_gateway_model_options_apply_even_when_route_uses_another_protocol` — `tests/test_connections.py:281-288`
 - `test_connections.test_send_reasoning_setting_reaches_new_sessions` — `tests/test_connections.py:291-293`
+- `test_connections.test_connection_icon_is_optional_and_survives_profile_edits` — `tests/test_connections.py:296-311`
 
 ## test_context_window.py（`tests/test_context_window.py`，134 行）
 
@@ -2984,6 +3154,18 @@
 - `test_copilot_sdk_contract.test_native_sdk_preserves_prompt_tools_history_and_one_call_per_turn.options` — `tests/test_copilot_sdk_contract.py:58-64`
 - `test_copilot_sdk_contract.test_native_sdk_preserves_prompt_tools_history_and_one_call_per_turn.run` — `tests/test_copilot_sdk_contract.py:66-95`
 
+## test_custom_context.py（`tests/test_custom_context.py`，106 行）
+
+- `test_custom_context` — 模块（`tests/test_custom_context.py:1-106`）
+- `test_custom_context.client` — `tests/test_custom_context.py:11-11`
+- `test_custom_context.create` — `tests/test_custom_context.py:14-18`
+- `test_custom_context.last_user_text` — `tests/test_custom_context.py:21-23`
+- `test_custom_context.test_setting_is_trimmed_cleared_and_validated` — `tests/test_custom_context.py:26-40`
+- `test_custom_context.test_context_block_puts_the_setting_before_everything_else` — `tests/test_custom_context.py:43-48`
+- `test_custom_context.test_web_session_sends_it_at_the_start_and_at_the_front_of_each_later_turn` — `tests/test_custom_context.py:51-68`
+- `test_custom_context.test_terminal_session_sends_it_at_the_start_and_at_the_front_of_each_later_turn` — `tests/test_custom_context.py:71-91`
+- `test_custom_context.test_without_the_setting_nothing_changes` — `tests/test_custom_context.py:94-106`
+
 ## test_daemon.py（`tests/test_daemon.py`，187 行）
 
 - `test_daemon` — 模块（`tests/test_daemon.py:1-187`）
@@ -3015,9 +3197,9 @@
 - `test_desktop_no_project` — 模块（`tests/test_desktop_no_project.py:1-16`）
 - `test_desktop_no_project.test_desktop_folder_bridge` — `tests/test_desktop_no_project.py:9-16`
 
-## test_desktop_notice_page.py（`tests/test_desktop_notice_page.py`，82 行）
+## test_desktop_notice_page.py（`tests/test_desktop_notice_page.py`，94 行）
 
-- `test_desktop_notice_page` — 模块（`tests/test_desktop_notice_page.py:1-82`）
+- `test_desktop_notice_page` — 模块（`tests/test_desktop_notice_page.py:1-94`）
 - `test_desktop_notice_page.NOTICE` — `tests/test_desktop_notice_page.py:9-9`
 - `test_desktop_notice_page.BRIDGE` — `tests/test_desktop_notice_page.py:10-10`
 - `test_desktop_notice_page.LONG` — `tests/test_desktop_notice_page.py:15-15`
@@ -3027,6 +3209,7 @@
 - `test_desktop_notice_page.test_the_window_hears_whether_cards_are_there_and_where_the_pointer_is` — `tests/test_desktop_notice_page.py:53-63`
 - `test_desktop_notice_page.test_three_cards_at_most_and_clearing_removes_them` — `tests/test_desktop_notice_page.py:66-74`
 - `test_desktop_notice_page.test_the_cards_never_scroll_sideways` — `tests/test_desktop_notice_page.py:77-82`
+- `test_desktop_notice_page.test_notice_distinguishes_chinese_variants_and_localizes_controls` — `tests/test_desktop_notice_page.py:85-94`
 
 ## test_desktop_notifications.py（`tests/test_desktop_notifications.py`，27 行）
 
@@ -3034,18 +3217,33 @@
 - `test_desktop_notifications.test_desktop_notification_badge` — `tests/test_desktop_notifications.py:10-17`
 - `test_desktop_notifications.test_notice_chime_is_a_short_falling_pair_of_struck_notes` — `tests/test_desktop_notifications.py:20-27`
 
-## test_desktop_service_ui.py（`tests/test_desktop_service_ui.py`，44 行）
+## test_desktop_service_ui.py（`tests/test_desktop_service_ui.py`，95 行）
 
-- `test_desktop_service_ui` — 模块（`tests/test_desktop_service_ui.py:1-44`）
+- `test_desktop_service_ui` — 模块（`tests/test_desktop_service_ui.py:1-95`）
 - `test_desktop_service_ui.chrome_page` — `tests/test_desktop_service_ui.py:13-13`
 - `test_desktop_service_ui.client` — `tests/test_desktop_service_ui.py:14-14`
 - `test_desktop_service_ui.test_pending_desktop_update_notice_in_the_real_page` — `tests/test_desktop_service_ui.py:18-44`
+- `test_desktop_service_ui.test_desktop_automatic_update_setting` — `tests/test_desktop_service_ui.py:48-70`
+- `test_desktop_service_ui.test_full_quit_in_about` — `tests/test_desktop_service_ui.py:74-95`
 
 ## test_desktop_updates.py（`tests/test_desktop_updates.py`，17 行）
 
 - `test_desktop_updates` — 模块（`tests/test_desktop_updates.py:1-17`）
 - `test_desktop_updates.ROOT` — `tests/test_desktop_updates.py:8-8`
 - `test_desktop_updates.test_desktop_update_chain` — `tests/test_desktop_updates.py:12-17`
+
+## test_desktop_window_chrome.py（`tests/test_desktop_window_chrome.py`，91 行）
+
+- `test_desktop_window_chrome` — 模块（`tests/test_desktop_window_chrome.py:1-91`）
+- `test_desktop_window_chrome.chrome_page` — `tests/test_desktop_window_chrome.py:12-12`
+- `test_desktop_window_chrome.client` — `tests/test_desktop_window_chrome.py:13-13`
+- `test_desktop_window_chrome.BOX` — `tests/test_desktop_window_chrome.py:15-15`
+- `test_desktop_window_chrome.test_window_chrome_and_zoom_shortcuts` — `tests/test_desktop_window_chrome.py:18-25`
+- `test_desktop_window_chrome.desktop` — `tests/test_desktop_window_chrome.py:28-31`
+- `test_desktop_window_chrome.settle` — `tests/test_desktop_window_chrome.py:34-38`
+- `test_desktop_window_chrome.test_windows_page_leaves_a_strip_for_the_window_buttons_and_dragging` — `tests/test_desktop_window_chrome.py:42-71`
+- `test_desktop_window_chrome.test_windows_window_buttons_follow_the_page_theme` — `tests/test_desktop_window_chrome.py:74-80`
+- `test_desktop_window_chrome.test_other_desktops_keep_their_layout` — `tests/test_desktop_window_chrome.py:84-91`
 
 ## test_desktop_workbench.py（`tests/test_desktop_workbench.py`，56 行）
 
@@ -3188,6 +3386,15 @@
 - `test_hardening.test_mcp_sanitizes_mime_extension_and_persistent_daemon_keeps_state` — `tests/test_hardening.py:485-525`
 - `test_hardening.test_snapshots_batch_restore_and_md_js_nested_links` — `tests/test_hardening.py:528-555`
 - `test_hardening.test_the_pages_markdown_reads_as_the_model_writes_it` — `tests/test_hardening.py:572-581`
+
+## test_headless_history.py（`tests/test_headless_history.py`，66 行）
+
+- `test_headless_history` — 模块（`tests/test_headless_history.py:1-66`）
+- `test_headless_history.journal` — `tests/test_headless_history.py:14-15`
+- `test_headless_history.records` — `tests/test_headless_history.py:18-19`
+- `test_headless_history.test_the_first_headless_turn_is_journaled_and_recorded` — `tests/test_headless_history.py:22-36`
+- `test_headless_history.test_a_headless_turn_refused_as_busy_leaves_no_message_record` — `tests/test_headless_history.py:40-49`
+- `test_headless_history.test_a_resumed_headless_turn_gets_its_own_record` — `tests/test_headless_history.py:52-66`
 
 ## test_html_preview.py（`tests/test_html_preview.py`，144 行）
 
@@ -3406,6 +3613,20 @@
 - `test_local_action_boundaries.test_undo_and_rewind_still_restore_ordinary_files` — `tests/test_local_action_boundaries.py:289-294`
 - `test_local_action_boundaries.test_junctions_behave_like_directory_links_during_undo_and_cleanup` — `tests/test_local_action_boundaries.py:298-310`
 
+## test_managed_updates.py（`tests/test_managed_updates.py`，142 行）
+
+- `test_managed_updates` — 模块（`tests/test_managed_updates.py:1-142`）
+- `test_managed_updates.pytestmark` — `tests/test_managed_updates.py:14-14`
+- `test_managed_updates.SCRIPT` — `tests/test_managed_updates.py:15-15`
+- `test_managed_updates.LATEST` — `tests/test_managed_updates.py:16-16`
+- `test_managed_updates.installed` — `tests/test_managed_updates.py:20-50`
+- `test_managed_updates.test_installer_defaults_to_managed_updates` — `tests/test_managed_updates.py:53-67`
+- `test_managed_updates.test_never_replace_a_working_or_unowned_launcher` — `tests/test_managed_updates.py:71-89`
+- `test_managed_updates.test_disabled_installation_still_notifies` — `tests/test_managed_updates.py:92-98`
+- `test_managed_updates.test_rollback_does_not_call_the_installer` — `tests/test_managed_updates.py:101-109`
+- `test_managed_updates.test_explicit_update_still_works_when_automatic_updates_are_off` — `tests/test_managed_updates.py:112-117`
+- `test_managed_updates.test_background_install_requires_a_fresh_result_and_a_managed_install` — `tests/test_managed_updates.py:121-142`
+
 ## test_mcp.py（`tests/test_mcp.py`，309 行）
 
 - `test_mcp` — 模块（`tests/test_mcp.py:1-309`）
@@ -3607,9 +3828,9 @@
 - `test_models_by_connection.test_current_is_the_providers_default_model_when_the_profile_has_none` — `tests/test_models_by_connection.py:116-129`
 - `test_models_by_connection.test_a_keyless_openai_chat_connection_lists_but_is_not_ready` — `tests/test_models_by_connection.py:132-144`
 
-## test_next_question.py（`tests/test_next_question.py`，228 行）
+## test_next_question.py（`tests/test_next_question.py`，229 行）
 
-- `test_next_question` — 模块（`tests/test_next_question.py:1-228`）
+- `test_next_question` — 模块（`tests/test_next_question.py:1-229`）
 - `test_next_question.client` — `tests/test_next_question.py:16-16`
 - `test_next_question.finished` — `tests/test_next_question.py:19-21`
 - `test_next_question.test_one_tool_free_request_uses_public_text_and_never_executes_tools` — `tests/test_next_question.py:26-61`
@@ -3620,11 +3841,11 @@
 - `test_next_question.test_running_request_can_be_cut_and_late_results_are_discarded.cancel` — `tests/test_next_question.py:93-95`
 - `test_next_question.test_running_request_can_be_cut_and_late_results_are_discarded.credentials` — `tests/test_next_question.py:97-100`
 - `test_next_question.create` — `tests/test_next_question.py:122-126`
-- `test_next_question.test_setting_defaults_scopes_and_boolean_validation` — `tests/test_next_question.py:129-147`
-- `test_next_question.test_api_generates_only_after_completed_turn_and_never_changes_agent_context_or_accounting` — `tests/test_next_question.py:150-177`
-- `test_next_question.test_failure_is_silent_and_does_not_retry_even_if_model_settings_allow_retries` — `tests/test_next_question.py:180-193`
-- `test_next_question.test_enabled_setting_alone_never_starts_a_request_and_stale_events_are_suppressed` — `tests/test_next_question.py:196-208`
-- `test_next_question.test_reopened_controller_preserves_completed_turn_and_cached_prediction` — `tests/test_next_question.py:211-228`
+- `test_next_question.test_setting_defaults_scopes_and_boolean_validation` — `tests/test_next_question.py:129-148`
+- `test_next_question.test_api_generates_only_after_completed_turn_and_never_changes_agent_context_or_accounting` — `tests/test_next_question.py:151-178`
+- `test_next_question.test_failure_is_silent_and_does_not_retry_even_if_model_settings_allow_retries` — `tests/test_next_question.py:181-194`
+- `test_next_question.test_enabled_setting_alone_never_starts_a_request_and_stale_events_are_suppressed` — `tests/test_next_question.py:197-209`
+- `test_next_question.test_reopened_controller_preserves_completed_turn_and_cached_prediction` — `tests/test_next_question.py:212-229`
 
 ## test_no_project.py（`tests/test_no_project.py`，164 行）
 
@@ -3738,6 +3959,22 @@
 - `test_persistent.test_expired_stream_never_retries` — `tests/test_persistent.py:199-215`
 - `test_persistent.test_empty_reply_keeps_its_reasoning_when_the_api_reports_removed_input` — `tests/test_persistent.py:218-238`
 
+## test_pip_updates.py（`tests/test_pip_updates.py`，193 行）
+
+- `test_pip_updates` — 模块（`tests/test_pip_updates.py:1-193`）
+- `test_pip_updates.pip_install` — `tests/test_pip_updates.py:16-33`
+- `test_pip_updates.test_index_pip_is_automatic_by_default` — `tests/test_pip_updates.py:36-43`
+- `test_pip_updates.test_no_conversion_of_other_installs` — `tests/test_pip_updates.py:47-67`
+- `test_pip_updates.test_manual_pip_update_keeps_the_distribution` — `tests/test_pip_updates.py:70-76`
+- `test_pip_updates.test_pip_only_installs_the_pinned_wheel_after_the_last_session` — `tests/test_pip_updates.py:80-114`
+- `test_pip_updates.test_pip_only_installs_the_pinned_wheel_after_the_last_session.run` — `tests/test_pip_updates.py:86-104`
+- `test_pip_updates.test_pip_rejects_unconfirmed_versions` — `tests/test_pip_updates.py:117-121`
+- `test_pip_updates.tool_install` — `tests/test_pip_updates.py:125-135`
+- `test_pip_updates.test_tool_update_by_default` — `tests/test_pip_updates.py:138-144`
+- `test_pip_updates.test_tool_updates_preserve_manager_and_target` — `tests/test_pip_updates.py:148-193`
+- `test_pip_updates.test_tool_updates_preserve_manager_and_target.probe` — `tests/test_pip_updates.py:156-161`
+- `test_pip_updates.test_tool_updates_preserve_manager_and_target.run` — `tests/test_pip_updates.py:163-171`
+
 ## test_pr_hygiene.py（`tests/test_pr_hygiene.py`，49 行）
 
 - `test_pr_hygiene` — 模块（`tests/test_pr_hygiene.py:1-49`）
@@ -3766,17 +4003,17 @@
 - `test_pricing_display.test_context_edit_notice_reports_the_size_change` — `tests/test_pricing_display.py:93-98`
 - `test_pricing_display.test_plan_sign_in_cost_is_labelled_as_api_equivalent` — `tests/test_pricing_display.py:101-107`
 
-## test_progress_settings.py（`tests/test_progress_settings.py`，98 行）
+## test_progress_settings.py（`tests/test_progress_settings.py`，101 行）
 
-- `test_progress_settings` — 模块（`tests/test_progress_settings.py:1-98`）
+- `test_progress_settings` — 模块（`tests/test_progress_settings.py:1-101`）
 - `test_progress_settings.client` — `tests/test_progress_settings.py:12-12`
 - `test_progress_settings.create` — `tests/test_progress_settings.py:15-19`
 - `test_progress_settings.test_default_is_on_and_new_sessions_inherit_the_explicit_choice` — `tests/test_progress_settings.py:22-32`
 - `test_progress_settings.test_headless_and_older_sessions_stay_off` — `tests/test_progress_settings.py:35-46`
 - `test_progress_settings.test_settings_reject_non_booleans` — `tests/test_progress_settings.py:50-51`
-- `test_progress_settings.test_current_session_can_enable_disable_and_resume_without_rewriting_prompt_file` — `tests/test_progress_settings.py:54-66`
-- `test_progress_settings.test_busy_session_defers_prompt_change_until_the_turn_ends` — `tests/test_progress_settings.py:69-82`
-- `test_progress_settings.test_automatic_title_call_does_not_inherit_progress_instructions` — `tests/test_progress_settings.py:85-98`
+- `test_progress_settings.test_current_session_can_enable_disable_and_resume_without_rewriting_prompt_file` — `tests/test_progress_settings.py:54-69`
+- `test_progress_settings.test_busy_session_defers_prompt_change_until_the_turn_ends` — `tests/test_progress_settings.py:72-85`
+- `test_progress_settings.test_automatic_title_call_does_not_inherit_progress_instructions` — `tests/test_progress_settings.py:88-101`
 
 ## test_progress_updates.py（`tests/test_progress_updates.py`，163 行）
 
@@ -3794,9 +4031,9 @@
 - `test_progress_updates.test_prompt_reloads_do_not_duplicate_and_disabling_restores_original` — `tests/test_progress_updates.py:148-159`
 - `test_progress_updates.test_progress_module_parses_on_python_39` — `tests/test_progress_updates.py:162-163`
 
-## test_provider_conformance.py（`tests/test_provider_conformance.py`，211 行）
+## test_provider_conformance.py（`tests/test_provider_conformance.py`，321 行）
 
-- `test_provider_conformance` — 模块（`tests/test_provider_conformance.py:1-211`）
+- `test_provider_conformance` — 模块（`tests/test_provider_conformance.py:1-321`）
 - `test_provider_conformance._dummy_agent` — `tests/test_provider_conformance.py:13-29`
 - `test_provider_conformance.test_chat_stream_handles_split_tool_args_gemini_thought_sig_and_openrouter_cost` — `tests/test_provider_conformance.py:32-63`
 - `test_provider_conformance.test_chat_stream_raises_on_mid_stream_vendor_error_or_truncated_eof` — `tests/test_provider_conformance.py:66-72`
@@ -3811,6 +4048,11 @@
 - `test_provider_conformance.test_chat_request_extra_remains_an_explicit_override` — `tests/test_provider_conformance.py:186-189`
 - `test_provider_conformance.test_mistral_hosted_deepseek_uses_the_host_protocol` — `tests/test_provider_conformance.py:193-199`
 - `test_provider_conformance.test_deepseek_native_and_gateway_effort_protocols_are_unchanged` — `tests/test_provider_conformance.py:203-211`
+- `test_provider_conformance._chat_sse` — `tests/test_provider_conformance.py:214-216`
+- `test_provider_conformance.test_chat_stream_assembles_tool_calls_without_or_null_index` — `tests/test_provider_conformance.py:219-250`
+- `test_provider_conformance.test_chat_stream_separates_reused_index_with_new_id_and_preserves_index_order` — `tests/test_provider_conformance.py:253-281`
+- `test_provider_conformance.test_chat_fallback_tool_call_ids_never_collide_streamed_or_non_streamed` — `tests/test_provider_conformance.py:284-308`
+- `test_provider_conformance.test_chat_stream_rejects_ambiguous_parallel_continuation` — `tests/test_provider_conformance.py:312-321`
 
 ## test_provider_http.py（`tests/test_provider_http.py`，195 行）
 
@@ -3829,59 +4071,81 @@
 - `test_provider_http.test_standalone_auth_requests_pass_the_gateway_check` — `tests/test_provider_http.py:177-185`
 - `test_provider_http.test_reasoning_check_sends_the_user_agent` — `tests/test_provider_http.py:188-195`
 
-## test_providers.py（`tests/test_providers.py`，904 行）
+## test_providers.py（`tests/test_providers.py`，1015 行）
 
-- `test_providers` — 模块（`tests/test_providers.py:1-904`）
-- `test_providers.anthropic_session` — `tests/test_providers.py:15-18`
-- `test_providers.test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim` — `tests/test_providers.py:22-59`
-- `test_providers.test_rejected_effort_preserves_the_selection_and_earlier_thinking` — `tests/test_providers.py:66-79`
-- `test_providers.test_a_rejected_thinking_signature_is_stripped_and_the_turn_retried` — `tests/test_providers.py:82-98`
-- `test_providers.test_a_rejected_thinking_signature_is_stripped_and_the_turn_retried.reject_thinking` — `tests/test_providers.py:83-88`
-- `test_providers.test_overloaded_and_rate_limited_calls_are_retried` — `tests/test_providers.py:101-113`
-- `test_providers.test_a_tool_call_cut_off_by_max_tokens_is_not_run` — `tests/test_providers.py:116-126`
-- `test_providers.test_a_refusal_ends_the_interactive_turn_with_an_explanation` — `tests/test_providers.py:129-138`
-- `test_providers.test_a_refusal_stops_the_run_and_nothing_from_it_is_kept_or_run` — `tests/test_providers.py:141-153`
-- `test_providers.test_anthropic_without_a_key_says_which_variable_to_set` — `tests/test_providers.py:156-161`
-- `test_providers.test_anthropic_transcript_helpers` — `tests/test_providers.py:164-207`
-- `test_providers.test_anthropic_transcript_helpers.agent` — `tests/test_providers.py:175-177`
-- `test_providers.strict_pairing` — `tests/test_providers.py:210-227`
-- `test_providers.strict_pairing.respond` — `tests/test_providers.py:213-226`
-- `test_providers.result_ids` — `tests/test_providers.py:230-231`
-- `test_providers.test_anthropic_parallel_tool_results_go_out_in_one_message` — `tests/test_providers.py:234-249`
-- `test_providers.test_anthropic_session_stuck_on_split_tool_results_continues` — `tests/test_providers.py:252-269`
-- `test_providers.test_anthropic_result_added_after_a_crash_joins_the_ones_already_there` — `tests/test_providers.py:272-290`
-- `test_providers.test_anthropic_joins_only_messages_made_of_tool_results` — `tests/test_providers.py:293-307`
-- `test_providers.test_responses_and_chat_repair_tool_calls_without_a_result` — `tests/test_providers.py:310-322`
-- `test_providers.chat_session` — `tests/test_providers.py:326-328`
-- `test_providers.test_chat_loop_streams_tool_calls_and_keeps_reasoning_out_of_requests` — `tests/test_providers.py:331-352`
-- `test_providers.test_chat_service_that_ignores_stream_still_works` — `tests/test_providers.py:355-362`
-- `test_providers.test_chat_transcript_helpers` — `tests/test_providers.py:365-372`
-- `test_providers.test_sessions_take_defaults_from_their_provider` — `tests/test_providers.py:376-384`
-- `test_providers.test_transcripts_convert_between_responses_and_messages` — `tests/test_providers.py:388-441`
-- `test_providers.test_to_anthropic_sanitizes_tool_call_ids_that_violate_messages_api_pattern` — `tests/test_providers.py:444-450`
-- `test_providers.test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field` — `tests/test_providers.py:453-477`
-- `test_providers.test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field.second_turn` — `tests/test_providers.py:455-461`
-- `test_providers.test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field.third_turn` — `tests/test_providers.py:463-468`
-- `test_providers.test_gemini_thought_signature_on_tool_calls_is_preserved_across_turns` — `tests/test_providers.py:480-498`
-- `test_providers.test_gemini_thought_signature_on_tool_calls_is_preserved_across_turns.verify_signature` — `tests/test_providers.py:485-490`
-- `test_providers.test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fallback` — `tests/test_providers.py:501-530`
-- `test_providers.test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fallback.first_rejects_stream_options` — `tests/test_providers.py:504-507`
-- `test_providers.test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fallback.second_checks_mistral_and_details` — `tests/test_providers.py:509-519`
-- `test_providers.test_service_presets_configure_chat_sessions` — `tests/test_providers.py:533-544`
-- `test_providers.test_vendor_request_fields_and_thinking_switches` — `tests/test_providers.py:547-597`
-- `test_providers.test_glm_5_2_and_later_receive_the_reasoning_effort` — `tests/test_providers.py:600-616`
-- `test_providers.test_glm_5_2_and_later_receive_the_reasoning_effort.body` — `tests/test_providers.py:602-603`
-- `test_providers._glm_stub` — `tests/test_providers.py:619-625`
-- `test_providers.test_the_gateway_setting_picks_the_api_from_the_model_name` — `tests/test_providers.py:628-645`
-- `test_providers.test_model_switches_a_live_session_from_gpt_to_claude_and_back` — `tests/test_providers.py:648-684`
-- `test_providers.test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive` — `tests/test_providers.py:687-758`
-- `test_providers.test_cancel_cuts_websocket_during_handshake` — `tests/test_providers.py:761-813`
-- `test_providers.test_cancel_cuts_websocket_during_handshake.accept_and_stall` — `tests/test_providers.py:774-782`
-- `test_providers.test_a_tool_result_written_as_content_parts_goes_out_as_a_string` — `tests/test_providers.py:816-831`
-- `test_providers.test_a_tool_result_that_is_already_a_string_goes_out_unchanged` — `tests/test_providers.py:834-839`
-- `test_providers.test_responses_digest_preserves_nonempty_message_phase` — `tests/test_providers.py:842-856`
-- `test_providers.test_responses_replays_assistant_message_phase_without_id` — `tests/test_providers.py:859-873`
-- `test_providers.test_responses_prune_transformations_drops_only_removed_reasoning` — `tests/test_providers.py:876-904`
+- `test_providers` — 模块（`tests/test_providers.py:1-1015`）
+- `test_providers.anthropic_session` — `tests/test_providers.py:16-19`
+- `test_providers.test_anthropic_loop_sends_the_documented_request_and_keeps_thinking_verbatim` — `tests/test_providers.py:23-60`
+- `test_providers.test_rejected_effort_preserves_the_selection_and_earlier_thinking` — `tests/test_providers.py:67-80`
+- `test_providers.test_a_rejected_thinking_signature_is_stripped_and_the_turn_retried` — `tests/test_providers.py:83-99`
+- `test_providers.test_a_rejected_thinking_signature_is_stripped_and_the_turn_retried.reject_thinking` — `tests/test_providers.py:84-89`
+- `test_providers.test_overloaded_and_rate_limited_calls_are_retried` — `tests/test_providers.py:102-114`
+- `test_providers.test_anthropic_retries_a_broken_read_after_a_tool_without_running_it_again` — `tests/test_providers.py:118-140`
+- `test_providers.test_anthropic_retries_a_broken_read_after_a_tool_without_running_it_again.broken_read` — `tests/test_providers.py:122-125`
+- `test_providers.test_anthropic_read_error_respects_the_retry_limit_and_stop` — `tests/test_providers.py:144-171`
+- `test_providers.test_anthropic_read_error_respects_the_retry_limit_and_stop.broken_read` — `tests/test_providers.py:148-152`
+- `test_providers.test_a_tool_call_cut_off_by_max_tokens_is_not_run` — `tests/test_providers.py:174-184`
+- `test_providers.test_a_refusal_ends_the_interactive_turn_with_an_explanation` — `tests/test_providers.py:187-196`
+- `test_providers.test_a_refusal_stops_the_run_and_nothing_from_it_is_kept_or_run` — `tests/test_providers.py:199-211`
+- `test_providers.test_anthropic_without_a_key_says_which_variable_to_set` — `tests/test_providers.py:214-219`
+- `test_providers.test_anthropic_transcript_helpers` — `tests/test_providers.py:222-265`
+- `test_providers.test_anthropic_transcript_helpers.agent` — `tests/test_providers.py:233-235`
+- `test_providers.strict_pairing` — `tests/test_providers.py:268-285`
+- `test_providers.strict_pairing.respond` — `tests/test_providers.py:271-284`
+- `test_providers.result_ids` — `tests/test_providers.py:288-289`
+- `test_providers.test_anthropic_parallel_tool_results_go_out_in_one_message` — `tests/test_providers.py:292-307`
+- `test_providers.test_anthropic_session_stuck_on_split_tool_results_continues` — `tests/test_providers.py:310-327`
+- `test_providers.test_anthropic_result_added_after_a_crash_joins_the_ones_already_there` — `tests/test_providers.py:330-348`
+- `test_providers.test_anthropic_joins_only_messages_made_of_tool_results` — `tests/test_providers.py:351-365`
+- `test_providers.test_responses_and_chat_repair_tool_calls_without_a_result` — `tests/test_providers.py:368-380`
+- `test_providers.chat_session` — `tests/test_providers.py:384-386`
+- `test_providers.test_chat_loop_streams_tool_calls_and_keeps_reasoning_out_of_requests` — `tests/test_providers.py:389-410`
+- `test_providers.test_chat_service_that_ignores_stream_still_works` — `tests/test_providers.py:413-420`
+- `test_providers.test_chat_transcript_helpers` — `tests/test_providers.py:423-430`
+- `test_providers.test_sessions_take_defaults_from_their_provider` — `tests/test_providers.py:434-442`
+- `test_providers.test_transcripts_convert_between_responses_and_messages` — `tests/test_providers.py:446-499`
+- `test_providers.test_to_anthropic_sanitizes_tool_call_ids_that_violate_messages_api_pattern` — `tests/test_providers.py:502-508`
+- `test_providers.test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field` — `tests/test_providers.py:511-535`
+- `test_providers.test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field.second_turn` — `tests/test_providers.py:513-519`
+- `test_providers.test_deepseek_interleaved_thinking_sends_reasoning_content_and_fills_missing_field.third_turn` — `tests/test_providers.py:521-526`
+- `test_providers.test_gemini_thought_signature_on_tool_calls_is_preserved_across_turns` — `tests/test_providers.py:538-556`
+- `test_providers.test_gemini_thought_signature_on_tool_calls_is_preserved_across_turns.verify_signature` — `tests/test_providers.py:543-548`
+- `test_providers.test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fallback` — `tests/test_providers.py:559-588`
+- `test_providers.test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fallback.first_rejects_stream_options` — `tests/test_providers.py:562-565`
+- `test_providers.test_openrouter_reasoning_details_and_mistral_quirks_and_stream_options_fallback.second_checks_mistral_and_details` — `tests/test_providers.py:567-577`
+- `test_providers.test_service_presets_configure_chat_sessions` — `tests/test_providers.py:591-602`
+- `test_providers.test_vendor_request_fields_and_thinking_switches` — `tests/test_providers.py:605-655`
+- `test_providers.test_glm_5_2_and_later_receive_the_reasoning_effort` — `tests/test_providers.py:658-674`
+- `test_providers.test_glm_5_2_and_later_receive_the_reasoning_effort.body` — `tests/test_providers.py:660-661`
+- `test_providers._glm_stub` — `tests/test_providers.py:677-683`
+- `test_providers.test_the_gateway_setting_picks_the_api_from_the_model_name` — `tests/test_providers.py:686-703`
+- `test_providers.test_model_switches_a_live_session_from_gpt_to_claude_and_back` — `tests/test_providers.py:706-742`
+- `test_providers.test_cancel_cuts_urllib_and_anthropic_during_ttft_before_headers_arrive` — `tests/test_providers.py:745-816`
+- `test_providers.test_cancel_cuts_websocket_during_handshake` — `tests/test_providers.py:819-871`
+- `test_providers.test_cancel_cuts_websocket_during_handshake.accept_and_stall` — `tests/test_providers.py:832-840`
+- `test_providers.test_a_tool_result_written_as_content_parts_goes_out_as_a_string` — `tests/test_providers.py:874-889`
+- `test_providers.test_a_tool_result_that_is_already_a_string_goes_out_unchanged` — `tests/test_providers.py:892-897`
+- `test_providers.test_responses_digest_preserves_nonempty_message_phase` — `tests/test_providers.py:900-914`
+- `test_providers.test_responses_replays_assistant_message_phase_without_id` — `tests/test_providers.py:917-931`
+- `test_providers.test_responses_prune_transformations_drops_only_removed_reasoning` — `tests/test_providers.py:934-962`
+- `test_providers.test_official_astra_caches_instructions_only_in_the_outgoing_prefix` — `tests/test_providers.py:965-979`
+- `test_providers.test_other_requests_keep_top_level_instructions` — `tests/test_providers.py:989-1000`
+- `test_providers.test_new_astra_sessions_need_no_instruction_setting` — `tests/test_providers.py:1004-1015`
+
+## test_question_settings.py（`tests/test_question_settings.py`，150 行）
+
+- `test_question_settings` — 模块（`tests/test_question_settings.py:1-150`）
+- `test_question_settings.client` — `tests/test_question_settings.py:9-9`
+- `test_question_settings.page` — `tests/test_question_settings.py:10-10`
+- `test_question_settings.KEY` — `tests/test_question_settings.py:11-11`
+- `test_question_settings.SWITCH` — `tests/test_question_settings.py:12-12`
+- `test_question_settings.test_global_preferences_follow_existing_new_and_reopened_conversations` — `tests/test_question_settings.py:16-51`
+- `test_question_settings.test_global_preferences_follow_existing_new_and_reopened_conversations.create` — `tests/test_question_settings.py:19-21`
+- `test_question_settings.test_proactive_questions_and_mobile_layout` — `tests/test_question_settings.py:54-74`
+- `test_question_settings.test_proactive_questions_without_an_open_conversation` — `tests/test_question_settings.py:77-91`
+- `test_question_settings.test_open_terminal_reads_new_preferences_before_its_next_turn` — `tests/test_question_settings.py:94-119`
+- `test_question_settings.test_global_change_during_a_tool_loop_waits_for_the_next_turn` — `tests/test_question_settings.py:122-150`
+- `test_question_settings.test_global_change_during_a_tool_loop_waits_for_the_next_turn.change_during_turn` — `tests/test_question_settings.py:127-130`
 
 ## test_queue_withdrawal.py（`tests/test_queue_withdrawal.py`，28 行）
 
@@ -3973,9 +4237,9 @@
 - `test_retry.test_image_validation_in_a_successful_stream_is_not_blindly_retried` — `tests/test_retry.py:278-284`
 - `test_retry.test_a_transient_image_service_failure_keeps_the_normal_stream_retry_budget` — `tests/test_retry.py:288-294`
 
-## test_rewind_preview.py（`tests/test_rewind_preview.py`，166 行）
+## test_rewind_preview.py（`tests/test_rewind_preview.py`，268 行）
 
-- `test_rewind_preview` — 模块（`tests/test_rewind_preview.py:1-166`）
+- `test_rewind_preview` — 模块（`tests/test_rewind_preview.py:1-268`）
 - `test_rewind_preview.project` — `tests/test_rewind_preview.py:9-9`
 - `test_rewind_preview.conversation` — `tests/test_rewind_preview.py:12-15`
 - `test_rewind_preview.message` — `tests/test_rewind_preview.py:18-25`
@@ -3988,47 +4252,58 @@
 - `test_rewind_preview.test_a_conflict_stops_the_rewind_until_forced_and_the_change_can_be_put_back` — `tests/test_rewind_preview.py:113-132`
 - `test_rewind_preview.test_preview_reports_missing_unfinished_and_busy_checkpoints` — `tests/test_rewind_preview.py:135-152`
 - `test_rewind_preview.test_a_checkpoint_dropped_by_undo_is_not_offered_for_rewind` — `tests/test_rewind_preview.py:155-166`
+- `test_rewind_preview.test_conversation_only_never_waits_scans_or_adds_a_model_note` — `tests/test_rewind_preview.py:169-190`
+- `test_rewind_preview.test_conversation_only_never_waits_scans_or_adds_a_model_note.record` — `tests/test_rewind_preview.py:182-184`
+- `test_rewind_preview.test_empty_preview_does_not_capture_the_workspace` — `tests/test_rewind_preview.py:193-202`
+- `test_rewind_preview.test_rewind_only_captures_owned_paths_and_rechecks_conflicts` — `tests/test_rewind_preview.py:205-227`
+- `test_rewind_preview.test_rewind_only_captures_owned_paths_and_rechecks_conflicts.record` — `tests/test_rewind_preview.py:216-218`
+- `test_rewind_preview.test_late_checkpoint_does_not_reinstate_a_withdrawn_message` — `tests/test_rewind_preview.py:230-259`
+- `test_rewind_preview.test_an_empty_file_only_rewind_keeps_the_checkpoint` — `tests/test_rewind_preview.py:262-268`
 
-## test_runtime.py（`tests/test_runtime.py`，868 行）
+## test_runtime.py（`tests/test_runtime.py`，1000 行）
 
-- `test_runtime` — 模块（`tests/test_runtime.py:1-868`）
-- `test_runtime.serve` — `tests/test_runtime.py:21-24`
-- `test_runtime.reply` — `tests/test_runtime.py:27-33`
-- `test_runtime.test_versions_match` — `tests/test_runtime.py:37-38`
-- `test_runtime.test_truncate_middle_keeps_head_and_tail` — `tests/test_runtime.py:41-45`
-- `test_runtime.test_loop_runs_bash_then_finishes_and_carries_reasoning` — `tests/test_runtime.py:48-79`
-- `test_runtime.test_max_turns_limits_each_headless_run_after_resume` — `tests/test_runtime.py:82-101`
-- `test_runtime.test_max_turns_resets_for_each_submission_without_restarting` — `tests/test_runtime.py:104-117`
-- `test_runtime.test_prompt_names_the_real_transcript_path` — `tests/test_runtime.py:121-136`
-- `test_runtime.test_gateway_model_names_get_the_builtin_price` — `tests/test_runtime.py:139-150`
-- `test_runtime.test_accounts_pin_the_gateway_deployment_but_keep_the_configured_name` — `tests/test_runtime.py:153-165`
-- `test_runtime.test_api_key_is_sent_only_from_the_configured_variable` — `tests/test_runtime.py:168-186`
-- `test_runtime.test_unknown_model_shows_no_cost_and_known_model_uses_builtin_price` — `tests/test_runtime.py:189-206`
-- `test_runtime.test_context_suffix_edit_preserves_prefix_without_reloading_framework` — `tests/test_runtime.py:210-269`
-- `test_runtime.test_context_suffix_edit_preserves_prefix_without_reloading_framework.compact_and_try_self_edit` — `tests/test_runtime.py:211-232`
-- `test_runtime.test_invalid_transcript_json_keeps_the_previous_context` — `tests/test_runtime.py:272-286`
-- `test_runtime.test_rejected_edit_keeps_the_new_message_and_attachment` — `tests/test_runtime.py:290-351`
-- `test_runtime.test_rejected_edit_does_not_bring_back_a_rewound_message` — `tests/test_runtime.py:354-392`
-- `test_runtime.test_api_rejected_transcript_edit_restores_last_accepted_context` — `tests/test_runtime.py:397-461`
-- `test_runtime.test_runner_propagates_failure_without_restart` — `tests/test_runtime.py:466-475`
-- `test_runtime.test_unhandled_runtime_error_is_recorded_as_stopped` — `tests/test_runtime.py:478-486`
-- `test_runtime.IMAGE_INTO_TRANSCRIPT` — `tests/test_runtime.py:490-490`
-- `test_runtime.test_bash_timeout_kills_process_group` — `tests/test_runtime.py:504-512`
-- `test_runtime.test_the_model_views_an_image_by_adding_it_to_the_transcript` — `tests/test_runtime.py:515-540`
-- `test_runtime.test_image_order_depends_on_the_edit_not_the_caption_limit` — `tests/test_runtime.py:544-564`
-- `test_runtime.test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript` — `tests/test_runtime.py:568-638`
-- `test_runtime.test_a_tool_that_raises_answers_the_model_instead_of_crashing` — `tests/test_runtime.py:641-655`
-- `test_runtime.test_a_tool_call_left_without_a_result_is_repaired_on_resume` — `tests/test_runtime.py:658-676`
-- `test_runtime.test_a_reply_without_a_tool_call_ends_a_headless_run` — `tests/test_runtime.py:679-687`
-- `test_runtime.test_a_reply_cut_off_by_the_output_limit_does_not_end_the_run` — `tests/test_runtime.py:690-715`
-- `test_runtime.test_view_image_is_no_longer_a_tool` — `tests/test_runtime.py:718-726`
-- `test_runtime.test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run` — `tests/test_runtime.py:729-767`
-- `test_runtime.test_harbor_adapter_points_at_the_packaged_runtime` — `tests/test_runtime.py:771-775`
-- `test_runtime.test_the_context_estimate_after_an_edit_counts_images_not_their_bytes` — `tests/test_runtime.py:778-788`
-- `test_runtime.test_a_second_edit_before_the_next_request_starts_from_the_first_edits_estimate` — `tests/test_runtime.py:791-812`
-- `test_runtime.test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_else` — `tests/test_runtime.py:815-836`
-- `test_runtime.test_a_second_edit_before_a_save_does_not_repeat_or_drop_items` — `tests/test_runtime.py:840-851`
-- `test_runtime.test_a_second_edit_after_shortening_history_keeps_the_unsaved_tool_call_and_result` — `tests/test_runtime.py:854-868`
+- `test_runtime` — 模块（`tests/test_runtime.py:1-1000`）
+- `test_runtime.serve` — `tests/test_runtime.py:22-25`
+- `test_runtime.reply` — `tests/test_runtime.py:28-34`
+- `test_runtime.test_versions_match` — `tests/test_runtime.py:38-39`
+- `test_runtime.test_truncate_middle_keeps_head_and_tail` — `tests/test_runtime.py:42-46`
+- `test_runtime.test_loop_runs_bash_then_finishes_and_carries_reasoning` — `tests/test_runtime.py:49-80`
+- `test_runtime.test_max_turns_limits_each_headless_run_after_resume` — `tests/test_runtime.py:83-102`
+- `test_runtime.test_resume_after_restart_keeps_delivered_input_without_another_user_message` — `tests/test_runtime.py:105-129`
+- `test_runtime.test_max_turns_resets_for_each_submission_without_restarting` — `tests/test_runtime.py:132-145`
+- `test_runtime.test_prompt_names_the_real_transcript_path` — `tests/test_runtime.py:149-164`
+- `test_runtime.test_gateway_model_names_get_the_builtin_price` — `tests/test_runtime.py:167-178`
+- `test_runtime.test_accounts_pin_the_gateway_deployment_but_keep_the_configured_name` — `tests/test_runtime.py:181-193`
+- `test_runtime.test_api_key_is_sent_only_from_the_configured_variable` — `tests/test_runtime.py:196-214`
+- `test_runtime.test_unknown_model_shows_no_cost_and_known_model_uses_builtin_price` — `tests/test_runtime.py:217-234`
+- `test_runtime.test_context_suffix_edit_preserves_prefix_without_reloading_framework` — `tests/test_runtime.py:238-297`
+- `test_runtime.test_context_suffix_edit_preserves_prefix_without_reloading_framework.compact_and_try_self_edit` — `tests/test_runtime.py:239-260`
+- `test_runtime.test_invalid_transcript_json_keeps_the_previous_context` — `tests/test_runtime.py:300-314`
+- `test_runtime.test_rejected_edit_keeps_the_new_message_and_attachment` — `tests/test_runtime.py:318-379`
+- `test_runtime.test_rejected_edit_does_not_bring_back_a_rewound_message` — `tests/test_runtime.py:382-420`
+- `test_runtime.test_api_rejected_transcript_edit_restores_last_accepted_context` — `tests/test_runtime.py:425-489`
+- `test_runtime.test_stopped_offline_transcript_edit_stays_provisional_on_resume` — `tests/test_runtime.py:492-545`
+- `test_runtime.test_add_user_context_before_restart_is_not_treated_as_offline_edit` — `tests/test_runtime.py:548-566`
+- `test_runtime.test_accepted_offline_transcript_edit_updates_last_good` — `tests/test_runtime.py:569-593`
+- `test_runtime.test_runner_propagates_failure_without_restart` — `tests/test_runtime.py:598-607`
+- `test_runtime.test_unhandled_runtime_error_is_recorded_as_stopped` — `tests/test_runtime.py:610-618`
+- `test_runtime.IMAGE_INTO_TRANSCRIPT` — `tests/test_runtime.py:622-622`
+- `test_runtime.test_bash_timeout_kills_process_group` — `tests/test_runtime.py:636-644`
+- `test_runtime.test_the_model_views_an_image_by_adding_it_to_the_transcript` — `tests/test_runtime.py:647-672`
+- `test_runtime.test_image_order_depends_on_the_edit_not_the_caption_limit` — `tests/test_runtime.py:676-696`
+- `test_runtime.test_rejected_reasoning_from_input_transformations_is_pruned_from_transcript` — `tests/test_runtime.py:700-770`
+- `test_runtime.test_a_tool_that_raises_answers_the_model_instead_of_crashing` — `tests/test_runtime.py:773-787`
+- `test_runtime.test_a_tool_call_left_without_a_result_is_repaired_on_resume` — `tests/test_runtime.py:790-808`
+- `test_runtime.test_a_reply_without_a_tool_call_ends_a_headless_run` — `tests/test_runtime.py:811-819`
+- `test_runtime.test_a_reply_cut_off_by_the_output_limit_does_not_end_the_run` — `tests/test_runtime.py:822-847`
+- `test_runtime.test_view_image_is_no_longer_a_tool` — `tests/test_runtime.py:850-858`
+- `test_runtime.test_image_rejected_by_the_api_is_dropped_instead_of_killing_the_run` — `tests/test_runtime.py:861-899`
+- `test_runtime.test_harbor_adapter_points_at_the_packaged_runtime` — `tests/test_runtime.py:903-907`
+- `test_runtime.test_the_context_estimate_after_an_edit_counts_images_not_their_bytes` — `tests/test_runtime.py:910-920`
+- `test_runtime.test_a_second_edit_before_the_next_request_starts_from_the_first_edits_estimate` — `tests/test_runtime.py:923-944`
+- `test_runtime.test_an_edit_counts_as_viewing_images_only_when_it_adds_images_and_nothing_else` — `tests/test_runtime.py:947-968`
+- `test_runtime.test_a_second_edit_before_a_save_does_not_repeat_or_drop_items` — `tests/test_runtime.py:972-983`
+- `test_runtime.test_a_second_edit_after_shortening_history_keeps_the_unsaved_tool_call_and_result` — `tests/test_runtime.py:986-1000`
 
 ## test_saved_model_lists.py（`tests/test_saved_model_lists.py`，269 行）
 
@@ -4056,9 +4331,9 @@
 - `test_saved_model_lists.test_the_terminal_model_command_uses_the_saved_list_without_fetching` — `tests/test_saved_model_lists.py:245-269`
 - `test_saved_model_lists.test_the_terminal_model_command_uses_the_saved_list_without_fetching.boom` — `tests/test_saved_model_lists.py:249-251`
 
-## test_server.py（`tests/test_server.py`，1921 行）
+## test_server.py（`tests/test_server.py`，2134 行）
 
-- `test_server` — 模块（`tests/test_server.py:1-1921`）
+- `test_server` — 模块（`tests/test_server.py:1-2134`）
 - `test_server.node` — `tests/test_server.py:23-26`
 - `test_server.Client` — `tests/test_server.py:29-29`
 - `test_server.Client.__init__` — `tests/test_server.py:30-34`
@@ -4068,96 +4343,106 @@
 - `test_server.Client.events.read` — `tests/test_server.py:60-67`
 - `test_server.Client.close` — `tests/test_server.py:71-73`
 - `test_server.client` — `tests/test_server.py:77-80`
-- `test_server.project` — `tests/test_server.py:84-88`
-- `test_server.test_the_overview_asks_git_once_where_a_folder_is` — `tests/test_server.py:91-113`
-- `test_server.test_a_session_started_in_the_web_interface_is_told_how_to_show_images` — `tests/test_server.py:116-126`
-- `test_server.test_a_session_is_created_run_and_read_back_through_the_api` — `tests/test_server.py:129-171`
-- `test_server.test_a_long_first_message_names_its_session_up_to_a_word_with_an_ellipsis` — `tests/test_server.py:174-181`
-- `test_server.test_empty_chat_replies_keep_working_or_report_a_persistent_error` — `tests/test_server.py:185-220`
-- `test_server.test_empty_chat_replies_keep_working_or_report_a_persistent_error.after_empty` — `tests/test_server.py:190-193`
-- `test_server.test_newly_trusted_folder_can_warm_without_a_conversation` — `tests/test_server.py:223-232`
-- `test_server.test_a_new_folder_is_asked_about_and_no_credentials_is_said_before_a_turn` — `tests/test_server.py:235-246`
-- `test_server.test_only_the_page_that_holds_the_token_is_answered` — `tests/test_server.py:249-275`
-- `test_server.test_model_icons_are_public_but_static_files_still_check_the_host` — `tests/test_server.py:278-287`
-- `test_server.test_a_short_lived_ticket_authorizes_only_asset_routes` — `tests/test_server.py:290-313`
-- `test_server.test_a_ticket_expires_and_a_new_one_works` — `tests/test_server.py:316-335`
-- `test_server.test_a_held_ticket_is_given_more_time_only_while_it_is_good` — `tests/test_server.py:338-375`
-- `test_server.test_a_held_ticket_is_given_more_time_only_while_it_is_good.renew` — `tests/test_server.py:346-348`
-- `test_server.test_a_held_ticket_is_given_more_time_only_while_it_is_good.status` — `tests/test_server.py:350-356`
-- `test_server.test_two_servers_keep_their_tokens_separate` — `tests/test_server.py:378-397`
-- `test_server.test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt` — `tests/test_server.py:400-428`
-- `test_server.test_a_model_that_another_api_serves_is_picked_through_the_gateway` — `tests/test_server.py:431-482`
-- `test_server.test_what_a_turn_changed_is_shown_undone_and_rewound` — `tests/test_server.py:485-532`
-- `test_server.test_rewind_restores_pictures_only_for_the_selected_message` — `tests/test_server.py:535-548`
-- `test_server.test_a_message_carries_images_and_thinking_comes_back_with_the_history` — `tests/test_server.py:551-595`
-- `test_server.test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back` — `tests/test_server.py:598-625`
-- `test_server.test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_moves_it` — `tests/test_server.py:628-648`
-- `test_server.test_mcp_servers_are_added_asked_and_removed_from_the_page` — `tests/test_server.py:651-667`
-- `test_server.test_additional_directories_are_scoped_to_the_project_and_used_for_file_mentions` — `tests/test_server.py:670-695`
-- `test_server.test_a_file_reached_through_two_folders_is_offered_once` — `tests/test_server.py:698-704`
-- `test_server.test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention` — `tests/test_server.py:707-739`
-- `test_server.test_the_page_comes_in_the_chosen_theme_before_any_script_runs` — `tests/test_server.py:742-751`
-- `test_server.test_every_file_of_the_page_is_served_and_the_page_names_them` — `tests/test_server.py:754-767`
-- `test_server.test_a_turn_is_stopped_and_a_message_sent_meanwhile_is_given_back` — `tests/test_server.py:770-790`
-- `test_server.test_the_sidebar_lists_projects_with_their_sessions_and_one_is_added_and_taken_off` — `tests/test_server.py:793-827`
-- `test_server.test_the_sidebar_lists_projects_with_their_sessions_and_one_is_added_and_taken_off.listed` — `tests/test_server.py:811-813`
-- `test_server.test_shift_enter_in_a_list_starts_the_next_item` — `tests/test_server.py:830-849`
-- `test_server.test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it` — `tests/test_server.py:852-888`
-- `test_server.test_a_branch_does_not_inherit_a_journal_line_caught_mid_write` — `tests/test_server.py:891-918`
-- `test_server.test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it` — `tests/test_server.py:921-943`
-- `test_server.test_a_session_is_listed_under_its_first_line_while_its_first_turn_runs` — `tests/test_server.py:947-967`
-- `test_server.test_a_name_is_cleaned_of_what_models_wrap_it_in` — `tests/test_server.py:970-973`
-- `test_server.test_a_session_is_listed_from_its_first_message_and_projects_keep_the_order_of_the_last_one` — `tests/test_server.py:976-1004`
-- `test_server.test_a_new_session_is_listed_at_once_even_while_its_first_snapshot_is_slow` — `tests/test_server.py:1007-1048`
-- `test_server.test_a_new_session_is_listed_at_once_even_while_its_first_snapshot_is_slow.reply` — `tests/test_server.py:1011-1013`
-- `test_server.test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders` — `tests/test_server.py:1051-1065`
-- `test_server.test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link` — `tests/test_server.py:1068-1080`
-- `test_server.test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order` — `tests/test_server.py:1084-1139`
-- `test_server.test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order.first` — `tests/test_server.py:1088-1092`
-- `test_server.test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order.slow` — `tests/test_server.py:1103-1107`
-- `test_server.test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint` — `tests/test_server.py:1142-1187`
-- `test_server.test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint.slow_finish` — `tests/test_server.py:1155-1158`
-- `test_server.test_web_delete_waits_for_its_own_checkpoint_lock_to_be_released` — `tests/test_server.py:1190-1219`
-- `test_server.test_web_delete_waits_for_its_own_checkpoint_lock_to_be_released.slow_unlock` — `tests/test_server.py:1201-1205`
-- `test_server.test_web_keeps_the_session_open_while_another_instance_finishes_a_checkpoint` — `tests/test_server.py:1222-1234`
-- `test_server.test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping` — `tests/test_server.py:1237-1300`
-- `test_server.test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping.slow_checkpoint` — `tests/test_server.py:1248-1251`
-- `test_server.test_a_stopped_turn_read_back_ends_when_it_was_stopped` — `tests/test_server.py:1303-1314`
-- `test_server.test_a_model_and_effort_chosen_while_the_model_works_are_set_when_the_turn_ends` — `tests/test_server.py:1317-1347`
-- `test_server.test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names` — `tests/test_server.py:1350-1364`
-- `test_server.test_listed_sessions_name_their_project_for_the_quick_switcher` — `tests/test_server.py:1367-1373`
-- `test_server.test_a_refused_post_closes_its_connection_so_the_next_request_is_not_read_from_its_body` — `tests/test_server.py:1376-1386`
-- `test_server.test_refused_post_sends_403_before_draining_the_in_flight_body` — `tests/test_server.py:1389-1420`
-- `test_server.test_refused_post_sends_403_before_draining_the_in_flight_body.observe` — `tests/test_server.py:1398-1408`
-- `test_server.test_refused_body_cleanup_is_bounded_even_if_input_keeps_arriving` — `tests/test_server.py:1423-1432`
-- `test_server.test_the_persons_own_command_is_stopped_by_an_interrupt` — `tests/test_server.py:1435-1446`
-- `test_server.test_interrupt_stops_a_child_holding_the_pipe_after_the_shell_exits` — `tests/test_server.py:1450-1463`
-- `test_server.test_two_folders_of_one_name_are_told_apart_by_the_folder_above` — `tests/test_server.py:1466-1472`
-- `test_server.test_stopped_receipt_is_already_idle_and_can_rewind` — `tests/test_server.py:1475-1510`
-- `test_server.test_stopped_receipt_is_already_idle_and_can_rewind.submit` — `tests/test_server.py:1486-1494`
-- `test_server.test_stopped_receipt_is_already_idle_and_can_rewind.stopped` — `tests/test_server.py:1496-1498`
-- `test_server.test_rewind_explains_other_busy_conversation_but_allows_conversation_only` — `tests/test_server.py:1513-1533`
-- `test_server.test_images_sent_while_working_reach_the_next_call_and_history` — `tests/test_server.py:1538-1581`
-- `test_server.test_queued_images_can_be_withdrawn_or_returned_on_stop` — `tests/test_server.py:1585-1609`
-- `test_server.test_queue_waits_for_the_turn_but_steer_reaches_its_next_step` — `tests/test_server.py:1613-1646`
-- `test_server.test_queued_turns_use_the_model_and_effort_chosen_mid_turn` — `tests/test_server.py:1649-1676`
-- `test_server.test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model` — `tests/test_server.py:1679-1694`
-- `test_server.test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model.reject_switch` — `tests/test_server.py:1684-1685`
-- `test_server.test_overview_advertises_supported_message_modes` — `tests/test_server.py:1697-1700`
-- `test_server.test_invalid_message_mode_is_rejected` — `tests/test_server.py:1703-1706`
-- `test_server.test_a_failed_turn_returns_followups_it_never_started` — `tests/test_server.py:1709-1722`
-- `test_server.test_failed_turn_does_not_append_an_old_steer_to_the_next_prompt` — `tests/test_server.py:1726-1756`
-- `test_server.test_failed_turn_returns_only_waiting_messages_in_composer_order` — `tests/test_server.py:1759-1777`
-- `test_server.test_queue_state_ids_attachment_recovery_and_exact_withdrawal` — `tests/test_server.py:1780-1808`
-- `test_server.test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue` — `tests/test_server.py:1811-1831`
-- `test_server.test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue.turn` — `tests/test_server.py:1822-1824`
-- `test_server.test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far` — `tests/test_server.py:1834-1860`
-- `test_server.test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far.opened` — `tests/test_server.py:1838-1840`
-- `test_server.test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far.say` — `tests/test_server.py:1842-1843`
-- `test_server.test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay` — `tests/test_server.py:1864-1886`
-- `test_server.test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay.finish_after_read` — `tests/test_server.py:1872-1878`
-- `test_server.test_opening_before_the_assistant_record_is_written_keeps_the_stream` — `tests/test_server.py:1890-1921`
-- `test_server.test_opening_before_the_assistant_record_is_written_keeps_the_stream.paused` — `tests/test_server.py:1900-1904`
+- `test_server.test_desktop_quit_checks_terminals_again_at_shutdown` — `tests/test_server.py:83-91`
+- `test_server.project` — `tests/test_server.py:95-99`
+- `test_server.test_the_overview_only_passes_valid_sidebar_limits_to_the_page` — `tests/test_server.py:102-115`
+- `test_server.test_the_overview_only_passes_valid_sidebar_limits_to_the_page.limits` — `tests/test_server.py:103-106`
+- `test_server.test_the_overview_asks_git_once_where_a_folder_is` — `tests/test_server.py:118-140`
+- `test_server.test_a_session_started_in_the_web_interface_is_told_how_to_show_images` — `tests/test_server.py:143-153`
+- `test_server.test_a_session_is_created_run_and_read_back_through_the_api` — `tests/test_server.py:156-198`
+- `test_server.test_a_long_first_message_names_its_session_up_to_a_word_with_an_ellipsis` — `tests/test_server.py:201-208`
+- `test_server.test_empty_chat_replies_keep_working_or_report_a_persistent_error` — `tests/test_server.py:212-247`
+- `test_server.test_empty_chat_replies_keep_working_or_report_a_persistent_error.after_empty` — `tests/test_server.py:217-220`
+- `test_server.test_unexpected_model_failure_survives_history_reload_and_can_resume` — `tests/test_server.py:250-278`
+- `test_server.test_resume_only_accepts_the_current_failure_and_never_queues` — `tests/test_server.py:281-316`
+- `test_server.test_newly_trusted_folder_can_warm_without_a_conversation` — `tests/test_server.py:319-328`
+- `test_server.test_a_new_folder_is_asked_about_and_no_credentials_is_said_before_a_turn` — `tests/test_server.py:331-342`
+- `test_server.test_only_the_page_that_holds_the_token_is_answered` — `tests/test_server.py:345-371`
+- `test_server.test_model_icons_are_public_but_static_files_still_check_the_host` — `tests/test_server.py:374-383`
+- `test_server.test_a_short_lived_ticket_authorizes_only_asset_routes` — `tests/test_server.py:386-409`
+- `test_server.test_a_ticket_expires_and_a_new_one_works` — `tests/test_server.py:412-431`
+- `test_server.test_a_held_ticket_is_given_more_time_only_while_it_is_good` — `tests/test_server.py:434-471`
+- `test_server.test_a_held_ticket_is_given_more_time_only_while_it_is_good.renew` — `tests/test_server.py:442-444`
+- `test_server.test_a_held_ticket_is_given_more_time_only_while_it_is_good.status` — `tests/test_server.py:446-452`
+- `test_server.test_two_servers_keep_their_tokens_separate` — `tests/test_server.py:474-493`
+- `test_server.test_the_web_command_prints_its_address_as_json_and_stops_on_an_interrupt` — `tests/test_server.py:496-524`
+- `test_server.test_a_model_that_another_api_serves_is_picked_through_the_gateway` — `tests/test_server.py:527-578`
+- `test_server.test_what_a_turn_changed_is_shown_undone_and_rewound` — `tests/test_server.py:581-628`
+- `test_server.test_rewind_restores_pictures_only_for_the_selected_message` — `tests/test_server.py:631-644`
+- `test_server.test_a_message_carries_images_and_thinking_comes_back_with_the_history` — `tests/test_server.py:647-691`
+- `test_server.test_settings_are_changed_from_the_page_and_a_saved_key_is_never_sent_back` — `tests/test_server.py:694-721`
+- `test_server.test_the_page_is_told_which_service_new_sessions_use_and_making_one_default_moves_it` — `tests/test_server.py:724-744`
+- `test_server.test_mcp_servers_are_added_asked_and_removed_from_the_page` — `tests/test_server.py:747-763`
+- `test_server.test_additional_directories_are_scoped_to_the_project_and_used_for_file_mentions` — `tests/test_server.py:766-791`
+- `test_server.test_a_file_reached_through_two_folders_is_offered_once` — `tests/test_server.py:794-800`
+- `test_server.test_a_session_is_exported_and_deleted_and_files_are_found_for_a_mention` — `tests/test_server.py:803-835`
+- `test_server.test_the_page_comes_in_the_chosen_theme_before_any_script_runs` — `tests/test_server.py:838-847`
+- `test_server.test_language_packs_are_served_from_compressed_startup_snapshots` — `tests/test_server.py:850-857`
+- `test_server.test_every_file_of_the_page_is_served_and_the_page_names_them` — `tests/test_server.py:860-873`
+- `test_server.test_a_turn_is_stopped_and_a_message_sent_meanwhile_is_given_back` — `tests/test_server.py:876-896`
+- `test_server.test_the_sidebar_lists_projects_with_their_sessions_and_one_is_added_and_taken_off` — `tests/test_server.py:899-933`
+- `test_server.test_the_sidebar_lists_projects_with_their_sessions_and_one_is_added_and_taken_off.listed` — `tests/test_server.py:917-919`
+- `test_server.test_shift_enter_in_a_list_starts_the_next_item` — `tests/test_server.py:936-955`
+- `test_server.test_a_reply_branches_into_a_new_chat_that_holds_the_conversation_up_to_it` — `tests/test_server.py:958-994`
+- `test_server.test_a_branch_does_not_inherit_a_journal_line_caught_mid_write` — `tests/test_server.py:997-1024`
+- `test_server.test_a_session_is_named_after_its_first_exchange_unless_the_person_named_it` — `tests/test_server.py:1027-1049`
+- `test_server.test_a_session_is_listed_under_its_first_line_while_its_first_turn_runs` — `tests/test_server.py:1053-1073`
+- `test_server.test_a_name_is_cleaned_of_what_models_wrap_it_in` — `tests/test_server.py:1076-1079`
+- `test_server.test_a_session_is_listed_from_its_first_message_and_projects_keep_the_order_of_the_last_one` — `tests/test_server.py:1082-1110`
+- `test_server.test_a_new_session_is_listed_at_once_even_while_its_first_snapshot_is_slow` — `tests/test_server.py:1113-1154`
+- `test_server.test_a_new_session_is_listed_at_once_even_while_its_first_snapshot_is_slow.reply` — `tests/test_server.py:1117-1119`
+- `test_server.test_an_image_the_model_shows_is_read_only_from_the_work_or_temp_folders` — `tests/test_server.py:1157-1171`
+- `test_server.test_reply_images_follow_a_branch_but_not_file_previews_or_other_sessions` — `tests/test_server.py:1174-1196`
+- `test_server.test_reply_image_storage_is_optional_and_only_copies_allowed_images` — `tests/test_server.py:1199-1216`
+- `test_server.test_markdown_shows_a_local_image_and_leaves_one_on_the_web_a_link` — `tests/test_server.py:1219-1231`
+- `test_server.test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order` — `tests/test_server.py:1235-1290`
+- `test_server.test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order.first` — `tests/test_server.py:1239-1243`
+- `test_server.test_text_turns_finish_before_slow_checkpoint_and_preserve_undo_order.slow` — `tests/test_server.py:1254-1258`
+- `test_server.test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint` — `tests/test_server.py:1293-1338`
+- `test_server.test_cli_cannot_delete_a_web_session_with_a_pending_checkpoint.slow_finish` — `tests/test_server.py:1306-1309`
+- `test_server.test_web_delete_waits_for_its_own_checkpoint_lock_to_be_released` — `tests/test_server.py:1341-1370`
+- `test_server.test_web_delete_waits_for_its_own_checkpoint_lock_to_be_released.slow_unlock` — `tests/test_server.py:1352-1356`
+- `test_server.test_web_keeps_the_session_open_while_another_instance_finishes_a_checkpoint` — `tests/test_server.py:1373-1385`
+- `test_server.test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping` — `tests/test_server.py:1388-1451`
+- `test_server.test_interrupt_does_not_wait_for_slow_snapshot_and_emits_stopping.slow_checkpoint` — `tests/test_server.py:1399-1402`
+- `test_server.test_a_stopped_turn_read_back_ends_when_it_was_stopped` — `tests/test_server.py:1454-1465`
+- `test_server.test_a_model_and_effort_chosen_while_the_model_works_are_set_when_the_turn_ends` — `tests/test_server.py:1468-1498`
+- `test_server.test_the_sidebar_search_finds_words_in_a_conversation_not_only_in_names` — `tests/test_server.py:1501-1515`
+- `test_server.test_listed_sessions_name_their_project_for_the_quick_switcher` — `tests/test_server.py:1518-1524`
+- `test_server.test_a_refused_post_closes_its_connection_so_the_next_request_is_not_read_from_its_body` — `tests/test_server.py:1527-1537`
+- `test_server.test_refused_post_sends_403_before_draining_the_in_flight_body` — `tests/test_server.py:1540-1571`
+- `test_server.test_refused_post_sends_403_before_draining_the_in_flight_body.observe` — `tests/test_server.py:1549-1559`
+- `test_server.test_refused_body_cleanup_is_bounded_even_if_input_keeps_arriving` — `tests/test_server.py:1574-1583`
+- `test_server.test_the_persons_own_command_is_stopped_by_an_interrupt` — `tests/test_server.py:1586-1597`
+- `test_server.test_interrupt_stops_a_child_holding_the_pipe_after_the_shell_exits` — `tests/test_server.py:1601-1614`
+- `test_server.test_two_folders_of_one_name_are_told_apart_by_the_folder_above` — `tests/test_server.py:1617-1623`
+- `test_server.test_renaming_a_project_changes_only_its_display_name` — `tests/test_server.py:1626-1658`
+- `test_server.test_stopped_receipt_is_already_idle_and_can_rewind` — `tests/test_server.py:1661-1696`
+- `test_server.test_stopped_receipt_is_already_idle_and_can_rewind.submit` — `tests/test_server.py:1672-1680`
+- `test_server.test_stopped_receipt_is_already_idle_and_can_rewind.stopped` — `tests/test_server.py:1682-1684`
+- `test_server.test_rewind_explains_other_busy_conversation_but_allows_conversation_only` — `tests/test_server.py:1699-1719`
+- `test_server.test_images_sent_while_working_reach_the_next_call_and_history` — `tests/test_server.py:1724-1767`
+- `test_server.test_queued_images_can_be_withdrawn_or_returned_on_stop` — `tests/test_server.py:1771-1795`
+- `test_server.test_queue_waits_for_the_turn_but_steer_reaches_its_next_step` — `tests/test_server.py:1799-1832`
+- `test_server.test_queued_turns_use_the_model_and_effort_chosen_mid_turn` — `tests/test_server.py:1835-1862`
+- `test_server.test_stop_while_file_changes_are_compared_returns_the_queued_message` — `tests/test_server.py:1865-1888`
+- `test_server.test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model` — `tests/test_server.py:1891-1906`
+- `test_server.test_failed_model_switch_returns_followups_instead_of_sending_to_the_old_model.reject_switch` — `tests/test_server.py:1896-1897`
+- `test_server.test_overview_advertises_supported_message_modes` — `tests/test_server.py:1909-1912`
+- `test_server.test_invalid_message_mode_is_rejected` — `tests/test_server.py:1915-1918`
+- `test_server.test_a_failed_turn_returns_followups_it_never_started` — `tests/test_server.py:1921-1934`
+- `test_server.test_failed_turn_does_not_append_an_old_steer_to_the_next_prompt` — `tests/test_server.py:1938-1968`
+- `test_server.test_failed_turn_returns_only_waiting_messages_in_composer_order` — `tests/test_server.py:1971-1989`
+- `test_server.test_queue_state_ids_attachment_recovery_and_exact_withdrawal` — `tests/test_server.py:1992-2020`
+- `test_server.test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue` — `tests/test_server.py:2023-2043`
+- `test_server.test_identical_followups_deliver_with_their_own_ids_and_empty_the_queue.turn` — `tests/test_server.py:2034-2036`
+- `test_server.test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far` — `tests/test_server.py:2046-2073`
+- `test_server.test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far.opened` — `tests/test_server.py:2050-2052`
+- `test_server.test_a_conversation_opened_while_the_model_writes_has_the_reply_so_far.say` — `tests/test_server.py:2054-2055`
+- `test_server.test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay` — `tests/test_server.py:2077-2099`
+- `test_server.test_reply_finishing_while_reading_history_is_in_the_snapshot_or_the_replay.finish_after_read` — `tests/test_server.py:2085-2091`
+- `test_server.test_opening_before_the_assistant_record_is_written_keeps_the_stream` — `tests/test_server.py:2103-2134`
+- `test_server.test_opening_before_the_assistant_record_is_written_keeps_the_stream.paused` — `tests/test_server.py:2113-2117`
 
 ## test_service_tier.py（`tests/test_service_tier.py`，158 行）
 
@@ -4201,6 +4486,26 @@
 - `test_session_history.test_only_visible_tool_outputs_are_read` — `tests/test_session_history.py:106-125`
 - `test_session_history.test_only_visible_tool_outputs_are_read.watch` — `tests/test_session_history.py:117-119`
 - `test_session_history.test_oversized_turn_stays_whole_and_incomplete_result_is_retried` — `tests/test_session_history.py:128-145`
+
+## test_session_list.py（`tests/test_session_list.py`，23 行）
+
+- `test_session_list` — 模块（`tests/test_session_list.py:1-23`）
+- `test_session_list.test_terminal_session_lists_show_when_the_user_last_wrote` — `tests/test_session_list.py:8-23`
+
+## test_session_search.py（`tests/test_session_search.py`，135 行）
+
+- `test_session_search` — 模块（`tests/test_session_search.py:1-135`）
+- `test_session_search.conversation` — `tests/test_session_search.py:11-17`
+- `test_session_search.append` — `tests/test_session_search.py:20-23`
+- `test_session_search.test_search_reuses_unchanged_history_across_queries_and_restarts` — `tests/test_session_search.py:26-42`
+- `test_session_search.test_search_reuses_unchanged_history_across_queries_and_restarts.observe` — `tests/test_session_search.py:34-37`
+- `test_session_search.test_search_does_not_replay_tools_or_read_noninteractive_transcripts` — `tests/test_session_search.py:45-61`
+- `test_session_search.test_search_does_not_replay_tools_or_read_noninteractive_transcripts.unexpected` — `tests/test_session_search.py:54-55`
+- `test_session_search.test_append_reads_only_the_tail_then_rewind_removes_the_right_turn` — `tests/test_session_search.py:64-85`
+- `test_session_search.test_search_tracks_metadata_order_limit_and_deletion` — `tests/test_session_search.py:88-103`
+- `test_session_search.test_search_recovers_from_corrupt_or_unwritable_cache` — `tests/test_session_search.py:106-116`
+- `test_session_search.test_concurrent_searches_share_a_build_and_skip_cancelled_work` — `tests/test_session_search.py:119-135`
+- `test_session_search.test_concurrent_searches_share_a_build_and_skip_cancelled_work.count` — `tests/test_session_search.py:126-128`
 
 ## test_session_title_fallback.py（`tests/test_session_title_fallback.py`，80 行）
 
@@ -4277,9 +4582,36 @@
 - `test_skill_disable_model_invocation.test_disable_model_invocation_accepts_yes_and_case` — `tests/test_skill_disable_model_invocation.py:32-36`
 - `test_skill_disable_model_invocation.test_incomplete_skill_header_stays_manual_even_when_the_flag_is_beyond_the_limit` — `tests/test_skill_disable_model_invocation.py:39-46`
 
-## test_snapshot_repositories.py（`tests/test_snapshot_repositories.py`，215 行）
+## test_snapshot_limits.py（`tests/test_snapshot_limits.py`，307 行）
 
-- `test_snapshot_repositories` — 模块（`tests/test_snapshot_repositories.py:1-215`）
+- `test_snapshot_limits` — 模块（`tests/test_snapshot_limits.py:1-307`）
+- `test_snapshot_limits.store` — `tests/test_snapshot_limits.py:15-18`
+- `test_snapshot_limits.finish` — `tests/test_snapshot_limits.py:21-24`
+- `test_snapshot_limits.test_growing_file_is_not_a_deletion_even_when_forced` — `tests/test_snapshot_limits.py:27-41`
+- `test_snapshot_limits.test_downloads_are_excluded_but_an_ordinary_document_is_saved` — `tests/test_snapshot_limits.py:44-50`
+- `test_snapshot_limits.test_growth_during_add_cannot_write_a_large_blob` — `tests/test_snapshot_limits.py:53-69`
+- `test_snapshot_limits.test_growth_during_add_cannot_write_a_large_blob.race` — `tests/test_snapshot_limits.py:59-62`
+- `test_snapshot_limits.test_budget_failure_does_not_publish_a_partial_checkpoint` — `tests/test_snapshot_limits.py:72-81`
+- `test_snapshot_limits.test_no_new_snapshot_when_disk_space_is_low` — `tests/test_snapshot_limits.py:84-88`
+- `test_snapshot_limits.test_history_bound_idle_expiry_and_live_branch` — `tests/test_snapshot_limits.py:91-111`
+- `test_snapshot_limits.test_gc_only_removes_stale_temporary_objects` — `tests/test_snapshot_limits.py:114-126`
+- `test_snapshot_limits.test_dry_run_does_not_clear_an_index_lock` — `tests/test_snapshot_limits.py:129-133`
+- `test_snapshot_limits.test_gc_reclaims_old_blobs_without_touching_another_session` — `tests/test_snapshot_limits.py:136-158`
+- `test_snapshot_limits.test_turn_shares_one_budget_and_never_falls_back_to_unsafe_undo` — `tests/test_snapshot_limits.py:161-170`
+- `test_snapshot_limits.test_grown_after_turn_is_safe_even_in_force_and_single_file_restore` — `tests/test_snapshot_limits.py:173-183`
+- `test_snapshot_limits.test_legacy_restore_will_not_remove_a_directory_holding_an_omitted_file` — `tests/test_snapshot_limits.py:186-195`
+- `test_snapshot_limits.test_gc_respects_in_use_store_and_trash_pins` — `tests/test_snapshot_limits.py:198-211`
+- `test_snapshot_limits.test_gc_skips_unknown_history_instead_of_guessing` — `tests/test_snapshot_limits.py:214-220`
+- `test_snapshot_limits.test_legacy_chain_migrates_only_after_live_anchors_are_pinned` — `tests/test_snapshot_limits.py:223-246`
+- `test_snapshot_limits.test_legacy_chain_migrates_only_after_live_anchors_are_pinned.windows_input` — `tests/test_snapshot_limits.py:235-238`
+- `test_snapshot_limits.test_git_baseline_is_borrowed_without_spending_the_turn_budget` — `tests/test_snapshot_limits.py:249-273`
+- `test_snapshot_limits.test_git_baseline_is_borrowed_without_spending_the_turn_budget.git` — `tests/test_snapshot_limits.py:252-253`
+- `test_snapshot_limits.test_upgrade_reconsiders_old_one_mib_exclusions_but_respects_gitignore` — `tests/test_snapshot_limits.py:276-290`
+- `test_snapshot_limits.test_nested_private_state_is_not_part_of_the_turn` — `tests/test_snapshot_limits.py:293-307`
+
+## test_snapshot_repositories.py（`tests/test_snapshot_repositories.py`，220 行）
+
+- `test_snapshot_repositories` — 模块（`tests/test_snapshot_repositories.py:1-220`）
 - `test_snapshot_repositories.git` — `tests/test_snapshot_repositories.py:13-17`
 - `test_snapshot_repositories.repository` — `tests/test_snapshot_repositories.py:20-25`
 - `test_snapshot_repositories.advance` — `tests/test_snapshot_repositories.py:28-33`
@@ -4293,9 +4625,9 @@
 - `test_snapshot_repositories.test_restoring_a_file_does_not_delete_a_directory_containing_a_repository` — `tests/test_snapshot_repositories.py:142-151`
 - `test_snapshot_repositories.test_restoring_old_child_paths_does_not_write_into_a_new_repository` — `tests/test_snapshot_repositories.py:154-165`
 - `test_snapshot_repositories.test_removing_a_symlink_to_a_repository_leaves_the_repository_alone` — `tests/test_snapshot_repositories.py:169-181`
-- `test_snapshot_repositories.test_an_unreadable_directory_aborts_the_plan_before_any_changes` — `tests/test_snapshot_repositories.py:184-200`
-- `test_snapshot_repositories.test_an_unreadable_directory_aborts_the_plan_before_any_changes.unreadable` — `tests/test_snapshot_repositories.py:194-195`
-- `test_snapshot_repositories.test_repository_marker_uses_the_filesystems_case_rules` — `tests/test_snapshot_repositories.py:203-215`
+- `test_snapshot_repositories.test_an_unreadable_directory_aborts_the_plan_before_any_changes` — `tests/test_snapshot_repositories.py:184-205`
+- `test_snapshot_repositories.test_an_unreadable_directory_aborts_the_plan_before_any_changes.unreadable` — `tests/test_snapshot_repositories.py:196-200`
+- `test_snapshot_repositories.test_repository_marker_uses_the_filesystems_case_rules` — `tests/test_snapshot_repositories.py:208-220`
 
 ## test_snapshot_repository_api.py（`tests/test_snapshot_repository_api.py`，61 行）
 
@@ -4312,9 +4644,9 @@
 - `test_snapshot_repository_terminal.project` — `tests/test_snapshot_repository_terminal.py:12-12`
 - `test_snapshot_repository_terminal.test_terminal_reports_the_protected_repository_without_exiting` — `tests/test_snapshot_repository_terminal.py:16-33`
 
-## test_snapshot_stale_lock.py（`tests/test_snapshot_stale_lock.py`，149 行）
+## test_snapshot_stale_lock.py（`tests/test_snapshot_stale_lock.py`，150 行）
 
-- `test_snapshot_stale_lock` — 模块（`tests/test_snapshot_stale_lock.py:1-149`）
+- `test_snapshot_stale_lock` — 模块（`tests/test_snapshot_stale_lock.py:1-150`）
 - `test_snapshot_stale_lock._setup` — `tests/test_snapshot_stale_lock.py:13-19`
 - `test_snapshot_stale_lock.test_stale_index_lock_is_cleaned_before_checkpoint` — `tests/test_snapshot_stale_lock.py:22-39`
 - `test_snapshot_stale_lock.test_index_lock_is_not_removed_when_flock_is_not_held` — `tests/test_snapshot_stale_lock.py:42-56`
@@ -4322,14 +4654,14 @@
 - `test_snapshot_stale_lock.test_stale_index_lock_is_cleaned_before_diff_and_undo` — `tests/test_snapshot_stale_lock.py:59-74`
 - `test_snapshot_stale_lock.test_timeout_cleans_up_lock_and_recovers_on_next_checkpoint` — `tests/test_snapshot_stale_lock.py:77-103`
 - `test_snapshot_stale_lock.test_timeout_cleans_up_lock_and_recovers_on_next_checkpoint.flaky_run` — `tests/test_snapshot_stale_lock.py:84-89`
-- `test_snapshot_stale_lock.test_repeated_timeouts_disable_snapshots_permanently` — `tests/test_snapshot_stale_lock.py:106-126`
-- `test_snapshot_stale_lock.test_repeated_timeouts_disable_snapshots_permanently.always_timeout` — `tests/test_snapshot_stale_lock.py:113-117`
-- `test_snapshot_stale_lock.test_transient_error_clears_disabled_once_resolved` — `tests/test_snapshot_stale_lock.py:129-149`
-- `test_snapshot_stale_lock.test_transient_error_clears_disabled_once_resolved.flaky_commit` — `tests/test_snapshot_stale_lock.py:134-138`
+- `test_snapshot_stale_lock.test_repeated_timeouts_disable_snapshots_permanently` — `tests/test_snapshot_stale_lock.py:106-127`
+- `test_snapshot_stale_lock.test_repeated_timeouts_disable_snapshots_permanently.always_timeout` — `tests/test_snapshot_stale_lock.py:114-118`
+- `test_snapshot_stale_lock.test_transient_error_clears_disabled_once_resolved` — `tests/test_snapshot_stale_lock.py:130-150`
+- `test_snapshot_stale_lock.test_transient_error_clears_disabled_once_resolved.flaky_commit` — `tests/test_snapshot_stale_lock.py:135-139`
 
-## test_snapshots.py（`tests/test_snapshots.py`，908 行）
+## test_snapshots.py（`tests/test_snapshots.py`，961 行）
 
-- `test_snapshots` — 模块（`tests/test_snapshots.py:1-908`）
+- `test_snapshots` — 模块（`tests/test_snapshots.py:1-961`）
 - `test_snapshots.git` — `tests/test_snapshots.py:17-18`
 - `test_snapshots.test_ignores_case_matches_the_file_system` — `tests/test_snapshots.py:21-26`
 - `test_snapshots.test_undo_keeps_a_file_renamed_only_in_case_where_the_work_tree_ignores_case` — `tests/test_snapshots.py:29-43`
@@ -4347,44 +4679,49 @@
 - `test_snapshots.objects_in` — `tests/test_snapshots.py:267-268`
 - `test_snapshots.test_sessions_in_one_folder_share_one_store_and_a_repository_lends_its_objects` — `tests/test_snapshots.py:271-298`
 - `test_snapshots.test_a_session_from_before_the_shared_store_keeps_its_own` — `tests/test_snapshots.py:301-313`
-- `test_snapshots.turns` — `tests/test_snapshots.py:316-331`
-- `test_snapshots.turns.turn` — `tests/test_snapshots.py:325-330`
-- `test_snapshots.LINES` — `tests/test_snapshots.py:334-334`
-- `test_snapshots.test_a_checkpoint_dropped_by_undo_cannot_be_restored` — `tests/test_snapshots.py:337-346`
-- `test_snapshots.test_rewind_takes_back_only_the_turns_lines_and_keeps_edits_made_between_them` — `tests/test_snapshots.py:349-363`
-- `test_snapshots.test_rewind_keeps_edits_to_other_files_when_the_turn_touched_a_name_git_reads_as_a_glob` — `tests/test_snapshots.py:366-383`
-- `test_snapshots.test_the_same_lines_changed_between_turns_stop_the_rewind_until_forced_and_can_be_put_back` — `tests/test_snapshots.py:386-405`
-- `test_snapshots.test_an_interrupted_index_write_keeps_the_previous_checkpoints` — `tests/test_snapshots.py:409-428`
-- `test_snapshots.test_an_interrupted_index_write_keeps_the_previous_checkpoints.partial_write` — `tests/test_snapshots.py:414-416`
-- `test_snapshots.test_an_interrupted_index_write_keeps_the_previous_checkpoints.failed_replace` — `tests/test_snapshots.py:418-419`
-- `test_snapshots.test_a_briefly_busy_windows_index_can_be_replaced_without_losing_checkpoints` — `tests/test_snapshots.py:431-453`
-- `test_snapshots.test_a_briefly_busy_windows_index_can_be_replaced_without_losing_checkpoints.busy_once` — `tests/test_snapshots.py:441-447`
-- `test_snapshots.test_the_index_is_changed_while_the_snapshot_lock_is_held` — `tests/test_snapshots.py:456-468`
-- `test_snapshots.test_the_index_is_changed_while_the_snapshot_lock_is_held.spy` — `tests/test_snapshots.py:461-463`
-- `test_snapshots.test_undo_keeps_a_later_edit_elsewhere_in_the_file` — `tests/test_snapshots.py:471-476`
-- `test_snapshots.test_files_whose_lines_cannot_be_merged_are_conflicts` — `tests/test_snapshots.py:479-488`
-- `test_snapshots.test_a_file_the_person_already_put_back_is_left_alone` — `tests/test_snapshots.py:491-496`
-- `test_snapshots.test_undo_preserves_line_endings_with_git_for_windows_defaults` — `tests/test_snapshots.py:500-516`
-- `test_snapshots.test_windows_roots_disable_undo` — `tests/test_snapshots.py:519-524`
-- `test_snapshots.test_checkout_batches_are_planned_before_removing_files` — `tests/test_snapshots.py:527-558`
-- `test_snapshots.test_checkout_batches_are_planned_before_removing_files.limit` — `tests/test_snapshots.py:545-549`
-- `test_snapshots.test_diff_counts_edits_without_hiding_line_endings_only_changes` — `tests/test_snapshots.py:561-578`
-- `test_snapshots.test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout` — `tests/test_snapshots.py:582-643`
-- `test_snapshots.test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed` — `tests/test_snapshots.py:646-661`
-- `test_snapshots.test_warm_index_is_shared_but_only_send_decides_what_undo_restores` — `tests/test_snapshots.py:664-707`
-- `test_snapshots.test_warmup_requires_trust_and_skips_folders_containing_private_state` — `tests/test_snapshots.py:710-718`
-- `test_snapshots.test_new_terminal_session_warms_before_the_first_message` — `tests/test_snapshots.py:721-733`
-- `test_snapshots.test_a_first_command_waits_longer_for_the_snapshot_on_windows` — `tests/test_snapshots.py:737-750`
-- `test_snapshots.test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn` — `tests/test_snapshots.py:753-802`
-- `test_snapshots.test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn.pause` — `tests/test_snapshots.py:767-771`
-- `test_snapshots.test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn.record` — `tests/test_snapshots.py:773-778`
-- `test_snapshots.test_damaged_warm_index_falls_back_to_a_normal_checkpoint` — `tests/test_snapshots.py:805-817`
-- `test_snapshots.test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan` — `tests/test_snapshots.py:820-843`
-- `test_snapshots.test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan.track` — `tests/test_snapshots.py:834-836`
-- `test_snapshots.test_undo_does_not_delete_what_now_sits_where_a_deleted_file_was` — `tests/test_snapshots.py:847-862`
-- `test_snapshots.test_undo_in_the_repl_does_not_offer_to_overwrite_a_folder_where_a_deleted_file_was` — `tests/test_snapshots.py:865-885`
-- `test_snapshots.test_undo_of_a_file_turned_into_a_folder_is_not_a_conflict` — `tests/test_snapshots.py:888-896`
-- `test_snapshots.test_undo_does_not_delete_an_empty_folder_where_a_deleted_file_was` — `tests/test_snapshots.py:899-908`
+- `test_snapshots.turns` — `tests/test_snapshots.py:316-332`
+- `test_snapshots.turns.turn` — `tests/test_snapshots.py:326-331`
+- `test_snapshots.LINES` — `tests/test_snapshots.py:335-335`
+- `test_snapshots.test_a_checkpoint_dropped_by_undo_cannot_be_restored` — `tests/test_snapshots.py:338-347`
+- `test_snapshots.test_rewind_takes_back_only_the_turns_lines_and_keeps_edits_made_between_them` — `tests/test_snapshots.py:350-364`
+- `test_snapshots.test_rewind_keeps_edits_to_other_files_when_the_turn_touched_a_name_git_reads_as_a_glob` — `tests/test_snapshots.py:367-384`
+- `test_snapshots.test_the_same_lines_changed_between_turns_stop_the_rewind_until_forced_and_can_be_put_back` — `tests/test_snapshots.py:387-406`
+- `test_snapshots.test_an_interrupted_index_write_keeps_the_previous_checkpoints` — `tests/test_snapshots.py:410-429`
+- `test_snapshots.test_an_interrupted_index_write_keeps_the_previous_checkpoints.partial_write` — `tests/test_snapshots.py:415-417`
+- `test_snapshots.test_an_interrupted_index_write_keeps_the_previous_checkpoints.failed_replace` — `tests/test_snapshots.py:419-420`
+- `test_snapshots.test_a_briefly_busy_windows_index_can_be_replaced_without_losing_checkpoints` — `tests/test_snapshots.py:432-454`
+- `test_snapshots.test_a_briefly_busy_windows_index_can_be_replaced_without_losing_checkpoints.busy_once` — `tests/test_snapshots.py:442-448`
+- `test_snapshots.test_the_index_is_changed_while_the_snapshot_lock_is_held` — `tests/test_snapshots.py:457-469`
+- `test_snapshots.test_the_index_is_changed_while_the_snapshot_lock_is_held.spy` — `tests/test_snapshots.py:462-464`
+- `test_snapshots.test_undo_keeps_a_later_edit_elsewhere_in_the_file` — `tests/test_snapshots.py:472-477`
+- `test_snapshots.test_files_whose_lines_cannot_be_merged_are_conflicts` — `tests/test_snapshots.py:480-489`
+- `test_snapshots.test_a_file_the_person_already_put_back_is_left_alone` — `tests/test_snapshots.py:492-497`
+- `test_snapshots.test_undo_preserves_line_endings_with_git_for_windows_defaults` — `tests/test_snapshots.py:501-517`
+- `test_snapshots.test_windows_roots_disable_undo` — `tests/test_snapshots.py:520-525`
+- `test_snapshots.test_checkout_batches_are_planned_before_removing_files` — `tests/test_snapshots.py:528-559`
+- `test_snapshots.test_checkout_batches_are_planned_before_removing_files.limit` — `tests/test_snapshots.py:546-550`
+- `test_snapshots.test_diff_counts_edits_without_hiding_line_endings_only_changes` — `tests/test_snapshots.py:562-579`
+- `test_snapshots.test_slow_checkpoint_does_not_hold_bash_or_publish_after_timeout` — `tests/test_snapshots.py:583-644`
+- `test_snapshots.test_checkpoint_wait_budget_starts_at_first_command_and_is_not_renewed` — `tests/test_snapshots.py:647-662`
+- `test_snapshots.test_warm_index_is_shared_but_only_send_decides_what_undo_restores` — `tests/test_snapshots.py:665-708`
+- `test_snapshots.test_warmup_requires_trust_and_skips_folders_containing_private_state` — `tests/test_snapshots.py:711-719`
+- `test_snapshots.test_new_terminal_session_warms_before_the_first_message` — `tests/test_snapshots.py:722-734`
+- `test_snapshots.test_a_first_command_waits_longer_for_the_snapshot_on_windows` — `tests/test_snapshots.py:738-751`
+- `test_snapshots.test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn` — `tests/test_snapshots.py:754-803`
+- `test_snapshots.test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn.pause` — `tests/test_snapshots.py:768-772`
+- `test_snapshots.test_late_warmup_does_not_publish_or_rewind_a_timed_out_turn.record` — `tests/test_snapshots.py:774-779`
+- `test_snapshots.test_damaged_warm_index_falls_back_to_a_normal_checkpoint` — `tests/test_snapshots.py:806-818`
+- `test_snapshots.test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan` — `tests/test_snapshots.py:821-844`
+- `test_snapshots.test_warm_checkpoint_refreshes_new_and_edited_files_in_one_scan.track` — `tests/test_snapshots.py:835-837`
+- `test_snapshots.test_undo_does_not_delete_what_now_sits_where_a_deleted_file_was` — `tests/test_snapshots.py:848-863`
+- `test_snapshots.test_undo_in_the_repl_does_not_offer_to_overwrite_a_folder_where_a_deleted_file_was` — `tests/test_snapshots.py:866-886`
+- `test_snapshots.test_undo_of_a_file_turned_into_a_folder_is_not_a_conflict` — `tests/test_snapshots.py:889-897`
+- `test_snapshots.test_undo_does_not_delete_an_empty_folder_where_a_deleted_file_was` — `tests/test_snapshots.py:900-909`
+- `test_snapshots.test_undo_keeps_files_that_were_ignored_when_the_turn_started` — `tests/test_snapshots.py:913-920`
+- `test_snapshots.test_going_back_several_turns_restores_a_formerly_ignored_file_as_far_as_it_is_known` — `tests/test_snapshots.py:923-928`
+- `test_snapshots.test_undo_without_a_recorded_turn_end_and_a_single_file_revert_keep_formerly_ignored_files` — `tests/test_snapshots.py:931-943`
+- `test_snapshots.test_undo_still_removes_new_files_beside_ignored_ones` — `tests/test_snapshots.py:946-951`
+- `test_snapshots.test_undo_keeps_the_files_of_a_repository_without_a_commit_whose_git_folder_was_removed` — `tests/test_snapshots.py:954-961`
 
 ## test_state_recovery.py（`tests/test_state_recovery.py`，130 行）
 
@@ -4475,9 +4812,9 @@
 - `test_tcp.test_short_deadline_still_reaches_a_third_address` — `tests/test_tcp.py:114-121`
 - `test_tcp.test_writable_socket_can_report_a_refusal` — `tests/test_tcp.py:124-133`
 
-## test_terminal.py（`tests/test_terminal.py`，738 行）
+## test_terminal.py（`tests/test_terminal.py`，750 行）
 
-- `test_terminal` — 模块（`tests/test_terminal.py:1-738`）
+- `test_terminal` — 模块（`tests/test_terminal.py:1-750`）
 - `test_terminal.GROUND` — `tests/test_terminal.py:32-32`
 - `test_terminal.Sized` — `tests/test_terminal.py:35-35`
 - `test_terminal.Sized.__init__` — `tests/test_terminal.py:36-37`
@@ -4498,32 +4835,33 @@
 - `test_terminal.test_long_lines_wrap_beside_the_thread_in_a_narrow_terminal` — `tests/test_terminal.py:160-182`
 - `test_terminal.test_a_slash_command_is_echoed_without_starting_a_turn` — `tests/test_terminal.py:185-197`
 - `test_terminal.test_code_blocks_use_the_palette_on_a_dark_and_on_a_light_terminal` — `tests/test_terminal.py:200-211`
-- `test_terminal.test_the_activity_line_names_the_running_command_and_times_it` — `tests/test_terminal.py:214-239`
-- `test_terminal.input_area` — `tests/test_terminal.py:243-248`
-- `test_terminal.test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows` — `tests/test_terminal.py:251-273`
-- `test_terminal.test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal` — `tests/test_terminal.py:276-291`
-- `test_terminal.test_pickers_keep_their_labels_whole_and_wrap_what_they_ask_about` — `tests/test_terminal.py:294-318`
-- `test_terminal.test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up` — `tests/test_terminal.py:321-356`
-- `test_terminal.test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up.ask` — `tests/test_terminal.py:322-328`
-- `test_terminal.test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up.wait` — `tests/test_terminal.py:346-349`
-- `test_terminal.test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_a_key_unseen` — `tests/test_terminal.py:360-384`
-- `test_terminal.test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it` — `tests/test_terminal.py:387-404`
-- `test_terminal.test_a_first_start_can_pick_aimlapi_and_the_session_uses_it` — `tests/test_terminal.py:407-424`
-- `test_terminal.test_a_first_start_can_pick_amazon_bedrock_and_name_its_region` — `tests/test_terminal.py:427-447`
-- `test_terminal.test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deployment` — `tests/test_terminal.py:450-472`
-- `test_terminal.test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for` — `tests/test_terminal.py:475-498`
-- `test_terminal.test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back` — `tests/test_terminal.py:501-523`
-- `test_terminal.test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back.fake_login` — `tests/test_terminal.py:505-508`
-- `test_terminal.test_login_lists_the_ways_and_esc_leaves_everything_as_it_was` — `tests/test_terminal.py:526-548`
-- `test_terminal.test_a_second_key_asks_before_it_changes_the_provider_of_new_sessions` — `tests/test_terminal.py:551-566`
-- `test_terminal.test_logout_removes_the_one_credential_or_asks_which` — `tests/test_terminal.py:569-590`
-- `test_terminal.test_every_command_is_in_a_help_group_and_in_the_usage_document` — `tests/test_terminal.py:594-614`
-- `test_terminal.test_status_names_the_credentials_and_counts_mcp_servers_and_skills` — `tests/test_terminal.py:617-632`
-- `test_terminal.test_mcp_lists_the_servers_and_the_tools_of_the_one_picked` — `tests/test_terminal.py:635-658`
-- `test_terminal.test_diff_shows_what_the_files_changed_since_the_last_message` — `tests/test_terminal.py:661-690`
-- `test_terminal.test_copy_puts_the_models_last_reply_on_the_clipboard` — `tests/test_terminal.py:693-708`
-- `test_terminal.test_a_new_session_keeps_the_folders_trust_and_a_mistyped_command_is_not_sent_to_the_model` — `tests/test_terminal.py:711-729`
-- `test_terminal.test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes` — `tests/test_terminal.py:732-738`
+- `test_terminal.test_an_answer_sent_while_the_model_works_waits_as_what_was_said` — `tests/test_terminal.py:214-223`
+- `test_terminal.test_the_activity_line_names_the_running_command_and_times_it` — `tests/test_terminal.py:226-251`
+- `test_terminal.input_area` — `tests/test_terminal.py:255-260`
+- `test_terminal.test_the_footer_gives_up_the_least_important_first_as_the_terminal_narrows` — `tests/test_terminal.py:263-285`
+- `test_terminal.test_the_command_menu_and_the_shortcuts_fit_a_narrow_terminal` — `tests/test_terminal.py:288-303`
+- `test_terminal.test_pickers_keep_their_labels_whole_and_wrap_what_they_ask_about` — `tests/test_terminal.py:306-330`
+- `test_terminal.test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up` — `tests/test_terminal.py:333-368`
+- `test_terminal.test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up.ask` — `tests/test_terminal.py:334-340`
+- `test_terminal.test_a_secret_is_typed_unseen_and_a_wait_can_be_given_up.wait` — `tests/test_terminal.py:358-361`
+- `test_terminal.test_a_first_start_without_credentials_offers_the_ways_to_sign_in_and_takes_a_key_unseen` — `tests/test_terminal.py:372-396`
+- `test_terminal.test_a_first_start_can_pick_a_service_like_deepseek_and_the_session_uses_it` — `tests/test_terminal.py:399-416`
+- `test_terminal.test_a_first_start_can_pick_aimlapi_and_the_session_uses_it` — `tests/test_terminal.py:419-436`
+- `test_terminal.test_a_first_start_can_pick_amazon_bedrock_and_name_its_region` — `tests/test_terminal.py:439-459`
+- `test_terminal.test_a_first_start_can_pick_azure_openai_and_name_its_resource_and_deployment` — `tests/test_terminal.py:462-484`
+- `test_terminal.test_a_first_start_can_pick_vertex_ai_and_only_its_project_is_asked_for` — `tests/test_terminal.py:487-510`
+- `test_terminal.test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back` — `tests/test_terminal.py:513-535`
+- `test_terminal.test_the_chatgpt_link_stands_alone_on_its_lines_and_ssh_says_how_to_come_back.fake_login` — `tests/test_terminal.py:517-520`
+- `test_terminal.test_login_lists_the_ways_and_esc_leaves_everything_as_it_was` — `tests/test_terminal.py:538-560`
+- `test_terminal.test_a_second_key_asks_before_it_changes_the_provider_of_new_sessions` — `tests/test_terminal.py:563-578`
+- `test_terminal.test_logout_removes_the_one_credential_or_asks_which` — `tests/test_terminal.py:581-602`
+- `test_terminal.test_every_command_is_in_a_help_group_and_in_the_usage_document` — `tests/test_terminal.py:606-626`
+- `test_terminal.test_status_names_the_credentials_and_counts_mcp_servers_and_skills` — `tests/test_terminal.py:629-644`
+- `test_terminal.test_mcp_lists_the_servers_and_the_tools_of_the_one_picked` — `tests/test_terminal.py:647-670`
+- `test_terminal.test_diff_shows_what_the_files_changed_since_the_last_message` — `tests/test_terminal.py:673-702`
+- `test_terminal.test_copy_puts_the_models_last_reply_on_the_clipboard` — `tests/test_terminal.py:705-720`
+- `test_terminal.test_a_new_session_keeps_the_folders_trust_and_a_mistyped_command_is_not_sent_to_the_model` — `tests/test_terminal.py:723-741`
+- `test_terminal.test_a_link_in_a_reply_reads_as_its_words_and_address_not_as_escape_codes` — `tests/test_terminal.py:744-750`
 
 ## test_terminal_model_connections.py（`tests/test_terminal_model_connections.py`，328 行）
 
@@ -4591,14 +4929,15 @@
 - `test_terminal_theme.test_appearance_changes_while_the_model_works_do_not_interrupt_or_send_a_message.reply` — `tests/test_terminal_theme.py:447-450`
 - `test_terminal_theme.test_other_keyboard_mouse_and_cursor_input_is_unchanged` — `tests/test_terminal_theme.py:478-487`
 
-## test_tool_descriptions.py（`tests/test_tool_descriptions.py`，103 行）
+## test_tool_descriptions.py（`tests/test_tool_descriptions.py`，134 行）
 
-- `test_tool_descriptions` — 模块（`tests/test_tool_descriptions.py:1-103`）
-- `test_tool_descriptions.test_interactive_protocol_requires_description_and_returns_fresh_specs` — `tests/test_tool_descriptions.py:17-28`
-- `test_tool_descriptions.test_descriptions_survive_all_providers_and_progress_toggle_without_extra_requests` — `tests/test_tool_descriptions.py:33-59`
-- `test_tool_descriptions.test_headless_runs_omit_description_even_with_progress_updates` — `tests/test_tool_descriptions.py:63-77`
-- `test_tool_descriptions.test_resuming_uses_the_current_interface_not_the_original_session` — `tests/test_tool_descriptions.py:80-91`
-- `test_tool_descriptions.test_activity_prefers_a_bounded_plain_text_description_and_keeps_command_fallback` — `tests/test_tool_descriptions.py:94-103`
+- `test_tool_descriptions` — 模块（`tests/test_tool_descriptions.py:1-134`）
+- `test_tool_descriptions.test_interactive_protocol_requires_description_and_returns_fresh_specs` — `tests/test_tool_descriptions.py:18-29`
+- `test_tool_descriptions.test_question_tool_explains_how_to_match_options_to_one_question` — `tests/test_tool_descriptions.py:33-59`
+- `test_tool_descriptions.test_descriptions_survive_all_providers_and_progress_toggle_without_extra_requests` — `tests/test_tool_descriptions.py:64-90`
+- `test_tool_descriptions.test_headless_runs_omit_description_even_with_progress_updates` — `tests/test_tool_descriptions.py:94-108`
+- `test_tool_descriptions.test_resuming_uses_the_current_interface_not_the_original_session` — `tests/test_tool_descriptions.py:111-122`
+- `test_tool_descriptions.test_activity_prefers_a_bounded_plain_text_description_and_keeps_command_fallback` — `tests/test_tool_descriptions.py:125-134`
 
 ## test_transport.py（`tests/test_transport.py`，300 行）
 
@@ -4758,6 +5097,22 @@
 - `test_tui_fixes.test_a_reply_stopped_midway_is_kept_for_the_model_as_in_the_browser` — `tests/test_tui_fixes.py:877-894`
 - `test_tui_fixes.test_the_model_list_is_kept_and_fetched_again_behind_it_when_old` — `tests/test_tui_fixes.py:897-910`
 
+## test_tui_mouse_selection.py（`tests/test_tui_mouse_selection.py`，128 行）
+
+- `test_tui_mouse_selection` — 模块（`tests/test_tui_mouse_selection.py:1-128`）
+- `test_tui_mouse_selection.log_with` — `tests/test_tui_mouse_selection.py:13-19`
+- `test_tui_mouse_selection.send` — `tests/test_tui_mouse_selection.py:22-24`
+- `test_tui_mouse_selection.drag` — `tests/test_tui_mouse_selection.py:27-35`
+- `test_tui_mouse_selection.test_a_drag_over_cjk_text_selects_the_pointered_cells` — `tests/test_tui_mouse_selection.py:38-41`
+- `test_tui_mouse_selection.test_reverse_drag_without_move_includes_emoji_on_legacy_mouse_up` — `tests/test_tui_mouse_selection.py:44-51`
+- `test_tui_mouse_selection.test_the_release_cell_is_part_of_the_selection` — `tests/test_tui_mouse_selection.py:54-60`
+- `test_tui_mouse_selection.test_non_left_click_leaves_selection_and_clipboard_unchanged` — `tests/test_tui_mouse_selection.py:64-77`
+- `test_tui_mouse_selection.test_a_double_click_on_a_cjk_word_takes_the_word` — `tests/test_tui_mouse_selection.py:80-89`
+- `test_tui_mouse_selection.test_a_double_click_on_an_ascii_word_copies_the_whole_word` — `tests/test_tui_mouse_selection.py:92-101`
+- `test_tui_mouse_selection.test_a_drag_after_wide_characters_lines_up_with_the_pointer` — `tests/test_tui_mouse_selection.py:104-107`
+- `test_tui_mouse_selection.test_a_click_on_the_edge_without_moving_does_not_scroll_the_log` — `tests/test_tui_mouse_selection.py:111-120`
+- `test_tui_mouse_selection.test_a_mouse_event_below_the_lines_does_not_fail` — `tests/test_tui_mouse_selection.py:123-128`
+
 ## test_updates.py（`tests/test_updates.py`，172 行）
 
 - `test_updates` — 模块（`tests/test_updates.py:1-172`）
@@ -4797,21 +5152,53 @@
 - `test_upstream_faults.test_chat_json_replies_that_are_not_finished_are_retried` — `tests/test_upstream_faults.py:107-122`
 - `test_upstream_faults.test_chat_requests_leave_out_empty_assistant_messages` — `tests/test_upstream_faults.py:125-136`
 
-## test_user_input.py（`tests/test_user_input.py`，159 行）
+## test_user_input.py（`tests/test_user_input.py`，735 行）
 
-- `test_user_input` — 模块（`tests/test_user_input.py:1-159`）
-- `test_user_input.QUESTIONS` — `tests/test_user_input.py:11-11`
-- `test_user_input.skip_file_checkpoints` — `tests/test_user_input.py:15-17`
-- `test_user_input.ask` — `tests/test_user_input.py:20-21`
-- `test_user_input.start` — `tests/test_user_input.py:24-28`
-- `test_user_input.result` — `tests/test_user_input.py:31-33`
-- `test_user_input.test_async_question_does_not_block_and_late_answer_is_a_new_message` — `tests/test_user_input.py:36-54`
-- `test_user_input.test_sync_question_waits_for_valid_answer_not_a_queued_message` — `tests/test_user_input.py:57-74`
-- `test_user_input.test_terminal_answer_preserves_the_composer` — `tests/test_user_input.py:77-93`
-- `test_user_input.test_stop_releases_the_wait_and_rejects_late_answers` — `tests/test_user_input.py:96-109`
-- `test_user_input.test_invalid_request_and_explicit_skip` — `tests/test_user_input.py:112-122`
-- `test_user_input.test_answer_during_work_reaches_the_next_step_once` — `tests/test_user_input.py:125-143`
-- `test_user_input.test_headless_followup_does_not_advertise_or_run_the_tool` — `tests/test_user_input.py:146-159`
+- `test_user_input` — 模块（`tests/test_user_input.py:1-735`）
+- `test_user_input.QUESTIONS` — `tests/test_user_input.py:14-14`
+- `test_user_input.skip_file_checkpoints` — `tests/test_user_input.py:18-20`
+- `test_user_input.ask` — `tests/test_user_input.py:23-24`
+- `test_user_input.start` — `tests/test_user_input.py:27-36`
+- `test_user_input.tool_results` — `tests/test_user_input.py:39-40`
+- `test_user_input.result` — `tests/test_user_input.py:43-44`
+- `test_user_input.wait_for_first` — `tests/test_user_input.py:47-49`
+- `test_user_input.test_async_question_does_not_block_and_late_answer_is_a_new_message` — `tests/test_user_input.py:52-75`
+- `test_user_input.test_an_answer_taken_back_before_the_model_reads_it_opens_its_question_again` — `tests/test_user_input.py:78-102`
+- `test_user_input.test_sync_question_waits_for_valid_answer_not_a_queued_message` — `tests/test_user_input.py:105-131`
+- `test_user_input.test_terminal_answer_preserves_the_composer` — `tests/test_user_input.py:134-150`
+- `test_user_input.answering` — `tests/test_user_input.py:153-161`
+- `test_user_input.shown` — `tests/test_user_input.py:164-167`
+- `test_user_input.test_terminal_arrows_and_tab_move_between_questions_and_keep_each_answer` — `tests/test_user_input.py:170-198`
+- `test_user_input.test_terminal_enter_goes_to_the_unanswered_question_and_leaving_keeps_what_was_typed` — `tests/test_user_input.py:201-224`
+- `test_user_input.test_terminal_thread_shows_each_answer_under_its_question_and_worked_for_leaves_the_wait_out` — `tests/test_user_input.py:227-248`
+- `test_user_input.drafted_terminal` — `tests/test_user_input.py:251-270`
+- `test_user_input.drafted_terminal.finish` — `tests/test_user_input.py:255-257`
+- `test_user_input.test_terminal_shows_a_late_answer_as_the_persons_reply_and_a_skip_with_its_question` — `tests/test_user_input.py:273-301`
+- `test_user_input.test_terminal_up_takes_an_answer_back_to_its_question_not_into_the_input` — `tests/test_user_input.py:304-325`
+- `test_user_input.test_stop_releases_the_wait_and_rejects_late_answers` — `tests/test_user_input.py:328-341`
+- `test_user_input.test_invalid_request_and_explicit_skip` — `tests/test_user_input.py:344-354`
+- `test_user_input.test_answer_during_work_reaches_the_next_step_once` — `tests/test_user_input.py:357-375`
+- `test_user_input.test_disabled_questions_are_neither_advertised_nor_executed` — `tests/test_user_input.py:378-390`
+- `test_user_input.test_global_questions_override_legacy_session_preference` — `tests/test_user_input.py:393-404`
+- `test_user_input.test_headless_followup_does_not_advertise_or_run_the_tool` — `tests/test_user_input.py:407-420`
+- `test_user_input.test_a_long_answer_wraps_under_itself_not_under_its_question` — `tests/test_user_input.py:423-433`
+- `test_user_input.test_only_a_request_that_did_not_wait_names_itself_for_a_later_reply` — `tests/test_user_input.py:436-441`
+- `test_user_input.test_only_an_answered_request_has_pairs_to_lay_out` — `tests/test_user_input.py:444-450`
+- `test_user_input.test_rephrasing_does_not_create_a_second_request_and_wait_reuses_the_first` — `tests/test_user_input.py:454-478`
+- `test_user_input.test_reply_just_before_wait_reaches_model_once_as_a_message` — `tests/test_user_input.py:482-504`
+- `test_user_input.test_append_is_explicit_and_rejects_a_mixed_duplicate_group` — `tests/test_user_input.py:507-530`
+- `test_user_input.test_wait_and_append_validate_distinct_argument_shapes` — `tests/test_user_input.py:538-540`
+- `test_user_input.test_wait_by_id_never_selects_another_group_or_reuses_a_previous_answer` — `tests/test_user_input.py:543-568`
+- `test_user_input.test_wait_by_id_never_selects_another_group_or_reuses_a_previous_answer.wait_for_second` — `tests/test_user_input.py:544-545`
+- `test_user_input.test_untouched_requests_expire_before_the_next_queued_turn` — `tests/test_user_input.py:571-600`
+- `test_user_input.test_untouched_requests_expire_before_the_next_queued_turn.old_wait` — `tests/test_user_input.py:572-573`
+- `test_user_input.test_only_groups_drafted_at_the_end_of_their_own_turn_survive` — `tests/test_user_input.py:603-626`
+- `test_user_input.test_only_groups_drafted_at_the_end_of_their_own_turn_survive.ask_group` — `tests/test_user_input.py:607-608`
+- `test_user_input.test_late_draft_checks_cannot_preserve_a_different_group_or_hold_up_stop` — `tests/test_user_input.py:629-652`
+- `test_user_input.test_unsuccessful_turn_and_reopened_answers_are_not_expired` — `tests/test_user_input.py:655-667`
+- `test_user_input.test_terminal_expires_only_untouched_requests_and_keeps_the_editor` — `tests/test_user_input.py:671-720`
+- `test_user_input.test_terminal_expires_only_untouched_requests_and_keeps_the_editor.finish` — `tests/test_user_input.py:674-676`
+- `test_user_input.test_terminal_wait_by_id_displays_the_original_titles_and_no_tool_json` — `tests/test_user_input.py:723-735`
 
 ## test_usercommands.py（`tests/test_usercommands.py`，91 行）
 
@@ -4858,9 +5245,9 @@
 - `test_vertex.test_the_page_offers_vertex_without_a_key_and_its_connections_are_named_for_it` — `tests/test_vertex.py:195-213`
 - `test_vertex.test_the_models_of_a_vertex_connection_are_typed_in_and_a_missing_sign_in_is_named` — `tests/test_vertex.py:216-222`
 
-## test_web_attachments.py（`tests/test_web_attachments.py`，384 行）
+## test_web_attachments.py（`tests/test_web_attachments.py`，417 行）
 
-- `test_web_attachments` — 模块（`tests/test_web_attachments.py:1-384`）
+- `test_web_attachments` — 模块（`tests/test_web_attachments.py:1-417`）
 - `test_web_attachments.page` — `tests/test_web_attachments.py:13-13`
 - `test_web_attachments.PREFIX` — `tests/test_web_attachments.py:14-14`
 - `test_web_attachments.NAME` — `tests/test_web_attachments.py:15-15`
@@ -4872,23 +5259,24 @@
 - `test_web_attachments.test_previews_do_not_block_send_or_cross_drafts_and_removal_wins` — `tests/test_web_attachments.py:87-104`
 - `test_web_attachments.test_failed_send_restores_the_card_and_draft` — `tests/test_web_attachments.py:107-116`
 - `test_web_attachments.test_cards_and_brand_copy_survive_reload_and_fit_small_windows` — `tests/test_web_attachments.py:119-153`
-- `test_web_attachments.test_queued_file_reference_can_be_taken_back_as_a_card` — `tests/test_web_attachments.py:156-176`
-- `test_web_attachments.test_office_documents_send_local_references_not_text` — `tests/test_web_attachments.py:184-196`
-- `test_web_attachments.test_text_mime_types_still_attach_contents_without_a_text_extension` — `tests/test_web_attachments.py:199-206`
-- `test_web_attachments.test_failed_attachment_blocks_click_enter_and_queue_without_losing_draft` — `tests/test_web_attachments.py:210-237`
-- `test_web_attachments.test_browser_office_document_stays_visible_as_failed_and_blocks_send` — `tests/test_web_attachments.py:240-259`
-- `test_web_attachments.test_reloading_a_session_preserves_the_new_conversation_draft` — `tests/test_web_attachments.py:263-298`
-- `test_web_attachments.test_reloading_a_session_preserves_the_new_conversation_draft.saved` — `tests/test_web_attachments.py:277-280`
-- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments` — `tests/test_web_attachments.py:301-350`
-- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments.open_other` — `tests/test_web_attachments.py:306-312`
-- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments.type_in_other` — `tests/test_web_attachments.py:314-318`
-- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments.saved` — `tests/test_web_attachments.py:320-323`
-- `test_web_attachments.test_switching_chats_picks_up_draft_attachment_changes_from_another_tab` — `tests/test_web_attachments.py:353-384`
-- `test_web_attachments.test_switching_chats_picks_up_draft_attachment_changes_from_another_tab.switch_after_save` — `tests/test_web_attachments.py:365-371`
+- `test_web_attachments.test_file_chips_stay_on_one_line_in_a_small_window_and_every_attachment_is_removed_the_same_way` — `tests/test_web_attachments.py:156-186`
+- `test_web_attachments.test_queued_file_reference_can_be_taken_back_as_a_card` — `tests/test_web_attachments.py:189-209`
+- `test_web_attachments.test_office_documents_send_local_references_not_text` — `tests/test_web_attachments.py:217-229`
+- `test_web_attachments.test_text_mime_types_still_attach_contents_without_a_text_extension` — `tests/test_web_attachments.py:232-239`
+- `test_web_attachments.test_failed_attachment_blocks_click_enter_and_queue_without_losing_draft` — `tests/test_web_attachments.py:243-270`
+- `test_web_attachments.test_browser_office_document_stays_visible_as_failed_and_blocks_send` — `tests/test_web_attachments.py:273-292`
+- `test_web_attachments.test_reloading_a_session_preserves_the_new_conversation_draft` — `tests/test_web_attachments.py:296-331`
+- `test_web_attachments.test_reloading_a_session_preserves_the_new_conversation_draft.saved` — `tests/test_web_attachments.py:310-313`
+- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments` — `tests/test_web_attachments.py:334-383`
+- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments.open_other` — `tests/test_web_attachments.py:339-345`
+- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments.type_in_other` — `tests/test_web_attachments.py:347-351`
+- `test_web_attachments.test_a_draft_saved_in_another_tab_leaves_this_ones_attachments.saved` — `tests/test_web_attachments.py:353-356`
+- `test_web_attachments.test_switching_chats_picks_up_draft_attachment_changes_from_another_tab` — `tests/test_web_attachments.py:386-417`
+- `test_web_attachments.test_switching_chats_picks_up_draft_attachment_changes_from_another_tab.switch_after_save` — `tests/test_web_attachments.py:398-404`
 
-## test_web_branch_picker.py（`tests/test_web_branch_picker.py`，158 行）
+## test_web_branch_picker.py（`tests/test_web_branch_picker.py`，182 行）
 
-- `test_web_branch_picker` — 模块（`tests/test_web_branch_picker.py:1-158`）
+- `test_web_branch_picker` — 模块（`tests/test_web_branch_picker.py:1-182`）
 - `test_web_branch_picker.client` — `tests/test_web_branch_picker.py:14-14`
 - `test_web_branch_picker.chrome_page` — `tests/test_web_branch_picker.py:15-15`
 - `test_web_branch_picker.CHIP` — `tests/test_web_branch_picker.py:16-16`
@@ -4896,53 +5284,56 @@
 - `test_web_branch_picker.search` — `tests/test_web_branch_picker.py:20-23`
 - `test_web_branch_picker.open_picker` — `tests/test_web_branch_picker.py:26-28`
 - `test_web_branch_picker.in_view` — `tests/test_web_branch_picker.py:31-34`
-- `test_web_branch_picker.test_all_branches_can_be_searched_and_main_selected` — `tests/test_web_branch_picker.py:38-99`
-- `test_web_branch_picker.test_branch_picker_dismissal_search_reset_and_small_viewports` — `tests/test_web_branch_picker.py:102-139`
-- `test_web_branch_picker.test_only_current_branch_still_offers_actions_and_localized_search` — `tests/test_web_branch_picker.py:142-158`
+- `test_web_branch_picker.test_all_branches_can_be_searched_and_main_selected` — `tests/test_web_branch_picker.py:38-109`
+- `test_web_branch_picker.test_branch_picker_dismissal_search_reset_and_small_viewports` — `tests/test_web_branch_picker.py:112-149`
+- `test_web_branch_picker.test_only_current_branch_still_offers_actions_and_localized_search` — `tests/test_web_branch_picker.py:152-168`
+- `test_web_branch_picker.test_branch_names_are_not_translated_as_controls` — `tests/test_web_branch_picker.py:171-182`
 
-## test_web_composer.py（`tests/test_web_composer.py`，792 行）
+## test_web_composer.py（`tests/test_web_composer.py`，858 行）
 
-- `test_web_composer` — 模块（`tests/test_web_composer.py:1-792`）
+- `test_web_composer` — 模块（`tests/test_web_composer.py:1-858`）
 - `test_web_composer.page` — `tests/test_web_composer.py:12-12`
-- `test_web_composer.test_enter_steers_and_modified_enter_queues_without_breaking_ime_or_newlines` — `tests/test_web_composer.py:15-27`
-- `test_web_composer.test_shift_enter_keeps_the_last_line_of_a_wrapped_draft_in_view` — `tests/test_web_composer.py:31-44`
-- `test_web_composer.test_shift_enter_in_the_middle_of_a_long_list_keeps_the_edit_in_view` — `tests/test_web_composer.py:47-56`
-- `test_web_composer.test_busy_composer_explains_both_intents_and_the_transport_fallback` — `tests/test_web_composer.py:59-66`
-- `test_web_composer.test_new_conversation_uses_readme_lettering_and_a_large_logo_in_default_dark` — `tests/test_web_composer.py:69-84`
-- `test_web_composer.test_a_new_session_page_writes_its_logo_then_brings_in_the_lettering_and_leaves_the_still_page` — `tests/test_web_composer.py:87-143`
-- `test_web_composer.test_the_pen_reads_outlines_itself_as_the_browser_measures_them` — `tests/test_web_composer.py:146-170`
-- `test_web_composer.test_a_steer_receipt_does_not_remove_an_earlier_queued_followup` — `tests/test_web_composer.py:173-178`
-- `test_web_composer.test_a_queued_note_survives_the_current_turn_and_is_removed_when_its_own_turn_starts` — `tests/test_web_composer.py:181-187`
-- `test_web_composer.test_failed_turn_returns_queued_text_and_images_to_the_composer` — `tests/test_web_composer.py:190-195`
-- `test_web_composer.test_old_backend_cannot_silently_turn_queue_into_steer` — `tests/test_web_composer.py:199-218`
-- `test_web_composer.test_composer_sends_explicit_intent_and_keeps_old_backend_steering` — `tests/test_web_composer.py:222-239`
-- `test_web_composer.queued_session` — `tests/test_web_composer.py:243-265`
-- `test_web_composer.queued_session.capture` — `tests/test_web_composer.py:250-252`
-- `test_web_composer.say` — `tests/test_web_composer.py:268-269`
-- `test_web_composer.test_model_chip_distinguishes_pending_effort_from_the_current_turn` — `tests/test_web_composer.py:272-285`
-- `test_web_composer.test_pending_effort_shows_the_level_the_new_model_will_use` — `tests/test_web_composer.py:288-299`
-- `test_web_composer.test_reopening_a_conversation_shows_the_reply_from_its_start` — `tests/test_web_composer.py:302-325`
-- `test_web_composer.test_first_connection_recovers_an_expired_replay_without_reconnecting` — `tests/test_web_composer.py:328-358`
-- `test_web_composer.test_first_connection_recovers_an_expired_replay_without_reconnecting.while_subscribed` — `tests/test_web_composer.py:342-347`
-- `test_web_composer.queue_text` — `tests/test_web_composer.py:361-363`
-- `test_web_composer.test_pending_message_stays_below_streaming_work_and_expands_full_text` — `tests/test_web_composer.py:366-404`
-- `test_web_composer.test_switching_conversations_and_reloading_restores_authoritative_queue` — `tests/test_web_composer.py:407-423`
-- `test_web_composer.reload_session` — `tests/test_web_composer.py:426-430`
-- `test_web_composer.test_failed_followup_returns_to_its_own_draft_after_switch` — `tests/test_web_composer.py:434-460`
-- `test_web_composer.test_reopening_before_a_returned_draft_syncs_does_not_duplicate_it` — `tests/test_web_composer.py:463-478`
-- `test_web_composer.test_other_tab_restores_return_once_before_first_save_completes` — `tests/test_web_composer.py:481-514`
-- `test_web_composer.test_reload_after_failed_draft_save_preserves_identical_text_once_each` — `tests/test_web_composer.py:517-530`
-- `test_web_composer.test_restored_queue_can_take_back_exact_duplicate_with_files_and_images` — `tests/test_web_composer.py:533-558`
-- `test_web_composer.test_failed_turn_restores_steer_and_image_before_a_newer_draft` — `tests/test_web_composer.py:561-578`
-- `test_web_composer.test_delivery_does_not_remove_identical_deferred_followup_or_resurrect_it` — `tests/test_web_composer.py:581-597`
-- `test_web_composer.test_late_send_acknowledgement_cannot_recreate_delivered_queue_card` — `tests/test_web_composer.py:600-618`
-- `test_web_composer.test_withdrawal_during_navigation_restores_the_original_conversation_draft` — `tests/test_web_composer.py:621-640`
-- `test_web_composer.test_failed_send_restores_attachments_before_newer_draft_even_after_reload` — `tests/test_web_composer.py:645-699`
-- `test_web_composer.test_failed_send_restores_attachments_before_newer_draft_even_after_reload.draft` — `tests/test_web_composer.py:649-653`
-- `test_web_composer.test_failed_send_restores_attachments_before_newer_draft_even_after_reload.check` — `tests/test_web_composer.py:655-658`
-- `test_web_composer.test_first_message_stays_with_its_session_during_config` — `tests/test_web_composer.py:708-737`
-- `test_web_composer.test_navigation_during_first_send_keeps_the_two_drafts_separate` — `tests/test_web_composer.py:741-772`
-- `test_web_composer.test_opening_another_chat_while_a_send_waits_for_the_project_cancels_delivery` — `tests/test_web_composer.py:775-792`
+- `test_web_composer.test_editing_the_oldest_draft_keeps_it_when_the_next_draft_is_saved` — `tests/test_web_composer.py:16-31`
+- `test_web_composer.test_enter_steers_and_modified_enter_queues_without_breaking_ime_or_newlines` — `tests/test_web_composer.py:34-46`
+- `test_web_composer.test_shift_enter_keeps_the_last_line_of_a_wrapped_draft_in_view` — `tests/test_web_composer.py:50-63`
+- `test_web_composer.test_shift_enter_in_the_middle_of_a_long_list_keeps_the_edit_in_view` — `tests/test_web_composer.py:66-75`
+- `test_web_composer.test_busy_composer_explains_both_intents_and_the_transport_fallback` — `tests/test_web_composer.py:78-85`
+- `test_web_composer.test_new_conversation_uses_readme_lettering_and_a_large_logo_in_default_dark` — `tests/test_web_composer.py:88-103`
+- `test_web_composer.test_a_new_session_page_writes_its_logo_then_brings_in_the_lettering_and_leaves_the_still_page` — `tests/test_web_composer.py:106-162`
+- `test_web_composer.test_the_pen_reads_outlines_itself_as_the_browser_measures_them` — `tests/test_web_composer.py:165-189`
+- `test_web_composer.test_a_steer_receipt_does_not_remove_an_earlier_queued_followup` — `tests/test_web_composer.py:192-197`
+- `test_web_composer.test_a_queued_note_survives_the_current_turn_and_is_removed_when_its_own_turn_starts` — `tests/test_web_composer.py:200-206`
+- `test_web_composer.test_failed_turn_returns_queued_text_and_images_to_the_composer` — `tests/test_web_composer.py:209-214`
+- `test_web_composer.test_old_backend_cannot_silently_turn_queue_into_steer` — `tests/test_web_composer.py:218-237`
+- `test_web_composer.test_composer_sends_explicit_intent_and_keeps_old_backend_steering` — `tests/test_web_composer.py:241-258`
+- `test_web_composer.queued_session` — `tests/test_web_composer.py:262-284`
+- `test_web_composer.queued_session.capture` — `tests/test_web_composer.py:269-271`
+- `test_web_composer.say` — `tests/test_web_composer.py:287-288`
+- `test_web_composer.test_model_chip_distinguishes_pending_effort_from_the_current_turn` — `tests/test_web_composer.py:291-304`
+- `test_web_composer.test_pending_effort_shows_the_level_the_new_model_will_use` — `tests/test_web_composer.py:307-318`
+- `test_web_composer.test_reopening_a_conversation_shows_the_reply_from_its_start` — `tests/test_web_composer.py:321-351`
+- `test_web_composer.test_first_connection_recovers_an_expired_replay_without_reconnecting` — `tests/test_web_composer.py:354-384`
+- `test_web_composer.test_first_connection_recovers_an_expired_replay_without_reconnecting.while_subscribed` — `tests/test_web_composer.py:368-373`
+- `test_web_composer.queue_text` — `tests/test_web_composer.py:387-389`
+- `test_web_composer.test_pending_message_stays_below_streaming_work_and_expands_full_text` — `tests/test_web_composer.py:392-430`
+- `test_web_composer.test_switching_conversations_and_reloading_restores_authoritative_queue` — `tests/test_web_composer.py:433-449`
+- `test_web_composer.test_a_failed_shell_command_returns_only_to_its_own_chat` — `tests/test_web_composer.py:454-489`
+- `test_web_composer.reload_session` — `tests/test_web_composer.py:492-496`
+- `test_web_composer.test_failed_followup_returns_to_its_own_draft_after_switch` — `tests/test_web_composer.py:500-526`
+- `test_web_composer.test_reopening_before_a_returned_draft_syncs_does_not_duplicate_it` — `tests/test_web_composer.py:529-544`
+- `test_web_composer.test_other_tab_restores_return_once_before_first_save_completes` — `tests/test_web_composer.py:547-580`
+- `test_web_composer.test_reload_after_failed_draft_save_preserves_identical_text_once_each` — `tests/test_web_composer.py:583-596`
+- `test_web_composer.test_restored_queue_can_take_back_exact_duplicate_with_files_and_images` — `tests/test_web_composer.py:599-624`
+- `test_web_composer.test_failed_turn_restores_steer_and_image_before_a_newer_draft` — `tests/test_web_composer.py:627-644`
+- `test_web_composer.test_delivery_does_not_remove_identical_deferred_followup_or_resurrect_it` — `tests/test_web_composer.py:647-663`
+- `test_web_composer.test_late_send_acknowledgement_cannot_recreate_delivered_queue_card` — `tests/test_web_composer.py:666-684`
+- `test_web_composer.test_withdrawal_during_navigation_restores_the_original_conversation_draft` — `tests/test_web_composer.py:687-706`
+- `test_web_composer.test_failed_send_restores_attachments_before_newer_draft_even_after_reload` — `tests/test_web_composer.py:711-765`
+- `test_web_composer.test_failed_send_restores_attachments_before_newer_draft_even_after_reload.draft` — `tests/test_web_composer.py:715-719`
+- `test_web_composer.test_failed_send_restores_attachments_before_newer_draft_even_after_reload.check` — `tests/test_web_composer.py:721-724`
+- `test_web_composer.test_first_message_stays_with_its_session_during_config` — `tests/test_web_composer.py:774-803`
+- `test_web_composer.test_navigation_during_first_send_keeps_the_two_drafts_separate` — `tests/test_web_composer.py:807-838`
+- `test_web_composer.test_opening_another_chat_while_a_send_waits_for_the_project_cancels_delivery` — `tests/test_web_composer.py:841-858`
 
 ## test_web_connection_checks.py（`tests/test_web_connection_checks.py`，166 行）
 
@@ -4969,9 +5360,9 @@
 - `test_web_copilot.test_copilot_device_login_adds_connection_in_browser` — `tests/test_web_copilot.py:34-79`
 - `test_web_copilot.test_copilot_device_login_adds_connection_in_browser.invoke` — `tests/test_web_copilot.py:38-46`
 
-## test_web_daily.py（`tests/test_web_daily.py`，435 行）
+## test_web_daily.py（`tests/test_web_daily.py`，440 行）
 
-- `test_web_daily` — 模块（`tests/test_web_daily.py:1-435`）
+- `test_web_daily` — 模块（`tests/test_web_daily.py:1-440`）
 - `test_web_daily.chrome_page` — `tests/test_web_daily.py:18-18`
 - `test_web_daily.client` — `tests/test_web_daily.py:19-19`
 - `test_web_daily.daily` — `tests/test_web_daily.py:23-31`
@@ -4992,32 +5383,34 @@
 - `test_web_daily.test_add_dir_and_remove_dir_change_the_web_file_picker` — `tests/test_web_daily.py:229-265`
 - `test_web_daily.test_additional_folders_in_the_project_picker_before_the_first_message` — `tests/test_web_daily.py:268-293`
 - `test_web_daily.test_terminal_failure_offers_retry_without_losing_the_draft` — `tests/test_web_daily.py:296-305`
-- `test_web_daily.test_late_send_acknowledgement_cannot_restore_an_already_finished_spinner` — `tests/test_web_daily.py:309-323`
-- `test_web_daily.test_shell_escape_during_process_start_is_not_lost` — `tests/test_web_daily.py:326-348`
-- `test_web_daily.test_shell_escape_during_process_start_is_not_lost.run` — `tests/test_web_daily.py:333-338`
-- `test_web_daily.test_shell_escape_during_process_start_is_not_lost.stop` — `tests/test_web_daily.py:340-342`
-- `test_web_daily.test_settings_does_not_disable_the_files_panel_and_can_be_reopened` — `tests/test_web_daily.py:352-365`
-- `test_web_daily.test_daily_round_trip_preserves_each_draft_and_attachment` — `tests/test_web_daily.py:369-435`
-- `test_web_daily.test_daily_round_trip_preserves_each_draft_and_attachment.switch` — `tests/test_web_daily.py:397-405`
+- `test_web_daily.test_late_send_acknowledgement_cannot_restore_an_already_finished_spinner` — `tests/test_web_daily.py:309-328`
+- `test_web_daily.test_shell_escape_during_process_start_is_not_lost` — `tests/test_web_daily.py:331-353`
+- `test_web_daily.test_shell_escape_during_process_start_is_not_lost.run` — `tests/test_web_daily.py:338-343`
+- `test_web_daily.test_shell_escape_during_process_start_is_not_lost.stop` — `tests/test_web_daily.py:345-347`
+- `test_web_daily.test_settings_does_not_disable_the_files_panel_and_can_be_reopened` — `tests/test_web_daily.py:357-370`
+- `test_web_daily.test_daily_round_trip_preserves_each_draft_and_attachment` — `tests/test_web_daily.py:374-440`
+- `test_web_daily.test_daily_round_trip_preserves_each_draft_and_attachment.switch` — `tests/test_web_daily.py:402-410`
 
-## test_web_dialogs.py（`tests/test_web_dialogs.py`，216 行）
+## test_web_dialogs.py（`tests/test_web_dialogs.py`，271 行）
 
-- `test_web_dialogs` — 模块（`tests/test_web_dialogs.py:1-216`）
+- `test_web_dialogs` — 模块（`tests/test_web_dialogs.py:1-271`）
 - `test_web_dialogs.page` — `tests/test_web_dialogs.py:13-13`
 - `test_web_dialogs.pointer` — `tests/test_web_dialogs.py:16-17`
 - `test_web_dialogs.click_at` — `tests/test_web_dialogs.py:20-22`
-- `test_web_dialogs.preview` — `tests/test_web_dialogs.py:25-36`
-- `test_web_dialogs.test_compact_rewind_confirmation_and_file_toggle` — `tests/test_web_dialogs.py:40-55`
-- `test_web_dialogs.test_rewind_names_kept_and_overwritten_changes_and_asks_to_revert_anyway` — `tests/test_web_dialogs.py:58-79`
-- `test_web_dialogs.test_rewind_cancellation_never_confirms` — `tests/test_web_dialogs.py:83-95`
-- `test_web_dialogs.test_rewind_preview_failure_retry_and_late_result` — `tests/test_web_dialogs.py:98-115`
-- `test_web_dialogs.test_rewind_without_file_changes_and_enter_confirmation` — `tests/test_web_dialogs.py:118-125`
-- `test_web_dialogs.test_image_preview_all_empty_space_closes_and_restores_focus` — `tests/test_web_dialogs.py:129-140`
-- `test_web_dialogs.test_image_drag_does_not_close_and_stacked_preview_only_closes_itself` — `tests/test_web_dialogs.py:143-164`
-- `test_web_dialogs.test_generic_dialog_outside_click_cancels_but_padding_and_drags_do_not` — `tests/test_web_dialogs.py:167-177`
-- `test_web_dialogs.test_closing_parent_settles_its_nested_question` — `tests/test_web_dialogs.py:180-187`
-- `test_web_dialogs.test_preview_failure_and_retry_keep_the_explicit_conversation_only_choice` — `tests/test_web_dialogs.py:190-204`
-- `test_web_dialogs.test_conversation_only_does_not_wait_for_a_file_preview` — `tests/test_web_dialogs.py:207-216`
+- `test_web_dialogs.preview` — `tests/test_web_dialogs.py:25-37`
+- `test_web_dialogs.test_rewind_rows_keep_the_file_name_and_line_up_what_happens_to_each` — `tests/test_web_dialogs.py:40-67`
+- `test_web_dialogs.test_compact_rewind_confirmation_and_file_toggle` — `tests/test_web_dialogs.py:71-92`
+- `test_web_dialogs.test_rewind_names_kept_and_overwritten_changes_and_asks_to_revert_anyway` — `tests/test_web_dialogs.py:95-117`
+- `test_web_dialogs.test_rewind_cancellation_never_confirms` — `tests/test_web_dialogs.py:121-133`
+- `test_web_dialogs.test_rewind_preview_failure_retry_and_late_result` — `tests/test_web_dialogs.py:136-154`
+- `test_web_dialogs.test_rewind_without_file_changes_and_enter_confirmation` — `tests/test_web_dialogs.py:157-164`
+- `test_web_dialogs.test_image_preview_all_empty_space_closes_and_restores_focus` — `tests/test_web_dialogs.py:168-179`
+- `test_web_dialogs.test_image_drag_does_not_close_and_stacked_preview_only_closes_itself` — `tests/test_web_dialogs.py:182-203`
+- `test_web_dialogs.test_generic_dialog_outside_click_cancels_but_padding_and_drags_do_not` — `tests/test_web_dialogs.py:206-216`
+- `test_web_dialogs.test_closing_parent_settles_its_nested_question` — `tests/test_web_dialogs.py:219-226`
+- `test_web_dialogs.test_preview_failure_and_retry_keep_the_explicit_conversation_only_choice` — `tests/test_web_dialogs.py:229-244`
+- `test_web_dialogs.test_conversation_only_does_not_wait_for_a_file_preview` — `tests/test_web_dialogs.py:247-257`
+- `test_web_dialogs.test_rewind_defaults_to_conversation_without_requesting_a_preview` — `tests/test_web_dialogs.py:260-271`
 
 ## test_web_e2e.py（`tests/test_web_e2e.py`，1180 行）
 
@@ -5062,58 +5455,61 @@
 - `test_web_e2e.test_web_e2e_the_opening_animation_is_on_the_chosen_theme` — `tests/test_web_e2e.py:1105-1139`
 - `test_web_e2e.test_web_e2e_the_opening_animation_ends_as_the_sidebar_logo_and_plays_once_per_tab` — `tests/test_web_e2e.py:1142-1180`
 
-## test_web_e2e_more.py（`tests/test_web_e2e_more.py`，881 行）
+## test_web_e2e_more.py（`tests/test_web_e2e_more.py`，968 行）
 
-- `test_web_e2e_more` — 模块（`tests/test_web_e2e_more.py:1-881`）
-- `test_web_e2e_more.PNG` — `tests/test_web_e2e_more.py:22-22`
-- `test_web_e2e_more.page` — `tests/test_web_e2e_more.py:28-33`
-- `test_web_e2e_more.serve` — `tests/test_web_e2e_more.py:36-49`
-- `test_web_e2e_more.stop` — `tests/test_web_e2e_more.py:52-56`
-- `test_web_e2e_more.send` — `tests/test_web_e2e_more.py:59-61`
-- `test_web_e2e_more.key` — `tests/test_web_e2e_more.py:64-67`
-- `test_web_e2e_more.IDLE` — `tests/test_web_e2e_more.py:70-70`
-- `test_web_e2e_more.test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_stays` — `tests/test_web_e2e_more.py:73-100`
-- `test_web_e2e_more.test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_stays.slow` — `tests/test_web_e2e_more.py:74-76`
-- `test_web_e2e_more.NOTIFY` — `tests/test_web_e2e_more.py:103-103`
-- `test_web_e2e_more.test_a_session_that_finishes_in_the_background_notifies_and_its_notification_opens_it` — `tests/test_web_e2e_more.py:108-133`
-- `test_web_e2e_more.test_a_session_that_finishes_in_the_background_notifies_and_its_notification_opens_it.slow` — `tests/test_web_e2e_more.py:110-112`
-- `test_web_e2e_more.DESKTOP_NOTIFY` — `tests/test_web_e2e_more.py:138-138`
-- `test_web_e2e_more.test_in_the_desktop_app_a_finished_session_notifies_through_the_app` — `tests/test_web_e2e_more.py:146-182`
-- `test_web_e2e_more.test_in_the_desktop_app_a_finished_session_notifies_through_the_app.slow` — `tests/test_web_e2e_more.py:147-149`
-- `test_web_e2e_more.test_the_drawer_leaves_the_input_in_sight_and_closes_from_beside_it` — `tests/test_web_e2e_more.py:185-217`
-- `test_web_e2e_more.test_overview_changes_follow_a_running_turn_and_an_undo` — `tests/test_web_e2e_more.py:220-263`
-- `test_web_e2e_more.test_overview_changes_follow_a_running_turn_and_an_undo.finish` — `tests/test_web_e2e_more.py:223-225`
-- `test_web_e2e_more.test_settings_ask_before_removing_or_replacing_and_say_what_they_did` — `tests/test_web_e2e_more.py:266-321`
-- `test_web_e2e_more.Stalls` — `tests/test_web_e2e_more.py:324-324`
-- `test_web_e2e_more.Stalls.__init__` — `tests/test_web_e2e_more.py:327-352`
-- `test_web_e2e_more.Stalls.close` — `tests/test_web_e2e_more.py:354-357`
-- `test_web_e2e_more.test_a_reply_stopped_midway_stays_and_the_model_goes_on_from_it` — `tests/test_web_e2e_more.py:360-376`
-- `test_web_e2e_more.test_try_again_sends_the_images_of_the_message_again` — `tests/test_web_e2e_more.py:379-412`
-- `test_web_e2e_more.test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths` — `tests/test_web_e2e_more.py:415-437`
-- `test_web_e2e_more.test_older_desktop_bridges_show_file_cards_without_native_previews` — `tests/test_web_e2e_more.py:440-452`
-- `test_web_e2e_more._listed` — `tests/test_web_e2e_more.py:455-457`
-- `test_web_e2e_more.test_the_sidebar_lists_every_project_and_session_and_search_finds_projects` — `tests/test_web_e2e_more.py:460-526`
-- `test_web_e2e_more.test_sessions_are_pinned_and_archived_from_their_menu` — `tests/test_web_e2e_more.py:529-563`
-- `test_web_e2e_more.test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text` — `tests/test_web_e2e_more.py:566-586`
-- `test_web_e2e_more.test_keys_toggle_the_sidebar_list_the_keys_rename_and_return_from_menus` — `tests/test_web_e2e_more.py:589-627`
-- `test_web_e2e_more.test_the_conversation_is_not_read_out_word_by_word_and_every_button_has_a_name` — `tests/test_web_e2e_more.py:630-647`
-- `test_web_e2e_more.test_the_model_chip_opens_one_panel_at_once_with_the_models_and_the_effort` — `tests/test_web_e2e_more.py:650-688`
-- `test_web_e2e_more.test_the_model_chip_opens_one_panel_at_once_with_the_models_and_the_effort.slow` — `tests/test_web_e2e_more.py:655-658`
-- `test_web_e2e_more.test_before_the_list_comes_the_panel_says_so_and_fills_in` — `tests/test_web_e2e_more.py:691-707`
-- `test_web_e2e_more.test_before_the_list_comes_the_panel_says_so_and_fills_in.held` — `tests/test_web_e2e_more.py:694-696`
-- `test_web_e2e_more.test_a_message_sent_while_a_chosen_project_loads_goes_there_and_its_conversation_stays_open` — `tests/test_web_e2e_more.py:710-734`
-- `test_web_e2e_more.test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading` — `tests/test_web_e2e_more.py:737-775`
-- `test_web_e2e_more.test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading.asked` — `tests/test_web_e2e_more.py:749-750`
-- `test_web_e2e_more.test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered` — `tests/test_web_e2e_more.py:778-813`
-- `test_web_e2e_more.test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered.held` — `tests/test_web_e2e_more.py:781-784`
-- `test_web_e2e_more.test_stopping_returns_a_queued_image_to_the_composer` — `tests/test_web_e2e_more.py:816-834`
-- `test_web_e2e_more.test_the_effort_buttons_are_those_the_picked_model_takes` — `tests/test_web_e2e_more.py:837-881`
-- `test_web_e2e_more.test_the_effort_buttons_are_those_the_picked_model_takes.pick` — `tests/test_web_e2e_more.py:848-854`
-- `test_web_e2e_more.test_the_effort_buttons_are_those_the_picked_model_takes.offered` — `tests/test_web_e2e_more.py:856-861`
+- `test_web_e2e_more` — 模块（`tests/test_web_e2e_more.py:1-968`）
+- `test_web_e2e_more.PNG` — `tests/test_web_e2e_more.py:23-23`
+- `test_web_e2e_more.page` — `tests/test_web_e2e_more.py:29-34`
+- `test_web_e2e_more.serve` — `tests/test_web_e2e_more.py:37-50`
+- `test_web_e2e_more.stop` — `tests/test_web_e2e_more.py:53-57`
+- `test_web_e2e_more.send` — `tests/test_web_e2e_more.py:60-62`
+- `test_web_e2e_more.key` — `tests/test_web_e2e_more.py:65-68`
+- `test_web_e2e_more.IDLE` — `tests/test_web_e2e_more.py:71-71`
+- `test_web_e2e_more.test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_stays` — `tests/test_web_e2e_more.py:74-101`
+- `test_web_e2e_more.test_a_turn_run_by_another_process_is_followed_and_what_is_sent_meanwhile_stays.slow` — `tests/test_web_e2e_more.py:75-77`
+- `test_web_e2e_more.NOTIFY` — `tests/test_web_e2e_more.py:104-104`
+- `test_web_e2e_more.test_a_session_that_finishes_in_the_background_notifies_and_its_notification_opens_it` — `tests/test_web_e2e_more.py:109-134`
+- `test_web_e2e_more.test_a_session_that_finishes_in_the_background_notifies_and_its_notification_opens_it.slow` — `tests/test_web_e2e_more.py:111-113`
+- `test_web_e2e_more.DESKTOP_NOTIFY` — `tests/test_web_e2e_more.py:139-139`
+- `test_web_e2e_more.NOTIFY_SWITCH` — `tests/test_web_e2e_more.py:147-147`
+- `test_web_e2e_more.test_reply_notifications_default_to_desktop_only` — `tests/test_web_e2e_more.py:151-166`
+- `test_web_e2e_more.test_in_the_desktop_app_a_finished_session_notifies_through_the_app` — `tests/test_web_e2e_more.py:169-215`
+- `test_web_e2e_more.test_in_the_desktop_app_a_finished_session_notifies_through_the_app.slow` — `tests/test_web_e2e_more.py:170-172`
+- `test_web_e2e_more.test_the_drawer_leaves_the_input_in_sight_and_closes_from_beside_it` — `tests/test_web_e2e_more.py:218-250`
+- `test_web_e2e_more.test_overview_changes_follow_a_running_turn_and_an_undo` — `tests/test_web_e2e_more.py:253-296`
+- `test_web_e2e_more.test_overview_changes_follow_a_running_turn_and_an_undo.finish` — `tests/test_web_e2e_more.py:256-258`
+- `test_web_e2e_more.test_settings_ask_before_removing_or_replacing_and_say_what_they_did` — `tests/test_web_e2e_more.py:299-354`
+- `test_web_e2e_more.Stalls` — `tests/test_web_e2e_more.py:357-357`
+- `test_web_e2e_more.Stalls.__init__` — `tests/test_web_e2e_more.py:360-385`
+- `test_web_e2e_more.Stalls.close` — `tests/test_web_e2e_more.py:387-390`
+- `test_web_e2e_more.test_a_reply_stopped_midway_stays_and_the_model_goes_on_from_it` — `tests/test_web_e2e_more.py:393-409`
+- `test_web_e2e_more.test_try_again_keeps_images_and_completed_steps` — `tests/test_web_e2e_more.py:413-474`
+- `test_web_e2e_more.test_text_files_go_with_a_message_and_other_files_are_refused_or_given_as_paths` — `tests/test_web_e2e_more.py:477-499`
+- `test_web_e2e_more.test_older_desktop_bridges_show_file_cards_without_native_previews` — `tests/test_web_e2e_more.py:502-514`
+- `test_web_e2e_more._listed` — `tests/test_web_e2e_more.py:517-519`
+- `test_web_e2e_more.test_sidebar_limits_apply_independently_without_limiting_history` — `tests/test_web_e2e_more.py:522-544`
+- `test_web_e2e_more.test_the_sidebar_lists_every_project_and_session_and_search_finds_projects` — `tests/test_web_e2e_more.py:547-613`
+- `test_web_e2e_more.test_sessions_are_pinned_and_archived_from_their_menu` — `tests/test_web_e2e_more.py:616-650`
+- `test_web_e2e_more.test_slash_commands_that_are_messages_are_offered_and_sent_as_their_text` — `tests/test_web_e2e_more.py:653-673`
+- `test_web_e2e_more.test_keys_toggle_the_sidebar_list_the_keys_rename_and_return_from_menus` — `tests/test_web_e2e_more.py:676-714`
+- `test_web_e2e_more.test_the_conversation_is_not_read_out_word_by_word_and_every_button_has_a_name` — `tests/test_web_e2e_more.py:717-734`
+- `test_web_e2e_more.test_the_model_chip_opens_one_panel_at_once_with_the_models_and_the_effort` — `tests/test_web_e2e_more.py:737-775`
+- `test_web_e2e_more.test_the_model_chip_opens_one_panel_at_once_with_the_models_and_the_effort.slow` — `tests/test_web_e2e_more.py:742-745`
+- `test_web_e2e_more.test_before_the_list_comes_the_panel_says_so_and_fills_in` — `tests/test_web_e2e_more.py:778-794`
+- `test_web_e2e_more.test_before_the_list_comes_the_panel_says_so_and_fills_in.held` — `tests/test_web_e2e_more.py:781-783`
+- `test_web_e2e_more.test_a_message_sent_while_a_chosen_project_loads_goes_there_and_its_conversation_stays_open` — `tests/test_web_e2e_more.py:797-821`
+- `test_web_e2e_more.test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading` — `tests/test_web_e2e_more.py:824-862`
+- `test_web_e2e_more.test_a_sidebar_reload_does_not_undo_a_project_that_is_still_loading.asked` — `tests/test_web_e2e_more.py:836-837`
+- `test_web_e2e_more.test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered` — `tests/test_web_e2e_more.py:865-900`
+- `test_web_e2e_more.test_an_image_queued_mid_turn_is_withdrawn_restored_and_delivered.held` — `tests/test_web_e2e_more.py:868-871`
+- `test_web_e2e_more.test_stopping_returns_a_queued_image_to_the_composer` — `tests/test_web_e2e_more.py:903-921`
+- `test_web_e2e_more.test_the_effort_buttons_are_those_the_picked_model_takes` — `tests/test_web_e2e_more.py:924-968`
+- `test_web_e2e_more.test_the_effort_buttons_are_those_the_picked_model_takes.pick` — `tests/test_web_e2e_more.py:935-941`
+- `test_web_e2e_more.test_the_effort_buttons_are_those_the_picked_model_takes.offered` — `tests/test_web_e2e_more.py:943-948`
 
-## test_web_feel.py（`tests/test_web_feel.py`，339 行）
+## test_web_feel.py（`tests/test_web_feel.py`，370 行）
 
-- `test_web_feel` — 模块（`tests/test_web_feel.py:1-339`）
+- `test_web_feel` — 模块（`tests/test_web_feel.py:1-370`）
 - `test_web_feel.page` — `tests/test_web_feel.py:10-10`
 - `test_web_feel.MOTION` — `tests/test_web_feel.py:12-12`
 - `test_web_feel.STILL` — `tests/test_web_feel.py:13-13`
@@ -5132,12 +5528,14 @@
 - `test_web_feel.test_chinese_covers_the_settings_pages_and_the_pickers` — `tests/test_web_feel.py:183-212`
 - `test_web_feel.test_before_a_model_is_connected_the_cursor_is_not_in_the_message_box_but_typing_goes_there` — `tests/test_web_feel.py:215-226`
 - `test_web_feel.test_a_reply_flows_in_at_a_pace_a_person_can_read` — `tests/test_web_feel.py:229-256`
-- `test_web_feel.DRAG` — `tests/test_web_feel.py:259-259`
-- `test_web_feel.RING` — `tests/test_web_feel.py:265-265`
-- `test_web_feel.TURNING` — `tests/test_web_feel.py:266-266`
-- `test_web_feel.test_files_held_over_the_window_ring_the_input_in_the_logos_colours` — `tests/test_web_feel.py:270-284`
-- `test_web_feel.test_external_progress_keeps_the_open_work_and_reading_position` — `tests/test_web_feel.py:287-323`
-- `test_web_feel.test_watched_journal_append_does_not_jump_back_to_the_first_search_match` — `tests/test_web_feel.py:326-339`
+- `test_web_feel.test_a_finished_turn_shows_the_whole_reply_before_the_next_frame` — `tests/test_web_feel.py:259-273`
+- `test_web_feel.test_returning_to_a_live_reply_skips_only_the_accumulated_text` — `tests/test_web_feel.py:276-287`
+- `test_web_feel.DRAG` — `tests/test_web_feel.py:290-290`
+- `test_web_feel.RING` — `tests/test_web_feel.py:296-296`
+- `test_web_feel.TURNING` — `tests/test_web_feel.py:297-297`
+- `test_web_feel.test_files_held_over_the_window_ring_the_input_in_the_logos_colours` — `tests/test_web_feel.py:301-315`
+- `test_web_feel.test_external_progress_keeps_the_open_work_and_reading_position` — `tests/test_web_feel.py:318-354`
+- `test_web_feel.test_watched_journal_append_does_not_jump_back_to_the_first_search_match` — `tests/test_web_feel.py:357-370`
 
 ## test_web_file_revert.py（`tests/test_web_file_revert.py`，62 行）
 
@@ -5146,9 +5544,9 @@
 - `test_web_file_revert.chrome_page` — `tests/test_web_file_revert.py:12-12`
 - `test_web_file_revert.test_confirm_whole_file_and_put_it_back` — `tests/test_web_file_revert.py:16-62`
 
-## test_web_file_review.py（`tests/test_web_file_review.py`，342 行）
+## test_web_file_review.py（`tests/test_web_file_review.py`，345 行）
 
-- `test_web_file_review` — 模块（`tests/test_web_file_review.py:1-342`）
+- `test_web_file_review` — 模块（`tests/test_web_file_review.py:1-345`）
 - `test_web_file_review.client` — `tests/test_web_file_review.py:20-20`
 - `test_web_file_review.chrome_page` — `tests/test_web_file_review.py:21-21`
 - `test_web_file_review.launches` — `tests/test_web_file_review.py:22-22`
@@ -5160,12 +5558,12 @@
 - `test_web_file_review.review` — `tests/test_web_file_review.py:181-200`
 - `test_web_file_review.right_click` — `tests/test_web_file_review.py:203-210`
 - `test_web_file_review.shot` — `tests/test_web_file_review.py:213-218`
-- `test_web_file_review.test_file_matrix_previews_menus_downloads_copy_and_finder` — `tests/test_web_file_review.py:221-279`
-- `test_web_file_review.test_html_source_refresh_tabs_browser_actions_and_mobile` — `tests/test_web_file_review.py:282-342`
+- `test_web_file_review.test_file_matrix_previews_menus_downloads_copy_and_finder` — `tests/test_web_file_review.py:221-282`
+- `test_web_file_review.test_html_source_refresh_tabs_browser_actions_and_mobile` — `tests/test_web_file_review.py:285-345`
 
-## test_web_files.py（`tests/test_web_files.py`，427 行）
+## test_web_files.py（`tests/test_web_files.py`，494 行）
 
-- `test_web_files` — 模块（`tests/test_web_files.py:1-427`）
+- `test_web_files` — 模块（`tests/test_web_files.py:1-494`）
 - `test_web_files.chrome_page` — `tests/test_web_files.py:20-20`
 - `test_web_files.client` — `tests/test_web_files.py:24-30`
 - `test_web_files.launches` — `tests/test_web_files.py:34-46`
@@ -5175,52 +5573,57 @@
 - `test_web_files.test_padded_destinations_keep_web_links_and_scheme_checks` — `tests/test_web_files.py:75-80`
 - `test_web_files.test_nonlocal_schemes_do_not_become_file_controls` — `tests/test_web_files.py:87-89`
 - `test_web_files.test_links_escape_attributes_and_keep_web_links_and_code_labels` — `tests/test_web_files.py:92-99`
-- `test_web_files.test_web_links_show_a_site_icon_only_for_public_hosts` — `tests/test_web_files.py:111-118`
-- `test_web_files.test_code_hosts_get_their_own_mark_in_the_links_colour_and_no_request` — `tests/test_web_files.py:128-131`
-- `test_web_files.test_a_users_own_site_on_a_code_host_keeps_its_own_icon` — `tests/test_web_files.py:134-136`
-- `test_web_files.test_web_link_icon_keeps_its_first_character_and_bare_addresses_get_one_too` — `tests/test_web_files.py:139-145`
-- `test_web_files.test_bare_urls_in_chinese_prose_and_wrappers` — `tests/test_web_files.py:157-161`
-- `test_web_files.test_bare_urls_preserve_destinations_without_eating_prose` — `tests/test_web_files.py:172-177`
-- `test_web_files.test_bare_url_detection_leaves_code_and_non_web_text_alone` — `tests/test_web_files.py:184-185`
-- `test_web_files.test_bare_urls_do_not_swallow_adjacent_inline_markup_or_nest_links` — `tests/test_web_files.py:188-195`
-- `test_web_files.test_files_resolve_against_current_workdir_and_survive_reload` — `tests/test_web_files.py:199-223`
-- `test_web_files.test_invalid_missing_outside_and_symlink_paths_are_refused` — `tests/test_web_files.py:226-237`
-- `test_web_files.test_native_actions_are_authenticated_post_only_and_use_argv` — `tests/test_web_files.py:240-258`
-- `test_web_files.test_programs_cannot_be_opened_and_html_downloads_cannot_execute` — `tests/test_web_files.py:261-284`
-- `test_web_files.test_native_failures_and_linux_fallback` — `tests/test_web_files.py:287-304`
-- `test_web_files.test_file_links_in_saved_and_streaming_replies` — `tests/test_web_files.py:308-395`
-- `test_web_files.test_a_site_icon_that_fails_becomes_the_globe_and_stays_one` — `tests/test_web_files.py:398-417`
-- `test_web_files.test_the_page_may_load_site_icons_and_nothing_else_remote` — `tests/test_web_files.py:420-427`
+- `test_web_files.test_link_labels_format_emphasis_without_changing_code_or_destinations` — `tests/test_web_files.py:105-109`
+- `test_web_files.test_linked_images_keep_local_images_and_use_only_the_remote_label` — `tests/test_web_files.py:113-119`
+- `test_web_files.test_linked_web_image_without_alt_uses_its_address_without_linking_or_loading_it` — `tests/test_web_files.py:122-125`
+- `test_web_files.test_web_links_show_a_site_icon_only_for_public_hosts` — `tests/test_web_files.py:137-144`
+- `test_web_files.test_code_hosts_get_their_own_mark_in_the_links_colour_and_no_request` — `tests/test_web_files.py:154-157`
+- `test_web_files.test_a_users_own_site_on_a_code_host_keeps_its_own_icon` — `tests/test_web_files.py:160-162`
+- `test_web_files.test_web_link_icon_keeps_its_first_character_and_bare_addresses_get_one_too` — `tests/test_web_files.py:165-171`
+- `test_web_files.test_bare_urls_in_chinese_prose_and_wrappers` — `tests/test_web_files.py:183-187`
+- `test_web_files.test_bare_urls_preserve_destinations_without_eating_prose` — `tests/test_web_files.py:198-203`
+- `test_web_files.test_bare_url_detection_leaves_code_and_non_web_text_alone` — `tests/test_web_files.py:210-211`
+- `test_web_files.test_bare_urls_do_not_swallow_adjacent_inline_markup_or_nest_links` — `tests/test_web_files.py:214-221`
+- `test_web_files.test_files_resolve_against_current_workdir_and_survive_reload` — `tests/test_web_files.py:225-249`
+- `test_web_files.test_invalid_missing_outside_and_symlink_paths_are_refused` — `tests/test_web_files.py:252-263`
+- `test_web_files.test_open_settings_only_launches_the_user_config_on_request` — `tests/test_web_files.py:266-286`
+- `test_web_files.test_about_opens_the_user_config_without_an_active_session` — `tests/test_web_files.py:289-304`
+- `test_web_files.test_native_actions_are_authenticated_post_only_and_use_argv` — `tests/test_web_files.py:307-325`
+- `test_web_files.test_programs_cannot_be_opened_and_html_downloads_cannot_execute` — `tests/test_web_files.py:328-351`
+- `test_web_files.test_native_failures_and_linux_fallback` — `tests/test_web_files.py:354-371`
+- `test_web_files.test_file_links_in_saved_and_streaming_replies` — `tests/test_web_files.py:375-462`
+- `test_web_files.test_a_site_icon_that_fails_becomes_the_globe_and_stays_one` — `tests/test_web_files.py:465-484`
+- `test_web_files.test_the_page_may_load_site_icons_and_nothing_else_remote` — `tests/test_web_files.py:487-494`
 
-## test_web_images.py（`tests/test_web_images.py`，532 行）
+## test_web_images.py（`tests/test_web_images.py`，544 行）
 
-- `test_web_images` — 模块（`tests/test_web_images.py:1-532`）
+- `test_web_images` — 模块（`tests/test_web_images.py:1-544`）
 - `test_web_images.page` — `tests/test_web_images.py:13-13`
 - `test_web_images.attach_images` — `tests/test_web_images.py:16-39`
 - `test_web_images.assert_fitted` — `tests/test_web_images.py:42-56`
-- `test_web_images.test_image_tiles_are_compact_wrap_and_preserve_the_draft` — `tests/test_web_images.py:59-99`
-- `test_web_images.test_image_preview_fits_both_axes_and_resizes_without_scrolling` — `tests/test_web_images.py:103-124`
-- `test_web_images.test_message_images_use_fitted_preview_and_preserve_other_dialogs` — `tests/test_web_images.py:127-136`
-- `test_web_images.test_broken_image_preview_can_be_closed` — `tests/test_web_images.py:139-148`
-- `test_web_images.picture_rect` — `tests/test_web_images.py:151-155`
-- `test_web_images.mouse` — `tests/test_web_images.py:158-159`
-- `test_web_images.test_image_zoom_controls_pan_keyboard_and_reopen` — `tests/test_web_images.py:162-215`
-- `test_web_images.test_image_wheel_and_trackpad_zoom_at_pointer_without_zooming_page` — `tests/test_web_images.py:219-241`
-- `test_web_images.test_touch_pinch_zoom_and_cancel_keep_preview_open` — `tests/test_web_images.py:244-264`
-- `test_web_images.test_zoom_limits_localization_and_observer_cleanup` — `tests/test_web_images.py:267-292`
-- `test_web_images.attach_in_order` — `tests/test_web_images.py:295-301`
-- `test_web_images.shown_picture` — `tests/test_web_images.py:304-306`
-- `test_web_images.test_images_shown_together_step_with_buttons_and_arrow_keys` — `tests/test_web_images.py:309-354`
-- `test_web_images.touch` — `tests/test_web_images.py:357-359`
-- `test_web_images.swipe` — `tests/test_web_images.py:362-365`
-- `test_web_images.test_touch_swipe_steps_through_images_that_fit_and_pans_a_zoomed_one` — `tests/test_web_images.py:368-422`
-- `test_web_images.test_touch_swipe_passes_a_broken_image_and_leaves_a_single_image_alone` — `tests/test_web_images.py:425-452`
-- `test_web_images.test_stepping_stays_within_one_message_or_reply_and_passes_a_broken_image` — `tests/test_web_images.py:455-496`
-- `test_web_images.test_image_actions_copy_original_pixels_and_save_current_attachment` — `tests/test_web_images.py:499-532`
+- `test_web_images.test_image_tiles_are_compact_wrap_and_preserve_the_draft` — `tests/test_web_images.py:59-111`
+- `test_web_images.test_image_preview_fits_both_axes_and_resizes_without_scrolling` — `tests/test_web_images.py:115-136`
+- `test_web_images.test_message_images_use_fitted_preview_and_preserve_other_dialogs` — `tests/test_web_images.py:139-148`
+- `test_web_images.test_broken_image_preview_can_be_closed` — `tests/test_web_images.py:151-160`
+- `test_web_images.picture_rect` — `tests/test_web_images.py:163-167`
+- `test_web_images.mouse` — `tests/test_web_images.py:170-171`
+- `test_web_images.test_image_zoom_controls_pan_keyboard_and_reopen` — `tests/test_web_images.py:174-227`
+- `test_web_images.test_image_wheel_and_trackpad_zoom_at_pointer_without_zooming_page` — `tests/test_web_images.py:231-253`
+- `test_web_images.test_touch_pinch_zoom_and_cancel_keep_preview_open` — `tests/test_web_images.py:256-276`
+- `test_web_images.test_zoom_limits_localization_and_observer_cleanup` — `tests/test_web_images.py:279-304`
+- `test_web_images.attach_in_order` — `tests/test_web_images.py:307-313`
+- `test_web_images.shown_picture` — `tests/test_web_images.py:316-318`
+- `test_web_images.test_images_shown_together_step_with_buttons_and_arrow_keys` — `tests/test_web_images.py:321-366`
+- `test_web_images.touch` — `tests/test_web_images.py:369-371`
+- `test_web_images.swipe` — `tests/test_web_images.py:374-377`
+- `test_web_images.test_touch_swipe_steps_through_images_that_fit_and_pans_a_zoomed_one` — `tests/test_web_images.py:380-434`
+- `test_web_images.test_touch_swipe_passes_a_broken_image_and_leaves_a_single_image_alone` — `tests/test_web_images.py:437-464`
+- `test_web_images.test_stepping_stays_within_one_message_or_reply_and_passes_a_broken_image` — `tests/test_web_images.py:467-508`
+- `test_web_images.test_image_actions_copy_original_pixels_and_save_current_attachment` — `tests/test_web_images.py:511-544`
 
-## test_web_interactions.py（`tests/test_web_interactions.py`，182 行）
+## test_web_interactions.py（`tests/test_web_interactions.py`，209 行）
 
-- `test_web_interactions` — 模块（`tests/test_web_interactions.py:1-182`）
+- `test_web_interactions` — 模块（`tests/test_web_interactions.py:1-209`）
 - `test_web_interactions.chrome_page` — `tests/test_web_interactions.py:14-14`
 - `test_web_interactions.client` — `tests/test_web_interactions.py:15-15`
 - `test_web_interactions.ui` — `tests/test_web_interactions.py:19-28`
@@ -5228,17 +5631,33 @@
 - `test_web_interactions.click_outside_menu` — `tests/test_web_interactions.py:36-38`
 - `test_web_interactions.test_menu_pointer_and_escape_contract` — `tests/test_web_interactions.py:42-61`
 - `test_web_interactions.test_tab_leaves_menu_instead_of_leaving_a_stale_popup` — `tests/test_web_interactions.py:65-73`
-- `test_web_interactions.test_menu_keyboard_navigation_does_not_type_into_the_draft` — `tests/test_web_interactions.py:76-90`
-- `test_web_interactions.test_model_picker_closes_when_keyboard_focus_moves_outside` — `tests/test_web_interactions.py:93-98`
-- `test_web_interactions.test_resize_dismisses_popups_anchored_to_the_old_layout` — `tests/test_web_interactions.py:102-110`
-- `test_web_interactions.test_opening_a_dialog_with_a_shortcut_dismisses_the_previous_menu` — `tests/test_web_interactions.py:113-124`
-- `test_web_interactions.test_escape_in_search_only_closes_search_and_never_interrupts_the_turn` — `tests/test_web_interactions.py:127-142`
-- `test_web_interactions.test_side_panel_keeps_keyboard_focus_after_switching_and_closing` — `tests/test_web_interactions.py:145-153`
-- `test_web_interactions.test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft` — `tests/test_web_interactions.py:156-182`
+- `test_web_interactions.test_a_choice_in_a_menu_is_ticked_at_its_end_and_a_long_heading_does_not_stretch_the_menu` — `tests/test_web_interactions.py:76-100`
+- `test_web_interactions.test_menu_keyboard_navigation_does_not_type_into_the_draft` — `tests/test_web_interactions.py:103-117`
+- `test_web_interactions.test_model_picker_closes_when_keyboard_focus_moves_outside` — `tests/test_web_interactions.py:120-125`
+- `test_web_interactions.test_resize_dismisses_popups_anchored_to_the_old_layout` — `tests/test_web_interactions.py:129-137`
+- `test_web_interactions.test_opening_a_dialog_with_a_shortcut_dismisses_the_previous_menu` — `tests/test_web_interactions.py:140-151`
+- `test_web_interactions.test_escape_in_search_only_closes_search_and_never_interrupts_the_turn` — `tests/test_web_interactions.py:154-169`
+- `test_web_interactions.test_side_panel_keeps_keyboard_focus_after_switching_and_closing` — `tests/test_web_interactions.py:172-180`
+- `test_web_interactions.test_seeded_pointer_sequences_keep_one_popup_and_preserve_the_draft` — `tests/test_web_interactions.py:183-209`
 
-## test_web_layout.py（`tests/test_web_layout.py`，519 行）
+## test_web_languages.py（`tests/test_web_languages.py`，233 行）
 
-- `test_web_layout` — 模块（`tests/test_web_layout.py:1-519`）
+- `test_web_languages` — 模块（`tests/test_web_languages.py:1-233`）
+- `test_web_languages.locales` — `tests/test_web_languages.py:15-15`
+- `test_web_languages.client` — `tests/test_web_languages.py:16-16`
+- `test_web_languages.chrome_page` — `tests/test_web_languages.py:17-17`
+- `test_web_languages.test_switch_languages_without_reloading_or_translating_content` — `tests/test_web_languages.py:20-63`
+- `test_web_languages.test_packs_load_locally_and_keep_placeholders` — `tests/test_web_languages.py:66-115`
+- `test_web_languages.test_runtime_language_change_keeps_state_and_refreshes_dynamic_labels` — `tests/test_web_languages.py:118-147`
+- `test_web_languages.test_first_visit_uses_browser_preference_but_saved_choice_wins` — `tests/test_web_languages.py:150-160`
+- `test_web_languages.test_delayed_startup_pack_updates_existing_controls_and_first_settings_render` — `tests/test_web_languages.py:163-182`
+- `test_web_languages.test_german_controls_do_not_translate_code_or_filenames` — `tests/test_web_languages.py:185-200`
+- `test_web_languages.test_english_keeps_browser_region` — `tests/test_web_languages.py:203-214`
+- `test_web_languages.test_invalid_connection_region_shows_localized_example` — `tests/test_web_languages.py:217-233`
+
+## test_web_layout.py（`tests/test_web_layout.py`，589 行）
+
+- `test_web_layout` — 模块（`tests/test_web_layout.py:1-589`）
 - `test_web_layout.chrome_page` — `tests/test_web_layout.py:12-12`
 - `test_web_layout.client` — `tests/test_web_layout.py:13-13`
 - `test_web_layout.menu_item` — `tests/test_web_layout.py:16-19`
@@ -5248,24 +5667,36 @@
 - `test_web_layout.click_control` — `tests/test_web_layout.py:36-39`
 - `test_web_layout.press_enter` — `tests/test_web_layout.py:42-46`
 - `test_web_layout.assert_three_header_icons` — `tests/test_web_layout.py:49-55`
-- `test_web_layout.test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened` — `tests/test_web_layout.py:58-92`
-- `test_web_layout.test_menu_triggers_toggle_with_real_pointer_and_keyboard_events` — `tests/test_web_layout.py:95-124`
-- `test_web_layout.test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard` — `tests/test_web_layout.py:127-166`
-- `test_web_layout.test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard.focus_style` — `tests/test_web_layout.py:131-134`
-- `test_web_layout.test_panel_opens_immediately_and_ignores_closed_or_outdated_requests` — `tests/test_web_layout.py:169-203`
-- `test_web_layout.test_settings_dismisses_only_a_complete_backdrop_click` — `tests/test_web_layout.py:206-227`
-- `test_web_layout.test_header_has_three_aligned_icons_with_and_without_a_project` — `tests/test_web_layout.py:230-259`
-- `test_web_layout.test_sidebar_section_titles_and_add_buttons_share_alignment` — `tests/test_web_layout.py:262-290`
-- `test_web_layout.test_sidebar_search_and_inbox_are_reachable_without_project_tabs` — `tests/test_web_layout.py:293-309`
-- `test_web_layout.test_workspace_menu_retains_git_editor_scripts_and_panels` — `tests/test_web_layout.py:312-380`
-- `test_web_layout.test_start_page_keeps_project_and_composer_together_without_suggestions` — `tests/test_web_layout.py:383-403`
-- `test_web_layout.test_long_workspace_menu_and_script_editor_fit_small_windows` — `tests/test_web_layout.py:406-428`
-- `test_web_layout.test_grouped_settings_mobile_picker_shortcuts_and_chinese_labels` — `tests/test_web_layout.py:431-461`
-- `test_web_layout.test_sidebar_resize_handle_hover_shows_only_a_thin_line` — `tests/test_web_layout.py:464-476`
-- `test_web_layout.test_the_composer_keeps_to_the_column_of_the_text_at_every_width` — `tests/test_web_layout.py:479-490`
-- `test_web_layout.test_grey_words_can_be_read_on_every_surface_of_both_themes` — `tests/test_web_layout.py:493-509`
-- `test_web_layout.test_grey_words_can_be_read_on_every_surface_of_both_themes.light` — `tests/test_web_layout.py:496-499`
-- `test_web_layout.test_type_and_corners_come_from_one_scale` — `tests/test_web_layout.py:512-519`
+- `test_web_layout.test_mark_unread_survives_sidebar_refresh_until_reviewed_or_opened` — `tests/test_web_layout.py:58-95`
+- `test_web_layout.test_menu_triggers_toggle_with_real_pointer_and_keyboard_events` — `tests/test_web_layout.py:98-127`
+- `test_web_layout.test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard` — `tests/test_web_layout.py:130-169`
+- `test_web_layout.test_menu_focus_is_quiet_for_pointer_and_visible_for_keyboard.focus_style` — `tests/test_web_layout.py:134-137`
+- `test_web_layout.test_panel_opens_immediately_and_ignores_closed_or_outdated_requests` — `tests/test_web_layout.py:172-206`
+- `test_web_layout.test_settings_dismisses_only_a_complete_backdrop_click` — `tests/test_web_layout.py:209-230`
+- `test_web_layout.test_header_has_three_aligned_icons_with_and_without_a_project` — `tests/test_web_layout.py:233-262`
+- `test_web_layout.test_sidebar_section_titles_and_add_buttons_share_alignment` — `tests/test_web_layout.py:265-293`
+- `test_web_layout.test_sidebar_search_and_inbox_are_reachable_without_project_tabs` — `tests/test_web_layout.py:296-312`
+- `test_web_layout.test_workspace_menu_retains_git_editor_scripts_and_panels` — `tests/test_web_layout.py:315-383`
+- `test_web_layout.test_start_page_keeps_project_and_composer_together_without_suggestions` — `tests/test_web_layout.py:386-406`
+- `test_web_layout.test_long_workspace_menu_and_script_editor_fit_small_windows` — `tests/test_web_layout.py:409-431`
+- `test_web_layout.test_grouped_settings_mobile_picker_shortcuts_and_chinese_labels` — `tests/test_web_layout.py:434-464`
+- `test_web_layout.test_sidebar_resize_handle_hover_shows_only_a_thin_line` — `tests/test_web_layout.py:467-479`
+- `test_web_layout.test_the_composer_keeps_to_the_column_of_the_text_at_every_width` — `tests/test_web_layout.py:482-493`
+- `test_web_layout.test_grey_words_can_be_read_on_every_surface_of_both_themes` — `tests/test_web_layout.py:496-512`
+- `test_web_layout.test_grey_words_can_be_read_on_every_surface_of_both_themes.light` — `tests/test_web_layout.py:499-502`
+- `test_web_layout.test_type_and_corners_come_from_one_scale` — `tests/test_web_layout.py:515-522`
+- `test_web_layout.test_long_names_give_way_and_leave_what_is_beside_them_whole` — `tests/test_web_layout.py:525-588`
+
+## test_web_locales.py（`tests/test_web_locales.py`，75 行）
+
+- `test_web_locales` — 模块（`tests/test_web_locales.py:1-75`）
+- `test_web_locales.SCRIPT` — `tests/test_web_locales.py:10-10`
+- `test_web_locales.locales` — `tests/test_web_locales.py:11-11`
+- `test_web_locales.test_web_catalogs_match_source` — `tests/test_web_locales.py:14-15`
+- `test_web_locales.demo` — `tests/test_web_locales.py:18-24`
+- `test_web_locales.test_detect_unregistered_or_untranslated_label` — `tests/test_web_locales.py:34-46`
+- `test_web_locales.test_translate_missing_keys_without_overwriting_on_bad_input` — `tests/test_web_locales.py:49-63`
+- `test_web_locales.test_connection_examples_match_the_address_fields` — `tests/test_web_locales.py:66-75`
 
 ## test_web_math.py（`tests/test_web_math.py`，286 行）
 
@@ -5323,9 +5754,9 @@
 - `test_web_model_metadata.test_lookup_failure_keeps_custom_model_usable` — `tests/test_web_model_metadata.py:193-204`
 - `test_web_model_metadata.test_real_bundled_metadata_in_chinese_desktop_and_mobile` — `tests/test_web_model_metadata.py:207-239`
 
-## test_web_model_picker.py（`tests/test_web_model_picker.py`，390 行）
+## test_web_model_picker.py（`tests/test_web_model_picker.py`，409 行）
 
-- `test_web_model_picker` — 模块（`tests/test_web_model_picker.py:1-390`）
+- `test_web_model_picker` — 模块（`tests/test_web_model_picker.py:1-409`）
 - `test_web_model_picker.client` — `tests/test_web_model_picker.py:15-15`
 - `test_web_model_picker.chrome_page` — `tests/test_web_model_picker.py:16-16`
 - `test_web_model_picker.model_service` — `tests/test_web_model_picker.py:17-17`
@@ -5335,24 +5766,25 @@
 - `test_web_model_picker.activate` — `tests/test_web_model_picker.py:32-34`
 - `test_web_model_picker.picker` — `tests/test_web_model_picker.py:37-40`
 - `test_web_model_picker.choose` — `tests/test_web_model_picker.py:43-46`
-- `test_web_model_picker.test_favorites_follow_the_conversations_connection` — `tests/test_web_model_picker.py:51-77`
-- `test_web_model_picker.STAR` — `tests/test_web_model_picker.py:80-80`
-- `test_web_model_picker.HEADINGS` — `tests/test_web_model_picker.py:82-82`
-- `test_web_model_picker.test_favorites_are_kept_per_connection` — `tests/test_web_model_picker.py:85-115`
-- `test_web_model_picker.test_lists_kept_before_show_on_each_connection_until_it_has_its_own` — `tests/test_web_model_picker.py:118-139`
-- `test_web_model_picker.test_pending_new_model_does_not_follow_a_default_connection_change` — `tests/test_web_model_picker.py:142-155`
-- `test_web_model_picker.test_old_discovery_cannot_fill_or_finish_a_new_request_even_after_switching_back` — `tests/test_web_model_picker.py:159-194`
-- `test_web_model_picker.test_unavailable_discovery_keeps_manual_input_without_advertising_global_history` — `tests/test_web_model_picker.py:198-228`
-- `test_web_model_picker.test_unavailable_discovery_keeps_manual_input_without_advertising_global_history.unavailable` — `tests/test_web_model_picker.py:204-207`
-- `test_web_model_picker.test_saved_new_model_is_restored_only_for_the_same_connection` — `tests/test_web_model_picker.py:231-249`
-- `test_web_model_picker.test_default_change_before_creation_cannot_apply_a_pick_from_the_old_connection` — `tests/test_web_model_picker.py:252-262`
-- `test_web_model_picker.test_editing_a_connection_invalidates_its_cache_but_preserves_the_old_session` — `tests/test_web_model_picker.py:265-285`
-- `test_web_model_picker.test_model_scope_is_shared_by_state_and_discovery_and_ignores_model_and_effort` — `tests/test_web_model_picker.py:288-300`
-- `test_web_model_picker.test_discovery_from_a_new_default_cannot_be_shown_under_the_old_scope` — `tests/test_web_model_picker.py:303-314`
-- `test_web_model_picker.test_model_scope_changes_with_connection_identity` — `tests/test_web_model_picker.py:321-327`
-- `test_web_model_picker.test_gateway_model_scope_does_not_change_with_the_models_route` — `tests/test_web_model_picker.py:330-334`
-- `test_web_model_picker.test_safe_discovery_errors_keep_manual_model_entry` — `tests/test_web_model_picker.py:341-363`
-- `test_web_model_picker.test_persistent_is_an_explicit_choice_only_on_the_supported_model` — `tests/test_web_model_picker.py:366-390`
+- `test_web_model_picker.test_settings_shows_the_conversations_connection_not_its_endpoint` — `tests/test_web_model_picker.py:49-65`
+- `test_web_model_picker.test_favorites_follow_the_conversations_connection` — `tests/test_web_model_picker.py:70-96`
+- `test_web_model_picker.STAR` — `tests/test_web_model_picker.py:99-99`
+- `test_web_model_picker.HEADINGS` — `tests/test_web_model_picker.py:101-101`
+- `test_web_model_picker.test_favorites_are_kept_per_connection` — `tests/test_web_model_picker.py:104-134`
+- `test_web_model_picker.test_lists_kept_before_show_on_each_connection_until_it_has_its_own` — `tests/test_web_model_picker.py:137-158`
+- `test_web_model_picker.test_pending_new_model_does_not_follow_a_default_connection_change` — `tests/test_web_model_picker.py:161-174`
+- `test_web_model_picker.test_old_discovery_cannot_fill_or_finish_a_new_request_even_after_switching_back` — `tests/test_web_model_picker.py:178-213`
+- `test_web_model_picker.test_unavailable_discovery_keeps_manual_input_without_advertising_global_history` — `tests/test_web_model_picker.py:217-247`
+- `test_web_model_picker.test_unavailable_discovery_keeps_manual_input_without_advertising_global_history.unavailable` — `tests/test_web_model_picker.py:223-226`
+- `test_web_model_picker.test_saved_new_model_is_restored_only_for_the_same_connection` — `tests/test_web_model_picker.py:250-268`
+- `test_web_model_picker.test_default_change_before_creation_cannot_apply_a_pick_from_the_old_connection` — `tests/test_web_model_picker.py:271-281`
+- `test_web_model_picker.test_editing_a_connection_invalidates_its_cache_but_preserves_the_old_session` — `tests/test_web_model_picker.py:284-304`
+- `test_web_model_picker.test_model_scope_is_shared_by_state_and_discovery_and_ignores_model_and_effort` — `tests/test_web_model_picker.py:307-319`
+- `test_web_model_picker.test_discovery_from_a_new_default_cannot_be_shown_under_the_old_scope` — `tests/test_web_model_picker.py:322-333`
+- `test_web_model_picker.test_model_scope_changes_with_connection_identity` — `tests/test_web_model_picker.py:340-346`
+- `test_web_model_picker.test_gateway_model_scope_does_not_change_with_the_models_route` — `tests/test_web_model_picker.py:349-353`
+- `test_web_model_picker.test_safe_discovery_errors_keep_manual_model_entry` — `tests/test_web_model_picker.py:360-382`
+- `test_web_model_picker.test_persistent_is_an_explicit_choice_only_on_the_supported_model` — `tests/test_web_model_picker.py:385-409`
 
 ## test_web_model_picker_groups.py（`tests/test_web_model_picker_groups.py`，906 行）
 
@@ -5415,9 +5847,9 @@
 - `test_web_model_picker_groups.test_browsing_is_local_and_clicking_keeps_the_same_panel` — `tests/test_web_model_picker_groups.py:843-878`
 - `test_web_model_picker_groups.test_a_conversation_moves_to_another_connections_model` — `tests/test_web_model_picker_groups.py:881-906`
 
-## test_web_model_settings.py（`tests/test_web_model_settings.py`，546 行）
+## test_web_model_settings.py（`tests/test_web_model_settings.py`，595 行）
 
-- `test_web_model_settings` — 模块（`tests/test_web_model_settings.py:1-546`）
+- `test_web_model_settings` — 模块（`tests/test_web_model_settings.py:1-595`）
 - `test_web_model_settings.client` — `tests/test_web_model_settings.py:17-17`
 - `test_web_model_settings.chrome_page` — `tests/test_web_model_settings.py:18-18`
 - `test_web_model_settings.offline_discovery` — `tests/test_web_model_settings.py:22-23`
@@ -5450,15 +5882,16 @@
 - `test_web_model_settings.test_dirty_switch_can_be_cancelled_without_losing_key_or_draft` — `tests/test_web_model_settings.py:472-490`
 - `test_web_model_settings.test_nondefault_delete_requires_confirmation_and_preserves_saved_key` — `tests/test_web_model_settings.py:493-513`
 - `test_web_model_settings.test_models_page_lists_each_connection_with_its_model_and_key_and_edits_the_one_picked` — `tests/test_web_model_settings.py:516-546`
+- `test_web_model_settings.test_gateway_icon_is_generated_or_chosen_without_changing_the_model` — `tests/test_web_model_settings.py:549-595`
 
-## test_web_no_project.py（`tests/test_web_no_project.py`，304 行）
+## test_web_no_project.py（`tests/test_web_no_project.py`，319 行）
 
-- `test_web_no_project` — 模块（`tests/test_web_no_project.py:1-304`）
+- `test_web_no_project` — 模块（`tests/test_web_no_project.py:1-319`）
 - `test_web_no_project.chrome_page` — `tests/test_web_no_project.py:15-15`
 - `test_web_no_project.test_no_project_browser_turn_navigation_and_restore` — `tests/test_web_no_project.py:18-81`
 - `test_web_no_project.test_desktop_restores_selection_or_starts_with_no_project` — `tests/test_web_no_project.py:85-108`
-- `test_web_no_project.test_conversations_pagination_pins_archives_search_and_keyboard` — `tests/test_web_no_project.py:111-217`
-- `test_web_no_project.test_pinned_conversations_activity_and_sticky_section_headings` — `tests/test_web_no_project.py:220-304`
+- `test_web_no_project.test_conversations_pagination_pins_archives_search_and_keyboard` — `tests/test_web_no_project.py:111-232`
+- `test_web_no_project.test_pinned_conversations_activity_and_sticky_section_headings` — `tests/test_web_no_project.py:235-319`
 
 ## test_web_no_reasoning.py（`tests/test_web_no_reasoning.py`，66 行）
 
@@ -5490,25 +5923,29 @@
 - `test_web_pacer` — 模块（`tests/test_web_pacer.py:1-22`）
 - `test_web_pacer.test_streamed_text_is_drawn_at_a_pace_the_machine_keeps_up_with` — `tests/test_web_pacer.py:12-22`
 
-## test_web_panels.py（`tests/test_web_panels.py`，104 行）
+## test_web_panels.py（`tests/test_web_panels.py`，140 行）
 
-- `test_web_panels` — 模块（`tests/test_web_panels.py:1-104`）
+- `test_web_panels` — 模块（`tests/test_web_panels.py:1-140`）
 - `test_web_panels.WEB` — `tests/test_web_panels.py:14-14`
 - `test_web_panels.run` — `tests/test_web_panels.py:17-26`
 - `test_web_panels.screen` — `tests/test_web_panels.py:29-31`
 - `test_web_panels.test_the_terminal_moves_its_cursor_erases_and_overwrites_as_a_shell_expects` — `tests/test_web_panels.py:34-37`
 - `test_web_panels.test_colours_and_attributes_are_kept_per_cell` — `tests/test_web_panels.py:40-44`
-- `test_web_panels.test_wide_characters_take_two_cells_and_lines_wrap_at_the_edge` — `tests/test_web_panels.py:47-48`
-- `test_web_panels.test_full_screen_programs_get_their_alternate_screen_and_scroll_region_back` — `tests/test_web_panels.py:51-56`
-- `test_web_panels.test_lines_scrolled_off_stay_in_the_scrollback_and_resizing_keeps_the_last_lines` — `tests/test_web_panels.py:59-63`
-- `test_web_panels.test_the_shell_s_questions_are_answered_and_keys_follow_its_cursor_mode` — `tests/test_web_panels.py:66-73`
-- `test_web_panels.model_label` — `tests/test_web_panels.py:76-80`
-- `test_web_panels.test_the_composer_names_a_model_as_people_say_it` — `tests/test_web_panels.py:92-93`
-- `test_web_panels.test_diff_lines_carry_their_numbers_and_file_for_a_review_comment_and_are_coloured` — `tests/test_web_panels.py:96-104`
+- `test_web_panels.test_combining_marks_stay_with_their_base_across_writes_and_at_the_margin` — `tests/test_web_panels.py:47-59`
+- `test_web_panels.test_marks_keep_the_base_style_and_do_not_displace_the_next_character` — `tests/test_web_panels.py:62-66`
+- `test_web_panels.test_a_mark_without_a_base_does_not_consume_a_column_or_replace_existing_text` — `tests/test_web_panels.py:69-73`
+- `test_web_panels.test_combining_runs_stay_bounded_without_advancing_or_forcing_an_early_wrap` — `tests/test_web_panels.py:76-80`
+- `test_web_panels.test_wide_characters_take_two_cells_and_lines_wrap_at_the_edge` — `tests/test_web_panels.py:83-84`
+- `test_web_panels.test_full_screen_programs_get_their_alternate_screen_and_scroll_region_back` — `tests/test_web_panels.py:87-92`
+- `test_web_panels.test_lines_scrolled_off_stay_in_the_scrollback_and_resizing_keeps_the_last_lines` — `tests/test_web_panels.py:95-99`
+- `test_web_panels.test_the_shell_s_questions_are_answered_and_keys_follow_its_cursor_mode` — `tests/test_web_panels.py:102-109`
+- `test_web_panels.model_label` — `tests/test_web_panels.py:112-116`
+- `test_web_panels.test_the_composer_names_a_model_as_people_say_it` — `tests/test_web_panels.py:128-129`
+- `test_web_panels.test_diff_lines_carry_their_numbers_and_file_for_a_review_comment_and_are_coloured` — `tests/test_web_panels.py:132-140`
 
-## test_web_polish.py（`tests/test_web_polish.py`，895 行）
+## test_web_polish.py（`tests/test_web_polish.py`，1024 行）
 
-- `test_web_polish` — 模块（`tests/test_web_polish.py:1-895`）
+- `test_web_polish` — 模块（`tests/test_web_polish.py:1-1024`）
 - `test_web_polish.page` — `tests/test_web_polish.py:11-11`
 - `test_web_polish.turn` — `tests/test_web_polish.py:14-25`
 - `test_web_polish.test_one_click_on_a_turns_line_shows_its_commands` — `tests/test_web_polish.py:28-38`
@@ -5517,48 +5954,53 @@
 - `test_web_polish.conversation` — `tests/test_web_polish.py:86-92`
 - `test_web_polish.test_a_notice_is_as_wide_as_its_words_and_not_one_more_outlined_box_over_the_input` — `tests/test_web_polish.py:95-127`
 - `test_web_polish.test_a_passing_notice_stands_clear_of_the_composer_and_over_the_conversation` — `tests/test_web_polish.py:130-161`
-- `test_web_polish.test_a_failed_turn_is_read_in_plain_text_beside_a_red_mark_and_retried_with_a_button` — `tests/test_web_polish.py:164-183`
-- `test_web_polish.test_the_send_button_steps_back_while_there_is_nothing_to_send` — `tests/test_web_polish.py:186-193`
-- `test_web_polish.test_a_message_without_a_model_opens_the_way_to_connect_one_and_stays` — `tests/test_web_polish.py:196-211`
-- `test_web_polish.test_the_theme_is_chosen_with_the_rest_of_the_appearance` — `tests/test_web_polish.py:214-244`
-- `test_web_polish.test_the_switchers_enter_mark_is_on_the_row_enter_would_open` — `tests/test_web_polish.py:247-253`
-- `test_web_polish.right_click` — `tests/test_web_polish.py:256-261`
-- `test_web_polish.test_a_right_click_on_a_session_or_a_project_opens_its_menu` — `tests/test_web_polish.py:264-277`
-- `test_web_polish.test_settings_reads_as_a_preferences_window_of_grouped_rows` — `tests/test_web_polish.py:280-310`
-- `test_web_polish.test_the_side_panel_has_its_tabs_in_its_header_and_never_opens_on_an_empty_preview` — `tests/test_web_polish.py:313-326`
-- `test_web_polish.test_the_project_menu_offers_every_project_and_ticks_the_one_in_use` — `tests/test_web_polish.py:329-354`
-- `test_web_polish.test_the_model_picker_says_names_as_people_do_and_which_service_offers_each` — `tests/test_web_polish.py:357-381`
-- `test_web_polish.test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it` — `tests/test_web_polish.py:384-420`
-- `test_web_polish.test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it.show` — `tests/test_web_polish.py:385-386`
-- `test_web_polish.test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it.say` — `tests/test_web_polish.py:388-390`
-- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened` — `tests/test_web_polish.py:423-473`
-- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.tool` — `tests/test_web_polish.py:426-428`
-- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.sent` — `tests/test_web_polish.py:430-431`
-- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.say` — `tests/test_web_polish.py:433-434`
-- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.show` — `tests/test_web_polish.py:443-446`
-- `test_web_polish.test_the_button_that_deletes_can_be_read_on_either_theme` — `tests/test_web_polish.py:476-495`
-- `test_web_polish.test_the_window_edges_are_not_drag_regions_under_an_open_dialog_or_menu` — `tests/test_web_polish.py:498-514`
-- `test_web_polish.test_a_working_conversation_is_seen_in_a_folded_project_and_its_dot_never_covers_a_title` — `tests/test_web_polish.py:517-544`
-- `test_web_polish.test_folded_conversations_show_working_then_unread_until_reviewed` — `tests/test_web_polish.py:547-570`
-- `test_web_polish.test_a_runs_dots_line_up_with_the_text_and_its_thread_runs_through_their_centres_between_them` — `tests/test_web_polish.py:573-604`
-- `test_web_polish.test_a_projects_buttons_sit_at_the_right_of_its_line_not_beside_its_name` — `tests/test_web_polish.py:607-619`
-- `test_web_polish.test_a_session_with_a_draft_shows_a_pen_and_comes_first_among_the_ones_without_a_dot` — `tests/test_web_polish.py:622-649`
-- `test_web_polish.test_working_sessions_stay_together_when_another_finishes_or_is_reviewed` — `tests/test_web_polish.py:652-668`
-- `test_web_polish.test_models_rows_wear_brand_marks_and_keep_lesser_actions_out_of_sight` — `tests/test_web_polish.py:671-691`
-- `test_web_polish.test_a_newcomer_adds_a_service_by_picking_it_and_pasting_its_key` — `tests/test_web_polish.py:694-716`
-- `test_web_polish.test_a_local_server_and_a_custom_endpoint_are_really_connected` — `tests/test_web_polish.py:719-779`
-- `test_web_polish.test_a_gateway_is_not_taken_for_the_service_its_endpoint_once_named` — `tests/test_web_polish.py:782-795`
-- `test_web_polish.test_a_project_shows_a_closed_folder_when_folded_and_an_open_one_when_open` — `tests/test_web_polish.py:798-814`
-- `test_web_polish.test_a_menu_opened_while_the_new_session_page_is_drawn_again_stays_open` — `tests/test_web_polish.py:817-825`
-- `test_web_polish.test_small_things_of_dialogs_and_settings_read_as_the_rest_does` — `tests/test_web_polish.py:828-847`
-- `test_web_polish.test_the_find_bar_has_one_close_and_its_buttons_are_drawn_like_the_rest` — `tests/test_web_polish.py:850-864`
-- `test_web_polish.test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row` — `tests/test_web_polish.py:867-895`
-- `test_web_polish.test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row.edges` — `tests/test_web_polish.py:868-870`
-- `test_web_polish.test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row.fade` — `tests/test_web_polish.py:872-874`
+- `test_web_polish.test_a_failed_turn_is_read_in_plain_text_beside_a_red_mark_and_retried_with_a_button` — `tests/test_web_polish.py:164-184`
+- `test_web_polish.test_a_failed_turn_is_tinted_as_the_retry_before_it_was_and_offers_to_try_again_in_chinese` — `tests/test_web_polish.py:187-205`
+- `test_web_polish.test_the_send_button_steps_back_while_there_is_nothing_to_send` — `tests/test_web_polish.py:208-215`
+- `test_web_polish.test_a_message_without_a_model_opens_the_way_to_connect_one_and_stays` — `tests/test_web_polish.py:218-233`
+- `test_web_polish.test_the_theme_is_chosen_with_the_rest_of_the_appearance` — `tests/test_web_polish.py:236-266`
+- `test_web_polish.test_the_switchers_enter_mark_is_on_the_row_enter_would_open` — `tests/test_web_polish.py:269-275`
+- `test_web_polish.right_click` — `tests/test_web_polish.py:278-283`
+- `test_web_polish.test_a_right_click_on_a_session_or_a_project_opens_its_menu` — `tests/test_web_polish.py:286-299`
+- `test_web_polish.test_rename_project_from_menu_and_keyboard_keeps_the_open_conversation` — `tests/test_web_polish.py:302-336`
+- `test_web_polish.test_enter_activates_a_project_row_in_the_sidebar_and_all_projects` — `tests/test_web_polish.py:339-353`
+- `test_web_polish.test_settings_reads_as_a_preferences_window_of_grouped_rows` — `tests/test_web_polish.py:356-392`
+- `test_web_polish.test_the_side_panel_has_its_tabs_in_its_header_and_never_opens_on_an_empty_preview` — `tests/test_web_polish.py:395-408`
+- `test_web_polish.test_the_project_menu_offers_every_project_and_ticks_the_one_in_use` — `tests/test_web_polish.py:411-436`
+- `test_web_polish.test_the_model_picker_says_names_as_people_do_and_which_service_offers_each` — `tests/test_web_polish.py:439-463`
+- `test_web_polish.test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it` — `tests/test_web_polish.py:466-502`
+- `test_web_polish.test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it.show` — `tests/test_web_polish.py:467-468`
+- `test_web_polish.test_while_the_model_works_its_line_stays_at_the_foot_and_what_it_says_comes_in_above_it.say` — `tests/test_web_polish.py:470-472`
+- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened` — `tests/test_web_polish.py:505-555`
+- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.tool` — `tests/test_web_polish.py:508-510`
+- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.sent` — `tests/test_web_polish.py:512-513`
+- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.say` — `tests/test_web_polish.py:515-516`
+- `test_web_polish.test_work_folds_on_its_own_side_of_a_message_sent_meanwhile_however_the_session_is_opened.show` — `tests/test_web_polish.py:525-528`
+- `test_web_polish.test_the_button_that_deletes_can_be_read_on_either_theme` — `tests/test_web_polish.py:558-577`
+- `test_web_polish.test_the_window_edges_are_not_drag_regions_under_an_open_dialog_or_menu` — `tests/test_web_polish.py:580-596`
+- `test_web_polish.test_a_working_conversation_is_seen_in_a_folded_project_and_its_dot_never_covers_a_title` — `tests/test_web_polish.py:599-626`
+- `test_web_polish.test_folded_conversations_show_working_then_unread_until_reviewed` — `tests/test_web_polish.py:629-652`
+- `test_web_polish.test_a_runs_dots_line_up_with_the_text_and_its_thread_runs_through_their_centres_between_them` — `tests/test_web_polish.py:655-686`
+- `test_web_polish.test_a_projects_buttons_sit_at_the_right_of_its_line_not_beside_its_name` — `tests/test_web_polish.py:689-701`
+- `test_web_polish.test_a_draft_changes_the_pen_without_moving_the_session` — `tests/test_web_polish.py:704-731`
+- `test_web_polish.test_finished_and_reviewed_sessions_keep_their_places_in_both_lists` — `tests/test_web_polish.py:734-759`
+- `test_web_polish.test_finished_and_reviewed_sessions_keep_their_places_in_both_lists.check` — `tests/test_web_polish.py:746-751`
+- `test_web_polish.test_models_rows_wear_brand_marks_and_keep_lesser_actions_out_of_sight` — `tests/test_web_polish.py:762-782`
+- `test_web_polish.test_a_newcomer_adds_a_service_by_picking_it_and_pasting_its_key` — `tests/test_web_polish.py:785-808`
+- `test_web_polish.test_a_local_server_and_a_custom_endpoint_are_really_connected` — `tests/test_web_polish.py:811-871`
+- `test_web_polish.test_a_gateway_is_not_taken_for_the_service_its_endpoint_once_named` — `tests/test_web_polish.py:874-887`
+- `test_web_polish.test_a_project_shows_a_closed_folder_when_folded_and_an_open_one_when_open` — `tests/test_web_polish.py:890-906`
+- `test_web_polish.test_a_menu_opened_while_the_new_session_page_is_drawn_again_stays_open` — `tests/test_web_polish.py:909-917`
+- `test_web_polish.test_small_things_of_dialogs_and_settings_read_as_the_rest_does` — `tests/test_web_polish.py:920-939`
+- `test_web_polish.test_the_find_bar_has_one_close_and_its_buttons_are_drawn_like_the_rest` — `tests/test_web_polish.py:942-956`
+- `test_web_polish.test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row` — `tests/test_web_polish.py:959-987`
+- `test_web_polish.test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row.edges` — `tests/test_web_polish.py:960-962`
+- `test_web_polish.test_a_list_that_goes_on_past_its_edge_fades_there_instead_of_ending_on_half_a_row.fade` — `tests/test_web_polish.py:964-966`
+- `test_web_polish.test_a_narrow_settings_window_stacks_what_does_not_fit_side_by_side` — `tests/test_web_polish.py:990-1023`
 
-## test_web_preview.py（`tests/test_web_preview.py`，297 行）
+## test_web_preview.py（`tests/test_web_preview.py`，319 行）
 
-- `test_web_preview` — 模块（`tests/test_web_preview.py:1-297`）
+- `test_web_preview` — 模块（`tests/test_web_preview.py:1-319`）
 - `test_web_preview.client` — `tests/test_web_preview.py:18-18`
 - `test_web_preview.launches` — `tests/test_web_preview.py:19-19`
 - `test_web_preview.chrome_page` — `tests/test_web_preview.py:20-20`
@@ -5570,16 +6012,17 @@
 - `test_web_preview.test_preview_default_and_context_actions` — `tests/test_web_preview.py:88-109`
 - `test_web_preview.test_tabs_keep_pdf_mounted_scroll_refresh_and_keyboard` — `tests/test_web_preview.py:112-140`
 - `test_web_preview.test_unsupported_document_stays_inline_and_file_browser_has_context_menu` — `tests/test_web_preview.py:143-157`
-- `test_web_preview.test_reply_image_opens_popup_with_keyboard_without_changing_sidebar` — `tests/test_web_preview.py:161-181`
-- `test_web_preview.test_document_layout_and_responsive_chrome` — `tests/test_web_preview.py:185-211`
-- `test_web_preview.test_image_file_entry_points_share_popup` — `tests/test_web_preview.py:215-239`
-- `test_web_preview.test_image_symlink_with_document_name_uses_server_type` — `tests/test_web_preview.py:242-253`
-- `test_web_preview.test_desktop_picture_menu_distinguishes_files_from_attachments` — `tests/test_web_preview.py:256-297`
-- `test_web_preview.test_desktop_picture_menu_distinguishes_files_from_attachments.right_click` — `tests/test_web_preview.py:265-269`
+- `test_web_preview.test_linked_reply_images_activate_the_link_instead_of_the_picture_viewer` — `tests/test_web_preview.py:160-179`
+- `test_web_preview.test_reply_image_opens_popup_with_keyboard_without_changing_sidebar` — `tests/test_web_preview.py:183-203`
+- `test_web_preview.test_document_layout_and_responsive_chrome` — `tests/test_web_preview.py:207-233`
+- `test_web_preview.test_image_file_entry_points_share_popup` — `tests/test_web_preview.py:237-261`
+- `test_web_preview.test_image_symlink_with_document_name_uses_server_type` — `tests/test_web_preview.py:264-275`
+- `test_web_preview.test_desktop_picture_menu_distinguishes_files_from_attachments` — `tests/test_web_preview.py:278-319`
+- `test_web_preview.test_desktop_picture_menu_distinguishes_files_from_attachments.right_click` — `tests/test_web_preview.py:287-291`
 
-## test_web_progress.py（`tests/test_web_progress.py`，133 行）
+## test_web_progress.py（`tests/test_web_progress.py`，128 行）
 
-- `test_web_progress` — 模块（`tests/test_web_progress.py:1-133`）
+- `test_web_progress` — 模块（`tests/test_web_progress.py:1-128`）
 - `test_web_progress.page` — `tests/test_web_progress.py:10-10`
 - `test_web_progress.SWITCH` — `tests/test_web_progress.py:11-11`
 - `test_web_progress.QUESTION` — `tests/test_web_progress.py:12-12`
@@ -5587,84 +6030,95 @@
 - `test_web_progress.checked` — `tests/test_web_progress.py:20-21`
 - `test_web_progress.no_question` — `tests/test_web_progress.py:24-25`
 - `test_web_progress.test_on_by_default_and_switches_without_a_cost_question` — `tests/test_web_progress.py:28-39`
-- `test_web_progress.test_scope_can_change_defaults_without_changing_the_open_conversation` — `tests/test_web_progress.py:42-71`
-- `test_web_progress.test_failed_save_leaves_the_switch_as_it_was` — `tests/test_web_progress.py:74-84`
-- `test_web_progress.test_chinese_label_and_mobile_layout` — `tests/test_web_progress.py:87-98`
-- `test_web_progress.older_service` — `tests/test_web_progress.py:101-105`
-- `test_web_progress.test_old_service_explains_restart_instead_of_showing_an_unsupported_switch` — `tests/test_web_progress.py:108-114`
-- `test_web_progress.test_desktop_restart_is_explicit_and_failure_stays_visible_above_settings` — `tests/test_web_progress.py:117-133`
+- `test_web_progress.test_global_change_reaches_the_open_conversation_without_rewriting_its_config` — `tests/test_web_progress.py:42-66`
+- `test_web_progress.test_failed_save_leaves_the_switch_as_it_was` — `tests/test_web_progress.py:69-79`
+- `test_web_progress.test_chinese_label_and_mobile_layout` — `tests/test_web_progress.py:82-93`
+- `test_web_progress.older_service` — `tests/test_web_progress.py:96-100`
+- `test_web_progress.test_old_service_explains_restart_instead_of_showing_an_unsupported_switch` — `tests/test_web_progress.py:103-109`
+- `test_web_progress.test_desktop_restart_is_explicit_and_failure_stays_visible_above_settings` — `tests/test_web_progress.py:112-128`
 
-## test_web_retry.py（`tests/test_web_retry.py`，137 行）
+## test_web_retry.py（`tests/test_web_retry.py`，166 行）
 
-- `test_web_retry` — 模块（`tests/test_web_retry.py:1-137`）
+- `test_web_retry` — 模块（`tests/test_web_retry.py:1-166`）
 - `test_web_retry.page` — `tests/test_web_retry.py:9-9`
 - `test_web_retry.begin` — `tests/test_web_retry.py:12-14`
 - `test_web_retry.show` — `tests/test_web_retry.py:17-18`
 - `test_web_retry.test_retry_removes_all_failed_blocks_and_preserves_completed_tools` — `tests/test_web_retry.py:21-40`
-- `test_web_retry.test_diagnostics_are_visible_escaped_and_countdown_does_not_duplicate` — `tests/test_web_retry.py:43-57`
-- `test_web_retry.test_network_status_restores_from_hello_and_is_translated` — `tests/test_web_retry.py:60-72`
-- `test_web_retry.test_transport_fallback_is_visible_and_clears_failed_output` — `tests/test_web_retry.py:75-84`
-- `test_web_retry.test_final_errors_clear_retry_and_keep_provider_guidance` — `tests/test_web_retry.py:87-93`
-- `test_web_retry.test_terminal_failure_discards_unaccepted_streamed_blocks` — `tests/test_web_retry.py:96-105`
-- `test_web_retry.test_controller_snapshot_keeps_retry_until_progress_or_turn_end` — `tests/test_web_retry.py:108-121`
-- `test_web_retry.test_a_retry_is_tinted_and_marked_as_a_notice_is_and_has_no_bar_down_its_side` — `tests/test_web_retry.py:124-137`
+- `test_web_retry.test_diagnostics_are_visible_escaped_and_countdown_does_not_duplicate` — `tests/test_web_retry.py:43-60`
+- `test_web_retry.test_a_retry_that_fails_again_at_once_keeps_one_box_in_place` — `tests/test_web_retry.py:63-86`
+- `test_web_retry.test_network_status_restores_from_hello_and_is_translated` — `tests/test_web_retry.py:89-101`
+- `test_web_retry.test_transport_fallback_is_visible_and_clears_failed_output` — `tests/test_web_retry.py:104-113`
+- `test_web_retry.test_final_errors_clear_retry_and_keep_provider_guidance` — `tests/test_web_retry.py:116-122`
+- `test_web_retry.test_terminal_failure_discards_unaccepted_streamed_blocks` — `tests/test_web_retry.py:125-134`
+- `test_web_retry.test_controller_snapshot_keeps_retry_until_progress_or_turn_end` — `tests/test_web_retry.py:137-150`
+- `test_web_retry.test_a_retry_is_tinted_and_marked_as_a_notice_is_and_has_no_bar_down_its_side` — `tests/test_web_retry.py:153-166`
 
-## test_web_rewind_compatibility.py（`tests/test_web_rewind_compatibility.py`，100 行）
+## test_web_rewind_compatibility.py（`tests/test_web_rewind_compatibility.py`，102 行）
 
-- `test_web_rewind_compatibility` — 模块（`tests/test_web_rewind_compatibility.py:1-100`）
+- `test_web_rewind_compatibility` — 模块（`tests/test_web_rewind_compatibility.py:1-102`）
 - `test_web_rewind_compatibility.project` — `tests/test_web_rewind_compatibility.py:12-12`
 - `test_web_rewind_compatibility.chrome_page` — `tests/test_web_rewind_compatibility.py:13-13`
 - `test_web_rewind_compatibility.finish` — `tests/test_web_rewind_compatibility.py:16-21`
 - `test_web_rewind_compatibility.old_service` — `tests/test_web_rewind_compatibility.py:24-29`
-- `test_web_rewind_compatibility.open_rewind` — `tests/test_web_rewind_compatibility.py:32-38`
-- `test_web_rewind_compatibility.test_old_service_previews_the_selected_checkpoint_and_rewinds_real_files` — `tests/test_web_rewind_compatibility.py:42-64`
-- `test_web_rewind_compatibility.test_old_service_does_not_substitute_the_latest_checkpoint_for_an_unrecorded_earlier_one` — `tests/test_web_rewind_compatibility.py:67-86`
-- `test_web_rewind_compatibility.test_old_service_no_changes_is_not_reported_as_a_preview_failure` — `tests/test_web_rewind_compatibility.py:89-100`
+- `test_web_rewind_compatibility.open_rewind` — `tests/test_web_rewind_compatibility.py:32-40`
+- `test_web_rewind_compatibility.test_old_service_previews_the_selected_checkpoint_and_rewinds_real_files` — `tests/test_web_rewind_compatibility.py:44-66`
+- `test_web_rewind_compatibility.test_old_service_does_not_substitute_the_latest_checkpoint_for_an_unrecorded_earlier_one` — `tests/test_web_rewind_compatibility.py:69-88`
+- `test_web_rewind_compatibility.test_old_service_no_changes_is_not_reported_as_a_preview_failure` — `tests/test_web_rewind_compatibility.py:91-102`
 
-## test_web_saved_model_lists.py（`tests/test_web_saved_model_lists.py`，302 行）
+## test_web_saved_model_lists.py（`tests/test_web_saved_model_lists.py`，425 行）
 
-- `test_web_saved_model_lists` — 模块（`tests/test_web_saved_model_lists.py:1-302`）
-- `test_web_saved_model_lists.client` — `tests/test_web_saved_model_lists.py:15-15`
-- `test_web_saved_model_lists.chrome_page` — `tests/test_web_saved_model_lists.py:16-16`
-- `test_web_saved_model_lists.ROWS` — `tests/test_web_saved_model_lists.py:17-17`
-- `test_web_saved_model_lists.no_page_exceptions` — `tests/test_web_saved_model_lists.py:21-23`
-- `test_web_saved_model_lists.offline_discovery` — `tests/test_web_saved_model_lists.py:27-28`
-- `test_web_saved_model_lists.save_list` — `tests/test_web_saved_model_lists.py:31-34`
-- `test_web_saved_model_lists.open_models` — `tests/test_web_saved_model_lists.py:37-39`
-- `test_web_saved_model_lists.open_connection` — `tests/test_web_saved_model_lists.py:42-45`
-- `test_web_saved_model_lists.rows` — `tests/test_web_saved_model_lists.py:48-50`
-- `test_web_saved_model_lists.click_tool` — `tests/test_web_saved_model_lists.py:53-57`
-- `test_web_saved_model_lists.test_typed_and_discovered_names_are_saved_together` — `tests/test_web_saved_model_lists.py:60-91`
-- `test_web_saved_model_lists.test_saving_follows_the_checklists_display_order` — `tests/test_web_saved_model_lists.py:94-110`
-- `test_web_saved_model_lists.test_a_big_discovery_is_not_preticked_and_save_explains_the_limit` — `tests/test_web_saved_model_lists.py:113-127`
-- `test_web_saved_model_lists.test_ticking_keeps_focus_and_scroll` — `tests/test_web_saved_model_lists.py:130-165`
-- `test_web_saved_model_lists.test_opening_the_models_card_adds_no_connection_models_request` — `tests/test_web_saved_model_lists.py:168-183`
-- `test_web_saved_model_lists.test_the_conversation_picker_offers_the_saved_list_and_the_edit` — `tests/test_web_saved_model_lists.py:186-218`
-- `test_web_saved_model_lists.test_the_conversation_picker_offers_the_saved_list_and_the_edit.unavailable` — `tests/test_web_saved_model_lists.py:187-188`
-- `test_web_saved_model_lists.test_the_new_session_page_offers_the_saved_list` — `tests/test_web_saved_model_lists.py:221-232`
-- `test_web_saved_model_lists.test_a_pending_pick_survives_a_list_edit` — `tests/test_web_saved_model_lists.py:235-257`
-- `test_web_saved_model_lists.test_use_the_services_list_goes_back_to_discovery` — `tests/test_web_saved_model_lists.py:260-281`
-- `test_web_saved_model_lists.test_the_models_card_speaks_chinese` — `tests/test_web_saved_model_lists.py:284-302`
+- `test_web_saved_model_lists` — 模块（`tests/test_web_saved_model_lists.py:1-425`）
+- `test_web_saved_model_lists.client` — `tests/test_web_saved_model_lists.py:16-16`
+- `test_web_saved_model_lists.chrome_page` — `tests/test_web_saved_model_lists.py:17-17`
+- `test_web_saved_model_lists.ROWS` — `tests/test_web_saved_model_lists.py:18-18`
+- `test_web_saved_model_lists.no_page_exceptions` — `tests/test_web_saved_model_lists.py:22-24`
+- `test_web_saved_model_lists.offline_discovery` — `tests/test_web_saved_model_lists.py:28-29`
+- `test_web_saved_model_lists.save_list` — `tests/test_web_saved_model_lists.py:32-35`
+- `test_web_saved_model_lists.open_models` — `tests/test_web_saved_model_lists.py:38-40`
+- `test_web_saved_model_lists.open_connection` — `tests/test_web_saved_model_lists.py:43-46`
+- `test_web_saved_model_lists.MODES` — `tests/test_web_saved_model_lists.py:49-49`
+- `test_web_saved_model_lists.STATUS` — `tests/test_web_saved_model_lists.py:50-50`
+- `test_web_saved_model_lists.choose_mode` — `tests/test_web_saved_model_lists.py:53-55`
+- `test_web_saved_model_lists.rows` — `tests/test_web_saved_model_lists.py:58-60`
+- `test_web_saved_model_lists.switch_of` — `tests/test_web_saved_model_lists.py:63-65`
+- `test_web_saved_model_lists.search` — `tests/test_web_saved_model_lists.py:68-70`
+- `test_web_saved_model_lists.press_enter` — `tests/test_web_saved_model_lists.py:73-75`
+- `test_web_saved_model_lists.wait_saved` — `tests/test_web_saved_model_lists.py:78-83`
+- `test_web_saved_model_lists.test_choosing_starts_from_the_model_in_use_and_each_change_applies_at_once` — `tests/test_web_saved_model_lists.py:86-120`
+- `test_web_saved_model_lists.test_the_chosen_list_follows_the_display_order` — `tests/test_web_saved_model_lists.py:123-143`
+- `test_web_saved_model_lists.test_a_switch_answers_the_click_before_the_save_and_goes_back_when_the_save_fails` — `tests/test_web_saved_model_lists.py:146-168`
+- `test_web_saved_model_lists.test_the_card_names_its_two_states_and_uses_the_apps_own_switches` — `tests/test_web_saved_model_lists.py:171-195`
+- `test_web_saved_model_lists.test_a_big_discovery_is_listed_off_until_chosen` — `tests/test_web_saved_model_lists.py:198-217`
+- `test_web_saved_model_lists.test_turning_a_model_on_keeps_focus_and_scroll` — `tests/test_web_saved_model_lists.py:220-256`
+- `test_web_saved_model_lists.test_opening_the_models_card_adds_no_connection_models_request` — `tests/test_web_saved_model_lists.py:259-273`
+- `test_web_saved_model_lists.test_the_conversation_picker_offers_the_saved_list_and_the_edit` — `tests/test_web_saved_model_lists.py:276-303`
+- `test_web_saved_model_lists.test_the_conversation_picker_offers_the_saved_list_and_the_edit.unavailable` — `tests/test_web_saved_model_lists.py:277-278`
+- `test_web_saved_model_lists.test_the_new_session_page_offers_the_saved_list` — `tests/test_web_saved_model_lists.py:306-317`
+- `test_web_saved_model_lists.test_a_pending_pick_survives_a_list_edit` — `tests/test_web_saved_model_lists.py:320-342`
+- `test_web_saved_model_lists.test_all_from_the_service_goes_back_to_discovery_and_remembers_the_choice` — `tests/test_web_saved_model_lists.py:345-369`
+- `test_web_saved_model_lists.test_reopening_during_a_list_save_cannot_reuse_the_previous_reply` — `tests/test_web_saved_model_lists.py:373-408`
+- `test_web_saved_model_lists.test_the_models_card_speaks_chinese` — `tests/test_web_saved_model_lists.py:411-425`
 
-## test_web_sent_files.py（`tests/test_web_sent_files.py`，199 行）
+## test_web_sent_files.py（`tests/test_web_sent_files.py`，210 行）
 
-- `test_web_sent_files` — 模块（`tests/test_web_sent_files.py:1-199`）
-- `test_web_sent_files.page` — `tests/test_web_sent_files.py:11-11`
-- `test_web_sent_files.attachments` — `tests/test_web_sent_files.py:12-12`
-- `test_web_sent_files.sent` — `tests/test_web_sent_files.py:16-20`
-- `test_web_sent_files.assert_message` — `tests/test_web_sent_files.py:23-30`
-- `test_web_sent_files.test_sent_file_and_text_are_separate_live_after_reload_and_reopening` — `tests/test_web_sent_files.py:33-75`
-- `test_web_sent_files.test_images_wrap_above_files_and_text_live_and_after_reload` — `tests/test_web_sent_files.py:78-96`
-- `test_web_sent_files.test_image_only_message_has_no_placeholder_bubble` — `tests/test_web_sent_files.py:99-104`
-- `test_web_sent_files.test_file_only_message_has_a_pill_without_an_empty_bubble` — `tests/test_web_sent_files.py:107-114`
-- `test_web_sent_files.test_old_messages_multiple_references_and_images_render_without_metadata` — `tests/test_web_sent_files.py:117-136`
-- `test_web_sent_files.test_parser_preserves_prose_commands_code_and_whitespace` — `tests/test_web_sent_files.py:139-177`
-- `test_web_sent_files.test_a_message_offers_copy_and_undo_but_no_edit` — `tests/test_web_sent_files.py:180-186`
-- `test_web_sent_files.test_restoring_a_message_keeps_paths_out_of_current_draft` — `tests/test_web_sent_files.py:189-199`
+- `test_web_sent_files` — 模块（`tests/test_web_sent_files.py:1-210`）
+- `test_web_sent_files.page` — `tests/test_web_sent_files.py:12-12`
+- `test_web_sent_files.attachments` — `tests/test_web_sent_files.py:13-13`
+- `test_web_sent_files.sent` — `tests/test_web_sent_files.py:17-21`
+- `test_web_sent_files.assert_message` — `tests/test_web_sent_files.py:24-31`
+- `test_web_sent_files.test_sent_file_and_text_are_separate_live_after_reload_and_reopening` — `tests/test_web_sent_files.py:34-86`
+- `test_web_sent_files.test_sent_file_and_text_are_separate_live_after_reload_and_reopening.fail_after_tool` — `tests/test_web_sent_files.py:39-42`
+- `test_web_sent_files.test_images_wrap_above_files_and_text_live_and_after_reload` — `tests/test_web_sent_files.py:89-107`
+- `test_web_sent_files.test_image_only_message_has_no_placeholder_bubble` — `tests/test_web_sent_files.py:110-115`
+- `test_web_sent_files.test_file_only_message_has_a_pill_without_an_empty_bubble` — `tests/test_web_sent_files.py:118-125`
+- `test_web_sent_files.test_old_messages_multiple_references_and_images_render_without_metadata` — `tests/test_web_sent_files.py:128-147`
+- `test_web_sent_files.test_parser_preserves_prose_commands_code_and_whitespace` — `tests/test_web_sent_files.py:150-188`
+- `test_web_sent_files.test_a_message_offers_copy_and_undo_but_no_edit` — `tests/test_web_sent_files.py:191-197`
+- `test_web_sent_files.test_restoring_a_message_keeps_paths_out_of_current_draft` — `tests/test_web_sent_files.py:200-210`
 
-## test_web_server_extras.py（`tests/test_web_server_extras.py`，257 行）
+## test_web_server_extras.py（`tests/test_web_server_extras.py`，343 行）
 
-- `test_web_server_extras` — 模块（`tests/test_web_server_extras.py:1-257`）
+- `test_web_server_extras` — 模块（`tests/test_web_server_extras.py:1-343`）
 - `test_web_server_extras.PNG` — `tests/test_web_server_extras.py:17-17`
 - `test_web_server_extras._client` — `tests/test_web_server_extras.py:21-25`
 - `test_web_server_extras.test_a_turn_another_process_runs_is_followed_and_a_message_sent_meanwhile_is_refused` — `tests/test_web_server_extras.py:28-61`
@@ -5676,8 +6130,13 @@
 - `test_web_server_extras.test_images_of_a_message_come_back_with_a_rewind_and_are_sent_again` — `tests/test_web_server_extras.py:128-149`
 - `test_web_server_extras.test_slash_commands_that_are_messages_are_listed_and_sent_as_their_text` — `tests/test_web_server_extras.py:152-176`
 - `test_web_server_extras._listed` — `tests/test_web_server_extras.py:179-181`
-- `test_web_server_extras.test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project` — `tests/test_web_server_extras.py:184-236`
-- `test_web_server_extras.test_a_service_that_needs_no_key_is_not_said_to_be_signed_out_and_models_are_listed_before_a_session` — `tests/test_web_server_extras.py:239-257`
+- `test_web_server_extras.test_sidebar_skips_unrelated_histories_and_reuses_unchanged_summaries` — `tests/test_web_server_extras.py:184-229`
+- `test_web_server_extras.test_sidebar_skips_unrelated_histories_and_reuses_unchanged_summaries.track` — `tests/test_web_server_extras.py:196-199`
+- `test_web_server_extras.test_sidebar_assembles_only_visible_rows` — `tests/test_web_server_extras.py:232-248`
+- `test_web_server_extras.test_sidebar_assembles_only_visible_rows.render` — `tests/test_web_server_extras.py:240-242`
+- `test_web_server_extras.test_sessions_are_pinned_and_archived_and_the_sidebar_lists_every_project` — `tests/test_web_server_extras.py:251-303`
+- `test_web_server_extras.test_a_service_that_needs_no_key_is_not_said_to_be_signed_out_and_models_are_listed_before_a_session` — `tests/test_web_server_extras.py:306-324`
+- `test_web_server_extras.test_overview_keeps_activity_for_long_turns_beyond_the_first_page` — `tests/test_web_server_extras.py:327-343`
 
 ## test_web_service_tier.py（`tests/test_web_service_tier.py`，157 行）
 
@@ -5699,9 +6158,9 @@
 - `test_web_sessions` — 模块（`tests/test_web_sessions.py:1-27`）
 - `test_web_sessions.test_browser_session_switching` — `tests/test_web_sessions.py:17-27`
 
-## test_web_slow_service.py（`tests/test_web_slow_service.py`，147 行）
+## test_web_slow_service.py（`tests/test_web_slow_service.py`，564 行）
 
-- `test_web_slow_service` — 模块（`tests/test_web_slow_service.py:1-147`）
+- `test_web_slow_service` — 模块（`tests/test_web_slow_service.py:1-564`）
 - `test_web_slow_service.page` — `tests/test_web_slow_service.py:11-11`
 - `test_web_slow_service.CONNECTED` — `tests/test_web_slow_service.py:15-15`
 - `test_web_slow_service.HOLD` — `tests/test_web_slow_service.py:17-17`
@@ -5711,20 +6170,39 @@
 - `test_web_slow_service.test_a_chosen_project_is_named_before_the_service_answers` — `tests/test_web_slow_service.py:35-47`
 - `test_web_slow_service.test_a_refresh_meanwhile_does_not_lose_the_chosen_project` — `tests/test_web_slow_service.py:50-61`
 - `test_web_slow_service.test_a_refresh_waiting_for_one_project_follows_the_next_choice_too` — `tests/test_web_slow_service.py:64-84`
-- `test_web_slow_service.test_a_word_being_composed_is_not_entered_twice_when_the_project_answers` — `tests/test_web_slow_service.py:87-101`
-- `test_web_slow_service.test_a_first_message_shows_it_is_on_its_way_and_says_when_it_was_not_sent` — `tests/test_web_slow_service.py:104-125`
-- `test_web_slow_service.test_a_message_does_not_go_to_the_project_before_when_the_chosen_one_does_not_open` — `tests/test_web_slow_service.py:128-147`
+- `test_web_slow_service.test_first_attachment_survives_reload_until_the_message_is_accepted` — `tests/test_web_slow_service.py:88-116`
+- `test_web_slow_service.test_first_send_cleanup_keeps_another_tabs_newer_draft` — `tests/test_web_slow_service.py:120-152`
+- `test_web_slow_service.test_a_word_being_composed_is_not_entered_twice_when_the_project_answers` — `tests/test_web_slow_service.py:155-169`
+- `test_web_slow_service.test_starting_with_a_shell_command_keeps_text_typed_while_waiting` — `tests/test_web_slow_service.py:173-185`
+- `test_web_slow_service.test_a_first_message_shows_it_is_on_its_way_and_says_when_it_was_not_sent` — `tests/test_web_slow_service.py:188-210`
+- `test_web_slow_service.test_first_message_is_visible_through_opening_and_echoed_only_once` — `tests/test_web_slow_service.py:214-251`
+- `test_web_slow_service.test_failed_first_message_restores_the_welcome_message_and_attachments` — `tests/test_web_slow_service.py:255-274`
+- `test_web_slow_service.test_a_second_enter_does_not_start_another_session_for_a_shell_command` — `tests/test_web_slow_service.py:278-293`
+- `test_web_slow_service.test_failed_shell_session_creation_releases_the_send_guard` — `tests/test_web_slow_service.py:296-302`
+- `test_web_slow_service.test_a_message_does_not_go_to_the_project_before_when_the_chosen_one_does_not_open` — `tests/test_web_slow_service.py:305-324`
+- `test_web_slow_service.test_current_conversation_tracks_the_stream_even_when_the_overview_is_stale` — `tests/test_web_slow_service.py:327-351`
+- `test_web_slow_service.test_sidebar_times_sessions_from_the_request_even_after_completion` — `tests/test_web_slow_service.py:354-378`
+- `test_web_slow_service.test_sidebar_batches_seen_updates_instead_of_saving_the_whole_list_per_row` — `tests/test_web_slow_service.py:381-393`
+- `test_web_slow_service.test_event_burst_leaves_room_for_saving_and_refreshes_again_afterwards` — `tests/test_web_slow_service.py:396-406`
+- `test_web_slow_service.test_leaving_an_opening_session_releases_its_connection_for_a_draft` — `tests/test_web_slow_service.py:409-428`
+- `test_web_slow_service.test_switch_keeps_the_visible_chat_live_and_cancels_superseded_reads` — `tests/test_web_slow_service.py:431-453`
+- `test_web_slow_service.test_live_replies_do_not_wait_for_a_project_overview` — `tests/test_web_slow_service.py:456-466`
+- `test_web_slow_service.test_new_conversation_uses_the_open_session_project_while_the_sidebar_loads` — `tests/test_web_slow_service.py:470-491`
+- `test_web_slow_service.test_a_late_project_cannot_take_over_a_newer_draft` — `tests/test_web_slow_service.py:495-513`
+- `test_web_slow_service.test_a_slow_command_list_cannot_replace_the_next_sessions_commands` — `tests/test_web_slow_service.py:516-527`
+- `test_web_slow_service.test_history_timeout_keeps_the_previous_session_and_allows_retry` — `tests/test_web_slow_service.py:530-541`
+- `test_web_slow_service.test_activity_follows_a_turn_that_leaves_the_first_page` — `tests/test_web_slow_service.py:544-564`
 
-## test_web_snapshot_repositories.py（`tests/test_web_snapshot_repositories.py`，84 行）
+## test_web_snapshot_repositories.py（`tests/test_web_snapshot_repositories.py`，86 行）
 
-- `test_web_snapshot_repositories` — 模块（`tests/test_web_snapshot_repositories.py:1-84`）
+- `test_web_snapshot_repositories` — 模块（`tests/test_web_snapshot_repositories.py:1-86`）
 - `test_web_snapshot_repositories.project` — `tests/test_web_snapshot_repositories.py:13-13`
 - `test_web_snapshot_repositories.chrome_page` — `tests/test_web_snapshot_repositories.py:14-14`
 - `test_web_snapshot_repositories.worktree_bytes` — `tests/test_web_snapshot_repositories.py:17-20`
 - `test_web_snapshot_repositories.open_changes` — `tests/test_web_snapshot_repositories.py:23-25`
 - `test_web_snapshot_repositories.set_language` — `tests/test_web_snapshot_repositories.py:28-29`
 - `test_web_snapshot_repositories.test_undo_explains_the_block_and_individual_files_can_still_be_restored` — `tests/test_web_snapshot_repositories.py:33-60`
-- `test_web_snapshot_repositories.test_rewind_preview_explains_why_only_the_conversation_can_go_back` — `tests/test_web_snapshot_repositories.py:64-84`
+- `test_web_snapshot_repositories.test_rewind_preview_explains_why_only_the_conversation_can_go_back` — `tests/test_web_snapshot_repositories.py:64-86`
 
 ## test_web_snapshot_wait.py（`tests/test_web_snapshot_wait.py`，56 行）
 
@@ -5739,24 +6217,25 @@
 - `test_web_storage` — 模块（`tests/test_web_storage.py:1-25`）
 - `test_web_storage.test_storage_recovery` — `tests/test_web_storage.py:15-25`
 
-## test_web_streamed_images.py（`tests/test_web_streamed_images.py`，135 行）
+## test_web_streamed_images.py（`tests/test_web_streamed_images.py`，163 行）
 
-- `test_web_streamed_images` — 模块（`tests/test_web_streamed_images.py:1-135`）
-- `test_web_streamed_images.page` — `tests/test_web_streamed_images.py:16-16`
-- `test_web_streamed_images.IMAGE` — `tests/test_web_streamed_images.py:17-17`
-- `test_web_streamed_images.reply_images` — `tests/test_web_streamed_images.py:21-38`
-- `test_web_streamed_images.reply_images.read_image` — `tests/test_web_streamed_images.py:29-31`
-- `test_web_streamed_images.stream` — `tests/test_web_streamed_images.py:41-43`
-- `test_web_streamed_images.test_reply_image_loads_before_stream_ends_and_keeps_its_node` — `tests/test_web_streamed_images.py:47-74`
-- `test_web_streamed_images.test_image_already_shown_at_block_end_does_not_revert_when_text_resumes` — `tests/test_web_streamed_images.py:77-84`
-- `test_web_streamed_images.test_multiple_and_repeated_images_keep_their_own_nodes` — `tests/test_web_streamed_images.py:87-100`
-- `test_web_streamed_images.test_pending_image_request_survives_more_streamed_text` — `tests/test_web_streamed_images.py:103-122`
-- `test_web_streamed_images.test_pending_image_request_survives_more_streamed_text.delayed` — `tests/test_web_streamed_images.py:107-110`
-- `test_web_streamed_images.test_failed_image_fallback_stays_stable_during_streaming` — `tests/test_web_streamed_images.py:125-135`
+- `test_web_streamed_images` — 模块（`tests/test_web_streamed_images.py:1-163`）
+- `test_web_streamed_images.page` — `tests/test_web_streamed_images.py:17-17`
+- `test_web_streamed_images.IMAGE` — `tests/test_web_streamed_images.py:18-18`
+- `test_web_streamed_images.reply_images` — `tests/test_web_streamed_images.py:22-39`
+- `test_web_streamed_images.reply_images.read_image` — `tests/test_web_streamed_images.py:30-32`
+- `test_web_streamed_images.stream` — `tests/test_web_streamed_images.py:42-44`
+- `test_web_streamed_images.test_reply_image_loads_before_stream_ends_and_keeps_its_node` — `tests/test_web_streamed_images.py:48-75`
+- `test_web_streamed_images.test_image_already_shown_at_block_end_does_not_revert_when_text_resumes` — `tests/test_web_streamed_images.py:78-85`
+- `test_web_streamed_images.test_multiple_and_repeated_images_keep_their_own_nodes` — `tests/test_web_streamed_images.py:88-101`
+- `test_web_streamed_images.test_pending_image_request_survives_more_streamed_text` — `tests/test_web_streamed_images.py:104-123`
+- `test_web_streamed_images.test_pending_image_request_survives_more_streamed_text.delayed` — `tests/test_web_streamed_images.py:108-111`
+- `test_web_streamed_images.test_failed_image_fallback_stays_stable_during_streaming` — `tests/test_web_streamed_images.py:126-136`
+- `test_web_streamed_images.test_streamed_image_survives_source_deletion_and_path_reuse` — `tests/test_web_streamed_images.py:139-163`
 
-## test_web_suggestions.py（`tests/test_web_suggestions.py`，425 行）
+## test_web_suggestions.py（`tests/test_web_suggestions.py`，424 行）
 
-- `test_web_suggestions` — 模块（`tests/test_web_suggestions.py:1-425`）
+- `test_web_suggestions` — 模块（`tests/test_web_suggestions.py:1-424`）
 - `test_web_suggestions.page` — `tests/test_web_suggestions.py:12-12`
 - `test_web_suggestions.GHOST` — `tests/test_web_suggestions.py:13-13`
 - `test_web_suggestions.SWITCH` — `tests/test_web_suggestions.py:14-14`
@@ -5769,16 +6248,16 @@
 - `test_web_suggestions.test_ime_temporarily_hides_suggestions_and_escape_dismisses_them` — `tests/test_web_suggestions.py:117-141`
 - `test_web_suggestions.test_late_responses_cannot_replace_typing_or_cross_turns_or_sessions` — `tests/test_web_suggestions.py:144-165`
 - `test_web_suggestions.test_attachments_cancel_and_stale_sse_results_are_ignored_and_render_as_text` — `tests/test_web_suggestions.py:168-183`
-- `test_web_suggestions.test_current_scope_default_scope_and_mobile_layout_for_next_question` — `tests/test_web_suggestions.py:186-210`
-- `test_web_suggestions.test_description_drives_live_status_without_reasoning_and_stops_cleanly` — `tests/test_web_suggestions.py:214-248`
-- `test_web_suggestions.test_model_generated_status_and_suggestion_are_not_translated_as_interface_labels` — `tests/test_web_suggestions.py:251-262`
-- `test_web_suggestions.test_accepted_suggestion_returns_when_draft_is_cleared_without_another_request` — `tests/test_web_suggestions.py:266-286`
-- `test_web_suggestions.test_accepted_suggestion_does_not_return_after_a_turn_or_session_change_or_attachment` — `tests/test_web_suggestions.py:289-308`
-- `test_web_suggestions.test_reloading_running_history_retains_only_current_turn_description` — `tests/test_web_suggestions.py:311-320`
-- `test_web_suggestions.test_switching_away_preserves_ready_suggestion_but_still_cancels_pending_requests` — `tests/test_web_suggestions.py:323-341`
-- `test_web_suggestions.test_real_session_navigation_and_reload_reuse_the_same_model_result` — `tests/test_web_suggestions.py:344-386`
-- `test_web_suggestions.test_clicking_suggestion_area_only_focuses_editor_on_desktop_and_mobile` — `tests/test_web_suggestions.py:390-413`
-- `test_web_suggestions.test_a_suggestion_leaves_the_placeholder_in_the_language_of_the_page` — `tests/test_web_suggestions.py:416-425`
+- `test_web_suggestions.test_global_consent_and_mobile_layout_for_next_question` — `tests/test_web_suggestions.py:186-209`
+- `test_web_suggestions.test_description_drives_live_status_without_reasoning_and_stops_cleanly` — `tests/test_web_suggestions.py:213-247`
+- `test_web_suggestions.test_model_generated_status_and_suggestion_are_not_translated_as_interface_labels` — `tests/test_web_suggestions.py:250-261`
+- `test_web_suggestions.test_accepted_suggestion_returns_when_draft_is_cleared_without_another_request` — `tests/test_web_suggestions.py:265-285`
+- `test_web_suggestions.test_accepted_suggestion_does_not_return_after_a_turn_or_session_change_or_attachment` — `tests/test_web_suggestions.py:288-307`
+- `test_web_suggestions.test_reloading_running_history_retains_only_current_turn_description` — `tests/test_web_suggestions.py:310-319`
+- `test_web_suggestions.test_switching_away_preserves_ready_suggestion_but_still_cancels_pending_requests` — `tests/test_web_suggestions.py:322-340`
+- `test_web_suggestions.test_real_session_navigation_and_reload_reuse_the_same_model_result` — `tests/test_web_suggestions.py:343-385`
+- `test_web_suggestions.test_clicking_suggestion_area_only_focuses_editor_on_desktop_and_mobile` — `tests/test_web_suggestions.py:389-412`
+- `test_web_suggestions.test_a_suggestion_leaves_the_placeholder_in_the_language_of_the_page` — `tests/test_web_suggestions.py:415-424`
 
 ## test_web_syntax.py（`tests/test_web_syntax.py`，99 行）
 
@@ -5791,9 +6270,9 @@
 - `test_web_syntax.test_large_blocks_are_plain_and_unfinished_strings_are_safe` — `tests/test_web_syntax.py:86-92`
 - `test_web_syntax.test_file_previews_and_diffs_use_the_same_language_selection` — `tests/test_web_syntax.py:95-99`
 
-## test_web_timeline.py（`tests/test_web_timeline.py`，477 行）
+## test_web_timeline.py（`tests/test_web_timeline.py`，491 行）
 
-- `test_web_timeline` — 模块（`tests/test_web_timeline.py:1-477`）
+- `test_web_timeline` — 模块（`tests/test_web_timeline.py:1-491`）
 - `test_web_timeline.page` — `tests/test_web_timeline.py:15-28`
 - `test_web_timeline.history` — `tests/test_web_timeline.py:31-40`
 - `test_web_timeline.draw` — `tests/test_web_timeline.py:43-50`
@@ -5802,27 +6281,28 @@
 - `test_web_timeline.draw_long_reply` — `tests/test_web_timeline.py:89-94`
 - `test_web_timeline.test_last_turn_jump_finishes_when_an_image_loads_mid_scroll` — `tests/test_web_timeline.py:98-114`
 - `test_web_timeline.test_wheel_interrupts_a_timeline_jump` — `tests/test_web_timeline.py:117-130`
-- `test_web_timeline.test_long_chat_groups_preview_list_keyboard_and_mobile` — `tests/test_web_timeline.py:133-180`
-- `test_web_timeline.work_history` — `tests/test_web_timeline.py:183-190`
-- `test_web_timeline.test_work_and_output_have_independent_bounded_scroll_areas` — `tests/test_web_timeline.py:193-225`
-- `test_web_timeline.test_finishing_a_reply_keeps_the_reading_position_or_follows_the_bottom` — `tests/test_web_timeline.py:230-248`
-- `test_web_timeline.test_live_output_does_not_drag_reader_back_to_bottom` — `tests/test_web_timeline.py:251-262`
-- `test_web_timeline.test_find_uses_original_offsets_when_lowercasing_would_expand_a_letter` — `tests/test_web_timeline.py:265-271`
-- `test_web_timeline.test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs` — `tests/test_web_timeline.py:274-292`
-- `test_web_timeline.test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs.matches` — `tests/test_web_timeline.py:281-283`
-- `test_web_timeline.test_find_defaults_to_messages_and_can_include_work_without_retyping` — `tests/test_web_timeline.py:295-319`
-- `test_web_timeline.test_find_reveals_matches_inside_both_scroll_areas` — `tests/test_web_timeline.py:322-336`
-- `test_web_timeline.test_find_searches_the_conversation_that_replaced_the_one_on_screen` — `tests/test_web_timeline.py:339-354`
-- `test_web_timeline.test_find_searches_the_conversation_that_replaced_the_one_on_screen.said` — `tests/test_web_timeline.py:340-341`
-- `test_web_timeline.test_find_searches_the_conversation_that_replaced_the_one_on_screen.count` — `tests/test_web_timeline.py:343-344`
-- `test_web_timeline.test_history_replay_scrolls_only_once` — `tests/test_web_timeline.py:357-366`
-- `test_web_timeline.test_history_replay_scrolls_only_once.layouts` — `tests/test_web_timeline.py:360-361`
-- `test_web_timeline.long_session` — `tests/test_web_timeline.py:369-379`
-- `test_web_timeline.test_older_turns_prepend_without_moving_the_reader_or_disturbing_a_live_reply` — `tests/test_web_timeline.py:382-400`
-- `test_web_timeline.test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session` — `tests/test_web_timeline.py:403-419`
-- `test_web_timeline.test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work` — `tests/test_web_timeline.py:422-440`
-- `test_web_timeline.test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing` — `tests/test_web_timeline.py:443-461`
-- `test_web_timeline.test_old_search_finishing_after_navigation_keeps_the_new_match_count` — `tests/test_web_timeline.py:464-477`
+- `test_web_timeline.test_language_change_updates_open_timeline_and_keeps_the_original_excerpt` — `tests/test_web_timeline.py:133-142`
+- `test_web_timeline.test_long_chat_groups_preview_list_keyboard_and_mobile` — `tests/test_web_timeline.py:145-192`
+- `test_web_timeline.work_history` — `tests/test_web_timeline.py:195-202`
+- `test_web_timeline.test_work_and_output_have_independent_bounded_scroll_areas` — `tests/test_web_timeline.py:205-237`
+- `test_web_timeline.test_finishing_a_reply_keeps_the_reading_position_or_follows_the_bottom` — `tests/test_web_timeline.py:242-260`
+- `test_web_timeline.test_live_output_does_not_drag_reader_back_to_bottom` — `tests/test_web_timeline.py:263-274`
+- `test_web_timeline.test_find_uses_original_offsets_when_lowercasing_would_expand_a_letter` — `tests/test_web_timeline.py:277-283`
+- `test_web_timeline.test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs` — `tests/test_web_timeline.py:286-304`
+- `test_web_timeline.test_find_spans_inline_formatting_but_not_separate_lines_or_paragraphs.matches` — `tests/test_web_timeline.py:293-295`
+- `test_web_timeline.test_find_defaults_to_messages_and_can_include_work_without_retyping` — `tests/test_web_timeline.py:307-331`
+- `test_web_timeline.test_find_reveals_matches_inside_both_scroll_areas` — `tests/test_web_timeline.py:334-348`
+- `test_web_timeline.test_find_searches_the_conversation_that_replaced_the_one_on_screen` — `tests/test_web_timeline.py:351-366`
+- `test_web_timeline.test_find_searches_the_conversation_that_replaced_the_one_on_screen.said` — `tests/test_web_timeline.py:352-353`
+- `test_web_timeline.test_find_searches_the_conversation_that_replaced_the_one_on_screen.count` — `tests/test_web_timeline.py:355-356`
+- `test_web_timeline.test_history_replay_scrolls_only_once` — `tests/test_web_timeline.py:369-378`
+- `test_web_timeline.test_history_replay_scrolls_only_once.layouts` — `tests/test_web_timeline.py:372-373`
+- `test_web_timeline.long_session` — `tests/test_web_timeline.py:381-391`
+- `test_web_timeline.test_older_turns_prepend_without_moving_the_reader_or_disturbing_a_live_reply` — `tests/test_web_timeline.py:394-414`
+- `test_web_timeline.test_find_fetches_old_work_and_stale_pages_cannot_overwrite_a_session` — `tests/test_web_timeline.py:417-433`
+- `test_web_timeline.test_up_recalls_unloaded_session_inputs_before_other_sessions_without_rendering_work` — `tests/test_web_timeline.py:436-454`
+- `test_web_timeline.test_rapid_recall_shares_a_page_request_and_never_replaces_new_typing` — `tests/test_web_timeline.py:457-475`
+- `test_web_timeline.test_old_search_finishing_after_navigation_keeps_the_new_match_count` — `tests/test_web_timeline.py:478-491`
 
 ## test_web_toasts.py（`tests/test_web_toasts.py`，105 行）
 
@@ -5836,9 +6316,9 @@
 - `test_web_toasts.test_long_notification_fits_mobile_and_is_visible_above_settings` — `tests/test_web_toasts.py:85-93`
 - `test_web_toasts.test_a_finished_session_notice_leads_with_a_check_and_offers_to_open_it` — `tests/test_web_toasts.py:96-105`
 
-## test_web_tool_titles.py（`tests/test_web_tool_titles.py`，112 行）
+## test_web_tool_titles.py（`tests/test_web_tool_titles.py`，346 行）
 
-- `test_web_tool_titles` — 模块（`tests/test_web_tool_titles.py:1-112`）
+- `test_web_tool_titles` — 模块（`tests/test_web_tool_titles.py:1-346`）
 - `test_web_tool_titles.page` — `tests/test_web_tool_titles.py:9-9`
 - `test_web_tool_titles.STEP` — `tests/test_web_tool_titles.py:10-10`
 - `test_web_tool_titles.start` — `tests/test_web_tool_titles.py:13-18`
@@ -5847,59 +6327,90 @@
 - `test_web_tool_titles.test_failed_described_command_opens_source_and_error_without_losing_title` — `tests/test_web_tool_titles.py:66-73`
 - `test_web_tool_titles.test_description_and_raw_source_are_plain_text_and_full_source_is_not_truncated` — `tests/test_web_tool_titles.py:76-84`
 - `test_web_tool_titles.test_multiple_command_groups_have_no_count_headers_live_or_in_history` — `tests/test_web_tool_titles.py:87-112`
+- `test_web_tool_titles.ASKED` — `tests/test_web_tool_titles.py:115-115`
+- `test_web_tool_titles.QUESTIONS` — `tests/test_web_tool_titles.py:116-116`
+- `test_web_tool_titles.ask` — `tests/test_web_tool_titles.py:120-126`
+- `test_web_tool_titles.asked` — `tests/test_web_tool_titles.py:129-134`
+- `test_web_tool_titles.REPLY` — `tests/test_web_tool_titles.py:137-137`
+- `test_web_tool_titles.ANSWERS` — `tests/test_web_tool_titles.py:138-138`
+- `test_web_tool_titles.reply` — `tests/test_web_tool_titles.py:142-149`
+- `test_web_tool_titles.test_a_question_waits_as_a_sentence_and_its_answer_is_the_persons_reply` — `tests/test_web_tool_titles.py:152-178`
+- `test_web_tool_titles.test_the_work_folds_on_each_side_of_an_answer_and_waiting_for_it_is_not_work` — `tests/test_web_tool_titles.py:181-199`
+- `test_web_tool_titles.test_a_question_left_for_later_skipped_or_from_an_older_service_reads_plainly` — `tests/test_web_tool_titles.py:202-273`
+- `test_web_tool_titles.test_wait_by_id_and_its_skip_list_the_original_questions` — `tests/test_web_tool_titles.py:276-283`
+- `test_web_tool_titles.test_waiting_for_an_answer_is_said_in_the_language_of_the_interface` — `tests/test_web_tool_titles.py:286-295`
+- `test_web_tool_titles.test_the_answers_are_one_bubble_that_shows_two_lines_of_a_long_question` — `tests/test_web_tool_titles.py:298-320`
+- `test_web_tool_titles.test_a_long_sentence_from_the_model_gives_way_to_the_clock_beside_it` — `tests/test_web_tool_titles.py:323-345`
 
-## test_web_ui.py（`tests/test_web_ui.py`，503 行）
+## test_web_ui.py（`tests/test_web_ui.py`，644 行）
 
-- `test_web_ui` — 模块（`tests/test_web_ui.py:1-503`）
+- `test_web_ui` — 模块（`tests/test_web_ui.py:1-644`）
 - `test_web_ui.client` — `tests/test_web_ui.py:18-18`
 - `test_web_ui.page` — `tests/test_web_ui.py:19-19`
 - `test_web_ui.chrome_page` — `tests/test_web_ui.py:20-20`
 - `test_web_ui.test_local_link_type_icons_are_escaped_local_svg` — `tests/test_web_ui.py:29-36`
 - `test_web_ui.test_preview_is_readonly_capped_authenticated_and_root_restricted` — `tests/test_web_ui.py:39-64`
-- `test_web_ui.test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns` — `tests/test_web_ui.py:67-92`
-- `test_web_ui.test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns.pointer` — `tests/test_web_ui.py:83-85`
-- `test_web_ui.test_code_toolbar_preserves_wrap_focus_scroll_selection_and_original_copy` — `tests/test_web_ui.py:95-126`
-- `test_web_ui.test_work_summary_distinguishes_failed_from_stopped` — `tests/test_web_ui.py:129-154`
-- `test_web_ui.test_preview_tabs_markdown_source_html_and_stale_requests` — `tests/test_web_ui.py:157-185`
-- `test_web_ui.test_attachment_reads_stay_with_drafts_and_block_send` — `tests/test_web_ui.py:188-209`
-- `test_web_ui.test_slow_attachment_survives_switch_away_and_back_before_completion` — `tests/test_web_ui.py:212-218`
-- `test_web_ui.test_palette_keyboard_groups_search_race_and_no_model_command` — `tests/test_web_ui.py:221-243`
-- `test_web_ui.test_model_favorites_keep_effort_and_custom_names` — `tests/test_web_ui.py:246-267`
-- `test_web_ui.diff_fixture` — `tests/test_web_ui.py:270-277`
-- `test_web_ui.test_quick_command_refreshes_changes_once` — `tests/test_web_ui.py:281-299`
-- `test_web_ui.test_late_overview_refresh_does_not_replace_a_turn_diff` — `tests/test_web_ui.py:302-312`
-- `test_web_ui.test_diff_split_wrap_folds_current_file_and_live_refresh_position` — `tests/test_web_ui.py:315-334`
-- `test_web_ui.test_reading_position_resize_latest_and_mobile_layout` — `tests/test_web_ui.py:337-357`
-- `test_web_ui.test_interface_visual_fixtures` — `tests/test_web_ui.py:360-399`
-- `test_web_ui.test_pointer_panel_resize_persists_and_keyboard_reset` — `tests/test_web_ui.py:402-417`
-- `test_web_ui.test_file_link_style_does_not_style_type_icons_as_code_or_reserve_menu_space` — `tests/test_web_ui.py:420-430`
-- `test_web_ui.test_restored_images_wait_and_belong_to_original_draft` — `tests/test_web_ui.py:433-445`
-- `test_web_ui.test_switcher_does_not_offer_no_project_as_a_project` — `tests/test_web_ui.py:448-462`
-- `test_web_ui.test_new_conversation_closes_the_mobile_sidebar_and_preserves_project_draft` — `tests/test_web_ui.py:465-476`
-- `test_web_ui.test_streamed_text_blocks_share_markdown_fences` — `tests/test_web_ui.py:480-495`
-- `test_web_ui.test_welcome_tagline_is_valid_svg` — `tests/test_web_ui.py:498-503`
+- `test_web_ui._drag_text` — `tests/test_web_ui.py:67-72`
+- `test_web_ui._row_edges` — `tests/test_web_ui.py:75-83`
+- `test_web_ui.test_table_selection_from_either_margin_tracks_the_row` — `tests/test_web_ui.py:86-99`
+- `test_web_ui.test_table_selection_in_file_preview` — `tests/test_web_ui.py:106-118`
+- `test_web_ui.test_table_selection_in_context_drawer` — `tests/test_web_ui.py:121-130`
+- `test_web_ui.test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns` — `tests/test_web_ui.py:133-158`
+- `test_web_ui.test_table_selection_tolerates_drag_past_first_letter_but_allows_crossing_columns.pointer` — `tests/test_web_ui.py:149-151`
+- `test_web_ui.test_markdown_task_checks_and_wrapped_text` — `tests/test_web_ui.py:161-172`
+- `test_web_ui.test_markdown_fence_preview_source_and_copy_while_streaming` — `tests/test_web_ui.py:175-203`
+- `test_web_ui.test_markdown_preview_keeps_nested_code_independent` — `tests/test_web_ui.py:206-216`
+- `test_web_ui.test_code_toolbar_preserves_wrap_focus_scroll_selection_and_original_copy` — `tests/test_web_ui.py:219-250`
+- `test_web_ui.test_work_summary_distinguishes_failed_from_stopped` — `tests/test_web_ui.py:253-278`
+- `test_web_ui.test_preview_tabs_markdown_source_html_and_stale_requests` — `tests/test_web_ui.py:281-309`
+- `test_web_ui.test_attachment_reads_stay_with_drafts_and_block_send` — `tests/test_web_ui.py:312-333`
+- `test_web_ui.test_slow_attachment_survives_switch_away_and_back_before_completion` — `tests/test_web_ui.py:336-342`
+- `test_web_ui.test_palette_keyboard_groups_search_race_and_no_model_command` — `tests/test_web_ui.py:345-368`
+- `test_web_ui.test_closing_either_search_aborts_the_pending_fetch` — `tests/test_web_ui.py:371-384`
+- `test_web_ui.test_model_favorites_keep_effort_and_custom_names` — `tests/test_web_ui.py:387-408`
+- `test_web_ui.diff_fixture` — `tests/test_web_ui.py:411-418`
+- `test_web_ui.test_quick_command_refreshes_changes_once` — `tests/test_web_ui.py:422-440`
+- `test_web_ui.test_late_overview_refresh_does_not_replace_a_turn_diff` — `tests/test_web_ui.py:443-453`
+- `test_web_ui.test_diff_split_wrap_folds_current_file_and_live_refresh_position` — `tests/test_web_ui.py:456-475`
+- `test_web_ui.test_reading_position_resize_latest_and_mobile_layout` — `tests/test_web_ui.py:478-498`
+- `test_web_ui.test_interface_visual_fixtures` — `tests/test_web_ui.py:501-540`
+- `test_web_ui.test_pointer_panel_resize_persists_and_keyboard_reset` — `tests/test_web_ui.py:543-558`
+- `test_web_ui.test_file_link_style_does_not_style_type_icons_as_code_or_reserve_menu_space` — `tests/test_web_ui.py:561-571`
+- `test_web_ui.test_restored_images_wait_and_belong_to_original_draft` — `tests/test_web_ui.py:574-586`
+- `test_web_ui.test_switcher_does_not_offer_no_project_as_a_project` — `tests/test_web_ui.py:589-603`
+- `test_web_ui.test_new_conversation_closes_the_mobile_sidebar_and_preserves_project_draft` — `tests/test_web_ui.py:606-617`
+- `test_web_ui.test_streamed_text_blocks_share_markdown_fences` — `tests/test_web_ui.py:621-636`
+- `test_web_ui.test_welcome_tagline_is_valid_svg` — `tests/test_web_ui.py:639-644`
 
-## test_web_usage.py（`tests/test_web_usage.py`，118 行）
+## test_web_usage.py（`tests/test_web_usage.py`，123 行）
 
-- `test_web_usage` — 模块（`tests/test_web_usage.py:1-118`）
+- `test_web_usage` — 模块（`tests/test_web_usage.py:1-123`）
 - `test_web_usage.chrome_page` — `tests/test_web_usage.py:9-9`
 - `test_web_usage.client` — `tests/test_web_usage.py:10-10`
 - `test_web_usage.FAKE_USAGE` — `tests/test_web_usage.py:13-13`
-- `test_web_usage.test_usage_page_leads_with_the_total_and_shows_each_models_share` — `tests/test_web_usage.py:31-78`
-- `test_web_usage.test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_money_spent` — `tests/test_web_usage.py:81-118`
+- `test_web_usage.test_usage_page_leads_with_the_total_and_shows_each_models_share` — `tests/test_web_usage.py:31-83`
+- `test_web_usage.test_usage_page_opens_on_the_service_in_use_and_keeps_a_plan_apart_from_money_spent` — `tests/test_web_usage.py:86-123`
 
-## test_web_user_input.py（`tests/test_web_user_input.py`，130 行）
+## test_web_user_input.py（`tests/test_web_user_input.py`，380 行）
 
-- `test_web_user_input` — 模块（`tests/test_web_user_input.py:1-130`）
-- `test_web_user_input.chrome_page` — `tests/test_web_user_input.py:6-6`
-- `test_web_user_input.test_question_survives_reload_and_answer_does_not_send_the_draft` — `tests/test_web_user_input.py:9-57`
-- `test_web_user_input.test_sync_question_mirrors_another_tab_and_skips` — `tests/test_web_user_input.py:60-76`
-- `test_web_user_input.test_other_answer_survives_collapse_without_interrupting_the_turn` — `tests/test_web_user_input.py:79-106`
-- `test_web_user_input.test_phone_starts_with_one_line_and_keeps_long_options_readable` — `tests/test_web_user_input.py:109-130`
+- `test_web_user_input` — 模块（`tests/test_web_user_input.py:1-380`）
+- `test_web_user_input.chrome_page` — `tests/test_web_user_input.py:8-8`
+- `test_web_user_input.Finish` — `tests/test_web_user_input.py:11-11`
+- `test_web_user_input.Finish.__init__` — `tests/test_web_user_input.py:13-15`
+- `test_web_user_input.Finish.__call__` — `tests/test_web_user_input.py:17-19`
+- `test_web_user_input.Finish.after_edit` — `tests/test_web_user_input.py:21-23`
+- `test_web_user_input.test_question_survives_reload_and_answer_does_not_send_the_draft` — `tests/test_web_user_input.py:26-89`
+- `test_web_user_input.test_sync_question_mirrors_another_tab_and_skips` — `tests/test_web_user_input.py:92-108`
+- `test_web_user_input.test_other_answer_survives_collapse_without_interrupting_the_turn` — `tests/test_web_user_input.py:111-138`
+- `test_web_user_input.test_phone_starts_with_one_line_and_keeps_long_options_readable` — `tests/test_web_user_input.py:141-166`
+- `test_web_user_input.test_sidebar_badges_a_conversation_that_waits_for_answers` — `tests/test_web_user_input.py:169-212`
+- `test_web_user_input.test_new_wait_does_not_move_the_draft_and_each_group_sends_separately` — `tests/test_web_user_input.py:215-260`
+- `test_web_user_input.test_phone_promotes_the_same_group_and_skips_only_that_group` — `tests/test_web_user_input.py:263-312`
+- `test_web_user_input.test_expiry_preserves_the_page_and_selection_in_another_window` — `tests/test_web_user_input.py:315-380`
 
-## test_web_workbench.py（`tests/test_web_workbench.py`，521 行）
+## test_web_workbench.py（`tests/test_web_workbench.py`，599 行）
 
-- `test_web_workbench` — 模块（`tests/test_web_workbench.py:1-521`）
+- `test_web_workbench` — 模块（`tests/test_web_workbench.py:1-599`）
 - `test_web_workbench.chrome_page` — `tests/test_web_workbench.py:14-14`
 - `test_web_workbench.client` — `tests/test_web_workbench.py:15-15`
 - `test_web_workbench.start` — `tests/test_web_workbench.py:18-20`
@@ -5907,23 +6418,25 @@
 - `test_web_workbench.test_closed_csv_preview_skips_localization_until_reopened` — `tests/test_web_workbench.py:55-76`
 - `test_web_workbench.test_workbench_panels_file_csv_git_and_safe_review` — `tests/test_web_workbench.py:79-111`
 - `test_web_workbench.test_port_change_restores_text_attachments_preferences_and_session` — `tests/test_web_workbench.py:114-131`
-- `test_web_workbench.test_terminal_does_not_send_model_messages_and_appearance_survives_reload` — `tests/test_web_workbench.py:134-159`
-- `test_web_workbench.test_preview_uses_different_cookie_host_and_blocks_service_origin` — `tests/test_web_workbench.py:162-176`
-- `test_web_workbench.test_native_and_page_search_use_the_same_switcher` — `tests/test_web_workbench.py:179-182`
-- `test_web_workbench.test_remapped_shortcut_replaces_default_and_handles_document_events` — `tests/test_web_workbench.py:185-195`
-- `test_web_workbench.test_sidebar_refresh_keeps_keyboard_focus` — `tests/test_web_workbench.py:198-204`
-- `test_web_workbench.test_delayed_stream_greeting_does_not_steal_workbench_focus` — `tests/test_web_workbench.py:207-218`
-- `test_web_workbench.test_overview_commits_shows_the_branch_and_settings_is_one_window` — `tests/test_web_workbench.py:221-257`
-- `test_web_workbench.test_skill_settings_keep_shared_skills_read_only_and_separate_from_project` — `tests/test_web_workbench.py:260-277`
-- `test_web_workbench.test_context_settings_are_opt_in_and_save_current_or_new_defaults` — `tests/test_web_workbench.py:280-305`
-- `test_web_workbench.test_a_commit_message_being_written_survives_staging_and_goes_once_committed` — `tests/test_web_workbench.py:308-342`
-- `test_web_workbench.test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_closed` — `tests/test_web_workbench.py:345-370`
-- `test_web_workbench.test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo` — `tests/test_web_workbench.py:373-432`
-- `test_web_workbench.test_a_turn_says_what_it_is_doing` — `tests/test_web_workbench.py:435-454`
-- `test_web_workbench.test_drive_paths_are_navigable_and_match_git_in_changed_files` — `tests/test_web_workbench.py:457-489`
-- `test_web_workbench.test_drive_paths_are_navigable_and_match_git_in_changed_files.files` — `tests/test_web_workbench.py:465-471`
-- `test_web_workbench.test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_nothing_to_retry` — `tests/test_web_workbench.py:492-500`
-- `test_web_workbench.test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged` — `tests/test_web_workbench.py:503-521`
+- `test_web_workbench.test_more_terminals_than_fit_keep_the_one_in_use_in_sight_and_show_no_scrollbar` — `tests/test_web_workbench.py:134-159`
+- `test_web_workbench.test_terminal_does_not_send_model_messages_and_appearance_survives_reload` — `tests/test_web_workbench.py:162-187`
+- `test_web_workbench.test_preview_uses_different_cookie_host_and_blocks_service_origin` — `tests/test_web_workbench.py:190-204`
+- `test_web_workbench.test_native_and_page_search_use_the_same_switcher` — `tests/test_web_workbench.py:207-210`
+- `test_web_workbench.test_remapped_shortcut_replaces_default_and_handles_document_events` — `tests/test_web_workbench.py:213-223`
+- `test_web_workbench.test_sidebar_refresh_keeps_keyboard_focus` — `tests/test_web_workbench.py:226-232`
+- `test_web_workbench.test_delayed_stream_greeting_does_not_steal_workbench_focus` — `tests/test_web_workbench.py:235-246`
+- `test_web_workbench.test_overview_commits_shows_the_branch_and_settings_is_one_window` — `tests/test_web_workbench.py:249-285`
+- `test_web_workbench.test_skill_settings_keep_shared_skills_read_only_and_separate_from_project` — `tests/test_web_workbench.py:288-305`
+- `test_web_workbench.test_context_settings_are_opt_in_and_save_current_or_new_defaults` — `tests/test_web_workbench.py:308-333`
+- `test_web_workbench.test_a_commit_message_being_written_survives_staging_and_goes_once_committed` — `tests/test_web_workbench.py:336-370`
+- `test_web_workbench.test_files_shows_its_folder_as_steps_and_keeps_it_when_a_file_is_opened_and_closed` — `tests/test_web_workbench.py:373-398`
+- `test_web_workbench.test_activity_finds_questions_even_in_folded_and_pinned_conversations` — `tests/test_web_workbench.py:401-447`
+- `test_web_workbench.test_activity_shows_what_runs_and_reviewing_folds_cards_away_with_undo` — `tests/test_web_workbench.py:450-510`
+- `test_web_workbench.test_a_turn_says_what_it_is_doing` — `tests/test_web_workbench.py:513-532`
+- `test_web_workbench.test_drive_paths_are_navigable_and_match_git_in_changed_files` — `tests/test_web_workbench.py:535-567`
+- `test_web_workbench.test_drive_paths_are_navigable_and_match_git_in_changed_files.files` — `tests/test_web_workbench.py:543-549`
+- `test_web_workbench.test_the_git_panel_of_a_folder_outside_a_repository_explains_and_offers_nothing_to_retry` — `tests/test_web_workbench.py:570-578`
+- `test_web_workbench.test_git_names_an_untracked_file_as_a_person_would_and_offers_the_commit_once_something_is_staged` — `tests/test_web_workbench.py:581-599`
 
 ## test_winpty.py（`tests/test_winpty.py`，87 行）
 
@@ -5972,32 +6485,36 @@
 - `test_workbench.test_windows_folder_and_editor_share_the_system_launcher` — `tests/test_workbench.py:483-497`
 - `test_workbench.test_a_folder_outside_any_repository_is_said_to_be_one_rather_than_a_failure` — `tests/test_workbench.py:500-504`
 
-## test_worktree_files.py（`tests/test_worktree_files.py`，297 行）
+## test_worktree_files.py（`tests/test_worktree_files.py`，394 行）
 
-- `test_worktree_files` — 模块（`tests/test_worktree_files.py:1-297`）
-- `test_worktree_files.chrome_page` — `tests/test_worktree_files.py:21-21`
-- `test_worktree_files.launches` — `tests/test_worktree_files.py:22-22`
-- `test_worktree_files.project` — `tests/test_worktree_files.py:26-46`
-- `test_worktree_files.project.scoped_path` — `tests/test_worktree_files.py:32-33`
-- `test_worktree_files.add_worktree` — `tests/test_worktree_files.py:49-54`
-- `test_worktree_files.endpoint` — `tests/test_worktree_files.py:57-58`
-- `test_worktree_files.test_worktree_file_links_preview_download_and_reload` — `tests/test_worktree_files.py:61-76`
-- `test_worktree_files.test_worktree_images_use_the_same_boundary` — `tests/test_worktree_files.py:79-88`
-- `test_worktree_files.test_unrelated_repositories_parent_paths_and_symlink_escapes_stay_blocked` — `tests/test_worktree_files.py:91-110`
-- `test_worktree_files.test_removed_worktree_is_not_kept_in_an_allowlist` — `tests/test_worktree_files.py:113-120`
-- `test_worktree_files.test_stale_registration_does_not_authorize_replaced_directory` — `tests/test_worktree_files.py:123-128`
-- `test_worktree_files.test_replaced_worktree_symlink_does_not_authorize_another_repository` — `tests/test_worktree_files.py:131-139`
-- `test_worktree_files.test_a_git_pointer_without_registration_is_not_a_worktree` — `tests/test_worktree_files.py:142-150`
-- `test_worktree_files.test_pdf_and_html_previews_use_the_worktree_boundary` — `tests/test_worktree_files.py:153-163`
-- `test_worktree_files.test_new_worktrees_are_discovered_without_restarting_the_session` — `tests/test_worktree_files.py:166-171`
-- `test_worktree_files.test_current_workdir_not_server_launch_directory_owns_worktrees` — `tests/test_worktree_files.py:174-185`
-- `test_worktree_files.test_worktree_session_can_preview_another_worktree` — `tests/test_worktree_files.py:188-195`
-- `test_worktree_files.test_git_failure_keeps_local_previews_and_refuses_external_files` — `tests/test_worktree_files.py:198-207`
-- `test_worktree_files.test_git_failure_keeps_local_previews_and_refuses_external_files.unavailable` — `tests/test_worktree_files.py:202-203`
-- `test_worktree_files.test_worktree_markdown_preview_and_context_actions` — `tests/test_worktree_files.py:211-270`
-- `test_worktree_files.test_incomplete_or_inactive_worktree_listings_do_not_grant_access` — `tests/test_worktree_files.py:274-290`
-- `test_worktree_files.test_incomplete_or_inactive_worktree_listings_do_not_grant_access.listing` — `tests/test_worktree_files.py:281-287`
-- `test_worktree_files.test_worktree_session_can_preview_the_main_worktree` — `tests/test_worktree_files.py:293-297`
+- `test_worktree_files` — 模块（`tests/test_worktree_files.py:1-394`）
+- `test_worktree_files.chrome_page` — `tests/test_worktree_files.py:23-23`
+- `test_worktree_files.launches` — `tests/test_worktree_files.py:24-24`
+- `test_worktree_files.project` — `tests/test_worktree_files.py:28-48`
+- `test_worktree_files.project.scoped_path` — `tests/test_worktree_files.py:34-35`
+- `test_worktree_files.add_worktree` — `tests/test_worktree_files.py:51-56`
+- `test_worktree_files.endpoint` — `tests/test_worktree_files.py:59-60`
+- `test_worktree_files.test_worktree_file_links_preview_download_and_reload` — `tests/test_worktree_files.py:63-78`
+- `test_worktree_files.test_worktree_images_use_the_same_boundary` — `tests/test_worktree_files.py:81-90`
+- `test_worktree_files.test_unrelated_repositories_parent_paths_and_symlink_escapes_stay_blocked` — `tests/test_worktree_files.py:93-112`
+- `test_worktree_files.test_external_file_can_only_be_revealed_by_its_explicit_path` — `tests/test_worktree_files.py:115-145`
+- `test_worktree_files.test_external_reveal_only_uses_the_file_manager` — `tests/test_worktree_files.py:149-177`
+- `test_worktree_files.test_external_reveal_only_uses_the_file_manager.record` — `tests/test_worktree_files.py:160-164`
+- `test_worktree_files.test_external_zip_menu_offers_only_reveal_and_copy` — `tests/test_worktree_files.py:180-207`
+- `test_worktree_files.test_removed_worktree_is_not_kept_in_an_allowlist` — `tests/test_worktree_files.py:210-217`
+- `test_worktree_files.test_stale_registration_does_not_authorize_replaced_directory` — `tests/test_worktree_files.py:220-225`
+- `test_worktree_files.test_replaced_worktree_symlink_does_not_authorize_another_repository` — `tests/test_worktree_files.py:228-236`
+- `test_worktree_files.test_a_git_pointer_without_registration_is_not_a_worktree` — `tests/test_worktree_files.py:239-247`
+- `test_worktree_files.test_pdf_and_html_previews_use_the_worktree_boundary` — `tests/test_worktree_files.py:250-260`
+- `test_worktree_files.test_new_worktrees_are_discovered_without_restarting_the_session` — `tests/test_worktree_files.py:263-268`
+- `test_worktree_files.test_current_workdir_not_server_launch_directory_owns_worktrees` — `tests/test_worktree_files.py:271-282`
+- `test_worktree_files.test_worktree_session_can_preview_another_worktree` — `tests/test_worktree_files.py:285-292`
+- `test_worktree_files.test_git_failure_keeps_local_previews_and_refuses_external_files` — `tests/test_worktree_files.py:295-304`
+- `test_worktree_files.test_git_failure_keeps_local_previews_and_refuses_external_files.unavailable` — `tests/test_worktree_files.py:299-300`
+- `test_worktree_files.test_worktree_markdown_preview_and_context_actions` — `tests/test_worktree_files.py:308-367`
+- `test_worktree_files.test_incomplete_or_inactive_worktree_listings_do_not_grant_access` — `tests/test_worktree_files.py:371-387`
+- `test_worktree_files.test_incomplete_or_inactive_worktree_listings_do_not_grant_access.listing` — `tests/test_worktree_files.py:378-384`
+- `test_worktree_files.test_worktree_session_can_preview_the_main_worktree` — `tests/test_worktree_files.py:390-394`
 
 ## test_wrap.py（`tests/test_wrap.py`，44 行）
 

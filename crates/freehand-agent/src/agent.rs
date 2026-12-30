@@ -119,12 +119,10 @@ pub fn persistent_requested(cfg: &Value) -> bool {
 pub struct Control {
     cancel: Arc<Mutex<CancellationToken>>,
 }
-
 impl Control {
     pub fn new() -> Self {
         Self::default()
     }
-
     /// Ask the running turn to stop. Idempotent, and it never panics (upstream swallows every error here,
     /// `agent.Agent._set_abort`).
     pub fn cancel(&self) {
@@ -132,11 +130,9 @@ impl Control {
             token.cancel();
         }
     }
-
     pub fn token(&self) -> CancellationToken {
         self.cancel.lock().map(|token| token.clone()).unwrap_or_default()
     }
-
     pub fn is_cancelled(&self) -> bool {
         self.token().is_cancelled()
     }
@@ -432,6 +428,12 @@ impl RunOutcome {
     }
 }
 
+/// `agent.Agent.headless_checkpoint` (0.2.1): wraps one headless turn with the host's file checkpoint.
+///
+/// It is called with the message text and the item count before that message, and returns a guard dropped when the
+/// turn ends (upstream's `with checkpoint(text, at):` context manager). `None` is a host with no checkpoints.
+pub type HeadlessCheckpoint = Arc<dyn Fn(&str, usize) -> Box<dyn std::any::Any + Send> + Send + Sync>;
+
 /// One session's state, and the operations that end it.
 pub struct Agent {
     pub cfg: Value,
@@ -472,6 +474,11 @@ pub struct Agent {
     /// has the seam (`TurnCtx::io.observer`); this field is what lets a caller that only holds the `Agent` — the web
     /// server's controller — install it before `run()`. `None` is the headless default: nothing to display.
     pub observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+    /// `agent.headless_checkpoint` (`agent.Agent`, 0.2.1): the CLI's file checkpoint for headless turns.
+    pub headless_checkpoint: Option<HeadlessCheckpoint>,
+    /// The checkpoint a non-interactive `submit(text)` (`agent.headless` is the port's `interactive=False`) will
+    /// enter around the next turn: the text and the item count before it.
+    pending_headless_checkpoint: Option<(String, usize)>,
     /// `agent._inbox` (`agent.Agent`): messages typed while a turn was working, with their image parts, in
     /// delivery order. The turn loop drains it into the transcript (`crate::turn::TurnCtx::env.inbox`); the AGUI
     /// controller and the terminal can both add to it from another thread, which is why it is behind a `Mutex`.
@@ -502,6 +509,9 @@ pub struct Agent {
     /// the exclusive `calltrace.lock` is taken once per session instead of blocking 3 s on every later turn.
     pub shared: Arc<crate::send_client::SessionShared>,
 }
+
+mod resume;
+mod submit;
 
 impl Agent {
     /// Load a session from `dir`, creating the state files a first run expects.
@@ -552,6 +562,8 @@ impl Agent {
             inbox: Arc::new(Mutex::new(Vec::new())),
             live_context: Arc::new(Mutex::new(Value::Null)),
             observer: None,
+            headless_checkpoint: None,
+            pending_headless_checkpoint: None,
             tools_gate: None,
             hooks: None,
             copilot_ceiling: None,
@@ -694,7 +706,7 @@ impl Agent {
         client.set_user_input(
             self.user_input
                 .as_ref()
-                .filter(|_| self.interactive)
+                .filter(|_| crate::user_input::enabled(self))
                 .map(|_| crate::questions::spec()),
         );
         // `Agent.start()` (`agent.Agent.start`): a resumed session repairs calls a crash left unanswered before
@@ -713,6 +725,7 @@ impl Agent {
                 }
             }
         }
+        let mut headless_task: Option<String> = None;
         if interactive {
             // `submit()` + `run_turn(interactive=True)` (`agent.Agent.run_turn`): no `task.md` read and no start/resume log.
         } else if !self.resumed {
@@ -721,6 +734,10 @@ impl Agent {
             let task =
                 std::fs::read_to_string(self.dir.join("task.md")).unwrap_or_else(|_| "No task given.".to_string());
             self.store.items = vec![client.user(&task)];
+            // 0.2.1 (`agent.Agent`): the task is journaled like any other user message.
+            let turn = self.meta_u64(meta::TURN);
+            let _ = journal_event(&self.dir, "user", json!({"text": task, "turn": turn}));
+            headless_task = Some(task);
             if self.save_transcript_with_images(true).is_err() {
                 self.last_summary = "the first transcript could not be written".to_string();
                 return RunOutcome::Error;
@@ -744,6 +761,18 @@ impl Agent {
                 ),
             );
         }
+        // 0.2.1 (`agent.Agent.start`/`submit`): a headless first run wraps `run_turn` with the task at item 0; a
+        // non-interactive submit wraps the turn with its message and the item count before it; a resumed start
+        // never takes a checkpoint.
+        let start_checkpoint: Option<(String, usize)> = if interactive {
+            self.pending_headless_checkpoint.take()
+        } else if !self.resumed {
+            self.pending_headless_checkpoint = None;
+            headless_task.map(|task| (task, 0))
+        } else {
+            self.pending_headless_checkpoint = None;
+            None
+        };
 
         // One iteration: `run_turn` already drains every turn up to the stop condition. The loop stays because it is
         // the contract `Agent.run` has upstream (`agent.Agent.run`), and a future `run_turn` that signals "another
@@ -754,7 +783,14 @@ impl Agent {
             let clock = self.clock.clone();
             let observer = self.observer.clone();
             let tools_gate = self.tools_gate.clone();
+            let checkpoint = start_checkpoint.as_ref().and_then(|(text, at)| {
+                self.headless_checkpoint
+                    .as_ref()
+                    .map(|make| (Arc::clone(make), text.clone(), *at))
+            });
             let (end, context_est) = {
+                // The guard lives for the turn only, exactly upstream's `with checkpoint(text, at):`.
+                let _headless_guard = checkpoint.as_ref().map(|(make, text, at)| make(text, *at));
                 let mut ctx = TurnCtx::new(
                     &mut self.store,
                     &mut self.meta,
@@ -857,133 +893,6 @@ impl Agent {
         }
     }
 
-    /// A message typed while the model was working, or the first message of a headless run.
-    ///
-    /// The order is `agent.Agent.journal`: reset the stop button, `sync()` what another process wrote, adopt an
-    /// edited transcript, flush the notes *before* the person's message, append that message, journal it, and save.
-    /// `save_transcript` does not write `meta.json` — `status = "running"` stays in memory until the turn ends
-    /// (`agent.Agent.journal`), which is the window Harbor polls.
-    pub fn submit(&mut self, text: &str) -> io::Result<()> {
-        self.submit_with_images(text, Vec::new())
-    }
-
-    /// [`Agent::submit`] with the image parts the person attached (`agent.Agent`):
-    /// `self.items.append(self.provider.user([{"type": "input_text", "text": text}, *images]))`.
-    pub fn submit_with_images(&mut self, text: &str, images: Vec<Value>) -> io::Result<()> {
-        self.control.reset();
-        // `reset_cancel()` clears the stop button for the next turn; the "the person interrupted" flag belongs to the
-        // same turn boundary, or a later programmatic cancel of a session that was once ^C'd would read as one.
-        self.user_interrupt.store(false, Ordering::SeqCst);
-        self.submit_text(text, images)
-    }
-
-    /// `control.Controller.turn`: the interactive turn's `submit(..., clear_cancel=False)`.
-    ///
-    /// The stop-button reset belongs to the controller's `send` (`control.Controller.turn`), which has already done it before
-    /// the turn starts. Resetting again here would erase a `cancel()` that arrived between "busy is now true" and this
-    /// call — the request would run on, and the person's Stop would be silently lost.
-    pub fn submit_keeping_cancel(&mut self, text: &str) -> io::Result<()> {
-        self.submit_keeping_cancel_with_images(text, Vec::new())
-    }
-
-    /// [`Agent::submit_keeping_cancel`] with the person's image parts (`agent.Agent`).
-    pub fn submit_keeping_cancel_with_images(&mut self, text: &str, images: Vec<Value>) -> io::Result<()> {
-        self.submit_text(text, images)
-    }
-
-    fn submit_text(&mut self, text: &str, images: Vec<Value>) -> io::Result<()> {
-        if self.control.is_cancelled() {
-            return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
-        }
-        self.sync()?;
-        if let Some(client) = self.client.clone() {
-            let mut ctx = TurnCtx::new(
-                &mut self.store,
-                &mut self.meta,
-                &self.cfg,
-                &self.dir,
-                &mut self.notes,
-                &*client,
-            );
-            ctx.io.cancel = Some(self.control.token());
-            turn::adopt_edits(&mut ctx, "between turns").map_err(|failure| io::Error::other(failure.message))?;
-            turn::flush_notes(&mut ctx);
-            drop(ctx);
-            let item = client.user_parts(text, &images);
-            self.push_user_item(item);
-        } else {
-            // No client yet (a `submit` before the session's first `run`): the Responses message shape is the
-            // crate's default, and the notes are left for the first turn to flush.
-            let item = turn::user_parts_message(text, &images);
-            self.push_user_item(item);
-        }
-        let turn = self.meta_u64(meta::TURN);
-        journal_event(
-            &self.dir,
-            "user",
-            json!({"text": text, "images": images.len(), "turn": turn}),
-        )?;
-        set(&mut self.meta, meta::STATUS, json!("running"));
-        self.save_transcript_with_images(true)?;
-        // `if self.edited_pending: self.save_meta()` (0.2.0): the message joined the provisional edit's tail, which
-        // lives in `meta` and must reach the disk with it.
-        if self.store.edited_pending {
-            let t0 = self.t0();
-            save_meta(&self.dir, &mut self.meta, t0)?;
-        }
-        // `session.set_preview` (F27): remember the first line of the person's first message in session.json so a
-        // session list or the TUI /resume can name an untitled session without re-reading every transcript.
-        let has_preview = self
-            .meta
-            .get("preview")
-            .and_then(Value::as_str)
-            .is_some_and(|text| !text.is_empty());
-        if !has_preview {
-            let preview = freehand_session::store::transcript_preview(&self.dir);
-            if !preview.is_empty() {
-                let _ = freehand_session::store::set_preview(&self.dir, &preview);
-                set(&mut self.meta, "preview", json!(preview));
-            }
-        }
-        self.last_summary.clear();
-        Ok(())
-    }
-
-    /// `agent.add_user_context(text)` (`agent.Agent.add_user_context`): something the person shares between turns without
-    /// asking for one (`!command` with `share`). The text enters the transcript as a user item, is journaled with
-    /// `context_only`, and no turn starts.
-    pub fn add_user_context(&mut self, text: &str) -> io::Result<()> {
-        let _lock = self.lock_session()?;
-        // `load_transcript_if_edited(when="between turns")`: an edit on disk wins, exactly as it does before a submit.
-        if let Some(client) = self.client.clone() {
-            let mut ctx = TurnCtx::new(
-                &mut self.store,
-                &mut self.meta,
-                &self.cfg,
-                &self.dir,
-                &mut self.notes,
-                &*client,
-            );
-            ctx.io.cancel = Some(self.control.token());
-            turn::adopt_edits(&mut ctx, "between turns").map_err(|failure| io::Error::other(failure.message))?;
-            turn::flush_notes(&mut ctx);
-            drop(ctx);
-            let item = client.user_parts(text, &[]);
-            self.push_user_item(item);
-        } else {
-            let item = turn::user_parts_message(text, &[]);
-            self.push_user_item(item);
-        }
-        journal_event(&self.dir, "user", json!({"text": text, "context_only": true}))?;
-        self.save_transcript_with_images(true)?;
-        // `if self.edited_pending: self.save_meta()` (0.2.0) — the message is part of the edit's tail now.
-        if self.store.edited_pending {
-            let t0 = self.t0();
-            save_meta(&self.dir, &mut self.meta, t0)?;
-        }
-        Ok(())
-    }
-
     /// `_append_user`'s `self._edit_tail.append(item)` half (`agent.Agent._append_user`, 0.2.0), for the paths that
     /// append a user message outside the turn loop (`submit`, `add_user_context`).
     fn push_user_item(&mut self, item: Value) {
@@ -1067,7 +976,7 @@ impl Agent {
     /// `cfg["tools"]` is memory only (see [`load_prompt`]): the estimator and the usage fingerprint read it, the
     /// request builders build their own list from the same `tool_specs`, and the session layer never writes it out.
     fn apply_user_input_tool(&mut self) {
-        if !self.interactive || self.user_input.is_none() {
+        if !crate::user_input::enabled(self) {
             return;
         }
         let Some(map) = self.cfg.as_object_mut() else { return };
@@ -1727,7 +1636,7 @@ pub(crate) fn log_line(dir: &Path, message: &str) {
 
 /// `time.strftime("%H:%M:%S")` for the log line. UTC is deliberate, as in `turn.rs`: a diagnostic aid does not
 /// justify a timezone database.
-fn clock_hms() -> String {
+pub(crate) fn clock_hms() -> String {
     let seconds = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())

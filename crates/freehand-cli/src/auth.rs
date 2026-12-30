@@ -18,18 +18,12 @@
 //!   `auth.lock`; a terminal refresh error clears the tokens and reports that `freehand login` is required.
 //! * `set_default_provider` belongs to settings (`session.py`), not to auth; `login <service>` saves the key and
 //!   leaves `config.json` alone. That difference is stated in the module docs, not silently papered over.
-//! * The `--port`, `--no-browser`, `--new-account` and `--default` flags upstream declares on `login` are not on
-//!   this build's `clap` surface yet (`main.rs` is another workstream's file); the library entry points carry the
-//!   same settings (`oauth::Deps::port`, `open_browser`, `new_account`), so wiring the flags is additive.
 //!
-//! `oauth.rs` is declared here rather than in `main.rs` so that `tests/credentials.rs`, which compiles this file on
-//! its own through `#[path]`, still sees a self-contained module tree.
-//! * `status` has no `--json` here because upstream has none: `cmd_status` never reads `args.json` (`cli.cmd_status`).
+//! The `login` port flags are carried by the library entry points; `oauth.rs` lives here so `tests/credentials.rs` sees a full tree.
+//! `status` has no `--json` here because upstream has none (`cli.cmd_status`).
 //!
-//! File permissions: `auth.json`, `host_id` and their temporary files are created `0600` and the directory `0700` on
-//! Unix. Windows has no mode bits — `chmod` there is a no-op — so the file inherits the profile directory's ACL and
-//! is additionally restricted to the current user with `icacls /inheritance:r /grant:r <user>:F`; a failed `icacls`
-//! is not fatal, because the profile directory is already user-private on a normal install.
+//! File permissions: `auth.json`, `host_id` and their temporary files are `0600` and the directory `0700` on Unix; on
+//! Windows the file inherits the profile ACL and is restricted to the current user with `icacls` (best effort).
 
 // `Store::at`, `has_login`, `host_id` and `resolve_api_key` are the rest of the ported `Store` API: the headless
 // run and the provider call layer are the callers that are still being written in parallel, and each of them is
@@ -341,14 +335,14 @@ impl Store {
 
     /// `_write_private` (`auth.Store._write_private`): private temp file, fsync, rename, `0600`.
     ///
-    /// The temporary name carries the process id exactly as upstream's does; a second process of the same pid is
-    /// impossible, so the lack of a random suffix costs nothing.
+    /// The temporary name carries the process and thread ids, as upstream's does (0.2.1); two threads of one process
+    /// writing at once must not share a temporary file.
     fn write_private(&self, path: &Path, text: &str) -> Result<(), AuthError> {
         let name = path
             .file_name()
             .map(|part| part.to_string_lossy().into_owned())
             .unwrap_or_else(|| "auth".to_string());
-        let tmp = path.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+        let tmp = path.with_file_name(private_temp_name(&name));
         let mut options = fs::OpenOptions::new();
         options.write(true).create(true).truncate(true);
         #[cfg(unix)]
@@ -371,6 +365,12 @@ impl Default for Store {
     fn default() -> Self {
         Store::new()
     }
+}
+
+/// `f".{name}.{pid}.{threading.get_ident()}.tmp"`: a per-thread temporary name beside the target file.
+fn private_temp_name(name: &str) -> String {
+    let thread = format!("{:?}", std::thread::current().id()).replace(['(', ')'], "");
+    format!(".{name}.{}.{thread}.tmp", std::process::id())
 }
 
 impl Store {

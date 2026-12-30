@@ -261,11 +261,6 @@ impl Credentials {
 /// The scope google-auth's service-account grant requests when none is set.
 const CLOUD_PLATFORM_SCOPE: &str = "https://www.googleapis.com/auth/cloud-platform";
 
-fn b64url(bytes: &[u8]) -> String {
-    use base64::Engine;
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
-}
-
 /// The DER inside a PKCS#8 `PRIVATE KEY` PEM (`google-auth`'s service-account key file).
 fn pem_der(pem: &str) -> Option<Vec<u8>> {
     use base64::Engine;
@@ -292,7 +287,7 @@ fn service_account_jwt(email: &str, private_key_pem: &str, token_uri: &str) -> R
         .duration_since(std::time::UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs())
         .unwrap_or(0);
-    let header = b64url(br#"{"alg":"RS256","typ":"JWT"}"#);
+    let header = crate::oauth::b64url(br#"{"alg":"RS256","typ":"JWT"}"#);
     let claims = serde_json::json!({
         "iss": email,
         "scope": CLOUD_PLATFORM_SCOPE,
@@ -305,7 +300,7 @@ fn service_account_jwt(email: &str, private_key_pem: &str, token_uri: &str) -> R
             "The Google Cloud service account claim could not be built: {error}"
         ))
     })?;
-    let signing_input = format!("{header}.{}", b64url(claims.as_bytes()));
+    let signing_input = format!("{header}.{}", crate::oauth::b64url(claims.as_bytes()));
     let mut signature = vec![0u8; key.public().modulus_len()];
     key.sign(
         &ring::signature::RSA_PKCS1_SHA256,
@@ -314,7 +309,7 @@ fn service_account_jwt(email: &str, private_key_pem: &str, token_uri: &str) -> R
         &mut signature,
     )
     .map_err(|error| GoogleError::Login(format!("The Google Cloud service account key could not sign: {error}")))?;
-    Ok(format!("{signing_input}.{}", b64url(&signature)))
+    Ok(format!("{signing_input}.{}", crate::oauth::b64url(&signature)))
 }
 
 /// `google.auth._client._handle_error_response`: the text a refused refresh is rendered with. Google's own client

@@ -28,7 +28,8 @@ pub struct Route {
     /// Calls allowed per local day; `None` means no limit.
     #[serde(default)]
     pub daily_budget: Option<u64>,
-    /// How long this route sleeps after a failed run.
+    /// How long this route sleeps after a failed run. A single-route run uses it directly; failover scales the
+    /// status-derived schedule by it (60 is the default base, 0 disables the cooldown).
     #[serde(default = "default_cooldown")]
     pub cooldown_s: u64,
 }
@@ -183,9 +184,29 @@ pub fn save_state(home: &Path, state: &RouterState) {
     let _ = try_save_state(home, state);
 }
 
+/// Where [`mutate_state_with`] takes its starting state from, once the lock is held.
+#[derive(Debug, Clone)]
+pub enum StateBase {
+    /// Read `extras-state.json` (the default, and what an ordinary update wants).
+    File,
+    /// Use the caller's state only when the file does not exist; a file written meanwhile still wins.
+    SeedIfMissing(RouterState),
+    /// Always use the caller's state: it holds changes a failed write left unsaved.
+    Force(RouterState),
+}
+
 /// Load, mutate and save the routing state under one cross-process lock (X B4/B5), so concurrent CLI/server
 /// writers cannot lose each other's counters or cooldown entries. Returns the updated state.
 pub fn mutate_state<F: FnOnce(&mut RouterState)>(home: &Path, f: F) -> Result<RouterState, String> {
+    mutate_state_with(home, StateBase::File, f).map(|(state, ())| state)
+}
+
+/// Like [`mutate_state`], but returns the closure's value too and accepts a caller base (R-2): the lock covers the
+/// whole read-check-write, so a budget check and its increment are one transaction.
+pub fn mutate_state_with<F, T>(home: &Path, base: StateBase, f: F) -> Result<(RouterState, T), String>
+where
+    F: FnOnce(&mut RouterState) -> T,
+{
     // F26: a failed lock acquisition or save must be reported, not silently turned into an unlocked or lost
     // update. Callers keep their previous in-memory state and may retry.
     let _guard = freehand_core::lock::acquire_ordered(
@@ -197,10 +218,20 @@ pub fn mutate_state<F: FnOnce(&mut RouterState)>(home: &Path, f: F) -> Result<Ro
         },
     )
     .map_err(|error| format!("cannot lock {}: {error}", state_lock_path(home).display()))?;
-    let mut state = load_state(home);
-    f(&mut state);
+    let mut state = match base {
+        StateBase::File => load_state(home),
+        StateBase::SeedIfMissing(seed) => {
+            if state_path(home).exists() {
+                load_state(home)
+            } else {
+                seed
+            }
+        }
+        StateBase::Force(state) => state,
+    };
+    let value = f(&mut state);
     try_save_state(home, &state)?;
-    Ok(state)
+    Ok((state, value))
 }
 
 impl RouterState {
@@ -285,7 +316,7 @@ impl RouterState {
         let cool = class == crate::classify::FailureClass::Switch
             || entry.consecutive_failures >= crate::classify::RETRY_FAILURES_BEFORE_COOLDOWN;
         if cool {
-            let until = now_unix.saturating_add(crate::classify::cooldown_secs(class, status));
+            let until = now_unix.saturating_add(crate::classify::cooldown_secs_for(route.cooldown_s, class, status));
             entry.cooldown_until = entry.cooldown_until.max(until);
             entry.consecutive_failures = 0;
         }
@@ -402,5 +433,73 @@ mod tests {
         let e = &state.routes["a"];
         assert_eq!((e.ok, e.fail, e.consecutive_failures), (1, 1, 0));
         assert!(e.last_error.is_empty());
+    }
+
+    #[test]
+    fn failover_cooldown_uses_the_routes_configured_cooldown_s() {
+        let mut tuned = route("a");
+        tuned.cooldown_s = 120;
+        let mut state = RouterState::default();
+        state.note_failure(&tuned, 2_000, FailureClass::Switch, 401, None);
+        assert_eq!(
+            state.routes["a"].cooldown_until,
+            2_000 + 3600,
+            "1800s at the default base, doubled"
+        );
+        let mut disabled = route("a");
+        disabled.cooldown_s = 0;
+        let mut state = RouterState::default();
+        state.note_failure(&disabled, 2_000, FailureClass::Retry, 429, None);
+        state.note_failure(&disabled, 2_001, FailureClass::Retry, 429, None);
+        assert_eq!(state.routes["a"].cooldown_until, 2_001);
+        assert_eq!(
+            state.routes["a"].cooldown_until, 2_001,
+            "cooldown_s=0 disables the wait instead of ignoring the setting"
+        );
+    }
+
+    #[test]
+    fn mutate_state_with_covers_check_and_write_in_one_transaction() {
+        let dir = std::env::temp_dir().join(format!("fh-routing-atomic-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let mut a = route("a");
+        a.daily_budget = Some(1);
+        let cfg = crate::config::Extras {
+            setup_version: 1,
+            default_route: Some("a".into()),
+            routes: vec![a.clone()],
+            approval: Approval::default(),
+        };
+        let barrier = std::sync::Arc::new(std::sync::Barrier::new(6));
+        let handles: Vec<_> = (0..6)
+            .map(|_| {
+                let dir = dir.clone();
+                let cfg = cfg.clone();
+                let barrier = std::sync::Arc::clone(&barrier);
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    mutate_state_with(&dir, StateBase::File, |state| {
+                        let picked = crate::router::ordered_available(&cfg, state, 1_000, |_| true);
+                        match picked.first() {
+                            Some(route) => {
+                                state.begin_attempt(route, 1_000);
+                                true
+                            }
+                            None => false,
+                        }
+                    })
+                    .unwrap()
+                    .1
+                })
+            })
+            .collect();
+        let admitted = handles
+            .into_iter()
+            .map(|handle| handle.join().unwrap())
+            .filter(|admitted| *admitted)
+            .count();
+        assert_eq!(admitted, 1, "a budget of one admits exactly one attempt");
+        assert_eq!(load_state(&dir).calls_today("a", 1_000), 1);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

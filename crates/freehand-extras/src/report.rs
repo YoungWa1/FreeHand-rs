@@ -38,6 +38,50 @@ fn auth_keys(home: &Path) -> (serde_json::Map<String, Value>, Option<String>) {
     }
 }
 
+/// Summarize the core's `config.json` (0.2.1 adds `request_user_input`, `auto_update`/`update_check` and
+/// `custom_context`). The file is validated but never rewritten, and `custom_context` is never echoed because it
+/// may contain private instructions.
+fn config_settings(home: &Path) -> Result<String, String> {
+    let path = home.join("config.json");
+    let text = match std::fs::read_to_string(&path) {
+        Ok(text) => text,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok("config.json：未创建（使用核心默认值）".to_string());
+        }
+        Err(error) => return Err(format!("{} cannot be read ({error})", path.display())),
+    };
+    let value: Value =
+        serde_json::from_str(&text).map_err(|error| format!("{} is not valid JSON ({error})", path.display()))?;
+    let Some(map) = value.as_object() else {
+        return Err(format!("{} is not a JSON object", path.display()));
+    };
+    let bool_text = |key: &str| {
+        map.get(key).map(|value| match value.as_bool() {
+            Some(flag) => format!("{key}={flag}"),
+            None => format!("{key}=非布尔值"),
+        })
+    };
+    let mut parts = Vec::new();
+    for key in ["request_user_input", "auto_update", "update_check"] {
+        if let Some(text) = bool_text(key) {
+            parts.push(text);
+        }
+    }
+    if let Some(value) = map.get("custom_context") {
+        let state = match value.as_str() {
+            Some(text) if !text.trim().is_empty() => "已设置",
+            Some(_) => "空",
+            None => "非字符串",
+        };
+        parts.push(format!("custom_context={state}"));
+    }
+    Ok(if parts.is_empty() {
+        "config.json：可读".to_string()
+    } else {
+        format!("config.json：可读（{}）", parts.join("，"))
+    })
+}
+
 fn key_available(env_name: &str, keys: &serde_json::Map<String, Value>) -> bool {
     if env_name.is_empty() {
         return true; // a local / keyless endpoint
@@ -92,6 +136,15 @@ pub fn doctor(home: &Path, out: &mut dyn Write) -> bool {
         freehand_core::PRODUCT_VERSION,
         freehand_core::APP_VERSION
     );
+    match config_settings(home) {
+        Ok(summary) => {
+            let _ = writeln!(out, "  {summary}");
+        }
+        Err(error) => {
+            let _ = writeln!(out, "  [x] {error}");
+            ok = false;
+        }
+    }
     let extras = match config::load(home) {
         Ok(extras) => extras,
         Err(error) => {

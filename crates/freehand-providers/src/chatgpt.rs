@@ -136,6 +136,20 @@ pub fn read_document(auth_json: &Path) -> Result<Value, Error> {
     Ok(data)
 }
 
+/// The temporary name for one writer (`auth.Store._write_private`, 0.2.1): pid plus a thread-specific tag.
+fn save_temporary_path(auth_json: &Path) -> PathBuf {
+    static NEXT_THREAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    thread_local! {
+        static THREAD_TAG: u64 = NEXT_THREAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    }
+    let name = auth_json
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "auth.json".to_string());
+    let thread = THREAD_TAG.with(|tag| *tag);
+    auth_json.with_file_name(format!(".{name}.{}.{thread}.tmp", std::process::id()))
+}
+
 /// `Store.save`: Python's `indent=1` bytes through a sibling temporary file.
 fn save_document(auth_json: &Path, data: &Value) -> Result<(), Error> {
     if let Some(parent) = auth_json.parent() {
@@ -153,11 +167,7 @@ fn save_document(auth_json: &Path, data: &Value) -> Result<(), Error> {
     let mut stored = data.clone();
     freehand_core::secrets::protect_for_save(&mut stored, Some(auth_json)).map_err(Error::Auth)?;
     let text = freehand_core::jsonpy::dumps_indent_ascii(&stored);
-    let name = auth_json
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "auth.json".to_string());
-    let temp = auth_json.with_file_name(format!(".{name}.{}.tmp", std::process::id()));
+    let temp = save_temporary_path(auth_json);
     let mut file = std::fs::File::create(&temp)
         .map_err(|error| Error::Auth(format!("{} cannot be written ({error}).", temp.display())))?;
     use std::io::Write;
@@ -400,27 +410,13 @@ fn utc_stamp(now: f64) -> String {
     let seconds = now.max(0.0) as u64;
     let days = seconds / 86_400;
     let rest = seconds % 86_400;
-    let (year, month, day) = civil_from_days(days as i64);
+    let (year, month, day) = freehand_core::civil::civil_from_days(days as i64);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
         rest / 3600,
         (rest % 3600) / 60,
         rest % 60
     )
-}
-
-/// Howard Hinnant's `civil_from_days`: 1970-01-01 is day 0.
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = z - era * 146_097;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 #[cfg(test)]
@@ -457,6 +453,22 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir.join("auth.json")
+    }
+
+    #[test]
+    fn concurrent_writers_get_thread_specific_temporary_names() {
+        let path = std::path::PathBuf::from("home").join("auth.json");
+        let main = save_temporary_path(&path);
+        let child_path = path.clone();
+        let child = std::thread::spawn(move || save_temporary_path(&child_path))
+            .join()
+            .expect("worker finishes");
+        assert_ne!(main, child);
+        let prefix = format!(".auth.json.{}.", std::process::id());
+        assert!(main.file_name().unwrap().to_string_lossy().starts_with(&prefix));
+        assert!(child.file_name().unwrap().to_string_lossy().starts_with(&prefix));
+        assert!(main.file_name().unwrap().to_string_lossy().ends_with(".tmp"));
+        assert!(child.file_name().unwrap().to_string_lossy().ends_with(".tmp"));
     }
 
     fn write_login(path: &Path, expires_at: f64, plan: bool) {

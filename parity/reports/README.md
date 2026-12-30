@@ -1,10 +1,10 @@
 # parity 证据与复跑口径
 
-本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-28）如下**。
+本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-30）如下**。
 
-> **0.2.0 重录已完成（2026-12-28）**：`parity/reports/parity-0.2.0-2026-12-28.json` 为最新报告（上游 0.2.0 / tree `324c0af983edcd77…`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 等于 `E:/fh-target/release/freehand.exe` 的 SHA-256，`source.git_commit` 为构建时的 HEAD）。`parity/baselines` 的 124 条均已按 0.2.0 重录（`source.lock.version=0.2.0`）。`A-M9-06` 恢复 auto-pass，验收汇总 46 实判 / 73 existence / 0 manual / 0 auto-fail。
+> **0.2.1 重录已完成（2026-12-30）**：`parity/reports/parity-0.2.1-2026-12-30.json` 为最新报告（上游 0.2.1 / tree `39d18259fe87ff09…`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 为工作树 0.2.1 debug `freehand.exe` 的 SHA-256）。`parity/baselines` 的 124 条均已按 0.2.1 重录（`source.lock.version=0.2.1`）。`A-M9-06` 恢复 auto-pass，验收汇总 46 实判 / 73 existence / 0 manual / 0 auto-fail。
 >
-> 重录环境、修复的移植缺口与归一化步骤见下方「0.2.0 重录环境与归一化（2026-12-28）」。
+> **0.2.0 重录已完成（2026-12-28）**：`parity/reports/parity-0.2.0-2026-12-28.json`（上游 0.2.0 / tree `324c0af983edcd77…`，124/124）作为历史记录保留。重录环境与归一化见下方「0.2.0 重录环境与归一化（2026-12-28）」。
 
 ## 现有报告
 
@@ -13,15 +13,27 @@
 | `parity-0.1.3-2026-12-08.json`、`parity-0.1.3-2026-12-09.json` | 0.1.3 | 历史（124/124 通过） |
 | `parity-0.1.4-2026-12-09.json`、`parity-0.1.4-2026-12-11.json` | 0.1.4 | 历史 |
 | `parity-0.1.5-2026-12-11.json` | 0.1.5 | 历史（缺可校验来源字段） |
-| **`parity-0.2.0-2026-12-28.json`** | **0.2.0** | **最新；Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；含 `generated_at`、`upstream.version=0.2.0`、`upstream.tree_sha256`（与 `UPSTREAM.lock` 一致）、`source_digest`（构建二进制 SHA256）** |
-| `parity-0.1.6-2026-12-21.json` | 0.1.6 | 历史（124/124 通过；来源与 0.2.0 锁不匹配后曾使 A-M9-06 回退 manual，2026-12-28 已被 0.2.0 报告取代） |
+| **`parity-0.2.1-2026-12-30.json`** | **0.2.1** | **最新；Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；含 `generated_at`、`upstream.version=0.2.1`、`upstream.tree_sha256`（与 `UPSTREAM.lock` 一致）、`source_digest`（工作树 debug 二进制 SHA256）** |
+| `parity-0.2.0-2026-12-28.json` | 0.2.0 | 历史（124/124；来源与 0.2.1 锁不匹配后由 0.2.1 报告取代） |
+| `parity-0.1.6-2026-12-21.json` | 0.1.6 | 历史（124/124 通过） |
 
-`parity/baselines` 的 124 条 `record.json` 均已按 `UPSTREAM.lock` 0.2.0 重录（`source.lock.version=0.2.0`）；构建号在比较时被归一化为占位 `0.1.4`（见下）。
+`parity/baselines` 的 124 条 `record.json` 均已按 `UPSTREAM.lock` 0.2.1 重录（`source.lock.version=0.2.1`）。
+
+## 0.2.1 重录环境与归一化（2026-12-30）
+
+- **上游与解释器**：`E:\Agent\FreeHand\FreeHand-0.2.1`；解释器 `E:\Agent\FreeHand\.venv\Scripts\python.exe`（**Python 3.13.9**）。不要用 Python 3.15：它把 argparse 的 invalid-choice 列表改成带单引号，会使 `cli-effort-invalid` / `cli-provider-invalid` 与 Rust 的 Python 3.13 兼容错误文案产生假漂移。
+- **台架**：从 git 历史 `d7c65f9` 恢复 `tools/parity.py` 与 `tools/parity/` 到临时工作根（`E:\Agent\fh-parity-021`），复制 `parity/{cases,baselines}` 与 `UPSTREAM.lock`；`FREEHAND_UPSTREAM` 指向上游 0.2.1、`PARITY_UPSTREAM_PYTHON` 指向上述 Python、`PARITY_RUST_BIN` 指向本机 0.2.1 `freehand.exe`。
+- **临时目录**：台架 `util.clean_env` 把子进程 `TMP`/`TEMP` 指向本机可写临时目录（Git Bash 导出的 `TMP=/tmp` 会让原生进程解析到不可写盘根）。
+- **归一化（0.2.0 已有，0.2.1 继续适用）**：`index.html` 的 `FreeHand-rs` 产品名还原为 `Freehand` 并去掉本地新增的 `sessions-panel.js`/`transcript.js` 脚本行（HTML 字节比较先做归一化再取摘要）；设置 JSON 忽略 `context_prompt`；凭据列表忽略本地 `opencode-go` 预设；CSP 的 `frame-src` 顺序与追加的精确预览端口归一回上游顺序。
+- **0.2.1 新增归一化/稳定性**：快照 commit id 每次随机（uuid 消息）→ `commit`/`to` 归一为 `<COMMIT>`；`session-py2rs-crash` 的台架 `_run_until_tool_call` 等 journal 出现 `tool_call` **且** `transcript.json` 已写入 `tool_calls` 后再杀进程，消除崩溃 seed 的时序抖动。
+- **复跑**：`tools/parity.py --update-baselines --all` 重录基线，再 `tools/parity.py --json --all > report.json`（本次 124/124，0 fail / 0 drift）；报告补 `upstream`（取自 `UPSTREAM.lock`）、`source`（二进制路径/SHA256/`git_commit`）与 `source_digest` 后入库，并 `freehand-gates guard --record` 重录语料守卫清单。
 
 ## 0.2.0 重录环境与归一化（2026-12-28）
 
-- **上游与解释器**：`E:AgentFreeHandFreeHand-0.2.0`（CHANGELOG 声明已原生支持 Windows 运行）；`E:AgentFreeHand.venv` 被修复为可用的 Python 3.13.9（复制 `%LOCALAPPDATA%untime-mediumpy-embed` 并修改 `python313._pth` 指向 `.venvLibsite-packages` 与上游 `src`，通过 get-pip.py 安装 `prompt_toolkit`、`rich`、`anthropic`、`pillow`；另在 `.venvScripts` 放置可用的 `python.exe` 与 `python313._pth`）。
-- **台架**：从 git 历史 `d7c65f9` 恢复 `tools/parity.py` 与 `tools/parity/` 到临时工作根（`E:Agenth-parity-020`），复制 `parity/{cases,baselines}` 与 `UPSTREAM.lock`；`FREEHAND_UPSTREAM` 指向上游 0.2.0、`PARITY_UPSTREAM_PYTHON` 指向 `.venvScriptspython.exe`、`PARITY_RUST_BIN` 指向 `E:h-targeteleasereehand.exe`。
+- **上游与解释器**：`E:AgentFreeHandFreeHand-0.2.0`（CHANGELOG 声明已原生支持 Windows 运行）；`E:AgentFreeHand.venv` 被修复为可用的 Python 3.13.9（复制 `%LOCALAPPDATA%
+untime-mediumpy-embed` 并修改 `python313._pth` 指向 `.venvLibsite-packages` 与上游 `src`，通过 get-pip.py 安装 `prompt_toolkit`、`rich`、`anthropic`、`pillow`；另在 `.venvScripts` 放置可用的 `python.exe` 与 `python313._pth`）。
+- **台架**：从 git 历史 `d7c65f9` 恢复 `tools/parity.py` 与 `tools/parity/` 到临时工作根（`E:Agenth-parity-020`），复制 `parity/{cases,baselines}` 与 `UPSTREAM.lock`；`FREEHAND_UPSTREAM` 指向上游 0.2.0、`PARITY_UPSTREAM_PYTHON` 指向 `.venvScriptspython.exe`、`PARITY_RUST_BIN` 指向 `E:h-target
+eleasereehand.exe`。
 - **临时目录**：Git Bash 导出的 `TMP=/tmp` 会让原生 Rust 进程把临时目录解析到不可写的盘根，`freehand check` 的会话创建与自动标题因此失败；台架 `util.clean_env` 现为子进程设置可写的本机临时目录。
 - **归一化（已登记的本地补丁）**：构建号折叠（`0.1.6.x`/`0.2.0.x` → 占位 `0.1.4`）；`index.html` 的 `FreeHand-rs` 产品名还原为 `Freehand` 并忽略本地新增的 `insert-mode` 按钮与 `sessions-panel.js`/`transcript.js` 脚本行；设置 JSON 忽略 `context_prompt` 扩展；凭据列表忽略本地 `opencode-go` 预设；CSP 的 `frame-src` 顺序与追加的精确预览端口归一为上游形式。
 - **重录时补上的 3 处移植等价缺口**：CLI 全局 `--effort` 增加 `persistent` 档位（含 usage 与 choices 文本）、`TICKET_TTL_S` 600 → 1800、导出 HTML 样式表 `@media` 行后补回空行；相关测试、导出夹具与验收门禁期望同步。

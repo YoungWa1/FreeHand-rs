@@ -293,9 +293,21 @@ async fn static_manifest_is_served_whole_and_nothing_else_is() {
 
     // 24 addresses in 0.1.4: `index.html` is served at `/`, 23 files keep their names (auth.js is new);
     // 25 since `sessions-panel.js` (the sidebar section split out of `app.js`) joined the page;
-    // 26 since `transcript.js` (the typed view/event reducer split) joined as a local addition.
-    assert_eq!(expected.len(), 26);
+    // 26 since `transcript.js` (the typed view/event reducer split) joined as a local addition;
+    // 40 in 0.2.1: 14 `locale-*.js` language packs joined the page. They are kept in `LANGUAGE_PACKS`
+    // (`StaticFiles::language_packs`), not in `STATIC`, so the page table itself stays at 26.
+    assert_eq!(expected.len(), 40);
+    let packs: Vec<&String> = expected
+        .iter()
+        .map(|(address, _, _)| address)
+        .filter(|address| address.starts_with("/locale-") && address.ends_with(".js"))
+        .collect();
+    assert_eq!(packs.len(), 14);
     assert_eq!(hub.static_files.len(), 26);
+    assert_eq!(hub.static_files.language_packs().count(), 14);
+    for pack in &packs {
+        assert!(hub.static_files.language_pack(pack).is_some(), "{pack}");
+    }
 
     for (address, path, ctype) in &expected {
         let response = send(&app, signed(Method::GET, address, &hub)).await;

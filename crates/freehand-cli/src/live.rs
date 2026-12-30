@@ -12,13 +12,6 @@
 //! footer reads live in [`Shared`] behind a short-lived mutex, because the footer is drawn on every tick and must
 //! never wait for a turn.
 //!
-//! # Known gaps (honest list, not aspirations)
-//!
-//! * Tool output is printed as it ends; there is no animated spinner or context-edit stage (`meter.Slam`) — the
-//!   renderer has the folding and the footer bar but not the animation (`docs/06-impl-tui.md` §5).
-//! * A trusted-folder prompt and `--resume` without an id use a text list rather than the arrow-key picker; the
-//!   picker itself is wired (`ask.rs`) and the remaining command surfaces use it.
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver};
@@ -82,12 +75,16 @@ pub struct Shared {
     pub status: String,
     /// The user's status-line command (`hooks.StatusLineCommand`); shared by the session and the turn.
     pub status_cmd: Option<StatusLineCommand>,
+    /// The session's question box and the queue its answers travel through (`questions.Questions`, 0.2.1).
+    pub questions: Arc<freehand_agent::questions::Questions>,
+    pub answer_outbox: Arc<Mutex<std::collections::VecDeque<String>>>,
 }
 
 impl Shared {
     fn new(dir: PathBuf, cwd: PathBuf, cfg: Map<String, Value>) -> Shared {
         let settings = read_settings();
         let meta = read_meta(&dir);
+        let (questions, answer_outbox) = question_box::bridge();
         let mut shared = Shared {
             model: string_field(&cfg, "model"),
             effort: string_field(&cfg, "reasoning_effort"),
@@ -124,6 +121,8 @@ impl Shared {
             t0: None,
             status: "idle".to_string(),
             status_cmd: None,
+            questions,
+            answer_outbox,
         };
         if !meta.is_null() {
             shared.apply_meta(&meta);
@@ -244,7 +243,7 @@ impl LiveSession {
             .into_iter()
             .filter(|session| same_path(&session.meta.cwd, &cwd))
             .filter(|session| session.meta.interactive)
-            .map(|session| (session.meta.updated, session))
+            .map(|session| (session.meta.asked, session))
             .collect();
         rows.sort_by(|a, b| b.0.total_cmp(&a.0));
         rows.into_iter()
@@ -668,6 +667,12 @@ async fn run_turn_async(
     shared: Arc<Mutex<Shared>>,
 ) {
     let started = Instant::now();
+    let questions = shared
+        .lock()
+        .unwrap_or_else(|error| error.into_inner())
+        .questions
+        .clone();
+    let mut questions_turn = question_box::TurnGuard::new(questions.clone());
     let mut agent = match Agent::open(&dir, Value::Object(cfg.clone())) {
         Ok(mut agent) => {
             // `ui.Interactive.open`: a failed sign-in is fixed from this interface, without leaving.
@@ -682,6 +687,8 @@ async fn run_turn_async(
     };
     agent.headless = false;
     agent.control = control.clone();
+    agent.install_user_input(questions);
+    question_box::apply_conversation_settings(&mut agent);
     // `ui.Interactive.__init__`: the interactive session attaches the person's hooks when it opens.
     agent.attach_hooks(&paths::home().join("config.json"), &cwd);
     // The message is submitted below, so this is an interactive turn, not a headless run reading `task.md`.
@@ -727,7 +734,7 @@ async fn run_turn_async(
     // opens even when the snapshot fails, so a broken repository cannot deadlock the bash tool.
     // `ui.Interactive.wait`: the first message of a session carries the `<context>` block. Checked before the snapshot
     // gate so the gate's label is the person's own text, as upstream's is.
-    let text = first_message(&shared, &cwd, &text);
+    let text = question_box::first_message(&shared, &cwd, &text);
     let snapshot_items = agent.store.items.len();
     let (snapshot_gate, snapshot_commit) = snapshot_gate(&dir, &text, snapshot_items, wall_secs());
     agent.tools_gate = Some(Arc::clone(&snapshot_gate));
@@ -798,11 +805,11 @@ async fn run_turn_async(
         shared.apply_meta(&agent.meta);
         shared.started = None;
     }
-    let shown = if matches!(status, "replied" | "done") {
-        String::new()
-    } else {
-        summary
-    };
+    let completed = matches!(status, "replied" | "done");
+    if completed {
+        questions_turn.succeeded();
+    }
+    let shown = if completed { String::new() } else { summary };
     notify_turn(elapsed, status);
     let _ = sender.send(json!({
         "type": "turn_end",
@@ -1063,21 +1070,7 @@ pub fn close_status_line(shared: &Arc<Mutex<Shared>>) {
     }
 }
 
-/// `ui.Interactive.start_turn`: on a session with no conversation yet the first message is the context block plus the text.
-fn first_message(shared: &Arc<Mutex<Shared>>, cwd: &Path, text: &str) -> String {
-    let fresh = {
-        let mut shared = shared.lock().unwrap_or_else(|error| error.into_inner());
-        let fresh = shared.fresh;
-        shared.fresh = false;
-        fresh
-    };
-    if !fresh {
-        return text.to_string();
-    }
-    let trusted = crate::headless::trust(&crate::headless::load_settings(), cwd) == Some(true);
-    format!("{}{}", crate::headless::context_block(cwd, 40_000, trusted), text)
-}
-
+mod question_box;
 mod wire;
 pub(crate) use wire::*;
 mod utils;
@@ -1213,6 +1206,7 @@ pub fn open(
     let live = live(&dir, cwd, cfg, fresh);
     live.session.set_width(size.0);
     let mut app = freehand_tui::app::App::with_parts(size.0, size.1, mode, Box::new(live.session), Box::new(live.turn));
+    question_box::attach(&mut app, &live.shared);
     // `ui.Interactive.run`: the release notice comes before the first prompt, and today's check starts in the
     // background. Only this interactive entry calls it; a `-p` run never does (`updates`).
     if let Some(line) = crate::updates::notice(&settings, &paths::home(), freehand_core::PRODUCT_VERSION) {

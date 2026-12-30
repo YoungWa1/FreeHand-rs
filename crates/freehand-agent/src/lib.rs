@@ -23,6 +23,7 @@ pub mod statusline;
 pub mod subtask;
 pub mod transcript;
 pub mod turn;
+pub mod user_input;
 
 pub use transcript::{save_transcript, write_json, TranscriptStore};
 

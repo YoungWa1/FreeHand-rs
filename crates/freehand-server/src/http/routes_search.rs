@@ -53,12 +53,8 @@ use crate::hub::Hub;
 pub const FILES_MAX: usize = 20_000;
 /// `hits[:30]` (`server.IMAGE_MAX`): what the `@` menu shows.
 pub const FILES_SHOWN: usize = 30;
-/// `Hub.search(q, limit=40)` (`server.Hub.search`).
-pub const SEARCH_LIMIT: usize = 40;
 /// `q = str(query.get("q") or "")[:200]` (`server.Hub.search`), in characters.
 pub const Q_MAX: usize = 200;
-/// `found_projects(...)[:10]` (`server.Hub.search`).
-pub const PROJECTS_SHOWN: usize = 10;
 /// `PAGE_COMMANDS` (`server.PAGE_COMMANDS`): the page's own slash commands, which a file or skill may not take over.
 /// 0.2.0 adds `add-dir` and `remove-dir` (`session.set_additional_directory`'s two commands).
 pub const PAGE_COMMANDS: [&str; 19] = [
@@ -101,17 +97,15 @@ pub(crate) async fn g_archived(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: 
         Some(query.get("path").cloned().unwrap_or_default())
     };
     let hub = Arc::clone(&hub);
-    // `listed_sessions` walks every session folder (X D8).
+    // 0.2.1: `hub.listed_sessions(include)` reads the sidebar index, filtering archived interactive sessions of
+    // this project before any details are read (blocking disk work, X D8).
     let hits = blocking::run(move || {
-        let found = control::listed_sessions(&hub.sessions_root());
+        let found = crate::http::routes_projects::found_sessions(&hub, &|info| {
+            truthy(info.get("interactive")) && truthy(info.get("archived")) && control::project_path(info) == project
+        });
         let controllers = hub.controller_snapshot();
         let hits = found
             .iter()
-            .filter(|info| {
-                truthy(info.get("archived"))
-                    && truthy(info.get("interactive"))
-                    && control::project_path(info).as_deref() == project.as_deref()
-            })
             .map(|info| control::row(info, &controllers))
             .collect::<Vec<Value>>();
         Ok::<_, RouteError>(hits)
@@ -478,246 +472,32 @@ fn without_front_matter(text: &str) -> String {
 
 // ---- G12: search --------------------------------------------------------------------------------------------------
 
-/// `GET /api/search?q=` (`server.Hub.projects`): sessions whose name, project or conversation has `q`, and the
-/// projects whose folder name has it. `q` is cut to 200 characters *before* either search runs.
+/// `GET /api/search?q=` (`server.Handler.get`, `server.Hub.search_results`, 0.2.1): sessions whose name, project or
+/// conversation has `q`, and the projects whose displayed or folder name has it. `q` is cut to 200 characters
+/// *before* either search runs.
 pub(crate) async fn g_search(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri) -> Result<Response, RouteError> {
     let query = crate::server::query_first(&uri);
     let q = truncate(query.get("q").map(String::as_str).unwrap_or(""), Q_MAX);
     let location = query_location(&hub, &query)?;
-    // Both walks read journals and run `git rev-parse` for project identity; on a big folder that is seconds of
-    // blocking work, and doing it on the reactor would stall every other request.
+    // Reading the matching journals is blocking work, not reactor work.
     let worker = Arc::clone(&hub);
     let needle = q.clone();
-    let (hits, projects) = blocking::run(move || {
-        let hits = search(&worker, &needle);
-        let projects = found_projects(&worker, &needle, location.as_deref());
-        Ok::<_, RouteError>((hits, projects))
+    let body = blocking::run(move || {
+        let snapshot = if needle.trim().is_empty() {
+            control::SearchSnapshot::default()
+        } else {
+            // 0.2.1: the hub's own SQLite projection of `session_search.py`; one SearchIndex per hub
+            // lifetime, so it stays bound to this hub's sessions and summaries.
+            worker.search_snapshot(
+                &needle.trim().to_lowercase(),
+                freehand_session::session_search::DEFAULT_LIMIT,
+                &|| false,
+            )
+        };
+        Ok::<_, RouteError>(worker.search_results(&needle, location.as_deref(), &snapshot))
     })
-    .await
-    .map_err(|_| reply::unexpected_error("the search worker failed"))?;
-    Ok(reply::json(
-        StatusCode::OK,
-        json!({ "hits": hits, "projects": projects }),
-    ))
-}
-
-/// `Hub.search` (`server.Hub.search`): newest first, with the line the match is in. A session archived out of the
-/// sidebar is found here too, and says so in its `archived` flag.
-fn search(hub: &Hub, q: &str) -> Vec<Value> {
-    let needle = q.trim().to_lowercase();
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let controllers = hub.controller_snapshot();
-    let mut hits: Vec<Value> = Vec::new();
-    for info in control::listed_sessions(&hub.sessions_root()) {
-        if !(truthy(info.get("interactive")) && truthy(info.get("cwd"))) {
-            continue;
-        }
-        let title = info.get("title").and_then(Value::as_str).unwrap_or("").to_lowercase();
-        let project = control::row(&info, &controllers)
-            .get("project")
-            .and_then(Value::as_str)
-            .unwrap_or("")
-            .to_lowercase();
-        let mut line = String::new();
-        if !title.contains(&needle) && !project.contains(&needle) {
-            // Most sessions are passed over without parsing: the journal is checked as one string first.
-            let dir = hub
-                .sessions_root()
-                .join(info.get("id").and_then(Value::as_str).unwrap_or(""));
-            let raw = match fs::read(freehand_session::paths::journal_jsonl(&dir)) {
-                Ok(bytes) => String::from_utf8_lossy(&bytes).into_owned(),
-                Err(_) => continue,
-            };
-            if !raw.to_lowercase().contains(&needle) {
-                continue;
-            }
-            let Some(found) = first_matching_line(&dir, &needle) else {
-                continue;
-            };
-            line = excerpt(&found, &needle);
-        }
-        let mut row = control::row(&info, &controllers);
-        row["line"] = Value::String(line);
-        hits.push(row);
-        if hits.len() >= SEARCH_LIMIT {
-            break;
-        }
-    }
-    hits
-}
-
-/// The first line of the person's messages and the replies that has *needle* in it, stripped
-/// (`server.Hub.search`).
-fn first_matching_line(dir: &Path, needle: &str) -> Option<String> {
-    for (_, text) in timeline_texts(dir) {
-        for line in text.lines() {
-            if line.to_lowercase().contains(needle) {
-                let stripped = line.trim();
-                return Some(stripped.to_string());
-            }
-        }
-    }
-    None
-}
-
-/// The window around the match (`server.Hub.row`): `"…"` when the match is past 40 characters, then 40 before
-/// and 80 from it — in characters, as Python's string slicing is.
-fn excerpt(line: &str, needle: &str) -> String {
-    // Map each lowered character back to its original index (X D14): a character whose lowercase expands to several
-    // chars (İ -> i + combining dot) made the lowered index point at the wrong place in the original line.
-    let mut lower = String::new();
-    let mut map: Vec<usize> = Vec::new();
-    for (index, ch) in line.chars().enumerate() {
-        for lowered in ch.to_lowercase() {
-            lower.push(lowered);
-            map.push(index);
-        }
-    }
-    let needle_lower: String = needle.chars().flat_map(|ch| ch.to_lowercase()).collect();
-    let at_lower = char_index_of(&lower, &needle_lower).unwrap_or(0);
-    let at = map.get(at_lower).copied().unwrap_or(0);
-    let chars: Vec<char> = line.chars().collect();
-    let start = at.saturating_sub(40);
-    let end = (at + 80).min(chars.len());
-    let mut out = String::new();
-    if at > 40 {
-        out.push('…');
-    }
-    out.extend(chars[start.min(chars.len())..end].iter());
-    out
-}
-
-/// The character index of *needle* in *haystack*, both lowercase.
-fn char_index_of(haystack: &str, needle: &str) -> Option<usize> {
-    let hay: Vec<char> = haystack.chars().collect();
-    let find: Vec<char> = needle.chars().collect();
-    if find.is_empty() || find.len() > hay.len() {
-        return None;
-    }
-    (0..=hay.len() - find.len()).find(|&start| hay[start..start + find.len()] == find[..])
-}
-
-/// `export.timeline` cut to what search reads: the `user` and `assistant` texts, in order, with a rewind taking back
-/// everything from the message it went back before (`export.timeline, 104-163`).
-fn timeline_texts(dir: &Path) -> Vec<(bool, String)> {
-    let raw = fs::read(freehand_session::paths::journal_jsonl(dir)).unwrap_or_default();
-    let text = String::from_utf8_lossy(&raw).into_owned();
-    let known = known_assistant_texts(dir);
-    let mut out: Vec<(bool, String, bool)> = Vec::new();
-    for line in text.lines() {
-        let Ok(event) = serde_json::from_str::<Value>(line) else {
-            continue;
-        };
-        match event.get("kind").and_then(Value::as_str) {
-            Some("user") => {
-                if truthy(event.get("context_only")) {
-                    continue; // `shared`, not a message the person wrote
-                }
-                let body = event.get("text").and_then(Value::as_str).unwrap_or("");
-                out.push((true, user_text(body), truthy(event.get("queued"))));
-            }
-            Some("assistant") => {
-                let body = event.get("text").and_then(Value::as_str).unwrap_or("");
-                let whole = if body.chars().count() == OLD_TEXT_CUT {
-                    known.get(&format!("text:{body}")).cloned()
-                } else {
-                    None
-                };
-                out.push((false, whole.unwrap_or_else(|| body.to_string()), false));
-            }
-            Some("rewind") => {
-                let starts: Vec<usize> = out
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| entry.0 && !entry.2)
-                    .map(|(index, _)| index)
-                    .collect();
-                let n = event.get("users").and_then(Value::as_u64).unwrap_or(0) as usize;
-                let cut = if n < starts.len() { starts[n] } else { out.len() };
-                out.truncate(cut);
-            }
-            _ => {}
-        }
-    }
-    out.into_iter().map(|(is_user, text, _)| (is_user, text)).collect()
-}
-
-/// `OLD_TEXT_CUT` (`export.OLD_TEXT_CUT`): before 0.1 the journal kept this many characters of a reply.
-const OLD_TEXT_CUT: usize = 4000;
-
-/// `export._known_calls`, text part (`export.OLD_TEXT_CUT`): replies still in `transcript.json`, keyed the way the old
-/// journal cut them, so a 4000-character entry can be restored whole.
-fn known_assistant_texts(dir: &Path) -> HashMap<String, String> {
-    let mut out = HashMap::new();
-    let Ok(raw) = fs::read(freehand_session::paths::transcript_json(dir)) else {
-        return out;
-    };
-    let Ok(data) = serde_json::from_slice::<Value>(&raw) else {
-        return out;
-    };
-    let items = match &data {
-        Value::Object(map) => map.get("items").and_then(Value::as_array).cloned(),
-        other => other.as_array().cloned(),
-    }
-    .unwrap_or_default();
-    for item in items {
-        if item.get("role").and_then(Value::as_str) != Some("assistant") {
-            continue;
-        }
-        let Some(blocks) = item.get("content").and_then(Value::as_array) else {
-            continue;
-        };
-        let text: String = blocks
-            .iter()
-            .map(|block| block.get("text").and_then(Value::as_str).unwrap_or(""))
-            .collect();
-        if text.chars().count() > OLD_TEXT_CUT {
-            let cut: String = text.chars().take(OLD_TEXT_CUT).collect();
-            out.insert(format!("text:{cut}"), text);
-        }
-    }
-    out
-}
-
-/// `export.user_text`: a message without the context block Freehand put before the first one.
-fn user_text(text: &str) -> String {
-    let body = match text.strip_prefix("<context>") {
-        Some(rest) => rest.split_once("</context>").map(|(_, after)| after).unwrap_or(""),
-        None => text,
-    };
-    body.trim().to_string()
-}
-
-/// `Hub.found_projects` (`server.Hub.found_projects`): the sidebar's projects whose folder name has `q` in it.
-fn found_projects(hub: &Hub, q: &str, cwd: Option<&Path>) -> Vec<Value> {
-    let needle = q.trim().to_lowercase();
-    if needle.is_empty() {
-        return Vec::new();
-    }
-    let settings = control::load_settings(hub.settings_path.as_deref());
-    let found = control::listed_sessions(&hub.sessions_root());
-    let controllers = hub.controller_snapshot();
-    control::projects(cwd, usize::MAX, &[], &found, &controllers, &settings)
-        .into_iter()
-        .filter(|project| {
-            project
-                .get("name")
-                .and_then(Value::as_str)
-                .map(|name| name.to_lowercase().contains(&needle))
-                .unwrap_or(false)
-                && !truthy(project.get("missing"))
-        })
-        .take(PROJECTS_SHOWN)
-        .map(|project| {
-            json!({
-                "path": project.get("path").cloned().unwrap_or(Value::Null),
-                "name": project.get("name").cloned().unwrap_or(Value::Null),
-                "count": project.get("count").cloned().unwrap_or(Value::Null),
-            })
-        })
-        .collect()
+    .await?;
+    Ok(reply::json(StatusCode::OK, body))
 }
 
 /// `auth.home()` for the settings document this hub reads: `set_additional_directory` writes
@@ -742,7 +522,7 @@ pub(crate) async fn g_sidebar(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: U
     let query = crate::server::query_first(&uri);
     // Walking every session folder and asking git for each project is file work (X D8).
     let sidebar_hub = Arc::clone(&hub);
-    let body = blocking::run(move || control::sidebar(&sidebar_hub, &query)).await?;
+    let body = blocking::run(move || crate::http::routes_projects::sidebar(&sidebar_hub, &query)).await?;
     Ok(reply::json(StatusCode::OK, body))
 }
 

@@ -508,29 +508,36 @@ fn a_pending_question_says_who_is_asking_and_f2_opens_its_answer_box() {
     assert_eq!(*changed.lock().unwrap(), 1, "the host was told the list changed");
     assert_eq!(
         app.question_prompt(),
-        [" ◆ Question for you  Which environment?", "   F2 to answer"],
-        "the line above the input says a question is waiting"
+        [" ◆ Question for you · F2 to answer", "   Which environment?"],
+        "the card says a question is waiting and how to open it (0.2.1)"
     );
     let frame = app.frame().join("\n");
-    assert!(frame.contains(" ◆ Question for you  Which environment?"), "{frame}");
-    assert!(frame.contains("   F2 to answer"), "{frame}");
+    assert!(frame.contains(" ◆ Question for you · F2 to answer"), "{frame}");
+    assert!(frame.contains("   Which environment?"), "{frame}");
 
-    // F2 opens it: the options, the one typed marked empty, and the keys that end it.
+    // F2 opens it: the options, none typed yet, and the keys that end it.
     app.key(Action::OpenQuestion);
     assert_eq!(
         app.question_prompt(),
         [
-            " ◆ Question for you  Which environment?",
-            "   ○ dev",
-            "   ○ prod",
-            "   ↑↓ select or type · Enter confirm · F3 skip request · Esc back",
+            " ◆ Question for you",
+            "   Which environment?",
+            "",
+            "     dev",
+            "     prod",
+            "",
+            "",
+            "   ↑↓ choose or type your own · enter send · f3 skip · esc back",
         ]
     );
     let frame = app.frame().join("\n");
-    assert!(frame.contains(" › "), "the answer box takes the input's row: {frame}");
     assert!(
-        frame.contains("enter confirms answer"),
-        "the footer says what Enter does: {frame}"
+        frame.contains(" › Choose above, or type your own answer"),
+        "the answer box takes the input's row and shows its placeholder: {frame}"
+    );
+    assert!(
+        frame.contains("esc returns to your message"),
+        "the footer says what Esc does: {frame}"
     );
 }
 
@@ -547,16 +554,19 @@ fn the_arrow_keys_answer_with_an_option_and_enter_sends_it_back() {
     app.key(Action::OpenQuestion);
     // ↓ from nothing typed starts at the first option (`pos = -1 if step == 1`), and wraps round.
     app.key(Action::AnswerNext);
-    assert!(app.question_prompt().contains(&"   ● dev".to_string()));
+    assert!(app.question_prompt().iter().any(|line| line.starts_with("   ❯ dev")));
     app.key(Action::AnswerNext);
-    assert!(app.question_prompt().contains(&"   ● prod".to_string()));
-    assert!(!app.question_prompt().contains(&"   ● dev".to_string()));
+    assert!(app.question_prompt().iter().any(|line| line.starts_with("   ❯ prod")));
+    assert!(!app.question_prompt().iter().any(|line| line.starts_with("   ❯ dev")));
     app.key(Action::AnswerNext);
-    assert!(app.question_prompt().contains(&"   ● dev".to_string()), "wraps round");
+    assert!(
+        app.question_prompt().iter().any(|line| line.starts_with("   ❯ dev")),
+        "wraps round"
+    );
     // ↑ from nothing typed starts at the last option (`pos = 0`).
     app.key(Action::Backspace);
     app.key(Action::AnswerPrev);
-    assert!(app.question_prompt().contains(&"   ● prod".to_string()));
+    assert!(app.question_prompt().iter().any(|line| line.starts_with("   ❯ prod")));
     // Enter hands the answer back: the question becomes a `Reply to <id>:` message.
     app.key(Action::AnswerConfirm);
     assert!(app.answering.is_none(), "the box closes once the request is answered");
@@ -582,12 +592,20 @@ fn a_request_of_several_questions_keeps_the_box_open_until_each_one_is_answered(
         json!({"questions": [{"title": "Which branch?", "options": ["main", "dev"]}, {"title": "Squash?"}]}),
     );
     app.key(Action::OpenQuestion);
-    assert!(
-        app.question_prompt()[0].starts_with(" ◆ Question for you 1/2  Which branch?"),
-        "{:?}",
-        app.question_prompt()
+    assert_eq!(
+        app.question_prompt(),
+        [
+            " ◆ Question for you   1  2 ",
+            "   Which branch?",
+            "",
+            "     main",
+            "     dev",
+            "",
+            "",
+            "   ←→ · ↑↓ or type · enter next · f3 skip · esc",
+        ]
     );
-    // An empty answer does not count.
+    // An empty answer does not count; 0.2.1 says what to do instead.
     app.key(Action::AnswerConfirm);
     assert!(app.answering.is_some(), "nothing typed, nothing taken");
     app.key(Action::Insert("dev".to_string()));
@@ -596,10 +614,13 @@ fn a_request_of_several_questions_keeps_the_box_open_until_each_one_is_answered(
     assert_eq!(
         app.question_prompt(),
         [
-            " ◆ Question for you 2/2  Squash?",
-            "   Type your answer · Enter confirm · F3 skip request · Esc back",
+            " ◆ Question for you   1 ✓  2 ",
+            "   Squash?",
+            "",
+            "",
+            "   ←→ question · type your answer · enter send · f3 skip all · esc back",
         ],
-        "the second question is asked next, with the hint a question without options gets"
+        "the second question is asked next, marked with the first one answered"
     );
     assert!(sent.lock().unwrap().is_empty(), "nothing was sent yet");
     app.key(Action::Insert(" yes ".to_string()));
@@ -655,9 +676,9 @@ fn a_waiting_request_says_the_call_is_blocked_on_the_answer() {
     }
     let id = app.pending_questions()[0]["id"].as_str().unwrap_or("").to_string();
     assert_eq!(
-        app.question_prompt()[0],
-        " ◆ Waiting for your answer  Go ahead?",
-        "a request the model waits on says so"
+        app.question_prompt(),
+        [" ◆ Question for you · F2 to answer", "   Go ahead?"],
+        "the card names the question; the activity line names the wait"
     );
     app.key(Action::OpenQuestion);
     app.key(Action::Insert("yes".to_string()));
@@ -731,15 +752,18 @@ fn a_question_is_a_receipt_and_not_a_command_with_output() {
         "the second command starts a group of its own: {:?}",
         renderer.lines()
     );
-    let before = renderer.lines().len();
-    // A request that only asked is not news: nothing is printed for it.
+    // 0.2.1: a request left to answer later is printed as asked, under its count.
     renderer.event(&json!({
         "type": "tool_end",
         "name": "request_user_input",
         "args": args,
         "result": "{\"status\": \"pending\", \"request_id\": \"abc123\"}",
     }));
-    assert_eq!(renderer.lines().len(), before, "{:?}", renderer.lines());
+    assert!(
+        renderer.lines().iter().any(|line| line.contains("Asked 1 question")),
+        "{:?}",
+        renderer.lines()
+    );
     // A skipped request says so, and an answered one prints the pairs.
     renderer.event(&json!({
         "type": "tool_end",
@@ -762,7 +786,8 @@ fn a_question_is_a_receipt_and_not_a_command_with_output() {
         "result": "{\"status\": \"answered\", \"answers\": [{\"question\": \"Deploy?\", \"answer\": \"yes\"}]}",
     }));
     assert!(
-        renderer.lines().iter().any(|line| line.contains("Deploy? → yes")),
+        renderer.lines().iter().any(|line| line.contains("Deploy?"))
+            && renderer.lines().iter().any(|line| line.contains("› yes")),
         "{:?}",
         renderer.lines()
     );

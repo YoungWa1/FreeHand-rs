@@ -61,9 +61,15 @@ pub(crate) async fn g_state(_: AllowedGet, State(hub): State<Arc<Hub>>, uri: Uri
     // `overview` walks the sessions root and reads one `session.json` per row: disk work for a handler, so it takes
     // the same detour as every other blocking call.
     let state_hub = Arc::clone(&hub);
-    let body =
-        blocking::run(move || Ok::<_, RouteError>(control::overview(&state_hub, location.as_deref(), limit, &every)))
-            .await?;
+    let body = blocking::run(move || {
+        Ok::<_, RouteError>(crate::http::routes_projects::overview(
+            &state_hub,
+            location.as_deref(),
+            limit,
+            &every,
+        ))
+    })
+    .await?;
     Ok(reply::json(StatusCode::OK, body))
 }
 
@@ -256,35 +262,46 @@ fn list_project(hub: &Hub, raw: Option<&Value>, listed: bool) -> Result<String, 
         ));
     };
     control::edit_settings(settings_path, |settings| {
-        let saved = settings
-            .get("web_projects")
-            .and_then(Value::as_object)
-            .cloned()
-            .unwrap_or_default();
-        let without = |key: &str| -> Vec<String> {
-            saved
+        // 0.2.1 keeps the other keys of `web_projects` (the saved `names`) while rewriting `added`/`hidden`.
+        let entry = settings
+            .entry("web_projects".to_string())
+            .or_insert_with(|| Value::Object(Map::new()));
+        if !entry.is_object() {
+            *entry = Value::Object(Map::new());
+        }
+        let saved = entry.as_object_mut().expect("object");
+        for key in ["added", "hidden"] {
+            let kept: Vec<Value> = saved
                 .get(key)
                 .and_then(Value::as_array)
                 .map(|items| {
                     items
                         .iter()
-                        .filter_map(Value::as_str)
-                        .filter(|item| *item != path)
-                        .map(str::to_string)
+                        .filter(|item| item.as_str() != Some(path.as_str()))
+                        .cloned()
                         .collect()
                 })
-                .unwrap_or_default()
-        };
-        let mut added = without("added");
-        let mut hidden = without("hidden");
-        if listed {
-            added.push(path.clone());
-        } else {
-            hidden.push(path.clone());
+                .unwrap_or_default();
+            saved.insert(key.to_string(), Value::Array(kept));
         }
-        settings.insert("web_projects".to_string(), json!({ "added": added, "hidden": hidden }));
+        let key = if listed { "added" } else { "hidden" };
+        if let Some(Value::Array(items)) = saved.get_mut(key) {
+            items.push(Value::String(path.clone()));
+        }
     })?;
     Ok(path)
+}
+
+/// `POST /api/projects/rename` (`server.Handler.post`, `server.Hub.rename_project`, 0.2.1): `{"path", "name"}`
+/// in, `{"ok": true}` out. Only the sidebar settings change; the folder stays the project's identity.
+pub(crate) async fn p_projects_rename(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let rename_hub = Arc::clone(&hub);
+    blocking::run(move || rename_hub.rename_project(data.get("path"), data.get("name"))).await?;
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
 }
 
 /// `POST /api/trust` (`server.Hub.list_project`): `{"ok": true}`.
@@ -340,11 +357,17 @@ fn warm_snapshot(hub: &Hub, folder: &std::path::Path) {
 
 /// `POST /api/shutdown` (`server.Handler.get`): 404 when this server was not started as a daemon, 409 when a turn is
 /// running, `{"ok": true}` otherwise. The caller's process exits afterwards; the hook decides how.
-pub(crate) async fn p_shutdown(_: AllowedPost, State(hub): State<Arc<Hub>>) -> Result<Response, RouteError> {
+pub(crate) async fn p_shutdown(
+    _: AllowedPost,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
     let Some(hook) = hub.shutdown_hook() else {
         return Err(RouteError::api(StatusCode::NOT_FOUND, "Not found."));
     };
-    if hub.busy() {
+    // 0.2.1: `only_if_idle` also refuses while an integrated terminal is running.
+    let only_if_idle = truthy(data.get("only_if_idle"));
+    if hub.busy() || (only_if_idle && hub.terminals_running()) {
         return Err(RouteError::api(StatusCode::CONFLICT, "Something is running here."));
     }
     hook();
@@ -496,5 +519,32 @@ fn text_of(value: Option<&Value>) -> Option<String> {
         None | Some(Value::Null) => None,
         Some(Value::String(text)) => Some(text.clone()),
         Some(other) => Some(other.to_string()),
+    }
+}
+
+/// `POST /api/sessions/{sid}/resume` (`server.Handler.post`, 0.2.1): `{"turn": n}` in, `{"result": "started"}` out.
+///
+/// A "Try again" for a failed model call: the failed request is retried without adding a user message.
+pub(crate) async fn p_resume(
+    _: AllowedPost,
+    Path(sid): Path<String>,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    // `type(turn) is not int`: a real JSON integer only; a bool, float or string is the 400. A negative integer
+    // is still an integer upstream and reaches `can_resume`, which refuses it as no longer current.
+    let turn = match data.get("turn") {
+        Some(Value::Number(number)) if number.is_i64() || number.is_u64() => number.as_u64().unwrap_or(u64::MAX),
+        _ => {
+            return Err(RouteError::api(
+                StatusCode::BAD_REQUEST,
+                "Choose a failed request to retry.",
+            ))
+        }
+    };
+    match controller.resume(turn) {
+        Ok(result) => Ok(reply::json(StatusCode::OK, json!({ "result": result }))),
+        Err(error) => Err(error),
     }
 }

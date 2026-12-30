@@ -606,7 +606,7 @@ fn cap_for(cfg: &Value, provider: &str, content: &str, context_window: u64) -> u
 /// This is a hand-written equivalent of the upstream regexes rather than a regex: the workspace already carries one
 /// for `freehand-providers`, but this crate's dependency list does not, and the patterns only need the two-substring
 /// decisions below.
-pub fn overflow(status: u16, code: Option<&str>, body: &str) -> bool {
+pub fn overflow(_status: u16, code: Option<&str>, body: &str) -> bool {
     let lower = body.to_lowercase();
     if ["rate limit", "too many requests", "throttl"]
         .iter()
@@ -614,7 +614,8 @@ pub fn overflow(status: u16, code: Option<&str>, body: &str) -> bool {
     {
         return false;
     }
-    if status == 413 || code == Some("context_length_exceeded") {
+    // HTTP 413 alone is a byte limit. Some services also use it for explicit prompt token limits.
+    if code == Some("context_length_exceeded") {
         return true;
     }
     // `context[_ ](?:length|window).*(?:exceed|limit)`: the two words must appear in this order.
@@ -640,6 +641,7 @@ pub fn overflow(status: u16, code: Option<&str>, body: &str) -> bool {
         "prompt is too long",
         "prompt too long",
         "maximum prompt length",
+        "prompt token limit exceeded",
         "exceeded model token limit",
         "context window exceeds",
         "reduce the length of the messages",

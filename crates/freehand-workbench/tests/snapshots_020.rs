@@ -369,17 +369,19 @@ fn a_file_that_grew_past_the_limit_between_warm_up_and_turn_is_dropped_again() {
     .unwrap();
     assert!(snapshots::warm(&fx.home, &fx.user_home, &fx.workdir).expect("the warm-up runs"));
 
-    // While the person is typing, the file grows past the 1 MiB limit.
-    fs::write(fx.workdir.join("small.txt"), vec![b'x'; 1024 * 1024 + 1]).unwrap();
+    // While the person is typing, the file grows past the 10 MiB limit.
+    fs::write(fx.workdir.join("small.txt"), vec![b'x'; 10 * 1024 * 1024 + 1]).unwrap();
     let store = fx.begin();
     let commit = store.last_commit().expect("a commit");
     let tracked = store_git(&store, &["ls-tree", "-r", "--name-only", &commit]);
     assert!(!tracked.contains("small.txt"), "the grown file is out: {tracked}");
-    assert_eq!(store.left_out.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let message = store_git(&store, &["show", "-s", "--format=%B", &commit]);
+    assert!(message.contains("left out: "), "{message}");
+    assert!(message.contains("small.txt"), "{message}");
     let exclude = fs::read_to_string(store.dir.join("info").join("exclude")).expect("info/exclude");
     assert!(
-        exclude.contains("/small.txt"),
-        "it stays out for the session: {exclude}"
+        !exclude.contains("/small.txt"),
+        "the per-checkpoint list replaces the old absolute exclude: {exclude}"
     );
 }
 
@@ -436,7 +438,7 @@ fn a_turn_whose_wait_ran_out_records_no_checkpoint_and_says_why_undo_is_off() {
 // ---- small helpers ----------------------------------------------------------------------------------------------- //
 
 fn store_git(store: &Store, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = freehand_core::win::command("git")
         .env("HOME", git_home())
         .env("USERPROFILE", git_home())
         .arg(format!("--git-dir={}", store.dir.display()))

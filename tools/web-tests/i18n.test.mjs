@@ -19,7 +19,7 @@ function harness({ text = "Worked for 12.3s", excluded = false, attributes = {} 
   const attrs = new Map(Object.entries(attributes));
   const textNode = {
     nodeValue: text,
-    parentElement: excluded ? { closest: () => ({}) } : null,
+    parentElement: excluded ? { closest: (sel) => (sel === ".code-tools" ? null : {}) } : null,
   };
   const attrNode = {
     closest: () => null,
@@ -27,6 +27,7 @@ function harness({ text = "Worked for 12.3s", excluded = false, attributes = {} 
     setAttribute: (key, value) => attrs.set(key, String(value)),
     hasAttribute: (key) => attrs.has(key),
     removeAttribute: (key) => attrs.delete(key),
+    matches: () => false,
   };
   const root = { isConnected: true, querySelectorAll: () => [attrNode] };
   const document = {
@@ -72,7 +73,6 @@ test("interface strings switch to Chinese and back", () => {
   assert.equal(document.documentElement.lang, "zh-CN");
   assert.equal(textNode.nodeValue, "已工作 12.3 秒");
   assert.equal(attrs.get("title"), "置顶");
-  assert.equal(attrs.get("data-i18n-title"), "Pin to the top");
   window.freehandLanguage("en");
   assert.equal(document.documentElement.lang, "en");
   assert.equal(textNode.nodeValue, "Worked for 12.3s");

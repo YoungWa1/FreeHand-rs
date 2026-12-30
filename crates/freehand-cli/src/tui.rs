@@ -289,11 +289,15 @@ fn dispatch(app: &mut App, item: Incoming) -> Option<i32> {
     } = &item
     {
         let (press, drag, button, row, col) = (*press, *drag, *button, *row, *col);
+        let base = button & 3;
         if button & 64 != 0 {
             // SGR wheel: 64 is up (older lines), 65 is down (toward the newest). Horizontal wheels are ignored.
             if button == 64 || button == 65 {
                 app.mouse_wheel(button == 64);
             }
+        } else if base != 0 {
+            // 0.2.1 (`tui.py:_mouse`): only the left button selects; right and middle presses, drags and releases
+            // are ignored.
         } else if drag {
             app.mouse_drag(row, col);
         } else if press {

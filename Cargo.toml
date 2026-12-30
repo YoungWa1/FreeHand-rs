@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/freehand-core", "crates/freehand-control", "crates/freehand-providers", "crates/freehand-agent", "crates/freehand-session", "crates/freehand-cli", "crates/freehand-server", "crates/freehand-workbench", "crates/freehand-tui", "crates/freehand-extras", "crates/freehand-routing", "crates/freehand-gates"]
 
 [workspace.package]
-version = "0.2.0"
+version = "0.2.1"
 edition = "2021"
 license = "MIT"
 

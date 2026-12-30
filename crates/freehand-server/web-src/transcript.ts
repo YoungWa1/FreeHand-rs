@@ -45,6 +45,14 @@ interface ViewState {
   going?: any;
   /** The events of the journal on screen, as the last history snapshot described them (appendHistory in app.ts). */
   replayed?: any;
+  /** Blocking / proactive question requests: request id -> question titles (see lateReply in app.ts). */
+  asks: Map<string, string[]>;
+  /** Timer for `settleRetry`: a retried request that answered without text yet (app.ts). */
+  retrySettle?: any;
+  /** Turn number of the reply being written (app.ts replyTurn / sayNode). */
+  replyTurn?: number;
+  /** A project lookup just started by opening a session (openSession in app.ts). */
+  sessionProject?: any;
   busyIds: Set<string> | null;
   changes: any;
   retry: any;

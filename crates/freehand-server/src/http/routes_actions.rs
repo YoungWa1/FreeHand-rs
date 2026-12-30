@@ -153,9 +153,17 @@ pub(crate) async fn p_config(
     // the chosen model belongs to. Only a string names one; a model of this session's own connection is not a move.
     let connection = data.get("connection").and_then(Value::as_str).map(str::to_string);
     let settings_path = hub.settings_path.clone();
+    let scope = Arc::clone(&hub);
     // `configure` may write config.json; `state` reads the session and settings from disk (X D8).
     let state = blocking::run(move || {
         controller.configure(&key, value, connection.as_deref(), false, settings_path.as_deref())?;
+        // `server.Handler.post` (0.2.1): a conversation-kind preference is pushed to every open conversation.
+        if freehand_control::control::CONVERSATION_DEFAULTS
+            .iter()
+            .any(|(name, _)| *name == key)
+        {
+            scope.refresh_conversation_settings();
+        }
         Ok::<_, RouteError>(controller.state())
     })
     .await?;
@@ -205,4 +213,26 @@ fn python_str(value: Option<&Value>) -> String {
         Some(Value::Bool(false)) => "False".to_string(),
         Some(other) => other.to_string(),
     }
+}
+
+/// `POST /api/sessions/{sid}/question-draft` (`server.Handler.post`, 0.2.1): a form reports the requests it holds
+/// draft text for, so a successful turn does not expire them.
+pub(crate) async fn p_question_draft(
+    _: AllowedPost,
+    AxumPath(sid): AxumPath<String>,
+    State(hub): State<Arc<Hub>>,
+    JsonBody(data): JsonBody,
+) -> Result<Response, RouteError> {
+    let controller = hub.controller_async(&sid).await?;
+    let check = data.get("check").and_then(Value::as_str);
+    let ids = data
+        .get("ids")
+        .and_then(Value::as_array)
+        .filter(|ids| ids.iter().all(Value::is_string));
+    let (Some(check), Some(ids)) = (check, ids) else {
+        return Err(crate::control::control_error("Invalid question draft report."));
+    };
+    let ids: Vec<String> = ids.iter().filter_map(|id| id.as_str().map(str::to_string)).collect();
+    controller.report_question_drafts(check, &ids);
+    Ok(reply::json(StatusCode::OK, json!({ "ok": true })))
 }

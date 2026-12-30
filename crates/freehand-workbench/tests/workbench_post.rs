@@ -220,7 +220,7 @@ fn absolute_destination(path: &Path) -> String {
 }
 
 fn git(cwd: &Path, args: &[&str]) -> String {
-    let output = std::process::Command::new("git")
+    let output = freehand_core::win::command("git")
         .args(args)
         .current_dir(cwd)
         .output()
@@ -1716,4 +1716,129 @@ fn a_model_pick_from_the_grouped_picker_accepts_up_to_a_thousand_characters() {
             "Choose a model (1–1000 characters).",
         );
     }
+}
+
+#[test]
+fn connection_icon_is_optional_and_survives_profile_edits() {
+    let scratch = Scratch::new("connection-icon");
+    let home = scratch.dir("home");
+    let host = FakeHost::new(home.clone());
+    let saved = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "name": "Work",
+               "config": {"provider": "openai-chat", "api_base": "https://api.example.com/v1", "model": "m"}}),
+    )
+    .expect("save connection");
+    let cid = saved["id"].as_str().expect("id").to_string();
+    let before = read(&home.join("config.json"));
+    let icon = json!({"text": "LP", "color": "#7744ee"});
+    for invalid in [
+        json!("other"),
+        json!([]),
+        json!({}),
+        json!({"text": "LP", "color": "url(example)"}),
+        json!({"text": "ABC", "color": "#7744ee"}),
+        json!({"text": "\n", "color": "#7744ee"}),
+        json!({"text": 1, "color": "#7744ee"}),
+        json!({"text": "LP", "color": "#7744ee", "other": 1}),
+    ] {
+        assert_refused(
+            call(
+                &host,
+                "connection",
+                json!({"operation": "icon", "id": cid, "icon": invalid}),
+            ),
+            400,
+            "Choose one or two characters and a background color.",
+        );
+    }
+    assert_eq!(read(&home.join("config.json")), before, "refused icons change nothing");
+    assert_refused(
+        call(&host, "connection", json!({"operation": "icon", "id": cid})),
+        400,
+        "Choose one or two characters and a background color.",
+    );
+    assert_refused(
+        call(&host, "connection", json!({"operation": "icon", "icon": icon})),
+        400,
+        "Choose a connection.",
+    );
+    assert_refused(
+        call(
+            &host,
+            "connection",
+            json!({"operation": "icon", "id": "missing", "icon": icon}),
+        ),
+        404,
+        "Connection not found.",
+    );
+
+    let reply = call(
+        &host,
+        "connection",
+        json!({"operation": "icon", "id": cid, "icon": icon}),
+    )
+    .expect("set icon");
+    assert_eq!(reply, json!({"id": cid, "ok": true, "check_required": false}));
+    let mut expected = json_file(&home.join("config.json"));
+    assert_eq!(expected["connections"][cid.as_str()]["icon"], icon);
+
+    // A rename keeps the badge: it is not part of the connection's identity.
+    call(
+        &host,
+        "connection",
+        json!({"operation": "save", "id": cid, "name": "Renamed",
+               "config": {"provider": "openai-chat", "api_base": "https://api.example.com/v1", "model": "m"}}),
+    )
+    .expect("rename connection");
+    expected = json_file(&home.join("config.json"));
+    assert_eq!(expected["connections"][cid.as_str()]["name"], "Renamed");
+    assert_eq!(expected["connections"][cid.as_str()]["icon"], icon);
+
+    call(
+        &host,
+        "connection",
+        json!({"operation": "icon", "id": cid, "icon": null}),
+    )
+    .expect("clear icon");
+    let cleared = json_file(&home.join("config.json"));
+    assert!(
+        cleared["connections"][cid.as_str()].get("icon").is_none(),
+        "a null icon removes the key: {cleared}"
+    );
+}
+
+#[test]
+fn state_freehand_drafts_evicts_the_oldest_in_key_order() {
+    let scratch = Scratch::new("state-drafts-order");
+    let host = FakeHost::new(scratch.dir("home"));
+    call(
+        &host,
+        "state",
+        json!({"changes": {"freehand.drafts": {"a": "first"}}, "client": "tab", "seq": 1}),
+    )
+    .expect("a");
+    call(
+        &host,
+        "state",
+        json!({"changes": {"freehand.drafts": {"b": "second"}}, "client": "tab", "seq": 2}),
+    )
+    .expect("b");
+    call(
+        &host,
+        "state",
+        json!({"changes": {"freehand.drafts": {"a": "updated"}}, "client": "tab", "seq": 3}),
+    )
+    .expect("update a");
+    let read_back = ui_state_read(&host.home()).expect("read");
+    let raw = read_back.get("freehand.drafts").expect("drafts").clone();
+    let parsed: Value = serde_json::from_str(&raw).unwrap();
+    assert_eq!(parsed, json!({"b": "second", "a": "updated"}), "{raw}");
+    let at_b = raw.find("\"b\"").expect("b in raw json");
+    let at_a = raw.find("\"a\"").expect("a in raw json");
+    assert!(
+        at_b < at_a,
+        "an updated draft moves to the end so the browser's oldest-first eviction keeps it: {raw}"
+    );
 }

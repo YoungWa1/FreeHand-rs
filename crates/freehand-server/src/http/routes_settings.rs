@@ -20,25 +20,22 @@
 //! * **No connection profiles beyond what `config.json` holds.** `current`, `connection_name` and
 //!   `connection_credential` are computed from the settings as saved; switching a provider writes the profile
 //!   structure `connections.py` uses (`connections`, `active_connection`), but not its migration notices.
-
-use std::collections::BTreeMap;
-use std::fs;
-use std::net::{IpAddr, ToSocketAddrs as _};
-use std::path::{Path, PathBuf};
-use std::sync::Arc;
-use std::time::Duration;
-
-use axum::extract::State;
-use axum::http::{StatusCode, Uri};
-use axum::response::Response;
-use serde_json::{json, Map, Value};
-
 use crate::control::{self, RouteError};
 use crate::http::auth::{AllowedGet, AllowedPost};
 use crate::http::blocking;
 use crate::http::body::JsonBody;
 use crate::http::reply;
 use crate::hub::{Hub, SignInState};
+use axum::extract::State;
+use axum::http::{StatusCode, Uri};
+use axum::response::Response;
+use serde_json::{json, Map, Value};
+use std::collections::BTreeMap;
+use std::fs;
+use std::net::{IpAddr, ToSocketAddrs as _};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::time::Duration;
 // The one service table (`session.SERVICES`). `credentials()`, `preset()`, `current_service()` and the workbench's
 // connections panel all read it, so a 0.1.3 service is added in one place.
 use freehand_core::py::py_str_opt as py_str;
@@ -60,11 +57,12 @@ const ANTHROPIC_API_KEY_ENV: &str = "ANTHROPIC_API_KEY";
 
 /// `server.Hub.settings`: the only keys `POST /api/settings` may set, and what each may hold. `null` always means
 /// "remove the key and go back to the default" (`server.Hub.settings`).
-pub const SETTINGS: [(&str, &[&str]); 6] = [
+pub const SETTINGS: [(&str, &[&str]); 7] = [
     ("show_thinking", &["titles", "full", "off"]),
     ("web_theme", &["system", "light", "dark"]),
     ("notify", &["bell", "system", "off"]),
     ("progress_updates", &[]),
+    ("request_user_input", &[]),
     ("next_question", &[]),
     ("context_prompt", &[]),
 ];
@@ -101,31 +99,25 @@ pub(crate) const COPILOT_INSTALL: &str =
 
 /// `copilot.INSTALL`: the provider name, as `providers.COPILOT`.
 pub(crate) const COPILOT: &str = "copilot";
-
 /// `copilot.invoke`'s default (`copilot.INSTALL`): the long operations' idle budget.
 const COPILOT_TIMEOUT: Duration = Duration::from_secs(300);
-
 /// `cli.login_copilot` / `server.Hub.preset`: the browser sign-in's budget.
 const COPILOT_LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
-
 /// `copilot.available()` (`copilot.available`, Rust spec §7.2): the interpreter named by
 /// `FREEHAND_COPILOT_PYTHON` really can `import copilot, freehand.copilot_bridge`. The probe is honest on a machine
 /// with no SDK, which is what makes the settings row report "not available" instead of pretending.
 fn copilot_available() -> bool {
     freehand_core::copilot::available()
 }
-
 /// `copilot.ready()` (`copilot.available`): available **and** signed in (a cached status file under *home*, or
 /// a GitHub token in the environment).
 fn copilot_ready(home: &Path) -> bool {
     freehand_core::copilot::ready(home)
 }
-
 /// `copilot.cached_status()` (`copilot.cached_status`): the display metadata the last sign-in wrote.
 fn copilot_cached_status(home: &Path) -> Map<String, Value> {
     freehand_core::copilot::cached_status(home)
 }
-
 /// `copilot.invoke("logout")` (`copilot.CopilotError`); `Err` is upstream's `CopilotError` message, which
 /// `sign_out` turns into a 400.
 fn copilot_logout(home: &Path) -> Result<(), String> {
@@ -133,19 +125,16 @@ fn copilot_logout(home: &Path) -> Result<(), String> {
         .map(|_| ())
         .map_err(|error| error.to_string())
 }
-
 /// `auth.google_problem()` (`auth.google_problem`): why there is no Google Cloud sign-in to use, in the person's words;
 /// `None` when there seems to be one. The present/absent rule is `freehand_providers::google`'s (the credential file
 /// exists and parses — spec §7.1's substitution for upstream's optional `google-auth` import).
 pub(crate) fn google_problem() -> Option<String> {
     freehand_providers::google::problem()
 }
-
 /// `session.SERVICES` as a whole, including the two Google sign-in presets.
 fn all_services() -> impl Iterator<Item = &'static Service> {
     SERVICES.iter()
 }
-
 /// `providers.get(name)`: the default address and key variable of a known provider (`providers.get`,
 /// `1084`, `767`, `1514-1515`). An unknown name is `None`, which `current_service` reads as "not one of the rows".
 fn provider(name: &str) -> Option<(&'static str, &'static str)> {
@@ -200,8 +189,11 @@ pub(crate) async fn p_settings(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let key = py_str(data.get("key"));
-    let value = data.get("value").cloned().unwrap_or(Value::Null);
-    if !settings_key_allowed(&key, &value) {
+    let value = match control::clean_text_setting(&key, data.get("value").cloned().unwrap_or(Value::Null)) {
+        Ok(value) => value,
+        Err(message) => return Err(refuse(StatusCode::BAD_REQUEST, message)),
+    };
+    if key != "custom_context" && !settings_key_allowed(&key, &value) {
         return Err(refuse(
             StatusCode::BAD_REQUEST,
             format!("{key} cannot be set to that here."),
@@ -223,6 +215,9 @@ pub(crate) async fn p_settings(
             control::save_setting(&path, &key, value)
         };
         written?;
+        if control::CONVERSATION_DEFAULTS.iter().any(|(name, _)| *name == key) {
+            hub.refresh_conversation_settings();
+        }
         let location = body_location(&hub, &data)?;
         Ok(settings_body(&hub, location.as_deref()))
     })
@@ -319,6 +314,10 @@ pub fn settings_body(hub: &Hub, location: Option<&Path>) -> Value {
     for (key, _) in SETTINGS {
         values.insert(key.to_string(), settings.get(key).cloned().unwrap_or(Value::Null));
     }
+    values.insert(
+        "custom_context".to_string(),
+        settings.get("custom_context").cloned().unwrap_or(Value::Null),
+    );
     let paths = hub
         .settings_path
         .clone()
@@ -337,6 +336,8 @@ pub fn settings_body(hub: &Hub, location: Option<&Path>) -> Value {
         "api_base": settings.get(k::API_BASE).cloned().unwrap_or(Value::Null),
         "connection_name": connection_name(&settings),
         "connection_credential": credential(&settings, &store, &hub.freehand_home()),
+        // 0.2.1 (`server.Hub.settings`): the page saves these conversation preferences to the user settings.
+        "global_conversation_settings": true,
         "values": values,
         "mcp": mcp_rows(&settings),
         "skills": skills(hub, location, project),
@@ -1441,7 +1442,6 @@ fn query_location(hub: &Hub, uri: &Uri) -> Result<Option<PathBuf>, RouteError> {
     let no_project = query.get("no_project").map(String::as_str) == Some("1");
     control::location(hub, no_project, &data)
 }
-
 /// `hub.location(data)` for a POST (`server.Hub.location`): `no_project` is `True` or the string `"1"`.
 fn body_location(hub: &Hub, data: &Map<String, Value>) -> Result<Option<PathBuf>, RouteError> {
     let no_project = match data.get("no_project") {
@@ -1452,7 +1452,6 @@ fn body_location(hub: &Hub, data: &Map<String, Value>) -> Result<Option<PathBuf>
     };
     control::location(hub, no_project, data)
 }
-
 /// The key set of `server.PAGE_COMMANDS`, with `progress_updates`/`next_question` accepting a real boolean only.
 fn settings_key_allowed(key: &str, value: &Value) -> bool {
     let Some((_, choices)) = SETTINGS.iter().find(|(name, _)| *name == key) else {

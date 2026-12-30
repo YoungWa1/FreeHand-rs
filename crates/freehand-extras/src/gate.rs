@@ -115,42 +115,23 @@ Allow this command? [y/N] (60 s without an answer = no): ",
     matches!(rx.recv_timeout(Duration::from_secs(60)), Ok(true))
 }
 
-/// Locate the real shell while ignoring our own executable (the gate must never exec itself).
-pub fn resolve_real_bash() -> Option<PathBuf> {
-    // B-1（2026-12-24）：不再从可被子进程写入的 FREEHAND_REAL_BASH 环境变量取真实 shell。
+/// Locate the real shell while ignoring our own executable (the gate must never exec itself). The search order
+/// is the core's own `locate_shell`, so the gate finds the same Git Bash / bash / sh the bash tool would use;
+/// `FREEHAND_REAL_BASH` is deliberately not consulted (a child-writable variable must not choose the bypass).
+fn locate_real_shell<G>(getenv: G, me: Option<&Path>) -> Option<PathBuf>
+where
+    G: Fn(&str) -> Option<std::ffi::OsString>,
+{
+    let is_file = |path: &Path| path.is_file() && !me.is_some_and(|me| path.canonicalize().ok().as_deref() == Some(me));
+    // `locate_shell` falls back to the literal name `bash` when no shell exists; the gate needs an actual file so
+    // it can refuse before starting the model (rather than failing every command later with 127).
+    let shell = freehand_agent::bash::locate_shell(&getenv, is_file);
+    shell.is_file().then_some(shell)
+}
 
+pub fn resolve_real_bash() -> Option<PathBuf> {
     let me = std::env::current_exe().ok().and_then(|path| path.canonicalize().ok());
-    let skip = |path: &Path| {
-        me.as_ref()
-            .is_some_and(|me| path.canonicalize().ok().as_ref() == Some(me))
-    };
-    let mut candidates: Vec<PathBuf> = Vec::new();
-    if cfg!(windows) {
-        for base in [
-            r"C:\Program Files\Git\bin\bash.exe",
-            r"C:\Program Files\Git\usr\bin\bash.exe",
-            r"C:\Program Files (x86)\Git\bin\bash.exe",
-            r"C:\Program Files (x86)\Git\usr\bin\bash.exe",
-        ] {
-            candidates.push(PathBuf::from(base));
-        }
-        if let Some(path) = std::env::var_os("PATH") {
-            for dir in std::env::split_paths(&path) {
-                if !dir.to_string_lossy().to_ascii_lowercase().contains("system32") {
-                    candidates.push(dir.join("bash.exe"));
-                }
-            }
-        }
-    } else {
-        for name in ["bash", "sh"] {
-            if let Some(path) = std::env::var_os("PATH") {
-                for dir in std::env::split_paths(&path) {
-                    candidates.push(dir.join(name));
-                }
-            }
-        }
-    }
-    candidates.into_iter().find(|path| path.is_file() && !skip(path))
+    locate_real_shell(|name| std::env::var_os(name), me.as_deref())
 }
 
 /// Run the gate for one `-lc <command>` invocation and return the exit code of the real shell.
@@ -290,5 +271,30 @@ mod tests {
             refusal_with(&ask, "rm -rf /tmp/x", &extra, true, &mut |_, _| false).is_none(),
             "--yolo skips the prompt"
         );
+    }
+
+    #[test]
+    fn the_real_shell_lookup_skips_the_gate_executable_itself() {
+        let me = std::env::current_exe().unwrap().canonicalize().unwrap();
+        let dir = std::env::temp_dir().join(format!("fh-extras-gate-shell-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let fake = dir.join(if cfg!(windows) { "bash.exe" } else { "bash" });
+        std::fs::write(&fake, b"").unwrap();
+        let picked = locate_real_shell(
+            |name| match name {
+                "FREEHAND_BASH" => Some(me.clone().into_os_string()),
+                "PATH" => Some(dir.clone().into_os_string()),
+                _ => None,
+            },
+            Some(&me),
+        )
+        .expect("a real shell must be found after skipping the wrapper");
+        assert_ne!(
+            picked.canonicalize().unwrap(),
+            me,
+            "FREEHAND_BASH pointing at the wrapper must not resolve back to it"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -519,3 +519,43 @@ fn a_fenced_code_block_in_a_reply_is_drawn_as_the_app_draws_one() {
         "markdown-it's own fence tag is replaced: {page}"
     );
 }
+
+// -------------------------------------------------------------------------------------------------------------------
+// `export._timeline` 0.2.1: the turn on replies and turn ends, when a tool was called, and `turn_resume`.
+
+#[test]
+fn timeline_keeps_the_turn_and_the_tool_call_time_and_turn_resume() {
+    let events = vec![
+        json!({"kind": "user", "text": "hi", "ts": 1}),
+        json!({"ts": 2, "turn": 3, "kind": "assistant", "text": "hello"}),
+        json!({"ts": 4, "kind": "tool_call", "tool": "bash", "args": "{\"command\":\"ls\"}"}),
+        json!({"ts": 5, "kind": "tool_result", "tool": "bash", "exit_code": 0, "output": ""}),
+        json!({"ts": 6, "kind": "turn_resume"}),
+        json!({"ts": 7, "turn": 3, "kind": "turn_end", "status": "interrupted", "summary": "stopped"}),
+    ];
+    let session = Session::new("turn-fields", &events, &[]);
+    let entries = export::timeline(&session.dir);
+    let mut assistant_turn = None;
+    let mut tool_called = None;
+    let mut resumed = None;
+    let mut end_turn = None;
+    for entry in &entries {
+        match entry {
+            export::TimelineEntry::Assistant { turn, .. } => assistant_turn = Some(turn.clone()),
+            export::TimelineEntry::Tool { called, .. } => tool_called = Some(called.clone()),
+            export::TimelineEntry::TurnResume { ts } => resumed = Some(ts.clone()),
+            export::TimelineEntry::TurnEnd { turn, .. } => end_turn = Some(turn.clone()),
+            _ => {}
+        }
+    }
+    assert_eq!(assistant_turn, Some(json!(3)), "{entries:?}");
+    assert_eq!(tool_called, Some(json!(4)), "{entries:?}");
+    assert_eq!(resumed, Some(json!(6)), "{entries:?}");
+    assert_eq!(end_turn, Some(json!(3)), "{entries:?}");
+    assert_eq!(entries.len(), 5, "{entries:?}");
+    assert!(matches!(entries[0], export::TimelineEntry::User { .. }));
+    assert!(matches!(entries[1], export::TimelineEntry::Assistant { .. }));
+    assert!(matches!(entries[2], export::TimelineEntry::Tool { .. }));
+    assert!(matches!(entries[3], export::TimelineEntry::TurnResume { .. }));
+    assert!(matches!(entries[4], export::TimelineEntry::TurnEnd { .. }));
+}

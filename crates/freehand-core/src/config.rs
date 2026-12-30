@@ -287,15 +287,17 @@ impl Config {
                 )),
             );
         }
-        if let Some(progress) = data.get("progress_updates") {
-            if !progress.is_boolean() {
-                return (
-                    Self::default(),
-                    Some(format!(
-                        "{}: config.json is not valid JSON (progress_updates must be true or false); using the defaults",
-                        path.display()
-                    )),
-                );
+        for key in ["progress_updates", "request_user_input"] {
+            if let Some(value) = data.get(key) {
+                if !value.is_boolean() {
+                    return (
+                        Self::default(),
+                        Some(format!(
+                            "{}: config.json is not valid JSON ({key} must be true or false); using the defaults",
+                            path.display()
+                        )),
+                    );
+                }
             }
         }
         let mut config = Self::from_value(&value);
@@ -351,6 +353,7 @@ pub mod keys {
     pub const WORKDIR: &str = "workdir";
     pub const PROMPT: &str = "prompt";
     pub const PROGRESS_UPDATES: &str = "progress_updates";
+    pub const REQUEST_USER_INPUT: &str = "request_user_input";
     pub const REQUEST_EXTRA: &str = "request_extra";
     pub const MAX_OUTPUT_TOKENS: &str = "max_output_tokens";
     pub const TOOLS: &str = "tools";
@@ -571,5 +574,39 @@ mod settings_view_tests {
         let wrong = Settings::new(&wrong_json);
         assert_eq!(wrong.model(), None);
         assert!(!wrong.progress_updates());
+    }
+
+    fn scratch_dir(tag: &str) -> std::path::PathBuf {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|duration| duration.as_nanos())
+            .unwrap_or(0);
+        let path = std::env::temp_dir().join(format!("freehand-config-{tag}-{}-{nanos}", std::process::id()));
+        std::fs::create_dir_all(&path).expect("temporary directory");
+        path
+    }
+
+    #[test]
+    fn request_user_input_accepts_booleans_and_rejects_every_other_json_type() {
+        let root = scratch_dir("request-user-input");
+        let path = root.join("config.json");
+
+        std::fs::write(&path, r#"{"request_user_input":false}"#).unwrap();
+        let (config, note) = Config::load(&root);
+        assert_eq!(config.get(keys::REQUEST_USER_INPUT), Some(&json!(false)));
+        assert!(note.is_none(), "{note:?}");
+
+        for invalid in [json!(null), json!(0), json!(1), json!("false"), json!([])] {
+            std::fs::write(&path, json!({"request_user_input": invalid}).to_string()).unwrap();
+            let (config, note) = Config::load(&root);
+            assert!(
+                note.as_deref()
+                    .is_some_and(|text| text.contains("request_user_input must be true or false")),
+                "{note:?}"
+            );
+            assert_eq!(config.get(keys::REQUEST_USER_INPUT), None);
+        }
+
+        let _ = std::fs::remove_dir_all(root);
     }
 }

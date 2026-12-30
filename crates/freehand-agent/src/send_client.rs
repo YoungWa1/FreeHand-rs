@@ -7,7 +7,6 @@
 //! The `call` future is driven on a blocking thread with a runtime of its own: `send::send` takes `&dyn HttpOnce`,
 //! and that trait object is not `Sync`, so its future cannot be `Send` — while [`ModelClient::call`]'s return type
 //! must be. That is also where the request's own reactor (which `reqwest` needs) lives.
-
 use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::pin::Pin;
@@ -473,6 +472,10 @@ impl ModelClient for SendClient {
     fn strip_reasoning(&self, items: &mut Vec<Value>) -> usize {
         Cleanup::new(self.api).strip_reasoning(items)
     }
+
+    fn prune_transformations(&self, items: &mut Vec<Value>, entries: &[Value], keep_ids: &[String]) -> usize {
+        Cleanup::new(self.api).prune_transformations(items, entries, keep_ids)
+    }
 }
 
 /// The runtime that drives `send::send` on the blocking thread.
@@ -550,13 +553,12 @@ impl SendClient {
         Box::pin(async move {
             let joined = tokio::task::spawn_blocking(move || {
                 let mut config = config;
-                // A compaction summary request runs on its own cache history (`compaction.Context.request_ends = []`);
-                // the marker is internal and is removed before the body is built.
+                // A summary request runs on its own cache history; the marker becomes upstream's `_compacting` (0.2.1).
                 let summary_request = config
                     .as_object_mut()
                     .and_then(|map| map.remove(freehand_providers::send::SUMMARY_REQUEST_KEY))
-                    .and_then(|value| value.as_bool())
-                    .unwrap_or(false);
+                    .is_some_and(|value| value.as_bool().unwrap_or(false));
+                config["compacting"] = Value::Bool(summary_request);
                 // A routing-pool route client carries its own endpoint/model/key-variable choices: the turn loop
                 // passes the session config to `call`, and without this merge every route would still send the
                 // primary route's model and base URL (found by the real-server smoke test).

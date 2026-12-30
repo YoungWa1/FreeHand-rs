@@ -78,6 +78,35 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
         Value::Bool(cfg_get(cfg, "stream").map(py_truthy).unwrap_or(true) || plan),
     );
 
+    // 0.2.1 (`providers.Responses.body`): Astra renders top-level instructions after the last cacheable
+    // message. Keep the prefix off the transcript: the prompt becomes a leading developer note and
+    // `instructions` goes out empty.
+    let default_api_base = crate::provider::Provider::Responses.api_base();
+    let api_base_is_default = match cfg_get(cfg, "api_base") {
+        None => true,
+        Some(Value::String(value)) => value.trim_end_matches('/') == default_api_base,
+        Some(_) => false,
+    };
+    if body.get("model").and_then(Value::as_str) == Some("gpt-6.3-astra")
+        && cfg_get(cfg, "prompt").map(py_truthy).unwrap_or(false)
+        && !cfg_get(cfg, "gateway").map(py_truthy).unwrap_or(false)
+        && api_base_is_default
+        && !persistent
+        && !cfg_get(cfg, "compacting").map(py_truthy).unwrap_or(false)
+    {
+        if let (Some(prompt), Some(Value::Array(input))) = (cfg_get(cfg, "prompt").cloned(), body.get_mut("input")) {
+            input.insert(
+                0,
+                serde_json::json!({
+                    "type": "message",
+                    "role": "developer",
+                    "content": [{"type": "input_text", "text": prompt}],
+                }),
+            );
+        }
+        body.insert("instructions".into(), Value::String(String::new()));
+    }
+
     if persistent {
         // A separate summary request must not start its own clock. The task replays its original cutoff.
         // `cfg["compacting"]` is the port's `getattr(agent, "_compacting", False)`: the compaction request is built
@@ -362,5 +391,71 @@ mod tests {
         assert_eq!(kept["input"].as_array().unwrap().len(), 5);
         assert_eq!(kept["input"][0]["type"], "reasoning_deadline");
         assert_eq!(kept["input"][3]["type"], "current_time_reminder");
+    }
+
+    #[test]
+    fn astra_moves_the_prompt_into_the_cacheable_prefix_and_keeps_the_question_schema() {
+        let cfg = json!({
+            "model": "gpt-6.3-astra",
+            "prompt": "system prompt",
+            "session_id": "s",
+            "api_base": "https://api.openai.com/v1/",
+        });
+        let tool = json!({
+            "type": "function",
+            "name": "request_user_input",
+            "strict": false,
+            "parameters": {
+                "type": "object",
+                "properties": {"request_id": {"type": "string"}},
+                "additionalProperties": false,
+            },
+        });
+        let items = vec![json!({"type": "message", "role": "user", "content": []})];
+        let body = request_body(&items, &cfg, std::slice::from_ref(&tool));
+
+        assert_eq!(body["instructions"], "");
+        assert_eq!(
+            body["input"][0],
+            json!({
+                "type": "message",
+                "role": "developer",
+                "content": [{"type": "input_text", "text": "system prompt"}],
+            })
+        );
+        assert_eq!(body["input"].as_array().unwrap().len(), 2);
+        assert_eq!(items.len(), 1, "the transcript itself is not mutated");
+        assert_eq!(
+            body["tools"][0], tool,
+            "the Responses function schema travels untouched"
+        );
+        assert!(body.get("previous_response_id").is_none());
+    }
+
+    #[test]
+    fn astra_keeps_top_level_instructions_outside_the_one_eligible_shape() {
+        let base = json!({
+            "model": "gpt-6.3-astra",
+            "prompt": "p",
+            "session_id": "s",
+        });
+        let mut cases = Vec::new();
+        for (key, value) in [
+            ("model", json!("other")),
+            ("gateway", json!(true)),
+            ("api_base", json!("https://gateway.example/v1")),
+            ("reasoning_effort", json!("persistent")),
+            ("compacting", json!(true)),
+            ("prompt", json!("")),
+        ] {
+            let mut cfg = base.clone();
+            cfg[key] = value;
+            cases.push(cfg);
+        }
+        for cfg in cases {
+            let body = request_body(&[json!({"type": "message", "role": "user", "content": []})], &cfg, &[]);
+            assert_eq!(body["instructions"], cfg["prompt"], "config {cfg}");
+            assert_eq!(body["input"].as_array().unwrap().len(), 1, "config {cfg}");
+        }
     }
 }

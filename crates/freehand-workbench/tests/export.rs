@@ -370,6 +370,7 @@ fn kind_name(entry: &export::TimelineEntry) -> String {
         export::TimelineEntry::Interrupt { .. } => "interrupt",
         export::TimelineEntry::Changes { .. } => "changes",
         export::TimelineEntry::Refusal { .. } => "refusal",
+        export::TimelineEntry::TurnResume { .. } => "turn_resume",
         export::TimelineEntry::TurnEnd { .. } => "turn_end",
         export::TimelineEntry::Step { .. } => "step",
     }

@@ -683,10 +683,11 @@ fn doctor_is_green_without_git_and_exits_zero() {
         .unwrap();
     assert_eq!(code(&output), 0, "{}", stdout(&output));
     let text = stdout(&output);
-    assert!(text.starts_with("Freehand 0.2.0 doctor ("), "{text}");
+    let version = freehand_core::PRODUCT_VERSION;
+    assert!(text.starts_with(&format!("Freehand {version} doctor (")), "{text}");
     // The runtime tag has to name a version; an empty one was a real bug (upstream prints `Python 3.13.9`).
     assert!(
-        text.lines().next().unwrap_or("").ends_with("Rust 0.2.0)"),
+        text.lines().next().unwrap_or("").ends_with(&format!("Rust {version})")),
         "the first line must carry the build's version: {text}"
     );
     assert!(text.contains("! git"), "{text}");
@@ -841,7 +842,10 @@ fn check_lists_models_and_reports_the_run() {
         .expect("the freehand binary runs");
     let text = stdout(&output);
     assert!(
-        text.starts_with(&format!("Freehand 0.2.0 check: openai-chat at {base}")),
+        text.starts_with(&format!(
+            "Freehand {} check: openai-chat at {base}",
+            freehand_core::PRODUCT_VERSION
+        )),
         "{text}\nstderr: {}",
         stderr(&output)
     );

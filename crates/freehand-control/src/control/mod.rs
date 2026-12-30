@@ -23,16 +23,30 @@
 //! per-session `config.json`, `transcript.json` and `log/journal.jsonl`. `settings.json` (`config.json` in
 //! `FREEHAND_HOME`) is read through [`read_settings`], which keeps upstream's distinction between "no file" (`{}`)
 //! and "a file that cannot be used" (an error the caller turns into a 409 `refused`).
-
 mod actions;
 mod session;
 mod suggest;
+#[cfg(test)]
+mod tests_021;
 mod turn;
-
+use crate::http::reply;
+use crate::hub::Hub;
+use crate::sse::Session;
+use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
+use base64::Engine as _;
+use freehand_agent::agent::{tools_gate_after, Agent, Control, RunOutcome, SteerHandle, ToolsGate};
+use freehand_agent::questions::Questions;
+use freehand_agent::send_client::credentials_problem;
+use freehand_agent::transcript::{py_dumps_indent, save_meta, save_transcript};
+use freehand_agent::turn::ModelClient;
+pub use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
+use freehand_core::{keys as k, py::truthy_opt as truthy};
+use freehand_workbench::export::{timeline, TimelineEntry};
+use freehand_workbench::snapshots::{self, Change};
+use serde_json::{json, Map, Value};
 pub use session::*;
-pub use suggest::*;
-pub use turn::*;
-
+use sha2::{Digest, Sha256};
 use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Read as _, Seek as _};
@@ -41,33 +55,12 @@ use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-use axum::http::StatusCode;
-use axum::response::{IntoResponse, Response};
-use base64::Engine as _;
-use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
-
-use freehand_agent::agent::{tools_gate_after, Agent, Control, RunOutcome, SteerHandle, ToolsGate};
-use freehand_agent::questions::Questions;
-use freehand_agent::send_client::credentials_problem;
-use freehand_agent::transcript::{py_dumps_indent, save_meta, save_transcript};
-use freehand_agent::turn::ModelClient;
-use freehand_workbench::export::{timeline, TimelineEntry};
-use freehand_workbench::snapshots::{self, Change};
-
-use crate::http::reply;
-use crate::hub::Hub;
-use crate::sse::Session;
-pub use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
-use freehand_core::{keys as k, py::truthy_opt as truthy};
-
+pub use suggest::*;
+pub use turn::*;
 /// `server.Hub.projects`: projects listed in the sidebar, and sessions sent for each, at first.
 pub const MAX_LISTED: usize = 60;
-
 /// `ui`.
 pub const EFFORTS: [&str; 5] = ["low", "medium", "high", "xhigh", "max"];
-
 /// `session.TITLE_PROMPT`: the system prompt of the one naming call.
 const TITLE_PROMPT: &str = "You name conversations. Given the start of one, reply with a title for it and nothing \
                              else: at most six words, in the language the person writes in, without quotes, Markdown \
@@ -370,12 +363,17 @@ pub struct Controller {
     /// `put_back(recovery)`. Several single-file reverts can be visible at once; the forced rewind's own recovery
     /// slot (`snapshots.overwritten`) is never used for them. Insertion-ordered and capped at 16, like the source.
     file_reverts: Mutex<Vec<(String, (String, Vec<String>))>>,
+    /// Serializes a stream subscribing (and registering its question `watch`) with `questions.finish_turn`:
+    /// upstream both run under the controller's `RLock`, so a live form can never miss the check ending a turn.
+    question_gate: Mutex<()>,
 }
 
 #[derive(Debug, Default)]
 struct ReplyState {
     said: String,
     said_at: usize,
+    /// `self._said_turn` (0.2.1): the turn of the reply being streamed, for the page's `said_turn`.
+    said_turn: Option<Value>,
     reply_start: u64,
 }
 
@@ -480,8 +478,11 @@ impl Controller {
             questions: OnceLock::new(),
             pending_returns: Mutex::new(Vec::new()),
             file_reverts: Mutex::new(Vec::new()),
+            question_gate: Mutex::new(()),
         };
         controller.mark_journal();
+        // `control.Controller.__init__` (0.2.1): overlay the user's conversation preferences on the opened agent.
+        controller.refresh_conversation_settings();
         controller
     }
 
@@ -520,6 +521,7 @@ impl Controller {
             questions: OnceLock::new(),
             pending_returns: Mutex::new(Vec::new()),
             file_reverts: Mutex::new(Vec::new()),
+            question_gate: Mutex::new(()),
         }
     }
 
@@ -557,6 +559,7 @@ impl Controller {
             questions: OnceLock::new(),
             pending_returns: Mutex::new(Vec::new()),
             file_reverts: Mutex::new(Vec::new()),
+            question_gate: Mutex::new(()),
         }
     }
 
@@ -728,6 +731,9 @@ impl Controller {
     /// (environment, AGENTS.md/skills when the folder is trusted, MCP servers); a later message carries a pending
     /// `mcp_refresh` note. Every other message passes through unchanged.
     fn prepared_message(&self, agent: &Agent, message: String) -> String {
+        // `self.mcp_refresh = None` runs for both branches upstream: a first message carries the context block,
+        // not a stale refresh note on the second one.
+        let refresh = self.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner).take();
         if self.fresh.swap(false, Ordering::SeqCst) {
             let trusted = agent.cfg.get(k::PROJECT_INSTRUCTIONS) != Some(&Value::Bool(false));
             let names = self.mcp_names.lock().unwrap_or_else(PoisonError::into_inner).clone();
@@ -735,10 +741,10 @@ impl Controller {
             let block = freehand_session::skills::context_block(&self.cwd, 40000, trusted, names.as_deref(), &own);
             return block + &message;
         }
-        let refresh = self.mcp_refresh.lock().unwrap_or_else(PoisonError::into_inner).take();
+        let prefix = self.custom_context_block();
         match refresh {
-            Some(note) => format!("{note}\n\n{message}"),
-            None => message,
+            Some(note) => format!("{prefix}{note}\n\n{message}"),
+            None => format!("{prefix}{message}"),
         }
     }
 
@@ -786,6 +792,15 @@ impl Controller {
                 // `request_user_input` requests the page draws above the input. Read before the runtime lock is
                 // dropped: the collector has its own lock and never calls back while holding it.
                 map.insert("questions".to_string(), Value::Array(self.questions()));
+                // `control.Controller.state` reads `cfg = self.agent.cfg`; the conversation preferences are
+                // overlaid there between turns without rewriting config.json (0.2.1), so report the live values.
+                if let Some(agent) = runtime.agent.as_ref() {
+                    for key in ["progress_updates", "request_user_input", "next_question"] {
+                        if let Some(value) = agent.cfg.get(key) {
+                            map.insert(key.to_string(), value.clone());
+                        }
+                    }
+                }
                 // `control.Controller.turn`: `"pending": dict(self.pending)` — a model chosen mid-turn, not yet applied.
                 let mut pending = Map::new();
                 for (key, item) in &runtime.pending {
@@ -893,6 +908,8 @@ impl Controller {
             self.cancel_suggestion(Some(turn));
             return json!({ "turn": turn, "status": "cancelled", "text": "" });
         }
+        // `control.Controller.suggest` (0.2.1): another window may have changed the preferences.
+        self.refresh_conversation_settings();
         if self.closed() || self.busy() || !self.next_question() {
             return json!({ "turn": turn, "status": "disabled", "text": "" });
         }
@@ -914,7 +931,22 @@ impl Controller {
 
     /// `control.Controller.invalidate_suggestion`: `self.agent.cfg.get(k::NEXT_QUESTION) is not True` disables the feature as a whole.
     fn next_question(&self) -> bool {
-        config_of(&self.dir).get("next_question") == Some(&Value::Bool(true))
+        // `self.agent.cfg.get("next_question") is True`: the live config carries the user's conversation
+        // preference overlaid between turns (the session's config.json is never rewritten for it).
+        let live = {
+            let runtime = self.lock_runtime();
+            runtime
+                .agent
+                .as_ref()
+                .and_then(|agent| agent.cfg.get("next_question").cloned())
+        };
+        let value = live.unwrap_or_else(|| {
+            config_of(&self.dir)
+                .get("next_question")
+                .cloned()
+                .unwrap_or(Value::Null)
+        });
+        value == Value::Bool(true)
     }
 
     /// `Suggestions.request` (`suggestions.Suggestions.request`): at most one attempt at a time.
@@ -1050,13 +1082,14 @@ impl Controller {
             } else {
                 json!({ "history": crate::control::history(&self.dir) })
             };
-            let (said, start, seq, returned) = {
+            let (said, turn, start, seq, returned) = {
                 let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
                 let reply = lock_or_recover(&self.reply);
                 // `control.Controller.opening_history` (0.2.0): `returned = list(self.pending_returns.values())` —
                 // follow-ups a tab that has left never saw, handed back with the cursor of the page that replaces it.
                 (
                     reply.said.clone(),
+                    reply.said_turn.clone(),
                     reply.reply_start,
                     self.log.seq(),
                     lock_or_recover(&self.pending_returns).clone(),
@@ -1070,6 +1103,7 @@ impl Controller {
             if size == self.journal_size() {
                 if let Value::Object(map) = &mut page {
                     map.insert("said".to_string(), Value::String(said));
+                    map.insert("said_turn".to_string(), turn.unwrap_or(Value::Null));
                     map.insert("seq".to_string(), json!(seq));
                     map.insert("returned".to_string(), Value::Array(returned));
                 }
@@ -1122,13 +1156,14 @@ impl Controller {
 
     /// The state part of `control.Controller.observe`: a new model call clears the streamed reply and records the
     /// journal offset it starts at; a retry or transport fallback clears it because the reply streams again.
-    pub fn prepare_observation(&self, kind: &str) {
+    pub fn prepare_observation(&self, kind: &str, data: &Value) {
         match kind {
             "model_call" => {
                 let start = self.journal_size();
                 let mut reply = lock_or_recover(&self.reply);
                 reply.said.clear();
                 reply.said_at = 0;
+                reply.said_turn = data.get("turn").cloned();
                 reply.reply_start = start;
             }
             "retry" | "transport_fallback" => {
@@ -1141,18 +1176,10 @@ impl Controller {
     /// `control.Controller.observe`: translate one agent callback into the interface event, keeping the streamed
     /// reply state the snapshot handoff needs.
     pub fn observe(&self, kind: &str, data: &Value) {
-        self.prepare_observation(kind);
+        self.prepare_observation(kind, data);
         if let Some(event) = observed_event(kind, data) {
             self.emit(event);
         }
-    }
-
-    pub fn subscribe_hello(&self, after: Option<u64>) -> (crate::sse::Subscription, Value) {
-        self.log.subscribe_hello(after)
-    }
-
-    pub fn subscribe(&self, after: Option<u64>) -> crate::sse::Subscription {
-        self.log.subscribe(after)
     }
 
     pub fn listeners(&self) -> usize {
@@ -1339,7 +1366,7 @@ fn copy_dir(source: &Path, target: &Path) -> io::Result<()> {
 /// The reasoning effort's own check is not here: it depends on the model and its service (`control.Controller.configure`), so
 /// [`Controller::configure`] makes it where the config and the pending model are both known.
 fn validate_setting(key: &str, value: Value) -> Result<Value, RouteError> {
-    if key == "progress_updates" || key == "next_question" {
+    if key == "progress_updates" || key == "request_user_input" || key == "next_question" {
         if !matches!(value, Value::Bool(_)) {
             return Err(control_error(format!("{key} must be true or false.")));
         }
@@ -1615,172 +1642,10 @@ fn setting_identity(config: &Value) -> (String, String, String, String, Value) {
     (name, base, env, mode, get_or_null(config, "gateway"))
 }
 
-/// The files that differ between `commit` and the folder now (`changes_since`, `snapshots.Snapshots.changes_since`), as the
-/// rewind lists them before restoring.
-fn changes_of(store: &snapshots::Store, commit: &str) -> Vec<Change> {
-    // `control.Controller.rewind` (0.2.0): `... and self.snaps.has_checkpoint(record["commit"])`. The message record
-    // outlives its checkpoint after an undo, and reading an unknown commit as "everything changed since it" would
-    // show — and restore — files nobody asked about.
-    if !store.has_checkpoint(commit).unwrap_or(false) {
-        return Vec::new();
-    }
-    let Ok(report) = snapshots::changes(store, Some(commit), None) else {
-        return Vec::new();
-    };
-    report
-        .get("files")
-        .and_then(Value::as_array)
-        .map(|files| {
-            files
-                .iter()
-                .filter_map(|file| {
-                    let path = file.get("path").and_then(Value::as_str)?;
-                    Some(Change {
-                        status: file.get("status").and_then(Value::as_str).unwrap_or("M").to_string(),
-                        path: path.to_string(),
-                    })
-                })
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
 /// Why one suggestion attempt ended with no text: the service refused it, or the deadline stopped it.
 pub(crate) enum SuggestionError {
     Failed,
     Cancelled,
-}
-
-/// `Hub.overview` (`server.Hub.overview`): the one document `GET /api/state` returns.
-pub fn overview(hub: &Hub, cwd: Option<&Path>, limit: usize, every: &[Option<String>]) -> Value {
-    let settings = load_settings(hub.settings_path.as_deref());
-    let sessions_root = hub.sessions_root();
-    let found = listed_sessions(&sessions_root);
-    let controllers = hub.controller_snapshot();
-    let all_projects = projects(cwd, usize::MAX, every, &found, &controllers, &settings);
-    let listed: HashSet<String> = all_projects
-        .iter()
-        .filter_map(|project| project.get("path").and_then(Value::as_str))
-        .map(folder_key)
-        .collect();
-
-    let loose: Vec<&Value> = found
-        .iter()
-        .filter(|info| truthy(info.get("interactive")) && project_path(info).is_none())
-        .collect();
-    let archived_loose = loose.iter().filter(|info| truthy(info.get("archived"))).count() as u64;
-    let mut loose_rows: Vec<Value> = loose
-        .iter()
-        .filter(|info| !truthy(info.get("archived")))
-        .map(|info| row(info, &controllers))
-        .collect();
-    loose_rows.sort_by_key(|entry| !truthy(entry.get("pinned")));
-    let no_project_sessions: Vec<Value> = if every.iter().any(Option::is_none) {
-        loose_rows.clone()
-    } else {
-        loose_rows.iter().take(MAX_LISTED).cloned().collect()
-    };
-    let no_project = json!({
-        "path": null,
-        "name": "No project",
-        "missing": false,
-        "sessions": no_project_sessions,
-        "count": loose_rows.len(),
-        "archived": archived_loose,
-    });
-    let pinned: Vec<Value> = found
-        .iter()
-        .filter(|info| {
-            truthy(info.get("interactive"))
-                && truthy(info.get("pinned"))
-                && !truthy(info.get("archived"))
-                && project_path(info)
-                    .map(|folder| listed.contains(&folder_key(&folder)))
-                    .unwrap_or(true)
-        })
-        .map(|info| row(info, &controllers))
-        .collect();
-    let total = all_projects.len();
-    let projects: Vec<Value> = all_projects.into_iter().take(limit.max(1)).collect();
-
-    let rows: Vec<Value> = match cwd {
-        Some(path) => projects
-            .iter()
-            .find(|project| {
-                project.get("path").and_then(Value::as_str).map(folder_key).as_deref()
-                    == Some(folder_key(&path.to_string_lossy()).as_str())
-            })
-            .and_then(|project| project.get("sessions").and_then(Value::as_array).cloned())
-            .unwrap_or_default(),
-        None => no_project
-            .get("sessions")
-            .and_then(Value::as_array)
-            .cloned()
-            .unwrap_or_default(),
-    };
-
-    let theme = settings
-        .get("web_theme")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .unwrap_or("dark");
-    let show_thinking = settings
-        .get("show_thinking")
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-        .unwrap_or("full");
-    let home = hub.freehand_home();
-    let cache = freehand_session::models::models_cache_under(&home);
-    let fresh_map = freehand_session::config::new_config_with(cwd.unwrap_or(&hub.cwd), true, None, &settings, &cache);
-    let auth_json = hub.auth_json.clone().unwrap_or_else(freehand_session::paths::auth_json);
-    let efforts = freehand_session::models::model_efforts_with(&fresh_map, None, &cache);
-    let mut connection_names = Map::new();
-    if let Some(Value::Object(connections)) = settings.get(k::CONNECTIONS) {
-        for (cid, profile) in connections {
-            if let Some(name) = profile.get("name").and_then(Value::as_str) {
-                connection_names.insert(cid.clone(), Value::String(name.to_string()));
-            }
-        }
-    }
-    // `Hub.overview` (0.2.0): `git is asked once where the folder's repository is` (#1083). Its trust, its key
-    // (`project`) and `git` below used to ask three times, and a `git` subprocess is slow to start on Windows.
-    let root = cwd.and_then(|path| git_root(&resolve_path(path)));
-    let project_key = cwd.map(|path| {
-        root.clone()
-            .map(|root| root.to_string_lossy().into_owned())
-            .unwrap_or_else(|| resolve_path(path).to_string_lossy().into_owned())
-    });
-    json!({
-        "version": hub.version,
-        "message_modes": ["steer", "queue"],
-        "cwd": cwd.map(|path| path.to_string_lossy().into_owned()),
-        "no_project": no_project,
-        "home": home_dir().to_string_lossy(),
-        "sessions": rows,
-        "image_input_max": freehand_core::attachments::INPUT_MAX,
-        "image_max_bytes": freehand_core::attachments::budget(&Value::Object(fresh_map.clone())),
-        "model": fresh_map.get("model").cloned().unwrap_or(Value::Null),
-        "reasoning_effort": fresh_map.get("reasoning_effort").cloned().unwrap_or(Value::Null),
-        "models_scope": models_scope(&fresh_map),
-        "service": service_text(&fresh_map, "", &auth_json),
-        "connection": fresh_map
-            .get("connection_id")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .unwrap_or("current"),
-        "connection_names": Value::Object(connection_names),
-        "projects": projects,
-        "projects_total": total,
-        "pinned": pinned,
-        "trust": project_key.as_deref().and_then(|project| trust_at(project, &settings)),
-        "project": project_key,
-        "efforts": efforts,
-        "default_efforts": EFFORTS,
-        "theme": theme,
-        "show_thinking": show_thinking,
-        "ready": ready(hub, &settings, &fresh_map),
-        "git": root.is_some(),
-    })
 }
 
 /// `Hub.ready` (`server.Hub.ready`): whether a new session has something to sign its calls with.

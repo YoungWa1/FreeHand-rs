@@ -20,7 +20,7 @@
 //! and the web server snapshot the same workdir at the same time. The lock also makes the `index.lock` cleanup in
 //! [`checkpoint`] safe: clearing a lock another process holds would defeat git's own exclusion.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -37,6 +37,17 @@ use freehand_session::paths;
 use crate::gitpaths;
 use crate::ExtrasError;
 
+mod left_out;
+mod limits;
+mod plan;
+mod retained;
+mod stage;
+pub use limits::{DOWNLOAD_SUFFIXES, LEFT_OUT, MAX_FILE_BYTES, MAX_TURN_BYTES, MIN_FREE_BYTES};
+pub(crate) use retained::retained;
+
+#[cfg(test)]
+mod tests;
+
 /// `TIMEOUT_S` (`snapshots.TIMEOUT_S`): one git call may take this long before it is killed.
 pub const TIMEOUT_S: u64 = 30;
 /// `TOOL_WAIT_S` (`snapshots.TOOL_WAIT_BY_SYSTEM`): how long a first command waits for the files' snapshot before
@@ -45,8 +56,10 @@ pub const TIMEOUT_S: u64 = 30;
 pub const TOOL_WAIT_S: f64 = if cfg!(windows) { 5.0 } else { 2.0 };
 /// `SKIPPED` (`snapshots.SKIPPED`): why undo is off for the turn whose snapshot wait ran out.
 pub const SKIPPED: &str = "File snapshot timed out. File changes from this turn cannot be undone.";
-/// `MAX_FILE_BYTES` (`:28`): bigger files are left out for good, so undo never mistakes one for a new file.
-pub const MAX_FILE_BYTES: u64 = 1024 * 1024;
+/// `MAX_CHECKPOINTS` (`snapshots.MAX_CHECKPOINTS`, 0.2.1): the newest checkpoints a session keeps.
+pub const MAX_CHECKPOINTS: usize = 100;
+/// `RETENTION_DAYS` (`snapshots.RETENTION_DAYS`, 0.2.1): idle days after which a session's checkpoints expire.
+pub const RETENTION_DAYS: f64 = 30.0;
 /// `ALWAYS_LEFT_OUT` (`:29-30`), written to the private repository's `info/exclude` when it is created.
 ///
 /// This is the list upstream actually has. `target/`, `build/`, `dist/` and `.git/` are **not** in it: the project's
@@ -81,6 +94,10 @@ pub struct Checkpoint {
     pub time: f64,
     #[serde(default)]
     pub owner: String,
+    /// `bytes` (`snapshots.Snapshots.checkpoint`, 0.2.1): what the checkpoint's scan read, so the closing diff of the
+    /// same turn shares one [`MAX_TURN_BYTES`] budget. Absent on checkpoints from before 0.2.1.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bytes: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -111,7 +128,6 @@ pub struct Step {
 }
 
 static NEXT_MERGE: AtomicU64 = AtomicU64::new(0);
-
 /// The snapshot repository for a working directory, shared by every session working in it.
 pub struct Store {
     /// The private git directory (`--git-dir`). Never the project's `.git`.
@@ -138,19 +154,22 @@ pub struct Store {
     last: Mutex<Option<String>>,
     /// 0.1.4 `overwritten`: `(commit, paths)` a forced rewind replaced, for `put_back()`.
     overwritten: Mutex<Option<(String, Vec<String>)>>,
+    /// `_private` (0.2.1): FREEHAND_HOME relative to the workdir when the workdir contains it; never staged.
+    private: Option<PathBuf>,
+    /// `_scope` (0.2.1): `-- :(exclude,literal)<private>` when [`Store::private`] is set.
+    scope: Vec<String>,
+    /// `_left_out_at` (0.2.1): the paths each checkpoint message lists as left out, read once per commit.
+    left_out_at: Mutex<BTreeMap<String, BTreeSet<String>>>,
 }
-
 #[derive(Debug, Default)]
 struct CheckpointOrder {
     next: u64,
     served: u64,
 }
-
 /// Releases a checkpoint ticket when the checkpoint returns, so the next queued checkpoint can start.
 struct Ticket<'a> {
     store: &'a Store,
 }
-
 impl Drop for Ticket<'_> {
     fn drop(&mut self) {
         let mut order = self.store.order.lock().unwrap_or_else(|e| e.into_inner());
@@ -158,24 +177,20 @@ impl Drop for Ticket<'_> {
         self.store.order_ready.notify_all();
     }
 }
-
 impl Store {
     /// Why snapshots are off, if they are (`snapshots.store_for`).
     pub fn disabled_reason(&self) -> Option<String> {
         self.disabled.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
-
     /// The commit the last checkpoint made, if any.
     pub fn last_commit(&self) -> Option<String> {
         self.last.lock().unwrap_or_else(|e| e.into_inner()).clone()
     }
-
     /// `snapshots.disabled = SKIPPED` (`snapshots.CheckpointGate.wait`): the first command waited longer than
     /// [`TOOL_WAIT_S`] for the snapshot, so the file changes of this turn cannot be undone.
     pub fn skip_undo(&self) {
         *self.disabled.lock().unwrap_or_else(|error| error.into_inner()) = Some(SKIPPED.to_string());
     }
-
     /// The checkpoints this session recorded (`snapshots.Snapshots._check_restore.unreadable`): an unreadable index is an empty one.
     pub fn entries(&self) -> Result<Vec<Checkpoint>, ExtrasError> {
         let text = match fs::read_to_string(&self.index) {
@@ -184,7 +199,7 @@ impl Store {
             Err(err) => return Err(err.into()),
         };
         match serde_json::from_str::<Vec<Checkpoint>>(&text) {
-            Ok(entries) => Ok(entries),
+            Ok(entries) => Ok(retained(entries)),
             Err(_) => {
                 // Keep the unreadable list before treating it as empty (X E2): the next save would otherwise
                 // silently replace every checkpoint in it.
@@ -195,7 +210,6 @@ impl Store {
             }
         }
     }
-
     /// One git call at a time for this repository: the process-wide mutex, then the OS-level lock.
     ///
     /// The file lock waits as long as a git call may take (`TIMEOUT_S`) and is skipped if the OS refuses it, so a
@@ -223,7 +237,6 @@ impl Store {
             _file: file,
         }
     }
-
     fn owner(&self) -> String {
         self.index
             .parent()
@@ -231,23 +244,21 @@ impl Store {
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default()
     }
-
     /// `_save` (`snapshots.Snapshots.entries`): `json.dumps(entries, indent=1) + "\n"`, keys in insertion order.
     fn save(&self, entries: &[Checkpoint]) -> Result<(), ExtrasError> {
         if let Some(parent) = self.index.parent() {
             fs::create_dir_all(parent)?;
         }
         // Atomic replace (X E2): a crash during the rewrite must leave the previous checkpoint list, not half a file.
-        freehand_core::fsutil::write_atomic_unique(&self.index, render_entries(entries).as_bytes())?;
+        let keep = &entries[entries.len().saturating_sub(MAX_CHECKPOINTS)..];
+        freehand_core::fsutil::write_atomic_unique(&self.index, render_entries(keep).as_bytes())?;
         Ok(())
     }
-
     /// `has_checkpoint` (`snapshots.Snapshots.has_checkpoint`): whether *commit* is still one of this session's
     /// checkpoints (an undo drops it).
     pub fn has_checkpoint(&self, commit: &str) -> Result<bool, ExtrasError> {
         Ok(self.entries()?.iter().any(|entry| entry.commit == commit))
     }
-
     /// `_checkpoint_index` (`snapshots.Snapshots._checkpoint_index`): where *commit* sits in this session's
     /// checkpoints, or the refusal that says only the conversation can go back.
     ///
@@ -278,6 +289,12 @@ impl Store {
     /// `core.autocrlf=false` keeps the snapshot blobs at the original bytes, whatever Git for Windows' global
     /// checkout preference is: a snapshot that normalised line endings would make `/undo` write those back.
     fn git_command(&self, args: &[String]) -> Vec<String> {
+        self.git_argv(args, None)
+    }
+
+    /// `_git(..., staging=…)` (0.2.1): an extra `--work-tree=<staging>` before `args` (`git add` run against the
+    /// staging folder, so the real work tree is never read after the size check).
+    fn git_argv(&self, args: &[String], staging: Option<&Path>) -> Vec<String> {
         let mut argv: Vec<String> = vec![
             "git".into(),
             "-c".into(),
@@ -295,6 +312,9 @@ impl Store {
             "-c".into(),
             "commit.gpgsign=false".into(),
         ];
+        if let Some(staging) = staging {
+            argv.push(format!("--work-tree={}", staging.display()));
+        }
         argv.extend(args.iter().cloned());
         argv
     }
@@ -317,25 +337,33 @@ impl Store {
 
     /// `_git` (`snapshots.Snapshots._git`): the same trailers, the same 30 s budget, the same error text.
     fn git(&self, args: &[String], check: bool) -> Result<String, ExtrasError> {
-        self.git_with(args, check, false)
+        self.git_full(args, check, false, None, None)
     }
 
-    /// `_git(warm=True)` (`snapshots._Store._git`): the background warm-up stages into `warm-index`, not `index`.
-    fn git_with(&self, args: &[String], check: bool, warm: bool) -> Result<String, ExtrasError> {
+    /// `_git` (`snapshots._Store._git`, 0.2.1): `warm` targets `warm-index`, `stdin` feeds the command and `staging`
+    /// adds `--work-tree` and the working folder.
+    fn git_full(
+        &self,
+        args: &[String],
+        check: bool,
+        warm: bool,
+        stdin: Option<&str>,
+        staging: Option<&Path>,
+    ) -> Result<String, ExtrasError> {
         // `_check_expired` runs under the repository lock, before the process is started: a turn whose snapshot
         // wait ran out must not keep hashing the folder.
         self.check_expired()?;
         // `_locked` creates the repository directory before every call (`snapshots.Snapshots._git`).
         fs::create_dir_all(&self.dir)?;
-        let argv = self.git_command(args);
+        let argv = self.git_argv(args, staging);
         let mut command = Command::new(&argv[0]);
         freehand_core::win::hide_console(&mut command);
         for arg in &argv[1..] {
             command.arg(arg);
         }
         command
-            .current_dir(&self.workdir)
-            .stdin(Stdio::null())
+            .current_dir(staging.unwrap_or(&self.workdir))
+            .stdin(if stdin.is_some() { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
         // `snapshots.ignores_case`: every `GIT_*` variable is dropped so a caller's environment cannot retarget the repo.
@@ -348,7 +376,12 @@ impl Store {
         if warm {
             command.env("GIT_INDEX_FILE", resolve(&self.dir).join("warm-index"));
         }
-        let out = run(command, Duration::from_secs(TIMEOUT_S))?;
+        let (code, stdout, stderr) = run_with_input(command, Duration::from_secs(TIMEOUT_S), stdin.map(str::as_bytes))?;
+        let out = GitRun {
+            code,
+            stdout: String::from_utf8_lossy(&stdout).into_owned(),
+            stderr: String::from_utf8_lossy(&stderr).into_owned(),
+        };
         if check && out.code != Some(0) {
             // `(out.stderr or out.stdout).strip()[:500]` — empty only, whitespace is not empty.
             let text = if out.stderr.is_empty() {
@@ -363,6 +396,11 @@ impl Store {
 
     /// A git call run in the folder itself, without `--git-dir` (`snapshots.Snapshots._locked`).
     fn git_discover(&self, args: &[String]) -> Result<Option<String>, ExtrasError> {
+        self.git_discover_in(&self.workdir, args)
+    }
+
+    /// [`Store::git_discover`] in another folder (`snapshots._Store._nested_head`).
+    fn git_discover_in(&self, folder: &Path, args: &[String]) -> Result<Option<String>, ExtrasError> {
         let mut command = Command::new("git");
         freehand_core::win::hide_console(&mut command);
         command
@@ -374,7 +412,7 @@ impl Store {
             command.arg(arg);
         }
         command
-            .current_dir(&self.workdir)
+            .current_dir(folder)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -388,116 +426,37 @@ impl Store {
         Ok((out.code == Some(0)).then_some(out.stdout))
     }
 
-    /// `_commit` (`snapshots.Snapshots._commit`): stage the tree, then commit even when nothing changed.
-    fn commit_message(&self, message: &str) -> Result<String, ExtrasError> {
-        self.stage(false)?;
+    /// `_commit` (`snapshots.Snapshots._commit`, 0.2.1): stage the changes, list what was left out in the message
+    /// when asked or when something was skipped, then write a tree and an independent commit reference.
+    ///
+    /// A parent would pin every earlier turn in this folder, including other sessions' expired history, and two
+    /// identical turns within one second must still get distinct ids; the commit is pinned only by
+    /// `refs/freehand/<commit>`.
+    fn commit_message(
+        &self,
+        message: &str,
+        list_left_out: bool,
+        paths: Option<&[String]>,
+    ) -> Result<String, ExtrasError> {
+        let skipped = self.stage(false, paths.filter(|paths| !paths.is_empty()))?;
+        let mut message = message.to_string();
+        if list_left_out || !skipped.is_empty() {
+            let mut omitted = if list_left_out { self.ignored()? } else { Vec::new() };
+            omitted.extend(skipped);
+            let list = Value::Array(omitted.into_iter().map(Value::String).collect());
+            message.push_str(&format!("\n\n{LEFT_OUT}{}", crate::export::py_json_dumps(&list)));
+        }
+        let tree = self.git(&["write-tree".into()], true)?;
+        let tree = tree.trim().to_string();
+        let name = random_hex(16);
+        let stdin = format!("{name} {message}\n");
+        let commit = self.git_full(&["commit-tree".into(), tree], true, false, Some(&stdin), None)?;
+        let commit = commit.trim().to_string();
         self.git(
-            &[
-                "commit".into(),
-                "-q".into(),
-                "--allow-empty".into(),
-                "--no-verify".into(),
-                "-m".into(),
-                message.to_string(),
-            ],
+            &["update-ref".into(), format!("refs/freehand/{commit}"), commit.clone()],
             true,
         )?;
-        let head = self.git(&["rev-parse".into(), "HEAD".into()], true)?;
-        Ok(head.trim().to_string())
-    }
-
-    /// `_stage` (`snapshots._Store._stage`, 0.2.0): initialise the repository once, then stage the whole tree minus
-    /// what is left out of snapshots.
-    ///
-    /// `git add -A -- . :(exclude,literal)<path>` is the whole-tree add with the skipped paths named on the command
-    /// line as literal exclusions, which is what `git add -A` itself would leave out once `info/exclude` has them.
-    ///
-    /// `warm` is the background warm-up (#998/#1040): it stages into `<git dir>/warm-index` and leaves it there.
-    /// Nothing is committed and no checkpoint is recorded — opening a project must not create an undo point — but
-    /// the next checkpoint takes over the index it built ([`Store::reuse_index`]).
-    fn stage(&self, warm: bool) -> Result<(), ExtrasError> {
-        if !self.dir.join("HEAD").exists() {
-            self.git(&["init".into(), "-q".into()], true)?;
-            fs::create_dir_all(self.dir.join("info"))?;
-            append(
-                &self.dir.join("info").join("exclude"),
-                &(ALWAYS_LEFT_OUT.join("\n") + "\n"),
-            )?;
-            fs::write(
-                self.dir.join("workdir"),
-                format!("{}\n", resolve(&self.workdir).display()),
-            )?;
-            self.borrow_objects()?;
-        }
-        let warm_index = self.dir.join("warm-index");
-        let mut pending: Option<String> = None;
-        if !warm && warm_index.is_file() {
-            pending = self.reuse_index(&warm_index)?;
-        }
-        let skip = self.skipped_paths(warm, pending.as_deref())?;
-        let mut args: Vec<String> = vec!["add".into(), "-A".into(), "--".into(), ".".into()];
-        for path in &skip {
-            args.push(format!(":(exclude,literal){}", path.trim_end_matches('/')));
-        }
-        self.git_with(&args, true, warm)?;
-        Ok(())
-    }
-
-    /// `_reuse_index` (`snapshots._Store._reuse_index`, #998/#1040): take over the index the warm-up built.
-    ///
-    /// `git add` refreshes edited files itself; only files that became ignored, or grew past the limit, must leave
-    /// the index. Returns the files the warm-up saw as modified or untracked, so this checkpoint does not walk the
-    /// folder again to list them.
-    fn reuse_index(&self, warm_index: &Path) -> Result<Option<String>, ExtrasError> {
-        let attempt = || -> Result<String, ExtrasError> {
-            let pending = self.git_with(
-                &[
-                    "ls-files".into(),
-                    "--modified".into(),
-                    "--others".into(),
-                    "--exclude-standard".into(),
-                    "-z".into(),
-                ],
-                true,
-                true,
-            )?;
-            let ignored = self.git_with(
-                &[
-                    "ls-files".into(),
-                    "--cached".into(),
-                    "--ignored".into(),
-                    "--exclude-standard".into(),
-                    "-z".into(),
-                ],
-                true,
-                true,
-            )?;
-            if !ignored.is_empty() {
-                let paths: Vec<String> = ignored
-                    .split('\0')
-                    .filter(|path| !path.is_empty())
-                    .map(str::to_string)
-                    .collect();
-                let command = vec!["update-index".to_string(), "--force-remove".into(), "--".into()];
-                for args in self.batches(&command, &paths)? {
-                    self.git_with(&args, true, true)?;
-                }
-            }
-            // `cached.replace(self.git_dir / "index")`: the warm index *becomes* this session's index.
-            fs::rename(warm_index, self.dir.join("index"))?;
-            Ok(pending)
-        };
-        match attempt() {
-            Ok(pending) => Ok(Some(pending)),
-            Err(error @ (ExtrasError::Git(_) | ExtrasError::Io(_))) => {
-                let _ = error;
-                let _ = fs::remove_file(warm_index);
-                // An expired gate is the reason: say so, rather than quietly staging a turn nobody will see.
-                self.check_expired()?;
-                Ok(None)
-            }
-            Err(error) => Err(error),
-        }
+        Ok(commit)
     }
 
     /// `_borrow_objects` (`snapshots.Snapshots._borrow_objects`): read the project's objects instead of storing a second copy.
@@ -527,92 +486,6 @@ impl Store {
             )?;
         }
         Ok(())
-    }
-
-    /// `_skipped_paths` (`snapshots._Store._skipped_paths`, 0.2.0): the paths `git add -A` must leave out.
-    ///
-    /// Files bigger than `MAX_FILE_BYTES` that are not in the snapshots yet are excluded for good, so a later undo
-    /// cannot mistake one for a file the turn added. A nested repository with no commit yet cannot be a gitlink and
-    /// `add -A` fails on it, which turned undo off; it is skipped only until it has a commit, so the restore check
-    /// still sees it then. A file whose metadata cannot be read has vanished since the listing.
-    ///
-    /// Only a real turn may permanently exclude a large file: it might shrink while the person is typing, so the
-    /// warm-up just passes the same paths on to exclude for its own staging.
-    fn skipped_paths(&self, warm: bool, pending: Option<&str>) -> Result<Vec<String>, ExtrasError> {
-        let mut big: Vec<String> = Vec::new();
-        let mut nested: Vec<String> = Vec::new();
-        let files = match pending {
-            Some(pending) => pending.to_string(),
-            None => self.git(
-                &[
-                    "ls-files".into(),
-                    "--others".into(),
-                    "--exclude-standard".into(),
-                    "-z".into(),
-                ],
-                true,
-            )?,
-        };
-        for path in files.split('\0').filter(|path| !path.is_empty()) {
-            self.check_expired()?;
-            if path.ends_with('/') {
-                nested.push(path.to_string());
-                continue;
-            }
-            match fs::metadata(self.workdir.join(path)) {
-                Ok(meta) if meta.len() > MAX_FILE_BYTES => big.push(path.to_string()),
-                Ok(_) => {}
-                Err(_) => continue,
-            }
-        }
-        self.check_expired()?;
-        let mut unborn: Vec<String> = nested.iter().filter(|path| !self.has_commit(path)).cloned().collect();
-        if warm {
-            unborn.extend(big);
-            return Ok(unborn);
-        }
-        if !big.is_empty() {
-            if pending.is_some() {
-                // A file staged during warm-up may have grown past the limit while the person was typing.
-                let command = vec!["update-index".to_string(), "--force-remove".into(), "--".into()];
-                for args in self.batches(&command, &big)? {
-                    self.git(&args, true)?;
-                }
-            }
-            let mut text = String::new();
-            for path in &big {
-                text.push('/');
-                text.push_str(&literal(path));
-                text.push('\n');
-            }
-            append(&self.dir.join("info").join("exclude"), &text)?;
-        }
-        self.left_out.fetch_add(big.len() as u64, Ordering::SeqCst);
-        Ok(unborn)
-    }
-
-    /// `_has_commit` (`snapshots._Store._has_commit`): whether the nested repository at *path* has a commit.
-    fn has_commit(&self, path: &str) -> bool {
-        let mut command = Command::new("git");
-        freehand_core::win::hide_console(&mut command);
-        command
-            .arg("-c")
-            .arg("core.fsmonitor=false")
-            .arg("rev-parse")
-            .arg("--verify")
-            .arg("-q")
-            .arg("HEAD")
-            .current_dir(self.workdir.join(path))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        command.env_clear();
-        for (name, value) in std::env::vars_os() {
-            if !name.to_string_lossy().starts_with("GIT_") {
-                command.env(name, value);
-            }
-        }
-        matches!(command.status(), Ok(status) if status.success())
     }
 
     /// `_check_expired` (`snapshots._Store._check_expired`, #1056): a cancelled turn's next git call stops here.
@@ -751,8 +624,21 @@ impl Store {
             }
         }
         let mut checked: BTreeSet<PathBuf> = BTreeSet::new();
+        let too_large = |path: &Path| -> Result<bool, ExtrasError> {
+            limits::too_large(path).map_err(|error| {
+                refused(format!(
+                    "Cannot check restore paths: {error}. No files were changed; checkpoints were kept."
+                ))
+            })
+        };
         for change in changes {
             let target = self.workdir.join(&change.path);
+            if let Some(private) = &self.private {
+                let path = Path::new(&change.path);
+                if path.starts_with(private) || private.starts_with(path) {
+                    return Err(ExtrasError::Blocked(vec![change.path.clone()]));
+                }
+            }
             // Every path is checked before anything changes: a link on the way would carry the restore out of the
             // working folder, so the whole restore is refused rather than done in part.
             if freehand_core::safepath::check_within(&self.workdir, &target, false).is_err() {
@@ -761,6 +647,13 @@ impl Store {
                     change.path,
                     self.workdir.display()
                 )));
+            }
+            let target_name = target
+                .file_name()
+                .map(|name| name.to_string_lossy().into_owned())
+                .unwrap_or_default();
+            if too_large(&target)? || (limits::is_download(&target_name) && target.is_file()) {
+                return Err(ExtrasError::Blocked(vec![change.path.clone()]));
             }
             for parent in target.as_path().ancestors().skip(1) {
                 if parent == self.workdir || !checked.insert(parent.to_path_buf()) {
@@ -801,6 +694,14 @@ impl Store {
                             .unwrap_or(kind.is_symlink());
                         if kind.is_dir() && !linked {
                             stack.push(entry.path());
+                        } else if linked && entry.path().is_dir() {
+                            // A link to a folder is listed among the folder's directories, which os.walk does not
+                            // descend into on its own; it is not one of the files the restore would lose.
+                        } else if !kind.is_dir() {
+                            let name = entry.file_name().to_string_lossy().into_owned();
+                            if limits::is_download(&name) || too_large(&entry.path())? {
+                                return Err(ExtrasError::Blocked(vec![change.path.clone()]));
+                            }
                         }
                     }
                 }
@@ -819,7 +720,7 @@ impl Store {
     fn changes_since_at(&self, commit: &str, now: Option<&str>) -> Result<Vec<Change>, ExtrasError> {
         let now = match now {
             Some(now) => now.to_string(),
-            None => self.commit_message("now")?,
+            None => self.commit_message("now", false, None)?,
         };
         let out = self.git(
             &[
@@ -828,11 +729,17 @@ impl Store {
                 "--no-renames".into(),
                 "-z".into(),
                 commit.to_string(),
-                now,
+                now.clone(),
             ],
             true,
         )?;
-        Ok(pairs(&out))
+        let mut changes = Vec::new();
+        for change in pairs(&out) {
+            if !self.omitted_change(&change.status, &change.path, commit, &now)? {
+                changes.push(change);
+            }
+        }
+        Ok(changes)
     }
 
     /// A git call whose stdout is bytes (0.1.4 `_blob`): `cat-file blob` must not be round-tripped through UTF-8.
@@ -1046,182 +953,44 @@ impl Store {
         Ok(changes)
     }
 
-    /// `plan` (`snapshots.Snapshots.entries`): what going back before *entries* does to each file.
-    ///
-    /// `None` for checkpoints recorded before 0.1.4 (no turn-end boundary): their original semantics are retained.
-    fn plan(&self, entries: &[Checkpoint]) -> Result<Option<(String, Vec<Step>)>, ExtrasError> {
-        if entries.is_empty() || entries.iter().any(|entry| entry.end.is_none()) {
-            return Ok(None);
-        }
-        let first = entries[0].clone();
-        let last = entries[entries.len() - 1].clone();
-        self.refuse_overlapping_sessions(entries, first.time, last.end_time.unwrap_or(f64::INFINITY))?;
-
-        let mut owned: BTreeSet<String> = BTreeSet::new();
-        for entry in entries {
-            let end = entry.end.clone().unwrap_or_default();
-            let out = self.git(
-                &[
-                    "diff".into(),
-                    "--name-status".into(),
-                    "--no-renames".into(),
-                    "-z".into(),
-                    entry.commit.clone(),
-                    end,
-                ],
-                true,
-            )?;
-            for change in pairs(&out) {
-                owned.insert(change.path);
-            }
-        }
-        let now = self.commit_message("before safe restore")?;
-        let mut trees: BTreeMap<String, BTreeMap<String, (String, String)>> = BTreeMap::new();
-        let mut commits: BTreeSet<String> = BTreeSet::new();
-        commits.insert(now.clone());
-        for entry in entries {
-            commits.insert(entry.commit.clone());
-            if let Some(end) = &entry.end {
-                commits.insert(end.clone());
-            }
-        }
-        for commit in &commits {
-            trees.insert(commit.clone(), self.tree(commit, &owned)?);
-        }
-
-        let object = |commit: &str, path: &str| {
-            trees
-                .get(commit)
-                .and_then(|tree| tree.get(path))
-                .cloned()
-                .map(|(m, o)| Version::Object(m, o))
+    /// `_capture_end` (`snapshots.Snapshots._capture_end`, 0.2.1): the closing diff of a pending turn shares its
+    /// byte budget; a later diff of an already completed turn is independent. A budget failure drops the half
+    /// recorded turn so legacy recovery cannot see it without an authorship check.
+    fn capture_end(&self, commit: &str) -> Result<String, ExtrasError> {
+        let entries = self.entries()?;
+        let pending = entries
+            .iter()
+            .find(|entry| entry.commit == commit && entry.end.is_none())
+            .cloned();
+        let Some(pending) = pending else {
+            return self.commit_message("now", false, None);
         };
-        let mut steps = Vec::new();
-        for path in &owned {
-            let mut result = object(&now, path);
-            let mut how = "restore";
-            let mut source = now.clone();
-            for entry in entries.iter().rev() {
-                let end = entry.end.clone().unwrap_or_default();
-                let before = object(&entry.commit, path);
-                let after = object(&end, path);
-                if before == after {
-                    continue;
-                }
-                if result == after {
-                    result = before;
-                    source = entry.commit.clone();
-                    continue;
-                }
-                match self.merge_text(&result, &after, &before)? {
-                    Some(merged) => {
-                        result = Some(Version::Bytes(merged));
-                        how = "kept";
-                    }
-                    None => {
-                        how = "conflict";
-                        source = first.commit.clone();
-                        result = object(&first.commit, path);
-                        break;
-                    }
-                }
+        let remaining = limits::max_turn_bytes().saturating_sub(pending.bytes.unwrap_or(0));
+        set_worker_remaining(Some(remaining));
+        let outcome = self.commit_message("now", false, None);
+        set_worker_remaining(None);
+        match outcome {
+            Ok(to) => Ok(to),
+            Err(ExtrasError::Limit(message)) => {
+                let _ = self.forget(commit);
+                *self.disabled.lock().unwrap_or_else(|error| error.into_inner()) =
+                    Some(format!("undo is off until the next checkpoint succeeds: {message}"));
+                Err(ExtrasError::Limit(message))
             }
-            let now_version = object(&now, path);
-            let unchanged = result == now_version
-                || match (&result, &now_version) {
-                    (Some(Version::Bytes(bytes)), Some(version)) => {
-                        self.version_text(&Some(version.clone()))?.as_deref() == Some(bytes.as_slice())
-                    }
-                    _ => false,
-                };
-            if !unchanged {
-                steps.push(Step {
-                    path: path.clone(),
-                    how: how.to_string(),
-                    result,
-                    source,
-                });
-            }
+            Err(error) => Err(error),
         }
-        // A folder, or a file left out of snapshots, can sit where a file is to come back. The tree does not list
-        // it, so the comparison above takes the path for empty; putting the file back would delete it (#1025).
-        let removed: Vec<PathBuf> = steps
-            .iter()
-            .filter(|step| step.result.is_none())
-            .map(|step| self.workdir.join(&step.path))
-            .collect();
-        let now_tree = trees.get(&now).cloned().unwrap_or_default();
-        let steps: Vec<Step> = steps
-            .into_iter()
-            .map(|mut step| {
-                if step.result.is_some() && !now_tree.contains_key(&step.path) {
-                    if let Some(how) = self.in_the_way(&step.path, &removed) {
-                        step.how = how.to_string();
-                    }
-                }
-                step
-            })
-            .collect();
-        Ok(Some((now, steps)))
-    }
-
-    /// `_in_the_way` (`snapshots._Store._in_the_way`, #1025/#1033): what `path` is to a file coming back there.
-    ///
-    /// `"conflict"` for an empty folder, which an overwrite loses nothing by deleting; `"blocked"` when it is, or
-    /// holds, a file that is not among those being removed anyway: the files a forced overwrite puts back are those
-    /// of the tree, and these are not in it under that path.
-    fn in_the_way(&self, path: &str, removed: &[PathBuf]) -> Option<&'static str> {
-        let target = self.workdir.join(path);
-        let target_meta = fs::symlink_metadata(&target).ok()?;
-        if freehand_core::safepath::check_within(&self.workdir, &target, false).is_err() {
-            // A link on the way: the restore refuses that itself, and says so.
-            return Some("conflict");
-        }
-        let mut found = Vec::new();
-        if target_meta.is_dir() && !freehand_core::safepath::is_link(&target_meta) {
-            let mut stack = vec![target];
-            while let Some(folder) = stack.pop() {
-                let Ok(entries) = fs::read_dir(&folder) else {
-                    continue;
-                };
-                for entry in entries.flatten() {
-                    let child = entry.path();
-                    let Ok(meta) = fs::symlink_metadata(&child) else {
-                        continue;
-                    };
-                    // Do not follow links: a link is an entry of its own, not what it points at.
-                    if meta.is_dir() && !freehand_core::safepath::is_link(&meta) {
-                        stack.push(child);
-                    } else {
-                        found.push(child);
-                    }
-                }
-            }
-            if found.is_empty() {
-                return Some("conflict");
-            }
-        } else {
-            found.push(target);
-        }
-        let going: BTreeSet<String> = removed.iter().filter_map(|path| file_id(path)).collect();
-        // By file identity, so that undoing a rename in case only, where case is ignored, is not a conflict.
-        let blocked = found
-            .iter()
-            .filter_map(|path| file_id(path))
-            .any(|identity| !going.contains(&identity));
-        blocked.then_some("blocked")
     }
 
     /// `diff` (`snapshots.Snapshots.diff`) without the lock, so the callers that already hold it can use it.
     fn diff_report(&self, commit: &str, to: Option<&str>, max_chars: usize, path: &str) -> Result<Value, ExtrasError> {
-        let narrow: Vec<String> = if path.is_empty() {
+        let mut spec: Vec<String> = if path.is_empty() {
             Vec::new()
         } else {
             vec!["--".into(), path.to_string()]
         };
         let to = match to {
             Some(to) => to.to_string(),
-            None => self.commit_message("now")?,
+            None => self.capture_end(commit)?,
         };
         let mut status_args = vec![
             "diff".into(),
@@ -1231,11 +1000,28 @@ impl Store {
             commit.to_string(),
             to.clone(),
         ];
-        status_args.extend(narrow.iter().cloned());
+        status_args.extend(spec.iter().cloned());
         let status_out = self.git(&status_args, true)?;
         let mut status: BTreeMap<String, String> = BTreeMap::new();
         for change in pairs(&status_out) {
             status.insert(change.path, change.status);
+        }
+        let mut excluded: Vec<String> = Vec::new();
+        for (path, kind) in &status {
+            if self.omitted_change(kind, path, commit, &to)? {
+                excluded.push(path.clone());
+            }
+        }
+        if !excluded.is_empty() {
+            if spec.is_empty() {
+                spec.push("--".into());
+            }
+            for omitted in &excluded {
+                spec.push(format!(":(exclude,literal){omitted}"));
+            }
+            for omitted in &excluded {
+                status.remove(omitted);
+            }
         }
         // Git Bash often writes LF into a CRLF checkout. Show the edited lines, not a rewrite of the file (#985);
         // if ignoring CR would hide a changed file entirely, keep the exact diff instead.
@@ -1246,7 +1032,7 @@ impl Store {
             args.extend(candidate.iter().cloned());
             args.push(commit.to_string());
             args.push(to.clone());
-            args.extend(narrow.iter().cloned());
+            args.extend(spec.iter().cloned());
             numstat = self.git(&args, true)?;
             options = candidate;
             if numstat.matches('\0').count() == status.len() {
@@ -1281,7 +1067,7 @@ impl Store {
             args.extend(options.iter().cloned());
             args.push(commit.to_string());
             args.push(to.clone());
-            args.extend(narrow.iter().cloned());
+            args.extend(spec.iter().cloned());
             self.git(&args, true)?
         };
         let cut = patch.chars().count() > max_chars;
@@ -1325,7 +1111,7 @@ impl Store {
                 owned.insert(change.path);
             }
         }
-        let now = self.commit_message("before safe restore")?;
+        let now = self.commit_message("before safe restore", false, None)?;
         let mut changed: BTreeSet<String> = BTreeSet::new();
         let last_end = last.end.clone().unwrap_or_default();
         for change in pairs(&self.git(
@@ -1468,7 +1254,7 @@ fn remove_added_path(target: &Path) -> Result<(), std::io::Error> {
 }
 
 /// The two halves of the snapshot lock, held together for the length of one repository operation.
-struct Guard<'a> {
+pub(crate) struct Guard<'a> {
     _process: MutexGuard<'a, ()>,
     _file: Option<freehand_core::lock::LockGuard>,
 }
@@ -1508,7 +1294,8 @@ pub fn open_under(home: &Path, user_home: &Path, workdir: &Path, session: &Path)
     } else {
         paths::snapshot_store_under(home, workdir)
     };
-    let permanent = resolved == resolve(user_home) || resolved.parent().is_none();
+    let (private, scope) = private_region(&resolved, home);
+    let permanent = resolved == resolve(user_home) || resolved == resolve(home) || resolved.parent().is_none();
     let disabled = if permanent {
         Some(format!("undo is off when working directly in {}", resolved.display()))
     } else {
@@ -1527,6 +1314,9 @@ pub fn open_under(home: &Path, user_home: &Path, workdir: &Path, session: &Path)
         order_ready: Condvar::new(),
         last: Mutex::new(None),
         overwritten: Mutex::new(None),
+        private,
+        scope,
+        left_out_at: Mutex::new(BTreeMap::new()),
     })
 }
 
@@ -1567,7 +1357,7 @@ pub fn checkpoint(store: &Store, label: &str) -> Result<Option<String>, ExtrasEr
         }
     }
     let label = take_chars(label, 200);
-    let commit = match store.commit_message(&format!("before: {label}")) {
+    let commit = match store.commit_message(&format!("before: {label}"), true, None) {
         Ok(commit) => commit,
         Err(ExtrasError::Git(reason)) => {
             if gate_expired() {
@@ -1592,6 +1382,15 @@ pub fn checkpoint(store: &Store, label: &str) -> Result<Option<String>, ExtrasEr
             }
             return Ok(None);
         }
+        Err(ExtrasError::Limit(reason)) => {
+            if gate_expired() {
+                return Ok(None);
+            }
+            store.consecutive_timeouts.store(0, Ordering::SeqCst);
+            *store.disabled.lock().unwrap_or_else(|e| e.into_inner()) =
+                Some(format!("undo is off until the next checkpoint succeeds: {reason}"));
+            return Ok(None);
+        }
         Err(err) => return Err(err),
     };
     // Do not race a cancelled turn into the undo history (`snapshots.Snapshots.checkpoint`).
@@ -1606,6 +1405,7 @@ pub fn checkpoint(store: &Store, label: &str) -> Result<Option<String>, ExtrasEr
         label,
         time: now(),
         owner: store.owner(),
+        bytes: Some(worker_bytes_read()),
         end: None,
         end_time: None,
     });
@@ -1632,19 +1432,18 @@ pub fn checkpoint_after(
 /// `finish(commit, end)` (`snapshots.Snapshots.finish`): record where the turn ended, so undo cannot claim later edits as
 /// that turn's work. `end` is the commit the turn's closing `diff()` returned (`control.Controller.turn.record`).
 pub fn finish(store: &Store, commit: &str, end: &str) -> Result<(), ExtrasError> {
-    let _guard = store.guard();
-    let mut entries = store.entries()?;
-    let mut found = false;
-    for entry in &mut entries {
-        if entry.commit == commit {
-            entry.end = Some(end.to_string());
-            entry.end_time = Some(now());
-            found = true;
+    {
+        let _guard = store.guard();
+        let mut entries = store.entries()?;
+        for entry in &mut entries {
+            if entry.commit == commit {
+                entry.end = Some(end.to_string());
+                entry.end_time = Some(now());
+            }
         }
-    }
-    if found {
         store.save(&entries)?;
     }
+    crate::snapshot_gc::schedule(&store.dir);
     Ok(())
 }
 
@@ -1778,7 +1577,9 @@ pub fn restore_to(store: &Store, commit: &str, require_end: bool, force: bool) -
         Some((now, steps)) => store.apply_plan(&now, &steps, force)?,
         None => store.restore(commit, None)?,
     };
-    store.save(&entries[..at])?;
+    if !changes.is_empty() || !require_end {
+        store.save(&entries[..at])?;
+    }
     let previous = if at >= 1 {
         entries.get(at - 1).map(|entry| entry.commit.clone())
     } else {
@@ -1806,7 +1607,7 @@ pub fn restore_selected(
 ) -> Result<(String, Vec<Change>), ExtrasError> {
     let _guard = store.guard();
     let wanted: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
-    let now = store.commit_message("before file restore")?;
+    let now = store.commit_message("before file restore", false, None)?;
     if let Some(expected) = expected {
         let selected: BTreeSet<String> = paths.iter().cloned().collect();
         if store.tree(expected, &selected)? != store.tree(&now, &selected)? {
@@ -1871,6 +1672,29 @@ thread_local! {
     /// `_Store._worker.gate` (`snapshots._Store._worker`): the checkpoint gate of the thread doing the work. While
     /// it is set and expired, the next git call stops instead of finishing a snapshot nobody will see.
     static WORKER_GATE: RefCell<Option<Arc<CheckpointGate>>> = const { RefCell::new(None) };
+    /// `_worker.remaining` (`snapshots._capture_end`, 0.2.1): the byte budget left for the closing diff of a pending
+    /// turn; absent for any other checkpoint.
+    static WORKER_REMAINING: RefCell<Option<u64>> = const { RefCell::new(None) };
+    /// `_worker.bytes_read` (`snapshots._stage_changes`, 0.2.1): what the last scan on this thread read.
+    static WORKER_BYTES_READ: Cell<u64> = const { Cell::new(0) };
+}
+
+/// `_worker.remaining` (`snapshots._stage_changes`, 0.2.1).
+pub(super) fn worker_remaining() -> Option<u64> {
+    WORKER_REMAINING.with(|cell| *cell.borrow())
+}
+
+fn set_worker_remaining(value: Option<u64>) {
+    WORKER_REMAINING.with(|cell| *cell.borrow_mut() = value);
+}
+
+/// `getattr(self._worker, "bytes_read", 0)` (`snapshots._stage_changes`, 0.2.1).
+pub(super) fn set_worker_bytes_read(value: u64) {
+    WORKER_BYTES_READ.with(|cell| cell.set(value));
+}
+
+fn worker_bytes_read() -> u64 {
+    WORKER_BYTES_READ.with(Cell::get)
 }
 
 /// Whether the gate of the thread doing the work has expired (`_Store._check_expired`).
@@ -2004,7 +1828,7 @@ pub fn checkpoint_gated(
 /// an undo point. Returns whether this call built the warm index.
 pub fn warm(home: &Path, user_home: &Path, workdir: &Path) -> Result<bool, ExtrasError> {
     let resolved = resolve(workdir);
-    let permanent = resolved == resolve(user_home) || resolved.parent().is_none();
+    let permanent = resolved == resolve(user_home) || resolved == resolve(home) || resolved.parent().is_none();
     if permanent {
         return Ok(false);
     }
@@ -2033,6 +1857,7 @@ pub fn warm(home: &Path, user_home: &Path, workdir: &Path) -> Result<bool, Extra
     if dir.join("HEAD").exists() {
         return Ok(false);
     }
+    let (private, scope) = private_region(&resolved, home);
     let store = Store {
         dir,
         workdir: workdir.to_path_buf(),
@@ -2047,8 +1872,15 @@ pub fn warm(home: &Path, user_home: &Path, workdir: &Path) -> Result<bool, Extra
         order_ready: Condvar::new(),
         last: Mutex::new(None),
         overwritten: Mutex::new(None),
+        private,
+        scope,
+        left_out_at: Mutex::new(BTreeMap::new()),
     };
-    store.stage(true)?;
+    if let Err(error) = store.stage(true, None) {
+        // 0.2.1 (`snapshots.warm`): read-tree may already have seeded an index; it is not ready for reuse yet.
+        let _ = fs::remove_file(store.dir.join("warm-index"));
+        return Err(error);
+    }
     Ok(true)
 }
 
@@ -2085,7 +1917,15 @@ fn run(command: Command, timeout: Duration) -> Result<GitRun, ExtrasError> {
     })
 }
 
-fn run_raw(mut command: Command, timeout: Duration) -> Result<(Option<i32>, Vec<u8>, Vec<u8>), ExtrasError> {
+fn run_raw(command: Command, timeout: Duration) -> Result<(Option<i32>, Vec<u8>, Vec<u8>), ExtrasError> {
+    run_with_input(command, timeout, None)
+}
+
+fn run_with_input(
+    mut command: Command,
+    timeout: Duration,
+    input: Option<&[u8]>,
+) -> Result<(Option<i32>, Vec<u8>, Vec<u8>), ExtrasError> {
     let mut child = match command.spawn() {
         Ok(child) => child,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
@@ -2097,6 +1937,14 @@ fn run_raw(mut command: Command, timeout: Duration) -> Result<(Option<i32>, Vec<
     let err_pipe = child.stderr.take().expect("stderr is piped");
     let out_reader = std::thread::spawn(move || crate::workbench::read_bounded(out_pipe, 8 * 1024 * 1024));
     let err_reader = std::thread::spawn(move || crate::workbench::read_bounded(err_pipe, 8 * 1024 * 1024));
+    let writer = input.map(|bytes| {
+        use std::io::Write as _;
+        let mut pipe = child.stdin.take().expect("stdin is piped");
+        let data = bytes.to_vec();
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(&data);
+        })
+    });
     let deadline = Instant::now() + timeout;
     let code = loop {
         match child.try_wait() {
@@ -2107,6 +1955,9 @@ fn run_raw(mut command: Command, timeout: Duration) -> Result<(Option<i32>, Vec<
                     let _ = child.wait();
                     let _ = out_reader.join();
                     let _ = err_reader.join();
+                    if let Some(writer) = writer {
+                        let _ = writer.join();
+                    }
                     return Err(ExtrasError::Git(format!(
                         "snapshot took longer than {TIMEOUT_S}s (too many files?)"
                     )));
@@ -2116,11 +1967,51 @@ fn run_raw(mut command: Command, timeout: Duration) -> Result<(Option<i32>, Vec<
             Err(err) => return Err(err.into()),
         }
     };
-    Ok((
-        code,
-        out_reader.join().unwrap_or_default(),
-        err_reader.join().unwrap_or_default(),
-    ))
+    let out = out_reader.join().unwrap_or_default();
+    let err = err_reader.join().unwrap_or_default();
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
+    Ok((code, out, err))
+}
+
+/// `uuid.uuid4().hex` (0.2.1 `snapshots._commit`): `bytes` random bytes as lowercase hex.
+fn random_hex(bytes: usize) -> String {
+    use rand::RngCore as _;
+    let mut data = vec![0u8; bytes];
+    rand::thread_rng().fill_bytes(&mut data);
+    let mut out = String::with_capacity(bytes * 2);
+    for byte in data {
+        out.push_str(&format!("{byte:02x}"));
+    }
+    out
+}
+
+/// `_private` / `_scope` (`snapshots._Store.__init__`, 0.2.1): Freehand's own home relative to the work tree when the
+/// project contains FREEHAND_HOME, and the git pathspec that excludes it from every scan.
+fn private_region(root: &Path, home: &Path) -> (Option<PathBuf>, Vec<String>) {
+    let private = resolve(home);
+    let relative = private.strip_prefix(root).ok().map(Path::to_path_buf);
+    let scope = relative
+        .as_ref()
+        .map(|relative| vec!["--".to_string(), format!(":(exclude,literal){}", path_posix(relative))])
+        .unwrap_or_default();
+    (relative, scope)
+}
+
+pub(super) fn path_posix(path: &Path) -> String {
+    let parts: Vec<String> = path
+        .components()
+        .filter_map(|component| match component {
+            std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
+            _ => None,
+        })
+        .collect();
+    if parts.is_empty() {
+        ".".to_string()
+    } else {
+        parts.join("/")
+    }
 }
 /// `_pairs` (`snapshots.Snapshots._pairs`): a NUL-separated `status path` stream as pairs.
 fn pairs(out: &str) -> Vec<Change> {
@@ -2172,32 +2063,6 @@ fn user_home() -> PathBuf {
         return PathBuf::from(drive).join(profile);
     }
     PathBuf::from(".")
-}
-
-/// `_literal` (`snapshots._literal`): a path as a gitignore pattern that matches only itself.
-fn literal(path: &str) -> String {
-    let mut out = String::with_capacity(path.len());
-    for ch in path.chars() {
-        if "*?[]\\!#".contains(ch) {
-            out.push('\\');
-        }
-        out.push(ch);
-    }
-    if out.ends_with(' ') {
-        out.pop();
-        out.push_str("\\ ");
-    }
-    out
-}
-
-fn append(path: &Path, text: &str) -> Result<(), ExtrasError> {
-    use std::io::Write;
-    if let Some(parent) = path.parent() {
-        fs::create_dir_all(parent)?;
-    }
-    let mut file = fs::OpenOptions::new().append(true).create(true).open(path)?;
-    file.write_all(text.as_bytes())?;
-    Ok(())
 }
 
 fn dir_has_entries(dir: &Path) -> bool {
@@ -2273,6 +2138,9 @@ fn render_entries(entries: &[Checkpoint]) -> String {
             ("time", number(entry.time)),
             ("owner", Value::String(entry.owner.clone())),
         ];
+        if let Some(bytes) = entry.bytes {
+            fields.push(("bytes", Value::from(bytes)));
+        }
         if let Some(end) = &entry.end {
             fields.push(("end", Value::String(end.clone())));
         }

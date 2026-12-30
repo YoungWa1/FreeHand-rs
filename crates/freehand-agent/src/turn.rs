@@ -82,6 +82,8 @@ pub struct ModelReply {
     pub provider_context_window: Option<u64>,
     /// `resp["_provider_context_tokens"]` (0.1.6 Copilot): the imported context size the runtime reported.
     pub provider_context_tokens: Option<u64>,
+    /// `resp["input_transformations"]` (0.2.1): reasoning/thinking blocks the service says it dropped from the request.
+    pub input_transformations: Option<Value>,
 }
 
 impl Default for ModelReply {
@@ -96,6 +98,7 @@ impl Default for ModelReply {
             model: None,
             provider_context_window: None,
             provider_context_tokens: None,
+            input_transformations: None,
         }
     }
 }
@@ -117,6 +120,7 @@ impl From<SendReply> for ModelReply {
             model: reply.model.as_ref().map(model_name),
             provider_context_window: reply.provider_context_window,
             provider_context_tokens: reply.provider_context_tokens,
+            input_transformations: reply.input_transformations,
         }
     }
 }
@@ -520,6 +524,13 @@ pub trait ModelClient: Send + Sync {
     fn strip_reasoning(&self, _items: &mut Vec<Value>) -> usize {
         0
     }
+
+    /// `provider.prune_transformations(items, entries, keep_ids)` (0.2.1): drop the reasoning items the
+    /// service reports it already removed (`input_transformations`). The default is a no-op: only the
+    /// Responses API reports the field.
+    fn prune_transformations(&self, _items: &mut Vec<Value>, _entries: &[Value], _keep_ids: &[String]) -> usize {
+        0
+    }
 }
 
 /// What a turn ended as.
@@ -850,201 +861,15 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             Ok(reply) => reply,
             Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
             Err(RunErr::Failed(failure)) => {
-                // `agent.Agent.run_turn` (0.2.0): the Persistent clock is not something a recovery branch can repair.
-                if persistent && failure.code.as_deref() == Some("reasoning_deadline_exceeded") {
-                    return Err(ModelFailure::new(crate::agent::DEADLINE_EXPIRED));
+                match recover_call_failure(ctx, failure, persistent, &mut rollback, &mut overflow_compacted).await {
+                    Ok(RepairOutcome::Continue) => continue 'turn,
+                    Ok(RepairOutcome::End(end)) => return Ok(end),
+                    Err(failure) => return Err(failure),
                 }
-                if persistent && matches!(failure.status, 200 | 400 | 422) && persistent_rejection(&failure.body) {
-                    // `self.failure_text(exc)`: the status is 200/400/422, so the sign-in hint this call needs for a
-                    // 401 is never reached.
-                    let provider = crate::compaction::provider_name(ctx.env.cfg);
-                    let rendered = crate::failure_text::failure_text(
-                        &failure,
-                        ctx.env.cfg,
-                        &provider,
-                        ctx.state.meta.get(meta::AUTH).and_then(Value::as_str),
-                        crate::failure_text::LOGIN_HINT,
-                    );
-                    return Err(ModelFailure::new(format!(
-                        "Persistent reasoning was rejected: {rendered}"
-                    )));
-                }
-                // The recovery table is a value: [`classify_recovery`] decides *which* branches apply and in which
-                // order (`agent.Agent.run_turn`); this loop only performs them. A branch that changes nothing falls
-                // through to the next candidate, which is how the original if-chain behaved.
-                let candidates = classify_recovery(
-                    &failure,
-                    RecoveryInputs {
-                        edited_pending: ctx.state.store.edited_pending,
-                        last_good_exists: TranscriptStore::last_good_path(ctx.env.dir).exists(),
-                        overflow_compacted,
-                        rollback: rollback.is_some(),
-                    },
-                );
-                for recovery in candidates {
-                    match recovery {
-                        // `agent.Agent.run_turn`: an effort validation error cannot be repaired by rewriting.
-                        Recovery::EffortInvalid => return Err(failure),
-                        // `agent.Agent.run_turn`: one forced compaction; if it cannot help, `context_full`.
-                        Recovery::OverflowCompaction => {
-                            let before_items = ctx.state.store.items.clone();
-                            let before_pending = ctx.state.store.edited_pending;
-                            let compacted = match compact_context(ctx, true).await {
-                                Ok(compacted) => compacted,
-                                Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
-                                Err(RunErr::Failed(inner)) => return Err(inner),
-                            };
-                            if !compacted {
-                                return Ok(TurnEnd::ContextFull(context_full_message(ctx)));
-                            }
-                            rollback = Some((before_items, before_pending));
-                            overflow_compacted = true;
-                            continue 'turn;
-                        }
-                        Recovery::OverflowExhausted => return Ok(TurnEnd::ContextFull(context_full_message(ctx))),
-                        // `agent.Agent.run_turn` — A-M3-08 / R-10.
-                        Recovery::RollBack => {
-                            roll_back_to_last_good(ctx, &failure)?;
-                            continue 'turn;
-                        }
-                        // `agent.Agent.run_turn`: calls without results; only a real repair continues.
-                        Recovery::PairMissingCalls => {
-                            let added = ctx.env.client.pair_calls(
-                                &mut ctx.state.store.items,
-                                "[harness] this tool call has no result: the agent process stopped before it returned",
-                            );
-                            if added == 0 {
-                                continue;
-                            }
-                            ctx.state.notes.push(format!(
-                                "[harness] {added} tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed."
-                            ));
-                            journal_event(ctx, "tool_result_repair", json!({"added": added}));
-                            save_transcript_now(ctx, true)?;
-                            save_meta_now(ctx)?;
-                            continue 'turn;
-                        }
-                        // `agent.Agent.run_turn` — R-11: a rejected image poisons every later request.
-                        Recovery::StripImages => {
-                            let removed = ctx.env.client.strip_images(&mut ctx.state.store.items);
-                            if removed == 0 {
-                                continue;
-                            }
-                            let body = truncate_chars(&failure.body, 1000);
-                            // Only a status-bearing 400/422 gets the note; a 200 stream failure has already had
-                            // its streamed text shown, and upstream writes no note for it (`agent.Agent.run_turn`).
-                            if matches!(failure.status, 400 | 422) {
-                                append_note(
-                                    ctx,
-                                    &format!(
-                                        "[harness] the API rejected an attached image (HTTP {}), so every image \
-                                         attached so far was removed from your transcript. Inspect such files with \
-                                         bash before viewing them. Error: {body}",
-                                        failure.status
-                                    ),
-                                );
-                            }
-                            journal_event(ctx, "image_strip", json!({"error": body}));
-                            save_transcript_now(ctx, true)?;
-                            save_meta_now(ctx)?;
-                            continue 'turn;
-                        }
-                        // `agent.Agent.run_turn`: reasoning items only verify for the model that wrote them.
-                        Recovery::StripReasoning => {
-                            let removed = ctx.env.client.strip_reasoning(&mut ctx.state.store.items);
-                            if removed == 0 {
-                                continue;
-                            }
-                            let body = truncate_chars(&failure.body, 1000);
-                            append_note(
-                                ctx,
-                                &format!(
-                                    "[harness] the API rejected earlier reasoning items (HTTP 400), so they were removed from your transcript. Error: {body}"
-                                ),
-                            );
-                            journal_event(ctx, "reasoning_strip", json!({"error": body}));
-                            save_transcript_now(ctx, true)?;
-                            save_meta_now(ctx)?;
-                            continue 'turn;
-                        }
-                        // `agent.Agent.run_turn`: the plan's usage limit is a terminal state.
-                        Recovery::UsageLimit => return Ok(TurnEnd::StoppedUsageLimit),
-                        // `agent.Agent.run_turn`: an explicit context-length error is `context_full`.
-                        Recovery::ContextLength => return Ok(TurnEnd::ContextFull(context_full_message(ctx))),
-                        // Nothing recognised: report the failure. It leaves the loop rather than returning, so the
-                        // compaction revert below still gets its turn (0.2.0 tries every repair first).
-                        Recovery::Report => break,
-                    }
-                }
-                // `agent.Agent.run_turn` (0.2.0): the service rejected the compacted history. Restoring the original
-                // avoids paying for the same summary again, so the paid summary request is remembered as rejected
-                // and the run stops. This sits *after* every repair branch: a compacted tail may only have needed
-                // the same image, tool-pair or reasoning repair as any other request.
-                if failure.rejects_transcript_edit() {
-                    if let Some((items, edited)) = rollback.take() {
-                        if let Some(map) = ctx.state.meta.as_object_mut() {
-                            map.insert(
-                                meta::REJECTED_COMPACTION.to_string(),
-                                Value::String(ctx.state.summary_key.clone()),
-                            );
-                        }
-                        ctx.state.store.items = items;
-                        ctx.state.store.edited_pending = edited;
-                        // `if not self.edited_pending: self._edit_tail.clear()` (0.2.0): the restored history is the
-                        // one without a pending edit, so there is nothing left for a tail to preserve.
-                        if !edited {
-                            set_edit_tail(ctx.state.meta, None);
-                        }
-                        ctx.state.context_est = Some(compaction::context_tokens_with(
-                            ctx.env.cfg,
-                            &ctx.state.store.items,
-                            ctx.state.meta,
-                            &compaction::provider_name(ctx.env.cfg),
-                        ));
-                        journal_event(
-                            ctx,
-                            "transcript_revert",
-                            json!({"reason": "compaction", "error": truncate_chars(&failure.body, 1500)}),
-                        );
-                        save_transcript_now(ctx, true)?;
-                        save_meta_now(ctx)?;
-                        return Err(ModelFailure::new(format!(
-                            "The service rejected the compacted conversation. Restored the original and stopped to avoid repeated summary charges. {}",
-                            failure.message
-                        )));
-                    }
-                }
-                return Err(failure);
             }
         };
 
-        // `agent.Agent.run_turn` (0.2.0): the request was accepted, so the last rejected-summary fingerprint no
-        // longer applies — a later compaction may try again.
-        if let Some(map) = ctx.state.meta.as_object_mut() {
-            map.remove(meta::REJECTED_COMPACTION);
-        }
-        // `agent.Agent.run_turn`: the API accepted what we sent, so an edit is no longer "pending".
-        ctx.state.store.edited_pending = false;
-        // `self._edit_tail.clear()` (0.2.0): what the tail was there for — a rejected edit — can no longer happen.
-        set_edit_tail(ctx.state.meta, None);
-        account(ctx, &reply);
-        prepare_keepalive(ctx, &reply);
-        rollback = None;
-        publish_live(ctx);
-        // `agent.Agent.run_turn`: the request was accepted, so its real input count anchors the next estimate.
-        if let Some(mut checkpoint) = checkpoint {
-            if let Some(map) = checkpoint.as_object_mut() {
-                map.insert(
-                    "tokens".to_string(),
-                    json!(meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS)),
-                );
-            }
-            if let Some(meta) = ctx.state.meta.as_object_mut() {
-                meta.insert(crate::meta::COMPACTION_USAGE.to_string(), checkpoint);
-            }
-        }
-        // `agent.Agent.run_turn`: the next turn starts from a clean slate again.
-        overflow_compacted = false;
+        accept_model_reply(ctx, &reply, checkpoint, &mut rollback, &mut overflow_compacted);
 
         // `agent.Agent.run_turn`: a classifier refusal ends the turn before any output is digested, saved or run.
         if let Some(details) = refusal_details(&reply) {
@@ -1097,6 +922,15 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             calls,
             reply: text,
         } = ctx.env.client.digest(&reply, keep_reasoning);
+        // 0.2.1 (`agent.Agent.run_turn`): reasoning/thinking blocks the service says it dropped from the
+        // request. Journal them, and prune the transcript of the same items (Responses only).
+        let transformations = reply.input_transformations.clone().filter(py_truthy);
+        if let Some(entries) = &transformations {
+            journal_event(ctx, "input_transformations", json!({"entries": entries}));
+        }
+        let prune = transformations
+            .as_ref()
+            .filter(|value| value.as_array().is_some_and(|list| !list.is_empty()));
         if persistent {
             // `latest_deadline(new_items) or deadline`: the service may hand out a new clock on any response.
             deadline = crate::agent::latest_deadline(&new_items).or(deadline);
@@ -1107,48 +941,9 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             }
         }
 
-        // `agent.Agent.run_turn`: a completed response with no answer is retried without adding empty assistant
-        // turns; three in a row end the run.
         if calls.is_empty() && text.trim().is_empty() && reply.status != "incomplete" {
-            empty_replies += 1;
-            // `kept_new = [item for item in new_items if persistent or item.get(ik::ROLE) == "user"]`: a Persistent
-            // session's reasoning items belong to the retry as much as the user items do.
-            ctx.state.store.items.extend(
-                new_items
-                    .iter()
-                    .filter(|item| persistent || item.get(ik::ROLE).and_then(Value::as_str) == Some("user"))
-                    .cloned(),
-            );
-            save_transcript_now(ctx, true)?;
-            save_meta_now(ctx)?;
-            if empty_replies >= 3 {
-                return Err(ModelFailure::new(
-                    "the model returned no assistant text or tool calls in 3 consecutive responses; \
-                     no final answer was received",
-                ));
-            }
-            log(
-                ctx,
-                &format!(
-                    "model returned no assistant text or tool calls; retrying in {}s ({}/2)",
-                    fmt_g(RETRY_DELAY_S),
-                    empty_replies
-                ),
-            );
-            observe(
-                ctx,
-                "retry",
-                json!({
-                    "reason": "the model sent an empty reply",
-                    "status": Value::Null,
-                    "wait_s": RETRY_DELAY_S,
-                    "attempt": empty_replies,
-                    "max_retries": 2,
-                    "layer": "empty",
-                }),
-            );
-            if sleep_cancellable(ctx, RETRY_DELAY_S).await {
-                return Ok(TurnEnd::Cancelled);
+            if let Some(end) = retry_empty_reply(ctx, &new_items, persistent, &mut empty_replies, prune).await? {
+                return Ok(end);
             }
             continue;
         }
@@ -1160,6 +955,15 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
 
         let response_start = ctx.state.store.items.len();
+        let new_reasoning_ids: Vec<String> = if prune.is_some() {
+            new_items
+                .iter()
+                .filter(|item| item.get("type").and_then(Value::as_str) == Some("reasoning"))
+                .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_string))
+                .collect()
+        } else {
+            Vec::new()
+        };
         ctx.state.store.items.extend(new_items);
         publish_live(ctx);
         if reply.status == "incomplete" {
@@ -1175,125 +979,12 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             journal_event(ctx, "assistant", json!({"text": text}));
         }
 
-        // `agent.Agent.run_turn` — tool calls run one at a time, in the order the model asked for them.
-        // Optional subtasks (`FREEHAND_SUBTASKS=1`): every `subtask` call of this reply starts together before
-        // the loop records results in the model's order, so sibling subtasks really overlap.
-        let tool_calls = calls.len();
-        // The guard owns a child token: when a turn returns early (cancel or an error from another tool), the
-        // token is cancelled and every spawned task gets to run its own `kill_tree` cleanup before this turn ends.
-        let mut subtask_handles = SubtaskGuard::default();
-        if crate::subtask::enabled() {
-            if let Some(binary) = crate::subtask::resolve_binary() {
-                let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(crate::subtask::concurrency()));
-                let depth = crate::subtask::depth();
-                let cwd = workdir(ctx);
-                let cancel = ctx.io.cancel.clone().unwrap_or_default().child_token();
-                subtask_handles.cancel = cancel.clone();
-                let default_timeout = crate::subtask::default_timeout_s();
-                for (index, call) in calls.iter().enumerate() {
-                    if call.get(ik::NAME).and_then(Value::as_str) != Some("subtask") {
-                        continue;
-                    }
-                    let Ok(args) = parse_arguments(call.get(ik::ARGUMENTS)) else {
-                        continue;
-                    };
-                    let Some(task) = args
-                        .get("task")
-                        .and_then(Value::as_str)
-                        .filter(|task| !task.trim().is_empty())
-                    else {
-                        continue;
-                    };
-                    let timeout_s = args
-                        .get("timeout_s")
-                        .and_then(int_float)
-                        .filter(|seconds| (1..=3600).contains(seconds))
-                        .map(|seconds| seconds as u64)
-                        .unwrap_or(default_timeout);
-                    let cfg = ctx.env.cfg.clone();
-                    let task = task.to_string();
-                    let cwd = cwd.clone();
-                    let cancel = cancel.clone();
-                    let binary = binary.clone();
-                    let semaphore = std::sync::Arc::clone(&semaphore);
-                    let observer = ctx.io.observer.clone();
-                    let slot = index + 1;
-                    let progress: Option<std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>> =
-                        observer.map(|observer| {
-                            std::sync::Arc::new(move |kind: &str, data: Value| {
-                                observer(kind, json!({"slot": slot, "data": data}));
-                            }) as std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>
-                        });
-                    subtask_handles.handles.insert(
-                        index,
-                        tokio::spawn(async move {
-                            crate::subtask::run(
-                                &cfg,
-                                &task,
-                                &cwd,
-                                Duration::from_secs(timeout_s),
-                                &cancel,
-                                semaphore,
-                                &binary,
-                                depth,
-                                index + 1,
-                                progress,
-                            )
-                            .await
-                        }),
-                    );
-                }
-            }
-        }
-        for (index, call) in calls.iter().enumerate() {
-            if is_cancelled(ctx) {
-                subtask_handles.cancel_and_wait().await;
-                return Ok(TurnEnd::Cancelled);
-            }
-            match run_one_call(ctx, call, index + 1, subtask_handles.handles.remove(&index)).await {
-                Ok(()) => {}
-                Err(RunErr::Cancelled) => {
-                    subtask_handles.cancel_and_wait().await;
-                    return Ok(TurnEnd::Cancelled);
-                }
-                Err(RunErr::Failed(failure)) => {
-                    subtask_handles.cancel_and_wait().await;
-                    return Err(failure);
-                }
-            }
+        match run_tool_calls(ctx, &calls).await? {
+            ToolPhase::Done => {}
+            ToolPhase::Cancelled => return Ok(TurnEnd::Cancelled),
         }
 
-        // ---- the teardown order of docs §2.2; do not move a line of this block ------------------------------ //
-        // `agent.Agent.save_transcript` ★ adopt an edit made through bash during this turn. `saved_len` stays where the last
-        // `save_transcript` left it, so the tail is the current turn's items and nothing is appended twice.
-        // 0.1.6: the next disposable Copilot session imports the new tool output too; keep this estimate out of billing.
-        if !calls.is_empty() && compaction::provider_name(ctx.env.cfg) == "copilot" {
-            let extra = compaction::estimate(&Value::Array(ctx.state.store.items[response_start..].to_vec()));
-            ctx.state.context_est = Some(meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS) + extra);
-        }
-        adopt_edits(ctx, "mid-turn")?;
-        // `agent.Agent.save_transcript` ★ notes become one provider message, then the status line goes last.
-        flush_notes(ctx);
-        let status_line = status_line(ctx);
-        if status_line_enabled(ctx.env.cfg) {
-            // `agent.Agent.save_transcript`
-            let note = ctx.env.client.note(&status_line);
-            ctx.state.store.items.push(note);
-        }
-        // `agent.Agent.save_transcript` ★ the transcript first (it updates sha/len and copies last_good) ...
-        save_transcript_now(ctx, true)?;
-        // `agent.Agent.save_transcript` ★ ... then meta, which persists the sha the transcript just changed.
-        save_meta_now(ctx)?;
-        // `agent.Agent.save_transcript`
-        log(
-            ctx,
-            &format!(
-                "{} | {tool_calls} tool calls | {} items",
-                status_line.get(10..).unwrap_or(&status_line),
-                ctx.state.store.items.len()
-            ),
-        );
-        // --------------------------------------------------------------------------------------------------- //
+        persist_turn_end(ctx, &calls, response_start, prune, &new_reasoning_ids)?;
 
         // `agent.Agent.run_turn`: the turn ends only when there were no tool calls **and** the reply was not cut
         // short. An incomplete reply means the model ran out of room, so the loop calls it again rather than
@@ -1444,6 +1135,8 @@ enum Recovery {
     OverflowCompaction,
     /// The overflow already had its forced compaction: `context_full`.
     OverflowExhausted,
+    /// A 413 that is not an overflow is a byte limit: report it without trying any repair.
+    TooLarge,
     /// An edited transcript the API rejected, with a last good copy to restore.
     RollBack,
     /// Calls without results: pair them with an error result and retry.
@@ -1452,6 +1145,8 @@ enum Recovery {
     StripImages,
     /// Rejected reasoning items: strip them and retry.
     StripReasoning,
+    /// The service rejected the compacted history: restore the original and stop.
+    RevertCompaction,
     /// The plan's usage limit: a terminal state.
     UsageLimit,
     /// An explicit context-length error: `context_full`.
@@ -1490,6 +1185,11 @@ fn classify_recovery(failure: &ModelFailure, inputs: RecoveryInputs) -> Vec<Reco
             Recovery::OverflowCompaction
         });
     }
+    // `agent.Agent.run_turn` (0.2.1): a 413 that is not an overflow is a byte limit; report it as an error without
+    // trying transcript edits, pair repair, image or reasoning stripping.
+    if failure.status == 413 {
+        candidates.push(Recovery::TooLarge);
+    }
     // `agent.Agent.run_turn` — A-M3-08 / R-10: only an *edited* transcript whose failure rejects the edit and whose
     // last good copy exists can be rolled back. 0.2.0: a compaction in effect (`rollback`) is not a manual edit, so
     // it goes to the compaction revert instead, after every repair has had its turn.
@@ -1512,6 +1212,12 @@ fn classify_recovery(failure: &ModelFailure, inputs: RecoveryInputs) -> Vec<Reco
         )
     {
         candidates.push(Recovery::StripReasoning);
+    }
+    // `agent.Agent.run_turn` (0.2.0): the service rejected the compacted history. This sits after every repair
+    // branch (a compacted tail may only need the same image, tool-pair or reasoning repair) and before the
+    // terminal usage-limit/context-length answers, as upstream's if-chain orders it.
+    if inputs.rollback && failure.rejects_transcript_edit() {
+        candidates.push(Recovery::RevertCompaction);
     }
     // `agent.Agent.run_turn`: the plan's usage limit is a terminal state, not a generic error.
     if failure.code.as_deref() == Some(freehand_providers::retry::USAGE_LIMIT_CODE) {
@@ -1894,9 +1600,9 @@ fn consume_pending(ctx: &mut TurnCtx<'_>, rollback: Option<&mut Vec<Value>>) -> 
             items.push(item);
         }
     }
-    // `if pending and self.edited_pending: self.save_transcript(); self.save_meta()` (0.2.0): a message that arrived
-    // while an edit was pending is part of the tail a rejection would restore, so it must be on disk too.
-    if ctx.state.store.edited_pending {
+    // `if pending: self.save_transcript(); self.save_meta()` (0.2.1): once a message is shown as delivered it
+    // must be resumable even after a restart.
+    if !pending.is_empty() {
         save_transcript_now(ctx, true)?;
         save_meta_now(ctx)?;
     }
@@ -2362,7 +2068,11 @@ async fn run_one_call(
         },
         // `agent.Agent.run_turn` (0.2.0): the interactive host's tool. A headless run, or a host that installed no
         // `Questions`, answers exactly as it did before the tool existed: `unknown tool request_user_input`.
-        None if name == "request_user_input" && ctx.io.interactive && ctx.io.user_input.is_some() => {
+        None if name == "request_user_input"
+            && ctx.io.interactive
+            && ctx.io.user_input.is_some()
+            && matches!(ctx.env.cfg.get("request_user_input"), None | Some(Value::Bool(true))) =>
+        {
             let questions = Arc::clone(ctx.io.user_input.as_ref().expect("checked above"));
             let question_args = args.clone();
             let cancel = ctx.io.cancel.clone();
@@ -2541,9 +2251,10 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
             if !can_refresh {
                 break 'keep run.await;
             }
-            let interval_s = interval.unwrap();
-            let (read, _) = rates.unwrap();
-            let due = start.unwrap() + interval_s - now(ctx);
+            let (Some(interval_s), Some((read, _)), Some(start_at)) = (interval, rates, start) else {
+                break 'keep run.await;
+            };
+            let due = start_at + interval_s - now(ctx);
             let remaining = deadline.saturating_duration_since(tokio::time::Instant::now());
             if Duration::from_secs_f64(due.max(0.0)) >= remaining {
                 break 'keep run.await;
@@ -2559,10 +2270,12 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
             if after >= stop_at || budget.is_some_and(|limit| after > limit) {
                 break 'keep run.await;
             }
-            if now_s - start.unwrap() >= 300.0 || token.is_cancelled() {
+            if now_s - start_at >= 300.0 || token.is_cancelled() {
                 break 'keep run.await;
             }
-            let request_wire = wire.clone().unwrap();
+            let Some(request_wire) = wire.clone() else {
+                break 'keep run.await;
+            };
             let mut refresh = Box::pin(client.cache_keepalive(&request_wire));
             let result = tokio::select! {
                 result = &mut run => break 'keep result,
@@ -3488,7 +3201,7 @@ fn log(ctx: &TurnCtx<'_>, message: &str) {
         .append(true)
         .open(log_dir.join("harness.log"))
     {
-        let _ = writeln!(file, "{} {message}", clock_hms());
+        let _ = writeln!(file, "{} {message}", crate::agent::clock_hms());
     }
     observe(ctx, "log", json!({"message": message}));
 }
@@ -3691,17 +3404,6 @@ fn truncate_chars(text: &str, limit: usize) -> String {
     text.chars().take(limit).collect()
 }
 
-/// `time.strftime("%H:%M:%S")` for the log line. UTC is deliberate: this is a diagnostic aid, and a local-time
-/// calculation would need a timezone database this crate does not carry.
-fn clock_hms() -> String {
-    let seconds = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|elapsed| elapsed.as_secs())
-        .unwrap_or(0)
-        % 86_400;
-    format!("{:02}:{:02}:{:02}", seconds / 3600, (seconds % 3600) / 60, seconds % 60)
-}
-
 #[cfg(test)]
 mod tests;
 
@@ -3746,3 +3448,462 @@ impl Drop for SubtaskGuard {
 
 #[cfg(test)]
 mod subtask_guard_tests;
+
+/// What a failed model call asks [`run_turn`] to do next (`agent.Agent.run_turn`'s recovery branches).
+enum RepairOutcome {
+    /// Perform the repair, then run the loop again from the top (`continue 'turn`).
+    Continue,
+    /// End the turn with this outcome.
+    End(TurnEnd),
+}
+
+/// Apply the recovery policy of `agent.Agent.run_turn` to a failed model call.
+///
+/// The decision table lives in [`classify_recovery`]; this function is the effectful half that was
+/// extracted from `run_turn`: effort/usage/context terminal states, forced compaction, rollback to the
+/// last good copy, pairing missing tool results, stripping rejected images or reasoning items, and the
+/// compaction-rejection revert. It does not decide the loop's control flow itself: `Ok(Continue)` means
+/// retry from the top of the turn loop, `Ok(End(_))` ends the turn with that outcome, and `Err(_)` is
+/// the failure that ends the run.
+async fn recover_call_failure(
+    ctx: &mut TurnCtx<'_>,
+    failure: ModelFailure,
+    persistent: bool,
+    rollback: &mut Option<(Vec<Value>, bool)>,
+    overflow_compacted: &mut bool,
+) -> Result<RepairOutcome, ModelFailure> {
+    // `agent.Agent.run_turn` (0.2.0): the Persistent clock is not something a recovery branch can repair.
+    if persistent && failure.code.as_deref() == Some("reasoning_deadline_exceeded") {
+        return Err(ModelFailure::new(crate::agent::DEADLINE_EXPIRED));
+    }
+    if persistent && matches!(failure.status, 200 | 400 | 422) && persistent_rejection(&failure.body) {
+        // `self.failure_text(exc)`: the status is 200/400/422, so the sign-in hint this call needs for a
+        // 401 is never reached.
+        let provider = crate::compaction::provider_name(ctx.env.cfg);
+        let rendered = crate::failure_text::failure_text(
+            &failure,
+            ctx.env.cfg,
+            &provider,
+            ctx.state.meta.get(meta::AUTH).and_then(Value::as_str),
+            crate::failure_text::LOGIN_HINT,
+        );
+        return Err(ModelFailure::new(format!(
+            "Persistent reasoning was rejected: {rendered}"
+        )));
+    }
+    // The recovery table is a value: [`classify_recovery`] decides *which* branches apply and in which
+    // order (`agent.Agent.run_turn`); this loop only performs them. A branch that changes nothing falls
+    // through to the next candidate, which is how the original if-chain behaved.
+    let candidates = classify_recovery(
+        &failure,
+        RecoveryInputs {
+            edited_pending: ctx.state.store.edited_pending,
+            last_good_exists: TranscriptStore::last_good_path(ctx.env.dir).exists(),
+            overflow_compacted: *overflow_compacted,
+            rollback: rollback.is_some(),
+        },
+    );
+    for recovery in candidates {
+        match recovery {
+            // `agent.Agent.run_turn`: an effort validation error cannot be repaired by rewriting.
+            Recovery::EffortInvalid => return Err(failure),
+            // `agent.Agent.run_turn` (0.2.1): a plain 413 is reported without any repair.
+            Recovery::TooLarge => return Err(failure),
+            // `agent.Agent.run_turn`: one forced compaction; if it cannot help, `context_full`.
+            Recovery::OverflowCompaction => {
+                let before_items = ctx.state.store.items.clone();
+                let before_pending = ctx.state.store.edited_pending;
+                let compacted = match compact_context(ctx, true).await {
+                    Ok(compacted) => compacted,
+                    Err(RunErr::Cancelled) => return Ok(RepairOutcome::End(TurnEnd::Cancelled)),
+                    Err(RunErr::Failed(inner)) => return Err(inner),
+                };
+                if !compacted {
+                    return Ok(RepairOutcome::End(TurnEnd::ContextFull(context_full_message(ctx))));
+                }
+                *rollback = Some((before_items, before_pending));
+                *overflow_compacted = true;
+                return Ok(RepairOutcome::Continue);
+            }
+            Recovery::OverflowExhausted => {
+                return Ok(RepairOutcome::End(TurnEnd::ContextFull(context_full_message(ctx))))
+            }
+            // `agent.Agent.run_turn` — A-M3-08 / R-10.
+            Recovery::RollBack => {
+                roll_back_to_last_good(ctx, &failure)?;
+                return Ok(RepairOutcome::Continue);
+            }
+            // `agent.Agent.run_turn`: calls without results; only a real repair continues.
+            Recovery::PairMissingCalls => {
+                let added = ctx.env.client.pair_calls(
+                    &mut ctx.state.store.items,
+                    "[harness] this tool call has no result: the agent process stopped before it returned",
+                );
+                if added == 0 {
+                    continue;
+                }
+                ctx.state.notes.push(format!(
+                    "[harness] {added} tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed."
+                ));
+                journal_event(ctx, "tool_result_repair", json!({"added": added}));
+                save_transcript_now(ctx, true)?;
+                save_meta_now(ctx)?;
+                return Ok(RepairOutcome::Continue);
+            }
+            // `agent.Agent.run_turn` — R-11: a rejected image poisons every later request.
+            Recovery::StripImages => {
+                let removed = ctx.env.client.strip_images(&mut ctx.state.store.items);
+                if removed == 0 {
+                    continue;
+                }
+                let body = truncate_chars(&failure.body, 1000);
+                // Only a status-bearing 400/422 gets the note; a 200 stream failure has already had
+                // its streamed text shown, and upstream writes no note for it (`agent.Agent.run_turn`).
+                if matches!(failure.status, 400 | 422) {
+                    append_note(
+                        ctx,
+                        &format!(
+                            "[harness] the API rejected an attached image (HTTP {}), so every image \
+                             attached so far was removed from your transcript. Inspect such files with \
+                             bash before viewing them. Error: {body}",
+                            failure.status
+                        ),
+                    );
+                }
+                journal_event(ctx, "image_strip", json!({"error": body}));
+                save_transcript_now(ctx, true)?;
+                save_meta_now(ctx)?;
+                return Ok(RepairOutcome::Continue);
+            }
+            // `agent.Agent.run_turn`: reasoning items only verify for the model that wrote them.
+            Recovery::StripReasoning => {
+                let removed = ctx.env.client.strip_reasoning(&mut ctx.state.store.items);
+                if removed == 0 {
+                    continue;
+                }
+                let body = truncate_chars(&failure.body, 1000);
+                append_note(
+                    ctx,
+                    &format!(
+                        "[harness] the API rejected earlier reasoning items (HTTP 400), so they were removed from your transcript. Error: {body}"
+                    ),
+                );
+                journal_event(ctx, "reasoning_strip", json!({"error": body}));
+                save_transcript_now(ctx, true)?;
+                save_meta_now(ctx)?;
+                return Ok(RepairOutcome::Continue);
+            }
+            // `agent.Agent.run_turn` (0.2.0): restoring the original avoids paying for the same summary again.
+            Recovery::RevertCompaction => {
+                let Some((items, edited)) = rollback.take() else {
+                    continue;
+                };
+                if let Some(map) = ctx.state.meta.as_object_mut() {
+                    map.insert(
+                        meta::REJECTED_COMPACTION.to_string(),
+                        Value::String(ctx.state.summary_key.clone()),
+                    );
+                }
+                ctx.state.store.items = items;
+                ctx.state.store.edited_pending = edited;
+                // `if not self.edited_pending: self._edit_tail.clear()` (0.2.0): the restored history is the one
+                // without a pending edit, so there is nothing left for a tail to preserve.
+                if !edited {
+                    set_edit_tail(ctx.state.meta, None);
+                }
+                ctx.state.context_est = Some(compaction::context_tokens_with(
+                    ctx.env.cfg,
+                    &ctx.state.store.items,
+                    ctx.state.meta,
+                    &compaction::provider_name(ctx.env.cfg),
+                ));
+                journal_event(
+                    ctx,
+                    "transcript_revert",
+                    json!({"reason": "compaction", "error": truncate_chars(&failure.body, 1500)}),
+                );
+                save_transcript_now(ctx, true)?;
+                save_meta_now(ctx)?;
+                return Err(ModelFailure::new(format!(
+                    "The service rejected the compacted conversation. Restored the original and stopped to avoid repeated summary charges. {}",
+                    failure.message
+                )));
+            }
+            // `agent.Agent.run_turn`: the plan's usage limit is a terminal state.
+            Recovery::UsageLimit => return Ok(RepairOutcome::End(TurnEnd::StoppedUsageLimit)),
+            // `agent.Agent.run_turn`: an explicit context-length error is `context_full`.
+            Recovery::ContextLength => return Ok(RepairOutcome::End(TurnEnd::ContextFull(context_full_message(ctx)))),
+            // Nothing recognised: report the failure. It leaves the loop rather than returning, so the
+            // compaction revert below still gets its turn (0.2.0 tries every repair first).
+            Recovery::Report => break,
+        }
+    }
+    Err(failure)
+}
+
+/// What [`run_tool_calls`] decided.
+enum ToolPhase {
+    /// Every call ran; the turn loop carries on to its teardown.
+    Done,
+    /// The stop button (or a cancelled tool) ended the turn; the subtask guard already waited for its children.
+    Cancelled,
+}
+
+/// Run this reply's tool calls one at a time, in the model's order (`agent.Agent.run_turn`).
+///
+/// Optional subtasks (`FREEHAND_SUBTASKS=1`): every `subtask` call of this reply starts together before the
+/// loop records results in the model's order, so sibling subtasks really overlap.
+async fn run_tool_calls(ctx: &mut TurnCtx<'_>, calls: &[Value]) -> Result<ToolPhase, ModelFailure> {
+    // `agent.Agent.run_turn` — tool calls run one at a time, in the order the model asked for them.
+    // Optional subtasks (`FREEHAND_SUBTASKS=1`): every `subtask` call of this reply starts together before
+    // the loop records results in the model's order, so sibling subtasks really overlap.
+    // The guard owns a child token: when a turn returns early (cancel or an error from another tool), the
+    // token is cancelled and every spawned task gets to run its own `kill_tree` cleanup before this turn ends.
+    let mut subtask_handles = SubtaskGuard::default();
+    if crate::subtask::enabled() {
+        if let Some(binary) = crate::subtask::resolve_binary() {
+            let semaphore = std::sync::Arc::new(tokio::sync::Semaphore::new(crate::subtask::concurrency()));
+            let depth = crate::subtask::depth();
+            let cwd = workdir(ctx);
+            let cancel = ctx.io.cancel.clone().unwrap_or_default().child_token();
+            subtask_handles.cancel = cancel.clone();
+            let default_timeout = crate::subtask::default_timeout_s();
+            for (index, call) in calls.iter().enumerate() {
+                if call.get(ik::NAME).and_then(Value::as_str) != Some("subtask") {
+                    continue;
+                }
+                let Ok(args) = parse_arguments(call.get(ik::ARGUMENTS)) else {
+                    continue;
+                };
+                let Some(task) = args
+                    .get("task")
+                    .and_then(Value::as_str)
+                    .filter(|task| !task.trim().is_empty())
+                else {
+                    continue;
+                };
+                let timeout_s = args
+                    .get("timeout_s")
+                    .and_then(int_float)
+                    .filter(|seconds| (1..=3600).contains(seconds))
+                    .map(|seconds| seconds as u64)
+                    .unwrap_or(default_timeout);
+                let cfg = ctx.env.cfg.clone();
+                let task = task.to_string();
+                let cwd = cwd.clone();
+                let cancel = cancel.clone();
+                let binary = binary.clone();
+                let semaphore = std::sync::Arc::clone(&semaphore);
+                let observer = ctx.io.observer.clone();
+                let slot = index + 1;
+                let progress: Option<std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>> = observer.map(|observer| {
+                    std::sync::Arc::new(move |kind: &str, data: Value| {
+                        observer(kind, json!({"slot": slot, "data": data}));
+                    }) as std::sync::Arc<dyn Fn(&str, Value) + Send + Sync>
+                });
+                subtask_handles.handles.insert(
+                    index,
+                    tokio::spawn(async move {
+                        crate::subtask::run(
+                            &cfg,
+                            &task,
+                            &cwd,
+                            Duration::from_secs(timeout_s),
+                            &cancel,
+                            semaphore,
+                            &binary,
+                            depth,
+                            index + 1,
+                            progress,
+                        )
+                        .await
+                    }),
+                );
+            }
+        }
+    }
+    for (index, call) in calls.iter().enumerate() {
+        if is_cancelled(ctx) {
+            subtask_handles.cancel_and_wait().await;
+            return Ok(ToolPhase::Cancelled);
+        }
+        match run_one_call(ctx, call, index + 1, subtask_handles.handles.remove(&index)).await {
+            Ok(()) => {}
+            Err(RunErr::Cancelled) => {
+                subtask_handles.cancel_and_wait().await;
+                return Ok(ToolPhase::Cancelled);
+            }
+            Err(RunErr::Failed(failure)) => {
+                subtask_handles.cancel_and_wait().await;
+                return Err(failure);
+            }
+        }
+    }
+
+    Ok(ToolPhase::Done)
+}
+
+/// The teardown that ends a turn whose reply was digested and whose calls ran.
+///
+/// The order (adopt an edit made through bash during this turn, notes, the status line, the transcript,
+/// then meta) is the one the loop's sequential save has always followed; moving a line of it changes what
+/// the next turn reads. See the comments copied from `agent.Agent.save_transcript`.
+fn persist_turn_end(
+    ctx: &mut TurnCtx<'_>,
+    calls: &[Value],
+    response_start: usize,
+    transformations: Option<&Value>,
+    new_reasoning_ids: &[String],
+) -> Result<(), ModelFailure> {
+    let tool_calls = calls.len();
+    // ---- the teardown order of docs §2.2; do not move a line of this block ------------------------------ //
+    // `agent.Agent.save_transcript` ★ adopt an edit made through bash during this turn. `saved_len` stays where the last
+    // `save_transcript` left it, so the tail is the current turn's items and nothing is appended twice.
+    // 0.1.6: the next disposable Copilot session imports the new tool output too; keep this estimate out of billing.
+    if !calls.is_empty() && compaction::provider_name(ctx.env.cfg) == "copilot" {
+        let extra = compaction::estimate(&Value::Array(ctx.state.store.items[response_start..].to_vec()));
+        ctx.state.context_est = Some(meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS) + extra);
+    }
+    adopt_edits(ctx, "mid-turn")?;
+    // 0.2.1 (`agent.Agent.run_turn`): apply the service's input removals to the transcript, but keep the
+    // reasoning items this response just added.
+    if let Some(transformations) = transformations {
+        let entries = transformations.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        ctx.env
+            .client
+            .prune_transformations(&mut ctx.state.store.items, entries, new_reasoning_ids);
+    }
+    // `agent.Agent.save_transcript` ★ notes become one provider message, then the status line goes last.
+    flush_notes(ctx);
+    let status_line = status_line(ctx);
+    if status_line_enabled(ctx.env.cfg) {
+        // `agent.Agent.save_transcript`
+        let note = ctx.env.client.note(&status_line);
+        ctx.state.store.items.push(note);
+    }
+    // `agent.Agent.save_transcript` ★ the transcript first (it updates sha/len and copies last_good) ...
+    save_transcript_now(ctx, true)?;
+    // `agent.Agent.save_transcript` ★ ... then meta, which persists the sha the transcript just changed.
+    save_meta_now(ctx)?;
+    // `agent.Agent.save_transcript`
+    log(
+        ctx,
+        &format!(
+            "{} | {tool_calls} tool calls | {} items",
+            status_line.get(10..).unwrap_or(&status_line),
+            ctx.state.store.items.len()
+        ),
+    );
+    // --------------------------------------------------------------------------------------------------- //
+
+    Ok(())
+}
+
+/// Record that the service accepted what we sent (`agent.Agent.run_turn`).
+///
+/// The rejected-summary fingerprint and the pending-edit flag no longer apply, the reply is accounted into the
+/// cost/token totals and the keepalive state, the compaction usage anchor is stored when compaction is enabled,
+/// and the next turn starts from a clean slate.
+fn accept_model_reply(
+    ctx: &mut TurnCtx<'_>,
+    reply: &ModelReply,
+    checkpoint: Option<Value>,
+    rollback: &mut Option<(Vec<Value>, bool)>,
+    overflow_compacted: &mut bool,
+) {
+    // `agent.Agent.run_turn` (0.2.0): the request was accepted, so the last rejected-summary fingerprint no
+    // longer applies — a later compaction may try again.
+    if let Some(map) = ctx.state.meta.as_object_mut() {
+        map.remove(meta::REJECTED_COMPACTION);
+    }
+    // `agent.Agent.run_turn`: the API accepted what we sent, so an edit is no longer "pending".
+    ctx.state.store.edited_pending = false;
+    // `self._edit_tail.clear()` (0.2.0): what the tail was there for — a rejected edit — can no longer happen.
+    set_edit_tail(ctx.state.meta, None);
+    account(ctx, reply);
+    prepare_keepalive(ctx, reply);
+    *rollback = None;
+    publish_live(ctx);
+    // `agent.Agent.run_turn`: the request was accepted, so its real input count anchors the next estimate.
+    if let Some(mut checkpoint) = checkpoint {
+        if let Some(map) = checkpoint.as_object_mut() {
+            map.insert(
+                "tokens".to_string(),
+                json!(meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS)),
+            );
+        }
+        if let Some(meta) = ctx.state.meta.as_object_mut() {
+            meta.insert(crate::meta::COMPACTION_USAGE.to_string(), checkpoint);
+        }
+    }
+    // `agent.Agent.run_turn`: the next turn starts from a clean slate again.
+    *overflow_compacted = false;
+}
+
+/// Handle a completed response that carried neither text nor a tool call (`agent.Agent.run_turn`).
+///
+/// The items a retry needs are kept (for a Persistent session, its reasoning items too), and the third
+/// consecutive empty reply becomes the caller-visible error. `Ok(Some(end))` means the stop button
+/// interrupted the wait and the turn ends with that outcome; `Ok(None)` means the loop retries.
+async fn retry_empty_reply(
+    ctx: &mut TurnCtx<'_>,
+    new_items: &[Value],
+    persistent: bool,
+    empty_replies: &mut u32,
+    transformations: Option<&Value>,
+) -> Result<Option<TurnEnd>, ModelFailure> {
+    *empty_replies += 1;
+    // `kept_new = [item for item in new_items if persistent or item.get(ik::ROLE) == "user"]`: a Persistent
+    // session's reasoning items belong to the retry as much as the user items do.
+    ctx.state.store.items.extend(
+        new_items
+            .iter()
+            .filter(|item| persistent || item.get(ik::ROLE).and_then(Value::as_str) == Some("user"))
+            .cloned(),
+    );
+    if let Some(transformations) = transformations {
+        // `The retry must honor input removals, but not drop what this response added.`
+        let keep_ids: Vec<String> = new_items
+            .iter()
+            .filter(|item| persistent || item.get(ik::ROLE).and_then(Value::as_str) == Some("user"))
+            .filter(|item| item.get("type").and_then(Value::as_str) == Some("reasoning"))
+            .filter_map(|item| item.get("id").and_then(Value::as_str).map(str::to_string))
+            .collect();
+        let entries = transformations.as_array().map(Vec::as_slice).unwrap_or(&[]);
+        ctx.env
+            .client
+            .prune_transformations(&mut ctx.state.store.items, entries, &keep_ids);
+    }
+    save_transcript_now(ctx, true)?;
+    save_meta_now(ctx)?;
+    if *empty_replies >= 3 {
+        return Err(ModelFailure::new(
+            "the model returned no assistant text or tool calls in 3 consecutive responses; \
+             no final answer was received",
+        ));
+    }
+    log(
+        ctx,
+        &format!(
+            "model returned no assistant text or tool calls; retrying in {}s ({}/2)",
+            fmt_g(RETRY_DELAY_S),
+            *empty_replies
+        ),
+    );
+    observe(
+        ctx,
+        "retry",
+        json!({
+            "reason": "the model sent an empty reply",
+            "status": Value::Null,
+            "wait_s": RETRY_DELAY_S,
+            "attempt": *empty_replies,
+            "max_retries": 2,
+            "layer": "empty",
+        }),
+    );
+    if sleep_cancellable(ctx, RETRY_DELAY_S).await {
+        return Ok(Some(TurnEnd::Cancelled));
+    }
+    Ok(None)
+}

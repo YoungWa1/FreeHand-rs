@@ -191,37 +191,55 @@ fn hit(redirect_uri: &str, params: &[(&str, String)]) -> (u16, String) {
 fn hit_path(redirect_uri: &str, path: &str, params: &[(&str, String)]) -> (u16, String) {
     let rest = redirect_uri.strip_prefix("http://").expect("http redirect URI");
     let (authority, _) = rest.split_once('/').expect("host:port/path");
-    let mut stream = TcpStream::connect(authority).expect("loopback listener");
     let request = format!(
         "GET {path}?{} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n",
         oauth::form_urlencode(params)
     );
-    stream.write_all(request.as_bytes()).unwrap();
-    stream.flush().unwrap();
-    let mut response = Vec::new();
-    // Windows reports `ConnectionReset` (10054) or `ConnectionAborted` (10053) when the listener closes right
-    // after writing its answer; the bytes already read are the complete response. Treating either as fatal made
-    // this test flaky under load.
-    if let Err(error) = stream.read_to_end(&mut response) {
-        assert!(
-            matches!(
-                error.kind(),
-                std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
-            ),
-            "read response: {error}"
+    // Under full-suite load on Windows the listener can close its socket before the client reads the answer; Winsock
+    // then reports a reset and drops the bytes already sent (the response is empty). The server keeps accepting
+    // until the callback is collected, so asking again gets the same page.
+    let mut last = String::new();
+    for attempt in 0..5 {
+        let connect = TcpStream::connect(authority);
+        let mut stream = match connect {
+            Ok(stream) => stream,
+            Err(error) => {
+                last = format!("connect: {error}");
+                std::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
+                continue;
+            }
+        };
+        if let Err(error) = stream.write_all(request.as_bytes()).and_then(|_| stream.flush()) {
+            last = format!("write request: {error}");
+            std::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
+            continue;
+        }
+        let mut response = Vec::new();
+        let read_error = stream.read_to_end(&mut response).err();
+        if let Some(error) = &read_error {
+            assert!(
+                matches!(
+                    error.kind(),
+                    std::io::ErrorKind::ConnectionReset | std::io::ErrorKind::ConnectionAborted
+                ),
+                "read response: {error}"
+            );
+        }
+        let response = String::from_utf8_lossy(&response).into_owned();
+        let status = response.split_whitespace().nth(1);
+        if let (Some(status), Some((head, body))) = (status, response.split_once("\r\n\r\n")) {
+            let _ = head;
+            return (status.parse().expect("status code"), body.to_string());
+        }
+        last = format!(
+            "empty or incomplete response {:?} (read error: {:?})",
+            response,
+            read_error.map(|error| error.kind())
         );
+        std::thread::sleep(Duration::from_millis(10 * (attempt + 1)));
     }
-    let response = String::from_utf8_lossy(&response).into_owned();
-    let status = response
-        .split_whitespace()
-        .nth(1)
-        .expect("status line")
-        .parse()
-        .unwrap();
-    let body = response.split_once("\r\n\r\n").expect("headers end").1.to_string();
-    (status, body)
+    panic!("no loopback response from {authority}{path}: {last}");
 }
-
 fn param(url: &str, name: &str) -> Option<String> {
     let query = url.split_once('?')?.1;
     oauth::parse_query(query)

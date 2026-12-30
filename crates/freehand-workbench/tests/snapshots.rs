@@ -8,7 +8,6 @@
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::OnceLock;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -138,7 +137,7 @@ fn git_home() -> &'static Path {
 
 fn git(cwd: &Path, args: &[&str]) -> String {
     git_home();
-    let output = Command::new("git")
+    let output = freehand_core::win::command("git")
         .current_dir(cwd)
         .env("HOME", git_home())
         .env("USERPROFILE", git_home())
@@ -155,7 +154,7 @@ fn git(cwd: &Path, args: &[&str]) -> String {
 }
 
 fn store_git(store: &Store, args: &[&str]) -> String {
-    let output = Command::new("git")
+    let output = freehand_core::win::command("git")
         .env("HOME", git_home())
         .env("USERPROFILE", git_home())
         .arg(format!("--git-dir={}", store.dir.display()))
@@ -513,32 +512,37 @@ fn always_left_out_paths_are_not_snapshotted() {
 // ---- 10. large files are left out once and for good ----------------------------------------------------------- //
 
 #[test]
-fn a_file_over_one_megabyte_is_left_out_permanently() {
+fn a_file_over_ten_megabytes_is_left_out_and_listed() {
     let fx = Fixture::new("large");
     fx.write("small.txt", "small\n");
-    let big = vec![b'x'; 2 * 1024 * 1024];
+    let big = vec![b'x'; 11 * 1024 * 1024];
     fs::write(fx.workdir.join("big.bin"), &big).expect("the big file is written");
-    let exact = vec![b'y'; 1024 * 1024];
+    let exact = vec![b'y'; 10 * 1024 * 1024];
     fs::write(fx.workdir.join("exact.bin"), &exact).expect("the boundary file is written");
 
     let store = fx.begin();
+    let first = store.last_commit().expect("a commit");
     let files = tracked(&store);
     assert!(!files.contains(&"big.bin".to_string()), "{files:?}");
     assert!(
         files.contains(&"exact.bin".to_string()),
-        "exactly 1 MiB is kept: {files:?}"
+        "exactly 10 MiB is kept: {files:?}"
     );
-    assert_eq!(store.left_out.load(Ordering::SeqCst), 1);
+    let message = store_git(&store, &["show", "-s", "--format=%B", &first]);
+    assert!(message.contains("left out: "), "{message}");
+    assert!(message.contains("\"big.bin\""), "{message}");
 
+    // A 0.2.1 checkpoint lists what it left out instead of appending an absolute exclude pattern.
     let exclude = fs::read_to_string(store.dir.join("info").join("exclude")).expect("info/exclude");
-    assert!(exclude.contains("/big.bin"), "{exclude}");
+    for line in snapshots::ALWAYS_LEFT_OUT {
+        assert!(exclude.contains(line), "{line} is missing from {exclude}");
+    }
+    assert!(!exclude.contains("/big.bin"), "{exclude}");
     assert!(!exclude.contains("/small.txt"), "{exclude}");
 
-    // A second checkpoint does not append the same path again, and the file never comes back.
     snapshots::checkpoint(&store, "second").expect("checkpoint runs");
-    assert_eq!(store.left_out.load(Ordering::SeqCst), 1);
     let exclude_again = fs::read_to_string(store.dir.join("info").join("exclude")).expect("info/exclude");
-    assert_eq!(exclude.matches("/big.bin").count(), 1, "{exclude_again}");
+    assert_eq!(exclude, exclude_again);
     assert!(!tracked(&store).contains(&"big.bin".to_string()));
     // The tool does not blow up on it: the diff of the whole folder still works.
     let report = snapshots::diff(&store, &store.last_commit().unwrap(), None, 4000, "").expect("diff runs");
@@ -750,8 +754,8 @@ fn an_index_written_by_the_python_runtime_is_read_back() {
     // Exactly the shape `snapshots.Snapshots._commit` writes, with the keys in its order and an end boundary.
     let raw = concat!(
         "[\n {\n  \"commit\": \"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa\",\n  \"label\": \"hi\",\n",
-        "  \"time\": 1764990000.25,\n  \"owner\": \"sess-a\",\n",
-        "  \"end\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n  \"end_time\": 1764990001.5\n }\n]\n"
+        "  \"time\": 1800000000.25,\n  \"owner\": \"sess-a\",\n",
+        "  \"end\": \"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb\",\n  \"end_time\": 1800000001.5\n }\n]\n"
     );
     fs::write(&store.index, raw).expect("the index is written");
     let entries: Vec<Checkpoint> = store.entries().expect("the index reads");
@@ -760,8 +764,8 @@ fn an_index_written_by_the_python_runtime_is_read_back() {
         entries[0].end.as_deref(),
         Some("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb")
     );
-    assert_eq!(entries[0].end_time, Some(1764990001.5));
-    assert_eq!(entries[0].time, 1764990000.25);
+    assert_eq!(entries[0].end_time, Some(1800000001.5));
+    assert_eq!(entries[0].time, 1800000000.25);
     // Rewriting it keeps the same spelling, so a Python process can read our file.
     snapshots::finish(
         &store,

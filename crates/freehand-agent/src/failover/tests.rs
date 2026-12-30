@@ -347,3 +347,144 @@ fn wrap_returns_none_for_copilot_and_for_routes_empty_pools() {
     let none = wrap(&base, &home.join("extras.json"), None, |_| unreachable!("no routes")).unwrap();
     assert!(none.is_none());
 }
+
+#[tokio::test]
+async fn the_routes_cooldown_s_tunes_the_failover_cooldown() {
+    let home = temp_home("cooldown-tuning");
+    let mut a = route("a", 1);
+    a.cooldown_s = 120;
+    let b = route("b", 2);
+    let fa = FakeClient::new("a", vec![Err(fail(401, Some("invalid_api_key"), "request"))]);
+    let fb = FakeClient::new("b", vec![Ok(reply())]);
+    let fc = client(
+        &home,
+        extras(vec![a.clone(), b.clone()], "a"),
+        "a",
+        vec![(a.clone(), fa), (b.clone(), fb)],
+        RouterState::default(),
+    );
+    assert!(fc.call(&[], &json!({})).await.is_ok());
+    let (state, _) = fc.state_snapshot();
+    let now = now_secs();
+    let remaining = state.routes["a"].cooldown_until.saturating_sub(now);
+    assert!(
+        remaining > 3_500 && remaining <= 3_600,
+        "cooldown_s=120 doubles the 1800s 401 schedule, got {remaining}s"
+    );
+}
+
+#[tokio::test]
+async fn concurrent_clients_cannot_overspend_a_daily_budget() {
+    let home = temp_home("toctou");
+    let mut a = route("a", 1);
+    a.daily_budget = Some(1);
+    let mut b = route("b", 2);
+    b.daily_budget = Some(1);
+    let ex = extras(vec![a.clone(), b.clone()], "a");
+    config::save(&home, &ex).unwrap();
+    let fa = FakeClient::new("a", vec![]);
+    let fb = FakeClient::new("b", vec![]);
+    let barrier = Arc::new(std::sync::Barrier::new(6));
+    let handles: Vec<_> = (0..6)
+        .map(|_| {
+            let home = home.clone();
+            let ex = ex.clone();
+            let a = a.clone();
+            let b = b.clone();
+            let fa = Arc::clone(&fa);
+            let fb = Arc::clone(&fb);
+            let barrier = Arc::clone(&barrier);
+            std::thread::spawn(move || {
+                let runtime = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .unwrap();
+                let fc = FailoverClient::new(
+                    ex,
+                    home,
+                    vec![(a, fa as Arc<dyn ModelClient>), (b, fb as Arc<dyn ModelClient>)],
+                    Some("a".to_string()),
+                    RouterState::default(),
+                    None,
+                )
+                .unwrap();
+                barrier.wait();
+                runtime.block_on(fc.call(&[], &json!({}))).is_ok()
+            })
+        })
+        .collect();
+    let admitted = handles
+        .into_iter()
+        .map(|handle| handle.join().unwrap())
+        .filter(|admitted| *admitted)
+        .count();
+    assert_eq!(admitted, 2, "only one attempt per route may pass its budget of one");
+    assert_eq!(fa.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fb.calls.load(Ordering::Relaxed), 1);
+    let state = config::load_state(&home);
+    assert_eq!(state.calls_today("a", now_secs()), 1);
+    assert_eq!(state.calls_today("b", now_secs()), 1);
+}
+
+#[tokio::test]
+async fn a_state_write_failure_fails_the_call_before_sending() {
+    let home = temp_home("write-failure");
+    let a = route("a", 1);
+    // A directory where the state file belongs makes every write fail.
+    std::fs::create_dir_all(config::state_path(&home)).unwrap();
+    let fa = FakeClient::new("a", vec![Ok(reply())]);
+    let fc = client(
+        &home,
+        extras(vec![a.clone()], "a"),
+        "a",
+        vec![(a.clone(), fa)],
+        RouterState::default(),
+    );
+    let error = match fc.call(&[], &json!({})).await {
+        Ok(_) => panic!("an uncounted request must not be sent"),
+        Err(error) => error,
+    };
+    assert!(
+        error.message.contains("routing pool state could not be updated"),
+        "the state error is surfaced instead of swallowed: {}",
+        error.message
+    );
+    assert_eq!(fc.attempt_count(), 0);
+    assert_eq!(fc.state_snapshot().0.routes.len(), 0);
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[tokio::test]
+async fn a_failure_whose_state_write_failed_still_cools_and_clears_the_active_route() {
+    let home = temp_home("failure-write");
+    let (a, b) = (route("a", 1), route("b", 2));
+    let fa = FakeClient::new("a", vec![]);
+    let fb = FakeClient::new("b", vec![]);
+    let fc = client(
+        &home,
+        extras(vec![a.clone(), b.clone()], "a"),
+        "a",
+        vec![(a.clone(), fa), (b.clone(), fb)],
+        RouterState::default(),
+    );
+    fc.choose().unwrap();
+    // Sabotage state persistence after the attempt was counted.
+    let path = config::state_path(&home);
+    let _ = std::fs::remove_file(&path);
+    std::fs::create_dir_all(&path).unwrap();
+
+    let failure = fail(401, Some("invalid_api_key"), "request");
+    let cooled = fc.note_failure(&a, &failure, FailureClass::Switch);
+    assert!(cooled, "a 401 still cools the route in memory when saving fails");
+    let (state, active) = fc.state_snapshot();
+    assert_eq!(active, None, "the bad route is no longer sticky");
+    assert!(state.routes["a"].cooldown_until > now_secs() - 2);
+    assert_eq!(state.routes["a"].fail, 1);
+
+    let error = match fc.call(&[], &json!({})).await {
+        Ok(_) => panic!("the unsaved state cannot silently be dropped"),
+        Err(error) => error,
+    };
+    assert!(error.message.contains("routing pool state could not be updated"));
+    let _ = std::fs::remove_dir_all(&home);
+}

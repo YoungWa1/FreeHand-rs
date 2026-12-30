@@ -14,9 +14,9 @@ test("the page's bridge calls are all exposed by the preload script and handled 
   const preload = read("dist", "preload.js");
   const main = read("dist", "main.js");
   const exposed = [
-    "platform", "pickFolder", "setShortcuts", "saveAs", "restartService", "checkUpdates", "installUpdate",
-    "saveUIState", "ackUIState", "lastFolder", "rememberFolder", "attention", "focus", "notify", "pathFor",
-    "thumbnailFor", "onCommand",
+    "platform", "pickFolder", "setShortcuts", "saveAs", "restartService", "automaticUpdates", "quitFreehand",
+    "setTitleBar", "checkUpdates", "installUpdate", "saveUIState", "ackUIState", "lastFolder", "rememberFolder",
+    "attention", "focus", "notify", "pathFor", "thumbnailFor", "onCommand",
   ];
   for (const member of exposed) {
     assert.ok(preload.includes(`${member}:`), `preload must expose freehandDesktop.${member}`);
@@ -115,4 +115,57 @@ test("the Windows updater runs the installer silently under UAC, and a silent up
   assert.ok(nsi.includes("IfSilent relaunch done"), "a silent upgrade has no finish page, so .onInstSuccess must relaunch");
   assert.ok(nsi.includes("Function .onInstSuccess"), "the silent relaunch hook must exist");
   assert.ok(nsi.includes("IfSilent silent_upgrade"), "the quiet path skips the old-version question and overwrites in place");
+});
+
+test("0.2.1 shell: background updates, tray, title bar, context menu, zoom keys and taskbar count are wired", () => {
+  const preload = read("dist", "preload.js");
+  const main = read("dist", "main.js");
+  const notice = read("dist", "notice-page.js");
+  for (const needle of [
+    "automaticUpdates:",
+    "quitFreehand:",
+    "setTitleBar:",
+    "taskbar-badge",
+    'ipcRenderer.invoke("automatic-updates"',
+    'ipcRenderer.invoke("quit-freehand")',
+    'ipcRenderer.send("title-bar"',
+  ]) {
+    assert.ok(preload.includes(needle), `preload must provide ${needle}`);
+  }
+  for (const needle of [
+    "background-updates",
+    "createBackground",
+    "automatic-updates",
+    "quit-freehand",
+    "taskbar-badge",
+    "title-bar",
+    "titleBarStyle",
+    "titleBarOverlay",
+    "setTitleBarOverlay",
+    "createWindowsTray",
+    "displayBalloon",
+    "context-menu",
+    "Ctrl+Q",
+    "CmdOrCtrl+=",
+    "CmdOrCtrl+numadd",
+    "CmdOrCtrl+numsub",
+    "saveWindowDrafts",
+    "quitFreehand",
+    "showWindow",
+    "Open the downloaded disk image to install.",
+  ]) {
+    assert.ok(main.includes(needle), `main must include ${needle}`);
+  }
+  assert.ok(main.includes("keepDraft(); saveDrafts(); window.freehandStorage.flush()"), "drafts are flushed before quitting");
+  assert.ok(main.includes("applyingUpdate || quittingFully"), "the service watchdog pauses while quitting or installing");
+  assert.ok(notice.includes('"zh-CN"') && notice.includes("Antwort ist fertig"), "notice cards localize like upstream 0.2.1");
+  assert.ok(notice.includes('note.body !== "Stopped"'), "a non-English stopped notice keeps the localized word");
+});
+
+test("0.2.1 shell: background-updates module is compiled into dist and packaged", () => {
+  assert.equal(fs.existsSync(path.join(desktop, "dist", "background-updates.js")), true);
+  const source = read("src", "background-updates.ts");
+  assert.ok(source.includes('["/S", "--updated"]'), "Windows installs silently on idle quit");
+  assert.ok(source.includes('"/api/shutdown"'), "installation stops the local service first");
+  assert.ok(source.includes("sha256:"), "downloads are verified by SHA-256 and byte count");
 });

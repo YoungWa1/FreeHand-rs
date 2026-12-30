@@ -47,6 +47,9 @@ struct Inner {
     home: PathBuf,
     active: Option<String>,
     forced: Option<String>,
+    /// The last state write failed, so `state` holds changes the file does not. Later updates must build on
+    /// `state` instead of reloading the stale file (R-2).
+    dirty: bool,
 }
 
 pub(crate) struct FailoverClient {
@@ -93,65 +96,96 @@ impl FailoverClient {
                 home,
                 active,
                 forced,
+                dirty: false,
             }),
             route_calls: AtomicUsize::new(0),
         }))
     }
 
+    /// The base state for a locked update: unsaved in-memory state wins; otherwise an existing file is reloaded
+    /// under the cross-process lock and a missing one is seeded from `inner.state`.
+    fn state_base(inner: &Inner) -> config::StateBase {
+        if inner.dirty {
+            config::StateBase::Force(inner.state.clone())
+        } else {
+            config::StateBase::SeedIfMissing(inner.state.clone())
+        }
+    }
+
     /// The chosen route for the next attempt: the sticky `active` route when it is still available, else the best
-    /// available one (`router::ordered_available`), else `None`. Records nothing; the caller begins the attempt.
-    fn choose(&self) -> Option<(Route, Arc<dyn ModelClient>)> {
+    /// available one (`router::ordered_available`), else `None`. The check and `begin_attempt` happen in one locked
+    /// state transaction (R-2), so two processes cannot both spend the last call of a daily budget. Errors from the
+    /// state lock or write are returned instead of sending an uncounted request.
+    fn choose(&self) -> Result<Option<(Route, Arc<dyn ModelClient>)>, String> {
         let mut inner = lock(&self.inner);
         let now = now_secs();
-        // Another process may have changed budgets/cooldowns: re-read before choosing when a state file exists
-        // (F26). In-memory test routers have none, so their constructed state stays in force.
-        if config::state_path(&inner.home).exists() {
-            inner.state = config::load_state(&inner.home);
-        }
+        let base = Self::state_base(&inner);
         // `router::pick` lets an explicit `--route NAME` bypass cooldown and budget (F24); the failover client must
         // do the same or the forced route silently turns into another one (or an error).
         if let Some(forced) = inner.forced.clone() {
             if let Some((route, client)) = self.clients.get(&forced) {
+                let route_for_state = route.clone();
+                let (state, _) = config::mutate_state_with(&inner.home, base, |state| {
+                    state.begin_attempt(&route_for_state, now);
+                })?;
+                inner.state = state;
+                inner.dirty = false;
                 inner.active = Some(forced.clone());
-                let route_for_state = inner.extras.routes.iter().find(|r| r.name == forced).cloned();
-                if let Some(route_for_state) = route_for_state {
-                    if let Ok(state) =
-                        config::mutate_state(&inner.home, |state| state.begin_attempt(&route_for_state, now))
-                    {
-                        inner.state = state;
-                    }
-                }
-                return Some((route.clone(), Arc::clone(client)));
+                return Ok(Some((route.clone(), Arc::clone(client))));
             }
         }
         let names: Vec<String> = self.clients.keys().cloned().collect();
-        let available = router::ordered_available(&inner.extras, &inner.state, now, |route| {
-            names.iter().any(|name| name == &route.name)
-        });
-        if available.is_empty() {
-            inner.active = None;
-            return None;
-        }
-        let sticky = inner
-            .active
-            .clone()
-            .filter(|name| available.iter().any(|route| &route.name == name));
-        let chosen = sticky.unwrap_or_else(|| available[0].name.clone());
-        inner.active = Some(chosen.clone());
-        let entry = self.clients.get(&chosen)?;
-        let route = inner.extras.routes.iter().find(|r| r.name == chosen).cloned();
-        if let Some(route) = route {
-            if let Ok(state) = config::mutate_state(&inner.home, |state| state.begin_attempt(&route, now)) {
-                inner.state = state;
+        let extras = inner.extras.clone();
+        let active = inner.active.clone();
+        let (state, chosen) = config::mutate_state_with(&inner.home, base, |state| {
+            let available = router::ordered_available(&extras, state, now, |route| {
+                names.iter().any(|name| name == &route.name)
+            });
+            if available.is_empty() {
+                return None;
+            }
+            let sticky = active
+                .as_ref()
+                .and_then(|name| available.iter().find(|route| &route.name == name))
+                .cloned();
+            let chosen = sticky.unwrap_or_else(|| available[0].clone());
+            state.begin_attempt(&chosen, now);
+            Some(chosen)
+        })?;
+        inner.state = state;
+        inner.dirty = false;
+        match chosen {
+            None => {
+                inner.active = None;
+                Ok(None)
+            }
+            Some(route) => {
+                inner.active = Some(route.name.clone());
+                let (stored, client) = self
+                    .clients
+                    .get(&route.name)
+                    .ok_or_else(|| format!("route `{}` is not available", route.name))?;
+                Ok(Some((stored.clone(), Arc::clone(client))))
             }
         }
-        Some((entry.0.clone(), Arc::clone(&entry.1)))
     }
+
     fn note_success(&self, route: &Route) {
         let mut inner = lock(&self.inner);
         let now = now_secs();
-        if let Ok(state) = config::mutate_state(&inner.home, |state| state.note_success(route, now)) {
-            inner.state = state;
+        let base = Self::state_base(&inner);
+        match config::mutate_state_with(&inner.home, base, |state| state.note_success(route, now)) {
+            Ok((state, ())) => {
+                inner.state = state;
+                inner.dirty = false;
+            }
+            Err(error) => {
+                // A reply that arrived is not lost to a failed counter write, but the failure is reported and the
+                // in-memory state keeps the success so later choices do not reload the stale file (R-2).
+                inner.state.note_success(route, now);
+                inner.dirty = true;
+                eprintln!("[route] could not persist routing state after a success: {error}");
+            }
         }
         inner.active = Some(route.name.clone());
     }
@@ -159,13 +193,28 @@ impl FailoverClient {
     /// Record a provider failure; returns whether the route was put into cooldown.
     fn note_failure(&self, route: &Route, failure: &ModelFailure, class: FailureClass) -> bool {
         let mut inner = lock(&self.inner);
-        let mut cooled = false;
         let now = now_secs();
-        if let Ok(state) = config::mutate_state(&inner.home, |state| {
-            cooled = state.note_failure(route, now, class, failure.status, failure.code.as_deref());
-        }) {
-            inner.state = state;
-        }
+        let base = Self::state_base(&inner);
+        let result = config::mutate_state_with(&inner.home, base, |state| {
+            state.note_failure(route, now, class, failure.status, failure.code.as_deref())
+        });
+        let cooled = match result {
+            Ok((state, cooled)) => {
+                inner.state = state;
+                inner.dirty = false;
+                cooled
+            }
+            Err(error) => {
+                // Persisting failed, but the route must not stay sticky on the bad endpoint: apply the failure to
+                // the in-memory state, report it, and keep `state` as the base for the next transaction (R-2).
+                let cooled = inner
+                    .state
+                    .note_failure(route, now, class, failure.status, failure.code.as_deref());
+                inner.dirty = true;
+                eprintln!("[route] could not persist routing state after a failure: {error}");
+                cooled
+            }
+        };
         if cooled && inner.active.as_deref() == Some(route.name.as_str()) {
             inner.active = None;
         }
@@ -207,7 +256,15 @@ impl FailoverClient {
             let hop_limit = self.clients.len().saturating_mul(2).max(2);
             let mut last: Option<ModelFailure> = None;
             for _ in 0..hop_limit {
-                let Some((route, client)) = self.choose() else {
+                let chosen = match self.choose() {
+                    Ok(chosen) => chosen,
+                    Err(error) => {
+                        return Err(ModelFailure::new(format!(
+                            "the routing pool state could not be updated: {error}"
+                        )))
+                    }
+                };
+                let Some((route, client)) = chosen else {
                     return Err(last.unwrap_or_else(|| {
                         ModelFailure::new(
                             "no routing-pool route is available (all routes are cooling down or out of daily budget); \
@@ -386,6 +443,10 @@ impl ModelClient for FailoverClient {
 
     fn strip_reasoning(&self, items: &mut Vec<Value>) -> usize {
         self.active_client().strip_reasoning(items)
+    }
+
+    fn prune_transformations(&self, items: &mut Vec<Value>, entries: &[Value], keep_ids: &[String]) -> usize {
+        self.active_client().prune_transformations(items, entries, keep_ids)
     }
 }
 

@@ -287,7 +287,7 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
         Some(Value::String(text)) => text.clone(),
         Some(_) => String::new(),
     };
-    if !matches!(operation.as_str(), "save" | "activate" | "delete" | "models") {
+    if !matches!(operation.as_str(), "save" | "activate" | "delete" | "models" | "icon") {
         return Err(py_bad("Unknown connection operation."));
     }
     check_flags(params)?;
@@ -340,8 +340,18 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
     } else {
         None
     };
-    if operation == "models" && cid.is_none() {
+    if matches!(operation.as_str(), "models" | "icon") && cid.is_none() {
         return Err(py_bad("Choose a connection."));
+    }
+    if operation == "icon" {
+        let valid = match params.body.get("icon") {
+            None => false,
+            Some(Value::Null) => true,
+            Some(icon) => crate::workbench::valid_icon(icon),
+        };
+        if !valid {
+            return Err(py_bad("Choose one or two characters and a background color."));
+        }
     }
     let home = host.home();
     let _guard = lock_file(&home.join("config.lock"), LockKind::Config)?;
@@ -419,6 +429,37 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
                         profile.insert("models".into(), Value::Array(models));
                     }
                 }
+            }
+        }
+        "icon" => {
+            let Some(id) = cid.as_deref() else {
+                return Err(py_bad("Choose a connection."));
+            };
+            if !profiles.contains_key(id) {
+                return Err(ActionError::not_found("Connection not found."));
+            }
+            match params.body.get("icon") {
+                Some(Value::Null) => {
+                    if let Some(profile) = data
+                        .get_mut("connections")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|profiles| profiles.get_mut(id))
+                        .and_then(Value::as_object_mut)
+                    {
+                        profile.remove("icon");
+                    }
+                }
+                Some(icon) => {
+                    if let Some(profile) = data
+                        .get_mut("connections")
+                        .and_then(Value::as_object_mut)
+                        .and_then(|profiles| profiles.get_mut(id))
+                        .and_then(Value::as_object_mut)
+                    {
+                        profile.insert("icon".into(), icon.clone());
+                    }
+                }
+                None => {}
             }
         }
         _ => {
@@ -629,6 +670,13 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
             .filter(|models| models.as_array().is_some_and(|models| !models.is_empty()))
         {
             profile["models"] = models.clone();
+        }
+        if let Some(icon) = previous
+            .as_ref()
+            .and_then(|profile| profile.get("icon"))
+            .filter(|icon| crate::workbench::valid_icon(icon))
+        {
+            profile["icon"] = icon.clone();
         }
         profiles.insert(cid.clone(), profile);
     }

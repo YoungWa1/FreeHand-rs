@@ -4,9 +4,9 @@
 
 ## 当前状态（2026-12-28）
 
-- 最新差分报告：`parity/reports/parity-0.2.0-2026-12-28.json`（上游 0.2.0；cli 39 / http 40 / session 5 / fuzz 40 = **124/124 pass，0 fail / 0 drift**；含 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest`，与 `UPSTREAM.lock` 一致）。
-- `parity/baselines` 124 条均已按 0.2.0 重录；重录环境（从 git 历史 `d7c65f9` 临时恢复台架 + 上游 0.2.0 原生 Windows 运行）与归一化（构建号折叠、`index.html` 产品名还原、忽略 `context_prompt`、CSP `frame-src` 精确端口、`opencode-go` 凭据条目）见 `parity/reports/README.md`。
-- `A-M9-06` 据此为 auto-pass（acceptance 119 条 = **46 auto-pass（实判）/ 73 existence / 0 manual / 0 auto-fail**）。仓库内仍无 `.py`；下次重录按 `parity/reports/README.md` 的步骤临时恢复台架。
+- 最新差分报告：`parity/reports/parity-0.2.1-2026-12-30.json`（上游 0.2.1 / tree `39d18259…`；cli 39 / http 40 / session 5 / fuzz 40 = **124/124 pass，0 fail / 0 drift**；含 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest`，与 `UPSTREAM.lock` 一致）。
+- `parity/baselines` 124 条均已按 0.2.1 重录；重录环境（从 git 历史 `d7c65f9` 临时恢复台架 + `E:/Agent/FreeHand/.venv` Python 3.13.9 + 上游 `FreeHand-0.2.1` 原生 Windows 运行）与归一化（`FreeHand-rs` 产品名与本地页面脚本、忽略 `context_prompt`、CSP `frame-src` 顺序/精确预览端口、`opencode-go` 凭据条目、随机快照 commit id、可写子进程临时目录、crash seed 等 transcript 落盘）见 `parity/reports/README.md`。
+- 0.2.1 重录后 `A-M9-06` 恢复 auto-pass（acceptance 119 条 = **46 auto-pass（实判）/ 73 existence / 0 manual / 0 auto-fail**）。仓库内仍无 `.py`；复跑按 `parity/reports/README.md` 的步骤临时恢复台架。
 
 ## 0. 先划清限度
 

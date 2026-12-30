@@ -159,8 +159,8 @@ fn a_service_account_signs_a_jwt_bearer_assertion() {
 
 #[test]
 fn base64url_is_unpadded_and_url_safe() {
-    assert_eq!(b64url(&[0xfb, 0xff]), "-_8");
-    assert_eq!(b64url(b"hi"), "aGk");
+    assert_eq!(crate::oauth::b64url(&[0xfb, 0xff]), "-_8");
+    assert_eq!(crate::oauth::b64url(b"hi"), "aGk");
 }
 
 #[test]

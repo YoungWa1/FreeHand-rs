@@ -4,7 +4,6 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::Mutex;
 
 use serde_json::{json, Value};
@@ -237,6 +236,39 @@ fn connections_materializes_the_active_profile_and_presets() {
     assert_eq!(value["presets"][0]["id"], "custom");
     assert_eq!(value["presets"][1]["id"], "copilot");
     assert_eq!(value["presets"][5]["id"], "openai");
+}
+
+#[test]
+fn connections_show_a_valid_icon_and_ignore_an_invalid_saved_one() {
+    let scratch = Scratch::new("connectionsicon");
+    let home = scratch.dir("home");
+    fs::write(
+        home.join("config.json"),
+        json!({
+            "active_connection": "c1",
+            "connections": {
+                "c1": {
+                    "name": "Work",
+                    "config": {"provider": "openai-chat", "api_base": "https://api.example.com/v1", "model": "m"},
+                    "icon": {"text": "LP", "color": "#7744ee"}
+                },
+                "c2": {
+                    "name": "Other",
+                    "config": {"provider": "openai-chat", "api_base": "https://api.example.com/v2", "model": "m"},
+                    "icon": {"text": "too long", "color": "#123456"}
+                }
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    let host = FakeHost::new(home);
+    let value = call(&host, "connections", &[]).expect("overview");
+    let items = value["items"].as_array().expect("items");
+    let first = items.iter().find(|item| item["id"] == "c1").expect("c1");
+    let second = items.iter().find(|item| item["id"] == "c2").expect("c2");
+    assert_eq!(first["icon"], json!({"text": "LP", "color": "#7744ee"}));
+    assert_eq!(second["icon"], Value::Null, "an invalid saved icon reads as null");
 }
 
 /// `connections.service_preset`: the six 0.1.3 hosted services come with the places their
@@ -906,7 +938,7 @@ fn git_commit_shows_the_patch() {
     let home = scratch.dir("home");
     let repo = git_repo(&scratch, "repo");
     let head = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["rev-parse", "HEAD"])
             .current_dir(&repo)
             .output()
@@ -1192,7 +1224,7 @@ fn git_commit_and_commit_all_take_a_message() {
     run_git(&repo, &["add", "--", "tracked.txt"]);
     git_body(&host, json!({"action": "commit", "message": "second"})).expect("commit");
     let log = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["log", "-1", "--format=%s"])
             .current_dir(&repo)
             .output()
@@ -1205,7 +1237,7 @@ fn git_commit_and_commit_all_take_a_message() {
     fs::write(repo.join("another.txt"), "x").unwrap();
     git_body(&host, json!({"action": "commit-all", "message": "everything"})).expect("commit-all");
     let log = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["log", "-1", "--format=%s"])
             .current_dir(&repo)
             .output()
@@ -1241,7 +1273,7 @@ fn git_remote_add_and_remove_validate_the_url() {
     )
     .expect("remote add");
     let remotes = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["remote"])
             .current_dir(&repo)
             .output()
@@ -1256,7 +1288,7 @@ fn git_remote_add_and_remove_validate_the_url() {
     )
     .expect("remote remove");
     let remotes = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["remote"])
             .current_dir(&repo)
             .output()
@@ -1278,7 +1310,7 @@ fn git_branch_switch_merge_and_branch_delete() {
     session_at(&mut host, &repo);
     git_body(&host, json!({"action": "branch", "branch": "feature"})).expect("create branch");
     let branch = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["branch", "--show-current"])
             .current_dir(&repo)
             .output()
@@ -1300,7 +1332,7 @@ fn git_branch_switch_merge_and_branch_delete() {
     )
     .expect("delete");
     let branches = String::from_utf8(
-        Command::new("git")
+        freehand_core::win::command("git")
             .args(["branch"])
             .current_dir(&repo)
             .output()

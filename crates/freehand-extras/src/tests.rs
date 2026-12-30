@@ -76,6 +76,29 @@ fn conflicting_modes_and_double_dash_are_handled() {
 }
 
 #[test]
+fn core_option_values_that_look_like_wrapper_flags_are_passed_through() {
+    for words in [
+        vec!["-p", "--yolo"],
+        vec!["--print", "--route"],
+        vec!["--provider", "--yolo", "-p", "x"],
+        vec!["--api-base", "--yolo", "-p", "x"],
+        vec!["--api-key-env", "--yolo", "-p", "x"],
+        vec!["--model", "--route", "-p", "x"],
+        vec!["--effort", "--yolo", "-p", "x"],
+        vec!["--harbor-root", "--yolo", "-p", "x"],
+    ] {
+        let inv = parse_args(&args(&words)).unwrap();
+        assert!(!inv.yolo, "{words:?}: a core value must not become --yolo");
+        assert_eq!(inv.route, None, "{words:?}: a core value must not become --route");
+        assert_eq!(inv.passthrough, args(&words), "{words:?} must pass through untouched");
+    }
+    assert!(
+        parse_args(&args(&["--yolo", "-p", "--route"])).unwrap().yolo,
+        "a real wrapper switch before a core option still works"
+    );
+}
+
+#[test]
 fn the_help_lists_every_optional_switch_and_says_core_is_untouched() {
     let mut out = Vec::new();
     help(&mut out);
@@ -122,6 +145,11 @@ fn core_subcommand_flags_are_passed_through_instead_of_being_claimed_by_the_wrap
     let inv = parse_args(&args(&["-p", "x", "--yolo"])).unwrap();
     assert!(inv.yolo);
     assert_eq!(inv.passthrough, args(&["-p", "x"]));
+    // 0.2.1: `update --rollback` is a core subcommand, never a routed task.
+    let inv = parse_args(&args(&["update", "--rollback"])).unwrap();
+    assert_eq!(inv.mode, None);
+    assert_eq!(inv.passthrough, args(&["update", "--rollback"]));
+    assert!(!runs_task_with(&inv.passthrough, false));
 }
 
 #[test]

@@ -2,7 +2,6 @@
 //!
 //! The table is a table, not an `if` chain: the acceptance suite pins both the order (nine actions work before a
 //! conversation exists, two more with a `folder`, six only with a session) and the exact text of each refusal.
-
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
@@ -507,6 +506,7 @@ fn connections<H: GetHost + ?Sized>(host: &H) -> Result<Value, ActionError> {
             "config": Value::Object(config.clone()),
             "credential": credential(&home, &config),
             "default_model": default_model,
+            "icon": profile.get("icon").filter(|icon| super::valid_icon(icon)).cloned().unwrap_or(Value::Null),
             // `p.get("models") if isinstance(p.get("models"), list) else None`: the list the page saves with the
             // `models` operation, or null when the connection has none.
             "models": profile

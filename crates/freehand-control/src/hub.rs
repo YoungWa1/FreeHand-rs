@@ -90,6 +90,10 @@ impl SignInState {
 pub struct Hub {
     pub cwd: PathBuf,
     pub token: String,
+    /// `Hub.sidebar_index` (0.2.1): the per-server summary cache the sidebar reads through.
+    pub sidebar_index: crate::control::SidebarIndex,
+    /// `Hub.search_index` (0.2.1): the disposable journal projection behind the search boxes.
+    pub search_index: crate::control::SearchIndex,
     pub build: String,
     pub active: AtomicU64,
     pub config: ServerConfig,
@@ -202,6 +206,8 @@ impl Hub {
             // `login`, and a gateway answered 401 "requires an API key" even though the key was on disk.
             auth_json: Some(freehand_session::paths::auth_json()),
             html_previews: crate::html_preview::HtmlPreviews::new(),
+            sidebar_index: crate::control::SidebarIndex::default(),
+            search_index: crate::control::SearchIndex::new(),
             port: AtomicU16::new(0),
             controllers: Mutex::new(HashMap::new()),
             folder_gate: RwLock::new(()),
@@ -526,6 +532,8 @@ impl Hub {
         // Same for the settings document: `session_titles` there decides whether a turn makes upstream's extra
         // title call, so a test's own `config.json` has to be the one the controller reads.
         controller.set_settings_path(self.settings_path.clone());
+        // Overlay the conversation preferences from the hub's own settings file (the constructor read the default).
+        controller.refresh_conversation_settings();
         controller.refresh_state();
         controller
     }
@@ -543,6 +551,15 @@ impl Hub {
             .iter()
             .filter_map(|(sid, slot)| slot.as_ref().map(|controller| (sid.clone(), Arc::clone(controller))))
             .collect()
+    }
+
+    /// `server.Hub.refresh_conversation_settings` (0.2.1): after a conversation-kind setting changed, every
+    /// open conversation picks it up (`progress_updates`, `request_user_input`, `next_question`).
+    pub fn refresh_conversation_settings(&self) {
+        let opened = self.controller_snapshot();
+        for controller in opened.values() {
+            controller.refresh_conversation_settings();
+        }
     }
 
     pub fn controller_count(&self) -> usize {
@@ -652,6 +669,7 @@ impl Hub {
         for controller in self.controller_snapshot().values() {
             controller.close();
         }
+        self.search_index.join_worker();
         crate::terminals::close_all();
         self.html_previews.close();
     }

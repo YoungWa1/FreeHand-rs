@@ -627,3 +627,37 @@ fn fork_in_a_headless_run_copies_the_session_and_goes_on_in_the_copy() {
         "the run went on in the copy ({copy}): {session}"
     );
 }
+
+// ----------------------------------------------------------------------------------------------------------------------
+// 0.2.1: a headless turn takes a file checkpoint and writes the message record rewind reads
+
+#[test]
+fn a_headless_turn_records_a_snapshot_checkpoint_and_its_message() {
+    let sandbox = Sandbox::new("checkpoint");
+    let server = mock("200 OK", "application/json", completed_reply("done"));
+    let output = sandbox.run(&["-p", "do the thing", "--api-base", &server.url]);
+    assert_eq!(output.status.code(), Some(0), "stderr: {}", stderr(&output));
+    let dir = sandbox.session_dirs().into_iter().next().expect("one session");
+    let records_text = std::fs::read_to_string(dir.join("messages.json")).expect("messages.json is written");
+    let records: Vec<Value> = serde_json::from_str(&records_text).unwrap();
+    assert_eq!(records.len(), 1, "{records:?}");
+    assert_eq!(records[0]["items"], 0);
+    let commit = records[0]["commit"].as_str().expect("a checkpoint commit was recorded");
+    assert_eq!(commit.len(), 40);
+    assert!(records[0]["text"].as_str().unwrap().contains("do the thing"));
+    assert!(records[0]["time"].as_f64().is_some());
+
+    let snapshots = dir.join("snapshots.json");
+    let entries: Vec<Value> =
+        serde_json::from_str(&std::fs::read_to_string(&snapshots).expect("snapshots.json")).unwrap();
+    assert_eq!(entries.len(), 1, "{entries:?}");
+    assert_eq!(entries[0]["commit"], commit);
+    assert!(
+        entries[0].get("end").and_then(Value::as_str).is_some(),
+        "the turn closed its checkpoint: {entries:?}"
+    );
+    assert!(
+        sandbox.home.join("snapshots").is_dir(),
+        "the shared snapshot store lives under FreeHand's home"
+    );
+}

@@ -16,9 +16,17 @@ reqwest = { version = "0.12", default-features = false, features = ["blocking", 
 # `workbench_state.py` keeps the page's drafts in `workbench.sqlite3`; the GET actions read it. `bundled`
 # compiles sqlite in, so Windows needs no system library; it costs ~1.5 MB in the binary.
 rusqlite = { version = "0.43", features = ["bundled"] }
+# `snapshots._commit` (0.2.1) names each independent commit with `uuid.uuid4().hex`, and the temporary staging
+# folder gets a random suffix; already in the workspace graph through freehand-control.
+rand = "0.8"
 freehand-core = { path = "../freehand-core" }
 freehand-agent = { path = "../freehand-agent" }
 freehand-session = { path = "../freehand-session" }
+
+# `shutil.disk_usage` for the snapshot store's free-space check (`snapshots._stage`, 0.2.1); already in the graph
+# through freehand-core.
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
 
 [[test]]
 name = "fake_mcp_server"

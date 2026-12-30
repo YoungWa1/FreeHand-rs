@@ -25,7 +25,7 @@ use crate::http::auth::AllowedPost;
 use crate::http::blocking;
 use crate::http::body::JsonBody;
 use crate::http::reply;
-use crate::http::routes_files::{self, linked_file};
+use crate::http::routes_files::{self, linked_file, linked_file_for, FilePurpose};
 use crate::http::routes_settings::{settings_body, truthy};
 use crate::hub::Hub;
 use freehand_core::py::py_str;
@@ -307,8 +307,16 @@ pub async fn p_file_action(
         Some(Value::String(text)) => text.as_str(),
         Some(_) => return Err(bad_path()),
     };
-    let path = linked_file(&controller, raw)?;
     let action = py_str_or_empty(data.get("action"));
+    // 0.2.1 `server.Handler.post`: `reveal` is no longer one of `linked_file_action`'s actions. It passes
+    // `purpose="reveal"` (an explicitly named external file may be shown in the folder) and runs the command
+    // itself, without the open/preview/editor allowlist.
+    if action == "reveal" {
+        let path = linked_file_for(&controller, raw, FilePurpose::Reveal)?;
+        blocking::run(move || run_file_command(&path, "reveal", "", "code")).await?;
+        return Ok(reply::json(StatusCode::OK, json!({ "ok": true })));
+    }
+    let path = linked_file(&controller, raw)?;
     // `server.Handler.post`: a browser action names the document on the preview origin, minted here after the path has
     // passed the session's root check.
     let browser_url = if action == "browser" && crate::html_preview::is_html(&path) {
@@ -492,7 +500,6 @@ pub fn action_with<E: ActionExecutor>(
                 ));
             }
         }
-        "reveal" => {}
         "preview" => {
             if !flag("can_preview") {
                 return Err(RouteError::api(
@@ -519,20 +526,39 @@ pub fn action_with<E: ActionExecutor>(
         }
         _ => return Err(RouteError::api(StatusCode::BAD_REQUEST, "Unknown file action.")),
     }
+    run_file_command_with(path, action, browser_url, editor, executor)
+}
+
+/// `run_file_command` (`server.run_file_command`, 0.2.1): run one already validated action or a bare
+/// `reveal`. Explorer returns 1 whether or not the window opened, so a non-zero exit from `reveal` on Windows
+/// is not an error; every other action and platform treats it as one.
+pub fn run_file_command_with<E: ActionExecutor>(
+    path: &Path,
+    action: &str,
+    browser_url: &str,
+    editor: &str,
+    executor: &E,
+) -> Result<(), RouteError> {
     let plan = plan_action(action, path, browser_url, editor);
     match executor.run(&plan) {
         Ok(None) | Ok(Some(0)) => Ok(()),
+        Ok(Some(_)) if cfg!(windows) && action == "reveal" => Ok(()),
         Ok(Some(_)) => Err(RouteError::api(
             StatusCode::CONFLICT,
             "The system could not open this file. Check that a suitable application is installed.",
         )),
-        // The source gives both the same sentence (`server.linked_file_action`), but they are different failures: a
+        // The source gives both the same sentence (`server.run_file_command`), but they are different failures: a
         // timeout is a program that started and never answered, an `OSError` one that never started.
         Err(ActionFailure::Timeout) | Err(ActionFailure::Io(_)) => Err(RouteError::api(
             StatusCode::CONFLICT,
             "The system could not open this file. Use Download or Copy path instead.",
         )),
     }
+}
+
+/// `run_file_command` with the real system executor.
+pub fn run_file_command(path: &Path, action: &str, browser_url: &str, editor: &str) -> Result<(), RouteError> {
+    run_file_command_with(path, action, browser_url, editor, &SystemExecutor)
 }
 
 /// `linked_file_action` with the real system executor and no browser address (`server.linked_file_action`'s defaults).

@@ -91,6 +91,43 @@ fn doctor_reports_a_broken_auth_json_without_panicking() {
 }
 
 #[test]
+fn doctor_validates_config_json_and_reports_021_settings_without_echoing_context() {
+    let home = home("config");
+    config::save(
+        &home,
+        &Extras {
+            routes: vec![route("local", "")],
+            ..Extras::default()
+        },
+    )
+    .unwrap();
+    std::fs::write(
+        home.join("config.json"),
+        r#"{"request_user_input":false,"auto_update":false,"update_check":true,"custom_context":"private instructions"}"#,
+    )
+    .unwrap();
+    let mut out = Vec::new();
+    assert!(doctor(&home, &mut out));
+    let text = String::from_utf8(out).unwrap();
+    assert!(text.contains("request_user_input=false"), "{text}");
+    assert!(text.contains("auto_update=false"), "{text}");
+    assert!(text.contains("custom_context=已设置"), "{text}");
+    assert!(
+        !text.contains("private instructions"),
+        "custom_context must not be echoed: {text}"
+    );
+
+    std::fs::write(home.join("config.json"), "{not json").unwrap();
+    let mut out = Vec::new();
+    assert!(!doctor(&home, &mut out));
+    let text = String::from_utf8(out).unwrap();
+    assert!(
+        text.contains("config.json") && text.contains("not valid JSON"),
+        "{text}"
+    );
+}
+
+#[test]
 fn report_aggregates_counters_and_budget() {
     let home = home("report");
     let r = route("gw", "");

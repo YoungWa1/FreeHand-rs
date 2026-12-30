@@ -36,6 +36,7 @@ use crate::http::routes_rewind as rewind;
 use crate::http::routes_search as search;
 use crate::http::routes_session as sessions;
 use crate::http::routes_settings as settings;
+use crate::http::routes_settings_open as settings_open;
 use crate::http::routes_terminal as terminal;
 use crate::http::routes_workbench as workbench;
 use crate::hub::{self, Hub};
@@ -88,11 +89,14 @@ fn session_routes() -> Router<Arc<Hub>> {
         .route("/api/sessions/:sid/context", get(sessions::g_context))
         .route("/api/sessions/:sid/events", get(sessions::g_events))
         .route("/api/projects", post(sessions::p_projects))
+        // 0.2.1 `POST /api/projects/rename`: a saved sidebar label, without moving the folder.
+        .route("/api/projects/rename", post(sessions::p_projects_rename))
         .route("/api/trust", post(sessions::p_trust))
         // 0.2.0 `POST /api/warm-snapshot`: prepare a project's shared snapshot store (`snapshots.warm_async`).
         .route("/api/warm-snapshot", post(sessions::p_warm_snapshot))
         .route("/api/shutdown", post(sessions::p_shutdown))
         .route("/api/sessions/:sid/message", post(sessions::p_message))
+        .route("/api/sessions/:sid/resume", post(sessions::p_resume))
         .route("/api/sessions/:sid/interrupt", post(sessions::p_interrupt))
 }
 
@@ -101,6 +105,8 @@ fn settings_routes() -> Router<Arc<Hub>> {
     Router::new()
         .route("/api/models", get(settings::g_models))
         .route("/api/settings", get(settings::g_settings).post(settings::p_settings))
+        // 0.2.1 `POST /api/settings/open`: open `config.json` in the system's editor.
+        .route("/api/settings/open", post(settings_open::p_settings_open))
         .route("/api/login", post(settings::p_login))
         .route("/api/provider", post(settings::p_provider))
         .route("/api/logout", post(settings::p_logout))
@@ -171,6 +177,8 @@ fn session_action_routes() -> Router<Arc<Hub>> {
         .route("/api/sessions/:sid/title", post(extras::p_title))
         // 0.2.0 `POST /api/sessions/{sid}/answer`: resolve one `request_user_input` request (`questions.py`).
         .route("/api/sessions/:sid/answer", post(actions::p_answer))
+        // 0.2.1 `POST /api/sessions/{sid}/question-draft`: a form reports the drafts it holds.
+        .route("/api/sessions/:sid/question-draft", post(actions::p_question_draft))
 }
 
 /// `[p for p in path.split("/") if p]`, joined back: `/api/ping/` and `//api//ping` become `/api/ping`.
@@ -321,7 +329,8 @@ async fn fallback(State(hub): State<Arc<Hub>>, request: Request) -> Response {
     // `server.address` (0.1.4): static files are served before authorisation, behind the Host check. The page
     // at `/` gets the token from the address once; `web/auth.js` stores it and strips it from the URL.
     if method == Method::GET && auth::host_is_own(&headers, &hub) {
-        if let Some(entry) = hub.static_files.get(&original) {
+        // 0.2.1: `STATIC` plus `LANGUAGE_PACKS` — both come from the startup snapshot (`StaticFiles::lookup`).
+        if let Some(entry) = hub.static_files.lookup(&original) {
             if original == "/" {
                 if let Some(token) = query_first(&uri).get("token") {
                     if !auth::constant_time_eq(token.as_bytes(), hub.token.as_bytes()) {

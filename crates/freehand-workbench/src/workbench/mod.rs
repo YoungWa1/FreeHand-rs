@@ -547,3 +547,44 @@ fn slug(text: &str) -> String {
         })
         .collect()
 }
+
+/// `connections.valid_icon` (0.2.1): a connection badge is `{"text", "color"}` — one or two printable,
+/// untrimmed characters and a `#rrggbb` colour — and exactly those two keys.
+pub(crate) fn valid_icon(icon: &serde_json::Value) -> bool {
+    let Some(map) = icon.as_object() else {
+        return false;
+    };
+    if map.len() != 2 || !map.contains_key("text") || !map.contains_key("color") {
+        return false;
+    }
+    let (Some(text), Some(color)) = (
+        map.get("text").and_then(serde_json::Value::as_str),
+        map.get("color").and_then(serde_json::Value::as_str),
+    ) else {
+        return false;
+    };
+    let count = text.chars().count();
+    if !(1..=2).contains(&count) || text.trim() != text {
+        return false;
+    }
+    // Python's `str.isprintable()`: no control or format character, no separator except the plain space.
+    if !text.chars().all(|ch| {
+        ch == ' '
+            || !(ch.is_control()
+                || matches!(
+                    ch,
+                    '\u{a0}'
+                        | '\u{2028}'
+                        | '\u{2029}'
+                        | '\u{200b}'
+                        | '\u{200e}'
+                        | '\u{200f}'
+                        | '\u{feff}'
+                        | '\u{fffe}'
+                        | '\u{ffff}'
+                ))
+    }) {
+        return false;
+    }
+    color.len() == 7 && color.starts_with('#') && color[1..].bytes().all(|byte| byte.is_ascii_hexdigit())
+}

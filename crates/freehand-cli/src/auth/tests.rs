@@ -31,6 +31,41 @@
         );
     }
 
+    /// 0.2.1 (`auth.Store._write_private`): the temporary file name carries the process id and the thread id.
+    #[test]
+    fn private_temp_names_are_per_thread() {
+        let first = private_temp_name("auth.json");
+        let second = std::thread::spawn(|| private_temp_name("auth.json")).join().unwrap();
+        assert!(first.starts_with(&format!(".auth.json.{}.", std::process::id())), "{first}");
+        assert!(first.ends_with(".tmp"), "{first}");
+        assert_ne!(first, second, "two threads must not share a temporary file");
+        // Concurrent writes to one target through the per-thread temporary files all succeed.
+        let dir = std::env::temp_dir().join(format!("fh-auth-tmp-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let target = dir.join("auth.json");
+        let handle = std::thread::spawn({
+            let store = Store::at(&dir);
+            let target = target.clone();
+            let first = first.clone();
+            move || {
+                let _ = first;
+                store.write_private(&target, r#"{"active": 2}"#).unwrap();
+            }
+        });
+        Store::at(&dir).write_private(&target, r#"{"active": 1}"#).unwrap();
+        handle.join().unwrap();
+        let text = fs::read_to_string(&target).unwrap();
+        assert!(text == r#"{"active": 1}"# || text == r#"{"active": 2}"#, "{text}");
+        let leftovers: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .flatten()
+            .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn key_target_prefers_the_custom_name_over_the_service_table() {
         let custom = key_target("openai", Some("MY_KEY")).unwrap();

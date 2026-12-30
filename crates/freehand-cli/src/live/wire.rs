@@ -101,7 +101,7 @@ pub(crate) fn history_events(dir: &Path) -> Vec<Value> {
                 events.push(json!({"type": "user", "text": text, "attachments": attachments}));
                 last = ts_f64(&ts).or(last);
             }
-            Entry::Assistant { text, partial, ts } => {
+            Entry::Assistant { text, partial, ts, .. } => {
                 // `ui.Renderer.cut_note`: the same Markdown blocks the streamed reply drew, closed by `cut_note` when the
                 // old log kept only its first 4000 characters.
                 events.push(json!({"type": "text", "delta": format!("{text}\n")}));
@@ -124,6 +124,7 @@ pub(crate) fn history_events(dir: &Path) -> Vec<Value> {
                 args,
                 result,
                 stopped,
+                ..
             } => {
                 let name = kind;
                 let args = Value::Object(args);
@@ -201,7 +202,9 @@ pub(crate) fn history_events(dir: &Path) -> Vec<Value> {
                 open = false;
                 last = ts_f64(&ts).or(last);
             }
-            Entry::TurnEnd { status, summary, ts } => {
+            Entry::TurnEnd {
+                status, summary, ts, ..
+            } => {
                 let status = status.as_str().unwrap_or("");
                 // A finished turn is drawn by `✓ Worked for …`; only an abnormal ending prints its own line
                 // (`ui.Renderer.group_detail`).
@@ -213,7 +216,7 @@ pub(crate) fn history_events(dir: &Path) -> Vec<Value> {
             }
             // `ui.Interactive.command` has no branch for these: the steps are what `ctrl+o` folds away, a shared context
             // block and a refusal are not shown, and a changed-files list renders from its own command.
-            Entry::Reasoning { ts: value, .. } => {
+            Entry::Reasoning { ts: value, .. } | Entry::TurnResume { ts: value } => {
                 last = ts_f64(&value).or(last);
             }
             Entry::Step { .. } | Entry::Shared { .. } | Entry::Refusal { .. } | Entry::Changes { .. } => {}

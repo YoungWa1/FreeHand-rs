@@ -15,6 +15,8 @@ serde_json.workspace = true
 freehand-core = { path = "../freehand-core" }
 freehand-session = { path = "../freehand-session" }
 freehand-routing = { path = "../freehand-routing" }
+# The approval gate uses the same shell locator as the core's bash tool.
+freehand-agent = { path = "../freehand-agent" }
 # The unified runtime links the core CLI in-process: there is no separate `freehand.exe` in the installer.
 freehand-cli = { path = "../freehand-cli" }
 

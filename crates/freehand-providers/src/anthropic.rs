@@ -169,6 +169,8 @@ pub struct Reply {
     pub items: Vec<Value>,
     pub usage: Value,
     pub stop_reason: Option<String>,
+    /// `input_transformations` from the final SDK Message: input blocks the service changed or dropped.
+    pub input_transformations: Option<Value>,
 }
 
 /// Why assembling a stream produced no reply.
@@ -267,6 +269,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
     let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
     let mut usage: Map<String, Value> = Map::new();
     let mut stop_reason: Option<String> = None;
+    let mut input_transformations: Option<Value> = None;
 
     for (name, data) in events {
         let kind = event_kind(&data, name);
@@ -278,6 +281,9 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
                 let message = data.get("message").cloned().unwrap_or(Value::Null);
                 if let Some(usage_in) = message.get("usage").and_then(Value::as_object) {
                     merge_usage(&mut usage, usage_in);
+                }
+                if let Some(value) = message.get("input_transformations").filter(|value| !value.is_null()) {
+                    input_transformations = Some(value.clone());
                 }
                 // A conforming stream leaves `stop_reason` null here; honour it if a gateway filled it in early.
                 if let Some(reason) = message.get("stop_reason").filter(|v| py_truthy(v)) {
@@ -349,6 +355,11 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
                 if let Some(usage_in) = data.get("usage").and_then(Value::as_object) {
                     merge_usage(&mut usage, usage_in);
                 }
+                // The SDK only replaces `message_start`'s value when `message_delta` carries a non-null array
+                // (a server-side model fallback). An absent or null field preserves the initial value.
+                if let Some(value) = data.get("input_transformations").filter(|value| !value.is_null()) {
+                    input_transformations = Some(value.clone());
+                }
             }
             // The end-of-stream marker. It is not part of the completeness test: upstream decides on `stop_reason`
             // alone (`providers.Chat.normalize_parts.part`), and the SDK's snapshot is complete before this event arrives.
@@ -373,6 +384,7 @@ pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Re
         items,
         usage: usage_value(&usage),
         stop_reason: Some(stop_reason),
+        input_transformations,
     })
 }
 
@@ -555,22 +567,23 @@ fn joined_results(messages: Vec<Value>) -> Vec<Value> {
     let mut out: Vec<Value> = Vec::with_capacity(messages.len());
     for message in messages {
         if results(&message) && out.last().is_some_and(results) {
-            let previous = out.last_mut().expect("checked");
-            let merged = previous
-                .get("content")
-                .and_then(Value::as_array)
-                .cloned()
-                .unwrap_or_default()
-                .into_iter()
-                .chain(
-                    message
-                        .get("content")
-                        .and_then(Value::as_array)
-                        .cloned()
-                        .unwrap_or_default(),
-                )
-                .collect::<Vec<_>>();
-            previous["content"] = Value::Array(merged);
+            if let Some(previous) = out.last_mut() {
+                let merged = previous
+                    .get("content")
+                    .and_then(Value::as_array)
+                    .cloned()
+                    .unwrap_or_default()
+                    .into_iter()
+                    .chain(
+                        message
+                            .get("content")
+                            .and_then(Value::as_array)
+                            .cloned()
+                            .unwrap_or_default(),
+                    )
+                    .collect::<Vec<_>>();
+                previous["content"] = Value::Array(merged);
+            }
         } else {
             out.push(message);
         }
@@ -845,27 +858,7 @@ fn expand_user(raw: &str) -> String {
 
 /// Standard base64 with padding, what `base64.b64encode(...).decode("ascii")` produces.
 fn base64_encode(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let b0 = u32::from(chunk[0]);
-        let b1 = chunk.get(1).map(|b| u32::from(*b)).unwrap_or(0);
-        let b2 = chunk.get(2).map(|b| u32::from(*b)).unwrap_or(0);
-        let triple = (b0 << 16) | (b1 << 8) | b2;
-        out.push(ALPHABET[(triple >> 18) as usize & 0x3f] as char);
-        out.push(ALPHABET[(triple >> 12) as usize & 0x3f] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[(triple >> 6) as usize & 0x3f] as char);
-        } else {
-            out.push('=');
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[triple as usize & 0x3f] as char);
-        } else {
-            out.push('=');
-        }
-    }
-    out
+    freehand_core::encoding::base64_encode(data)
 }
 
 /// `Anthropic.tools` (`providers.Anthropic.tools`): `parameters` is renamed `input_schema` and every tool opts into

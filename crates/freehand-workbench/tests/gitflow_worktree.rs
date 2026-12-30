@@ -4,7 +4,6 @@
 //! the machine's `~/.freehand`.
 
 use std::path::{Path, PathBuf};
-use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use serde_json::json;
@@ -36,7 +35,7 @@ fn repository(root: &Path) -> PathBuf {
 }
 
 fn branches(repo: &Path) -> String {
-    let out = Command::new("git")
+    let out = freehand_core::win::command("git")
         .args(["for-each-ref", "--format=%(refname:short)", "refs/heads"])
         .current_dir(repo)
         .output()
@@ -60,7 +59,7 @@ fn a_worktree_is_created_under_the_injected_home() {
         branches(&repo).lines().any(|line| line == "feature/login"),
         "the branch exists in the repository"
     );
-    let head = Command::new("git")
+    let head = freehand_core::win::command("git")
         .args(["branch", "--show-current"])
         .current_dir(&target)
         .output()

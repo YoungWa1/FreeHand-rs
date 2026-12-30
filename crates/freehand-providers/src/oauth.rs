@@ -206,23 +206,7 @@ pub const LOGIN_TIMEOUT_S: u64 = 600;
 
 /// `base64.urlsafe_b64encode(...).rstrip(b"=")` (`auth._PRIVATE_HOMES`).
 pub fn b64url(data: &[u8]) -> String {
-    const ALPHABET: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
-    let mut out = String::with_capacity(data.len().div_ceil(3) * 4);
-    for chunk in data.chunks(3) {
-        let first = chunk[0] as u32;
-        let second = chunk.get(1).copied().unwrap_or(0) as u32;
-        let third = chunk.get(2).copied().unwrap_or(0) as u32;
-        let bits = (first << 16) | (second << 8) | third;
-        out.push(ALPHABET[((bits >> 18) & 0x3F) as usize] as char);
-        out.push(ALPHABET[((bits >> 12) & 0x3F) as usize] as char);
-        if chunk.len() > 1 {
-            out.push(ALPHABET[((bits >> 6) & 0x3F) as usize] as char);
-        }
-        if chunk.len() > 2 {
-            out.push(ALPHABET[(bits & 0x3F) as usize] as char);
-        }
-    }
-    out
+    freehand_core::encoding::base64url_encode(data)
 }
 
 /// The inverse of [`b64url`], tolerant about padding as Python's `urlsafe_b64decode` is once the padding is added.
@@ -424,27 +408,13 @@ pub fn utc_stamp(unix: f64) -> String {
     let seconds = unix.floor() as i64;
     let days = seconds.div_euclid(86_400);
     let part = seconds.rem_euclid(86_400);
-    let (year, month, day) = civil_from_days(days);
+    let (year, month, day) = freehand_core::civil::civil_from_days(days);
     format!(
         "{year:04}-{month:02}-{day:02}T{:02}:{:02}:{:02}Z",
         part / 3600,
         (part % 3600) / 60,
         part % 60
     )
-}
-
-/// Days since 1970-01-01 to a proleptic Gregorian date (Howard Hinnant's `civil_from_days`).
-fn civil_from_days(days: i64) -> (i64, u32, u32) {
-    let z = days + 719_468;
-    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
-    let doe = (z - era * 146_097) as u64;
-    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
-    let y = yoe as i64 + era * 400;
-    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
-    let mp = (5 * doy + 2) / 153;
-    let d = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let m = if mp < 10 { mp + 3 } else { mp - 9 } as u32;
-    (if m <= 2 { y + 1 } else { y }, m, d)
 }
 
 // ----------------------------------------------------------------------------------------------------------------- //

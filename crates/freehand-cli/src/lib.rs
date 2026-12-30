@@ -408,7 +408,11 @@ pub enum Command {
         dry_run: bool,
     },
     /// upgrade Freehand with the tool that installed it (uv, pipx or pip)
-    Update,
+    Update {
+        /// restore the previous managed installation
+        #[arg(long)]
+        rollback: bool,
+    },
     /// live check of a provider or sign-in with a tiny agent run
     Check {
         /// service preset (e.g. gemini, deepseek)
@@ -613,6 +617,11 @@ pub fn main_entry() -> u8 {
 
 /// Run the core CLI on explicit arguments (without argv[0]) under a fresh Tokio runtime; returns the exit code.
 pub fn main_entry_with(args: Vec<OsString>) -> u8 {
+    if let Some(code) = update::managed::internal_entry().or_else(update::pip_updates::internal_entry) {
+        return code;
+    }
+    // `freehand.__main__` (0.2.1): hold the shared installation lock while this session is alive.
+    let _installation = update::pip_updates::using_installation();
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1012,10 +1021,10 @@ async fn run(cli: Cli) -> Result<i32, String> {
             stop,
         }) => entry::web_run(port, no_open, background, daemon, json, stop).await,
         Some(Command::Acp) => entry::acp_run(),
-        Some(Command::Update) => {
+        Some(Command::Update { rollback }) => {
             // The installer waits on a child process for as long as the installer takes; `update.rs` is synchronous
             // on purpose (`cli._dir_bytes`), so it runs on the blocking pool instead of parking an async worker.
-            tokio::task::spawn_blocking(update::run)
+            tokio::task::spawn_blocking(move || update::run(rollback))
                 .await
                 .map_err(|error| format!("the update task panicked: {error}"))?
         }
@@ -1145,7 +1154,7 @@ fn command_name(command: &Command) -> &'static str {
         Command::Doctor => "doctor",
         Command::Gc { .. } => "gc",
         Command::Acp => "acp",
-        Command::Update => "update",
+        Command::Update { .. } => "update",
         Command::Check { .. } => "check",
     }
 }

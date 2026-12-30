@@ -127,7 +127,9 @@ pub fn failure_text(
              or check api_base.",
             cfg.get(k::MODEL).map(scalar).unwrap_or_default()
         ),
-        413 => format!("The request is too large for {host} (HTTP 413): {detail}"),
+        413 => format!(
+            "The request is too large for {host} (HTTP 413): {detail} Earlier images count toward the size limit. Try fewer or smaller attachments, or start a new conversation."
+        ),
         429 => format!("{host} is limiting requests from this account (HTTP 429){retried}: {detail}"),
         status if status >= 500 => format!("{host} is failing (HTTP {status}){retried}: {detail}"),
         200 => format!("{host} sent a reply that could not be read{retried}: {detail}"),

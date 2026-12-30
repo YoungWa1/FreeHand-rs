@@ -138,10 +138,10 @@ impl Hint {
         }
     }
 
-    /// A question's answer box is open: Enter confirms it (`tui.InputArea._hints`).
+    /// A question's answer box is open: Esc returns to the message (`tui.InputArea._hints`, 0.2.1).
     pub fn answering() -> Self {
         Hint {
-            text: "enter confirms answer".to_string(),
+            text: "esc returns to your message".to_string(),
             search: false,
         }
     }

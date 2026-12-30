@@ -1,8 +1,9 @@
 //! Routing pool: pick a route from `extras.json` for this run, and translate it into plain `freehand` flags.
 //!
-//! Selection order: priority (lower first), then routes not below the 40% success line after 5 samples, then success
-//! rate (Laplace-smoothed), then name. Routes cooling down after a failure, or whose daily budget is spent, are
-//! skipped. A route chosen explicitly with `--route NAME` ignores priority/cooldown/budget (the person asked for it).
+//! Selection order: routes not demoted first (a route below the 40% success line after 5 samples goes behind the
+//! others), then priority (lower first), then the configured default route, then success rate (Laplace-smoothed),
+//! then name. Routes cooling down after a failure, or whose daily budget is spent, are skipped. A route chosen
+//! explicitly with `--route NAME` ignores priority/cooldown/budget (the person asked for it).
 
 use crate::config::{today, Extras, Route, RouterState};
 

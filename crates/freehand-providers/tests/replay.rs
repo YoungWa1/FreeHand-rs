@@ -987,11 +987,6 @@ async fn a_m2_11_headers_match_upstream_except_the_whitelist() {
                 "{name}: wire {key}"
             );
         }
-        assert_eq!(
-            sent_header(&parsed, "User-Agent").as_deref(),
-            Some("freehand/0.2.0"),
-            "{name}: the transport UA"
-        );
         assert_eq!(sent_header(&parsed, "User-Agent").as_deref(), Some(USER_AGENT));
         // A known transport-library artifact (U-7): reqwest seeds `Accept: */*` and its public API cannot remove
         // it, so the wire keeps one header upstream's urllib request does not send. Nothing adds it back on our

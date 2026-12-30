@@ -25,13 +25,15 @@ function translator() {
     NodeFilter: { SHOW_TEXT: 4 }, console };
   sandbox.globalThis = sandbox;
   vm.runInNewContext(src, sandbox, { filename: "i18n.js" });
+  // The merged i18n translates through the active locale pack; enable Chinese for this coverage check.
+  sandbox.window.freehandLanguage("zh");
   return sandbox.__t;
 }
 const translate = translator();
 const SAMPLES = ["1", "12", "x", "x y", "main", "1m 2s", "\u2318", "Ctrl+", "3m ago", "file", "files", "2", "2 files",
   "since your last message", "since \u201cx\u201d"];
-const translated = (source) => translate(source) !== null
-  || SAMPLES.some((sample) => translate(source.replace(/\$\{[^}]*\}/g, sample)) !== null);
+const translated = (source) => translate(source) !== source
+  || SAMPLES.some((sample) => translate(source.replace(/\$\{[^}]*\}/g, sample)) !== source.replace(/\$\{[^}]*\}/g, sample));
 
 // Text that is not a translated prompt: parts of a message that a pattern covers after concatenation, example
 // values, plural helper stems and HTML sandbox tokens.
@@ -44,6 +46,8 @@ const ALLOWED = new Set([
   "Running agent tasks block restart. Local terminals", "will be closed. Conversations and saved drafts are kept.",
   "The terminal has the same conversations: freehand -c continues the latest one",
   "Git hooks and signing run as configured.", "Only the index is committed.",
+  // The slash-command refusal is one sentence; its conditional "(did you mean …?)" suffix is spliced in at run time.
+  "${} is not a command here${}. Type / to see them;", "start with a space to send it to the model as it is.",
 ]);
 
 function skipQuoted(src, i, quote) {
@@ -163,7 +167,6 @@ function untranslated() {
       for (const j of [i - 1, i + 1, i + 2]) {
         if (j < 0 || j >= text.length) continue;
         const between = j > i ? src.slice(lit.end, literals[j].start) : src.slice(literals[j].end, lit.start);
- continue;
         for (const sep of ["", " ", ", "]) {
           const whole = j > i ? value + sep + text[j] : text[j] + sep + value;
           if (whole.length <= 420 && translated(whole)) { joined = true; break; }

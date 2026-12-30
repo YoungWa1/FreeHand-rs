@@ -12,3 +12,9 @@ sha2 = "0.10"
 # upstream's own, so they are compiled rather than re-implemented by hand.
 regex.workspace = true
 freehand-core = { path = "../freehand-core" }
+# 0.2.1 `session_search.py`: the local message search index is `$FREEHAND_HOME/search.sqlite3`. Both are already in
+# the workspace lock through other crates (`freehand-workbench` uses rusqlite bundled; `freehand-core` uses libc).
+rusqlite = { version = "0.43", features = ["bundled"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"

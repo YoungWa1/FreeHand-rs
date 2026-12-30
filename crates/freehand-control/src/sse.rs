@@ -103,6 +103,17 @@ impl EventLog {
         seq
     }
 
+    /// A live-only event (0.2.1 `questions.watch`): no `seq`, not kept in the replay window, handed to every
+    /// listener like `emit` does. Upstream's `question_drafts` check goes straight to each connection's inbox and
+    /// never enters `buffer`; a late subscriber must not replay it, and a page ignores it without a sequence number.
+    pub fn broadcast(&self, event: Value) {
+        let event = Arc::new(event);
+        let mut inner = self.lock();
+        inner
+            .listeners
+            .retain(|(_, listener)| listener.try_send(Arc::clone(&event)).is_ok());
+    }
+
     pub fn state(&self) -> Value {
         self.lock().state.clone()
     }
@@ -166,6 +177,18 @@ impl EventLog {
     /// state from a later event than the `seq` they pair it with — the reason `hello` used to be "the state of some
     /// moment after replay".
     pub fn subscribe_hello(self: &Arc<Self>, after: Option<u64>) -> (Subscription, Value) {
+        self.subscribe_hello_with(after, None)
+    }
+
+    /// `subscribe_hello` with a per-connection cleanup (0.2.1): `on_subscribe` runs under the subscribe lock once
+    /// the listener is registered and returns the `unwatch` cleanup the guard runs when the connection ends. The
+    /// server's `c.listeners.append(inbox.put); c.questions.watch(inbox.put)` under one controller lock is the
+    /// same pairing: no turn can finish between the listener existing and the question watch being registered.
+    pub fn subscribe_hello_with(
+        self: &Arc<Self>,
+        after: Option<u64>,
+        on_subscribe: Option<Box<dyn FnOnce() -> Box<dyn FnOnce() + Send + Sync> + Send>>,
+    ) -> (Subscription, Value) {
         let (sender, receiver) = mpsc::channel(LISTENER_QUEUE);
         let mut inner = self.lock();
         let missed = after.and_then(|last| Self::replay_after(&inner, last));
@@ -174,6 +197,7 @@ impl EventLog {
         inner.listeners.push((id, sender));
         let seq = inner.seq;
         let state = inner.state.clone();
+        let cleanup = on_subscribe.map(|hook| hook());
         drop(inner);
         (
             Subscription {
@@ -183,6 +207,7 @@ impl EventLog {
                 guard: ConnectionGuard {
                     log: Arc::clone(self),
                     id,
+                    cleanup,
                 },
             },
             state,
@@ -254,10 +279,15 @@ impl Subscription {
 struct ConnectionGuard {
     log: Arc<EventLog>,
     id: u64,
+    cleanup: Option<Box<dyn FnOnce() + Send + Sync>>,
 }
 
 impl Drop for ConnectionGuard {
     fn drop(&mut self) {
+        // `finally: c.questions.unwatch(inbox.put)`: run before the listener goes away.
+        if let Some(cleanup) = self.cleanup.take() {
+            cleanup();
+        }
         self.log.unsubscribe(self.id);
     }
 }
@@ -287,6 +317,11 @@ impl Session {
         self.log.emit(event)
     }
 
+    /// A live-only event (no `seq`, not in the replay window); see [`EventLog::broadcast`].
+    pub fn broadcast(&self, event: Value) {
+        self.log.broadcast(event)
+    }
+
     pub fn state(&self) -> Value {
         self.log.state()
     }
@@ -314,6 +349,15 @@ impl Session {
     /// Replay, registration and the `hello` state under one lock (see [`EventLog::subscribe_hello`]).
     pub fn subscribe_hello(&self, after: Option<u64>) -> (Subscription, Value) {
         self.log.subscribe_hello(after)
+    }
+
+    /// `subscribe_hello` with a per-connection cleanup (0.2.1); see [`EventLog::subscribe_hello_with`].
+    pub fn subscribe_hello_with(
+        &self,
+        after: Option<u64>,
+        on_subscribe: Option<Box<dyn FnOnce() -> Box<dyn FnOnce() + Send + Sync> + Send>>,
+    ) -> (Subscription, Value) {
+        self.log.subscribe_hello_with(after, on_subscribe)
     }
 
     pub fn listeners(&self) -> usize {

@@ -19,6 +19,9 @@
 
 use freehand_core::keys as k;
 
+mod persistent;
+use persistent::supports_persistent;
+
 use std::collections::BTreeMap;
 use std::fs;
 use std::io;
@@ -116,15 +119,63 @@ pub fn models_cache() -> Map<String, Value> {
     models_cache_under(&paths::home())
 }
 
-pub fn models_cache_under(home: &Path) -> Map<String, Value> {
-    let text = match fs::read_to_string(paths::models_json_under(home)) {
-        Ok(text) => text,
-        Err(_) => return Map::new(),
+/// Process-wide snapshot of the last `models.json` read: `(path, stamp, data)`.
+///
+/// 0.2.1 (`session._models_at` / `_stamp`): the catalogue is multi-megabyte once synced, and several views
+/// (creation, history, the greeting) read it on every request. A changed length or mtime/ctime rebuilds it;
+/// otherwise the cleaned snapshot is reused, including the `efforts` table `clean_efforts` produces.
+type ModelsSnapshot = (std::path::PathBuf, crate::stamp::FileStamp, Map<String, Value>);
+static MODELS_SNAPSHOT: std::sync::OnceLock<std::sync::Mutex<Option<ModelsSnapshot>>> = std::sync::OnceLock::new();
+
+/// `session._read_models`: the raw `models.json` body without the cleaned `efforts` table and without touching the
+/// read-only catalogue snapshot `models_cache` hands out.
+///
+/// 0.2.1: `refresh_models` and `sync_catalog` merge into *their own* copy read through this function, under the
+/// settings lock; editing the cached snapshot in place would race every reader holding the old object.
+pub fn read_models_under(home: &Path) -> Map<String, Value> {
+    read_models_at(&paths::models_json_under(home))
+}
+
+/// [`read_models_under`] for the machine's own `$FREEHAND_HOME`.
+pub fn read_models() -> Map<String, Value> {
+    read_models_under(&paths::home())
+}
+
+fn read_models_at(path: &Path) -> Map<String, Value> {
+    let Ok(text) = fs::read_to_string(path) else {
+        return Map::new();
     };
     match serde_json::from_str::<Value>(&text) {
         Ok(Value::Object(data)) => data,
         _ => Map::new(),
     }
+}
+
+/// `session._models_at`: read once per `(path, stamp)` and clean the `efforts` table on the way in.
+fn models_at(path: &Path) -> Map<String, Value> {
+    let mut data = read_models_at(path);
+    if data.contains_key("efforts") {
+        let cleaned = modelmetadata::clean_efforts(data.get("efforts"));
+        data.insert("efforts".to_string(), Value::Object(cleaned));
+    }
+    data
+}
+
+pub fn models_cache_under(home: &Path) -> Map<String, Value> {
+    let path = paths::models_json_under(home);
+    let Some(stamp) = crate::stamp::file_stamp(&path) else {
+        return Map::new();
+    };
+    let snapshot = MODELS_SNAPSHOT.get_or_init(|| std::sync::Mutex::new(None));
+    let mut guard = snapshot.lock().unwrap_or_else(|error| error.into_inner());
+    if let Some((cached_path, cached_stamp, cached)) = guard.as_ref() {
+        if cached_path == &path && cached_stamp == &stamp {
+            return cached.clone();
+        }
+    }
+    let data = models_at(&path);
+    *guard = Some((path, stamp, data.clone()));
+    data
 }
 
 /// Write `models.json` the way `session._atomic_write_json` does (`indent=1`, `ensure_ascii=False`, trailing
@@ -182,6 +233,21 @@ pub fn models_stale_with(cache: &Map<String, Value>, now: f64) -> bool {
     now - fetched > MODELS_TTL_S
 }
 
+/// `session.synced_efforts` (0.2.1): the levels a catalog sync stored, validated once per version of the catalogue
+/// (the cleaning happens in [`models_cache_under`], so this only hands out the cached table).
+pub fn synced_efforts() -> Map<String, Value> {
+    synced_efforts_with(&models_cache())
+}
+
+/// [`synced_efforts`] over a cache the caller already read.
+pub fn synced_efforts_with(cache: &Map<String, Value>) -> Map<String, Value> {
+    cache
+        .get("efforts")
+        .and_then(Value::as_object)
+        .cloned()
+        .unwrap_or_default()
+}
+
 /// `session.model_efforts`: the reasoning efforts to offer for *model* (default: the
 /// config's model) at the config's service -- those the service publishes, `[]` when it cannot be set, and every
 /// level but "none" when nothing is known (a gateway, say).
@@ -199,12 +265,16 @@ pub fn model_efforts_with(config: &Map<String, Value>, model: Option<&str>, cach
     let bundled = modelmetadata::bundled_efforts();
     let api_base = config.get(k::API_BASE).map(py_str_or_empty).unwrap_or_default();
     let found = modelmetadata::efforts(&[&cached, bundled], Some(api_base.as_str()), &name);
-    found.unwrap_or_else(|| {
+    let mut levels: Vec<String> = found.unwrap_or_else(|| {
         modelmetadata::DEFAULT_EFFORTS
             .iter()
             .map(|level| (*level).to_string())
             .collect()
-    })
+    });
+    if supports_persistent(config, &name) {
+        levels.push("persistent".to_string());
+    }
+    levels
 }
 
 /// `model_efforts_with` for every model of a list, with the two lookup tables built **once**.
@@ -225,12 +295,15 @@ pub fn model_efforts_for(
     let mut efforts = Map::new();
     for name in models {
         let found = modelmetadata::efforts(&[&cached, bundled], Some(api_base.as_str()), name);
-        let levels = found.unwrap_or_else(|| {
+        let mut levels: Vec<String> = found.unwrap_or_else(|| {
             modelmetadata::DEFAULT_EFFORTS
                 .iter()
                 .map(|level| (*level).to_string())
                 .collect()
         });
+        if supports_persistent(config, name) {
+            levels.push("persistent".to_string());
+        }
         efforts.insert(name.clone(), json!(levels));
     }
     efforts
@@ -887,45 +960,4 @@ pub fn catalog_due() -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
-
-    #[test]
-    fn fit_effort_never_turns_thinking_off_in_its_place() {
-        assert_eq!(fit_effort(&json!("high"), &[]), json!("high"));
-        assert_eq!(
-            fit_effort(&json!("none"), &["low".into(), "medium".into()]),
-            json!("low")
-        );
-        assert_eq!(fit_effort(&json!("none"), &["none".into()]), json!("none"));
-        assert_eq!(
-            fit_effort(&json!("xhigh"), &["low".into(), "medium".into(), "high".into()]),
-            json!("high")
-        );
-        // A tie goes to the higher level: "medium" is one away from both "low" and "high".
-        assert_eq!(
-            fit_effort(&json!("medium"), &["low".into(), "high".into()]),
-            json!("high")
-        );
-        assert_eq!(fit_effort(&json!(null), &[]), Value::Null);
-    }
-
-    #[test]
-    fn context_window_skips_a_cached_zero_but_keeps_a_real_one() {
-        let mut cache = Map::new();
-        cache.insert("gpt-6.1-sol".to_string(), json!({"context_window": 0}));
-        assert_eq!(context_window_with("gpt-6.1-sol", Some(&cache)), Some(500000));
-        cache.insert("gpt-6.1-sol".to_string(), json!({"context_window": 123}));
-        assert_eq!(context_window_with("gpt-6.1-sol", Some(&cache)), Some(123));
-    }
-
-    #[test]
-    fn stale_uses_the_fetched_stamp() {
-        let mut cache = Map::new();
-        assert!(models_stale_with(&cache, MODELS_TTL_S + 1.0));
-        cache.insert("fetched".to_string(), json!(1000));
-        assert!(!models_stale_with(&cache, 1001.0));
-        assert!(models_stale_with(&cache, 1000.0 + MODELS_TTL_S + 1.0));
-    }
-}
+mod tests;

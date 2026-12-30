@@ -4,18 +4,15 @@ use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 
 use {super::*, freehand_core::keys as k};
-
 pub fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
-
 pub fn now_secs() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|elapsed| elapsed.as_secs_f64())
         .unwrap_or(0.0)
 }
-
 /// 32 hex characters, the shape of `uuid.uuid4().hex` (`control.Controller.send`, `248`).
 pub fn random_hex() -> String {
     rand::random::<[u8; 16]>()
@@ -23,7 +20,6 @@ pub fn random_hex() -> String {
         .map(|byte| format!("{byte:02x}"))
         .collect()
 }
-
 /// `session._atomic_write_json`: a sibling temp file renamed over the target, so a reader never sees half a file.
 pub fn write_json_atomic(path: &Path, value: &Value) -> io::Result<()> {
     if let Some(parent) = path.parent() {
@@ -38,58 +34,334 @@ pub fn write_json_atomic(path: &Path, value: &Value) -> io::Result<()> {
 
 mod files;
 pub use files::*;
+pub fn history_records(dir: &Path, records: &[Value], first: usize, image_offset: usize) -> Value {
+    let mut out: Vec<Value> = Vec::new();
+    let mut pending: Option<Value> = None;
+    let mut stored = freehand_workbench::export::stored_images(dir)
+        .into_iter()
+        .skip(image_offset);
+    let mut asked = first as u64;
+    for event in records {
+        let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
+        let text_of = |key: &str| event.get(key).cloned().unwrap_or(Value::String(String::new()));
+        // The fixture journal writes `ts`, not `at`; upstream's `export.timeline` maps it to `ts` and `history`
+        // reads that. Keep `at` for older journals that already used the API's spelling.
+        let at = event
+            .get("at")
+            .or_else(|| event.get("ts"))
+            .cloned()
+            .unwrap_or(Value::Null);
+        // `export._timeline`: a tool call that never got a result is yielded at the next user/assistant/interrupt
+        // line, and only an interrupt makes it "stopped" (a user message before a result means "no result").
+        if matches!(kind, "user" | "interrupt" | "assistant" | "rewind") {
+            if let Some(mut tool) = pending.take() {
+                tool["stopped"] = json!(kind == "interrupt");
+                tool["ok"] = json!(false);
+                tool["status"] = json!(if kind == "interrupt" { "stopped" } else { "no result" });
+                out.push(tool);
+            }
+        }
+        match kind {
+            "user" if truthy(event.get("context_only")) => {
+                // `export._timeline`: a shared `!command` is a `shared` entry, not one of the person's messages.
+                out.push(json!({ "type": "shared", "text": text_of("text") }));
+            }
+            "user" => {
+                let queued = truthy(event.get("queued"));
+                let images = event.get("images").and_then(Value::as_u64).unwrap_or(0);
+                // `export.stored_images` (`history`, `control.history`): the files in `images/` are matched to
+                // the messages by the count each journal entry records, so a rewound message keeps its pictures.
+                let mut pictures: Vec<Value> = Vec::new();
+                for _ in 0..images {
+                    if let Some(path) = stored.next() {
+                        pictures.push(json!(path.file_name().map(|name| name.to_string_lossy().into_owned())));
+                    }
+                }
+                // `export._timeline`: `user_text` strips the <context> block the first message carried (F87).
+                let mut entry = json!({
+                    "type": "user",
+                    "text": freehand_workbench::export::user_text(text_of("text").as_str().unwrap_or_default()),
+                    "queued": queued,
+                    "images": images,
+                    "at": at,
+                    "pictures": pictures,
+                });
+                if !queued {
+                    entry["n"] = json!(asked);
+                    asked += 1;
+                }
+                out.push(entry);
+            }
+            "shared" => out.push(json!({ "type": "shared", "text": text_of("text") })),
+            "assistant" => out.push(json!({ "type": "assistant", "text": text_of("text"), "at": at, "turn": event.get("turn").cloned().unwrap_or(Value::Null) })),
+            "reasoning" => out.push(json!({ "type": "thought", "text": text_of("text"), "at": at })),
+            // `export.timeline` only makes a `finish` entry from a `tool_call` with `tool == "finish"`.
+            // A journal line with `kind: "finish"` (what the headless fixture writes) is not shown as history.
+            "finish" => {}
+            "compaction" | "compaction_failed" => out.push(json!({
+                "type": "compaction",
+                "note": freehand_workbench::export::compaction_note_with(
+                    event.get("tokens_before"),
+                    event.get("estimated_tokens_after"),
+                    event.get("error"),
+                    truthy(event.get("fallback")),
+                ),
+            })),
+            // `control.edit_event` (F63): a transcript edit is an interface-visible context line, with the same
+            // note text the terminal and the HTML export show.
+            "transcript_edit" => {
+                if let Some(viewed) = event.get("viewed").filter(|value| truthy(Some(value))) {
+                    out.push(json!({
+                        "type": "context_edit",
+                        "viewed": true,
+                        "note": freehand_workbench::export::viewed_note(viewed),
+                    }));
+                } else {
+                    let note = freehand_workbench::export::edit_note(
+                        event.get("tokens_before"),
+                        event.get("tokens_after_est"),
+                        event.get("items_before"),
+                        event.get("items_after"),
+                        event.get("images_before"),
+                        event.get("images_after"),
+                    );
+                    out.push(json!({
+                        "type": "context_edit",
+                        "you": event.get("when").and_then(Value::as_str) == Some("between turns"),
+                        "note": note,
+                        "tokens_before": event.get("tokens_before").cloned().unwrap_or(Value::Null),
+                        "tokens_after": event.get("tokens_after_est").cloned().unwrap_or(Value::Null),
+                    }));
+                }
+            }
+            "interrupt" => {
+                if let Some(Value::Object(last)) = out.last_mut() {
+                    if last.get("type").and_then(Value::as_str) == Some("assistant") {
+                        last.insert("cut".into(), json!(true));
+                    }
+                }
+                out.push(json!({ "type": "interrupt", "at": at }));
+            }
+            "refusal" => out.push(json!({ "type": "turn_end", "status": "stopped_refusal", "summary": "" })),
+            "turn_resume" => out.push(json!({ "type": "turn_resume", "at": at })),
+            "turn_end" => out.push(json!({
+                "type": "turn_end",
+                "status": text_of("status"),
+                "summary": text_of("summary"),
+                "at": at, "turn": event.get("turn").cloned().unwrap_or(Value::Null),
+            })),
+            "changes" => out.push(json!({
+                "type": "changes",
+                "files": event.get("files").cloned().unwrap_or_else(|| json!([])),
+                "commit": event.get("commit").cloned().unwrap_or(Value::Null),
+                "to": event.get("to").cloned().unwrap_or(Value::Null),
+            })),
+            // `export.timeline`: a rewind takes the entries before the n-th non-queued user start back, so the
+            // history the page redraws after one shows what is left — not the turns that were undone.
+            "rewind" => {
+                let starts: Vec<usize> = out
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, entry)| {
+                        entry.get("type").and_then(Value::as_str) == Some("user") && !truthy(entry.get("queued"))
+                    })
+                    .map(|(index, _)| index)
+                    .collect();
+                let wanted = event.get("users").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
+                let n = wanted.saturating_sub(first);
+                let cut = starts.get(n).copied().unwrap_or(out.len());
+                out.truncate(cut);
+                // `history` assigns `n` from the timeline's *visible* user entries, so a rewind that drops turns
+                // must not leave the counter inflated by their numbers.
+                asked = first as u64
+                    + out
+                        .iter()
+                        .filter(|entry| {
+                            entry.get("type").and_then(Value::as_str) == Some("user") && !truthy(entry.get("queued"))
+                        })
+                        .count() as u64;
+            }
+            "tool_call" => {
+                // Journals written by the turn engine use `tool_call`/`tool_result`; the headless fixture uses the
+                // final tool name as `kind`. Keep the call pending until its result or the next boundary.
+                if let Some(tool) = pending.take() {
+                    out.push(tool);
+                }
+                let name = event.get("tool").and_then(Value::as_str).unwrap_or("");
+                let args = match event.get("args") {
+                    Some(Value::String(raw)) => {
+                        serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.clone()))
+                    }
+                    Some(value) => value.clone(),
+                    None => json!({}),
+                };
+                if name == "finish" {
+                    // `export.timeline`: a `tool_call` named finish becomes a `finish` entry; `control.history`
+                    // replays it as `{"type": "finish", "summary", "at"}` (F63).
+                    out.push(json!({
+                        "type": "finish",
+                        "summary": args.get("summary").and_then(Value::as_str).unwrap_or(""),
+                        "at": at,
+                    }));
+                } else {
+                    pending = Some(json!({
+                        "type": "tool",
+                        "name": name,
+                        "args": args,
+                        "done": false,
+                        "ok": false,
+                        "status": "",
+                        "at": at,
+                    }));
+                }
+            }
+            "tool_result" => {
+                if let Some(mut tool) = pending.take() {
+                    let same = tool.get("name").and_then(Value::as_str) == event.get("tool").and_then(Value::as_str);
+                    if same {
+                        let result = event.get("result").cloned().unwrap_or_else(|| event.clone());
+                        let called = tool.get("at").cloned().unwrap_or(Value::Null);
+                        tool["done"] = json!(true);
+                        tool["at"] = result.get("ts").cloned().unwrap_or(Value::Null);
+                        if tool.get("name").and_then(Value::as_str) == Some("bash") {
+                            let took = format!("{:.1}s", number_of(result.get("duration_s")).unwrap_or(0.0));
+                            let killed = truthy(result.get("killed"));
+                            let exit = result.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
+                            let ok = exit == 0 && !killed;
+                            tool["ok"] = json!(ok);
+                            tool["status"] = json!(if killed {
+                                format!("killed after {took}")
+                            } else if ok {
+                                took
+                            } else {
+                                format!("exit {exit} · {took}")
+                            });
+                            // `control.history`: `output=clip(export.bash_output(e).rstrip("\n"))` (F63).
+                            let args_map = tool.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
+                            let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
+                            tool["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
+                        } else if tool.get("name").and_then(Value::as_str) == Some("request_user_input") {
+                            // `control.history` (0.2.0) for the `tool_call`/`tool_result` journal shape: the same
+                            // `questions.receipt` label and body the kind-per-call shape gets below.
+                            let receipt = result
+                                .get("result")
+                                .map(|value| string_of(Some(value)))
+                                .unwrap_or_default();
+                            let (status, output) = freehand_agent::questions::receipt(&receipt);
+                            tool["status"] = json!(status);
+                            tool["output"] = json!(output);
+                            tool["ok"] = json!(true);
+                            freehand_agent::questions::decorate(&mut tool, &receipt, Some(&called));
+                        } else {
+                            tool["ok"] = json!(true);
+                        }
+                        tool["result"] = result;
+                    }
+                    out.push(tool);
+                }
+            }
+            "bash" | "apply_patch" | "view_image" | "request_user_input" => {
+                let result = event.get("result").cloned().unwrap_or(Value::Null);
+                let done = result.is_object() && !result.as_object().map(Map::is_empty).unwrap_or(true);
+                let args = event.get("args").cloned().unwrap_or_else(|| json!({}));
+                let mut entry = json!({
+                    "type": "tool",
+                    "name": kind,
+                    "args": args,
+                    "done": done,
+                    "ok": true,
+                    "status": "",
+                    "at": result.get("ts").cloned().unwrap_or(Value::Null),
+                });
+                if kind == "bash" && done {
+                    let took = format!("{:.1}s", number_of(result.get("duration_s")).unwrap_or(0.0));
+                    let killed = truthy(result.get("killed"));
+                    let exit = result.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
+                    let ok = exit == 0 && !killed;
+                    entry["ok"] = json!(ok);
+                    entry["status"] = json!(if killed {
+                        format!("killed after {took}")
+                    } else if ok {
+                        took
+                    } else {
+                        format!("exit {exit} · {took}")
+                    });
+                    // `control.history`: the replay carries the command's clipped output from its output file.
+                    let args_map = args.as_object().cloned().unwrap_or_default();
+                    let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
+                    entry["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
+                } else if kind == "request_user_input" && done {
+                    // `control.history` (0.2.0): `entry["status"], entry["output"] = questions.receipt(r["result"])`
+                    // — the label and the body a `request_user_input` result is replayed with.
+                    let receipt = result
+                        .get("result")
+                        .map(|value| string_of(Some(value)))
+                        .unwrap_or_default();
+                    let (status, output) = freehand_agent::questions::receipt(&receipt);
+                    entry["status"] = json!(status);
+                    entry["output"] = json!(output);
+                    freehand_agent::questions::decorate(&mut entry, &receipt, event.get("ts"));
+                } else if !done {
+                    entry["ok"] = json!(false);
+                    entry["status"] = json!(if truthy(event.get("stopped")) {
+                        "stopped"
+                    } else {
+                        "no result"
+                    });
+                }
+                out.push(entry);
+            }
+            _ => {}
+        }
+    }
+    if let Some(mut tool) = pending.take() {
+        tool["ok"] = json!(false);
+        tool["status"] = json!("no result");
+        out.push(tool);
+    }
+    Value::Array(out)
+}
+
+mod overview;
+pub use overview::*;
+mod search;
+pub use search::*;
 mod settings;
 pub use settings::*;
 // ----------------------------------------------------------------------------------------------------------------------
 // One session's files
 
-/// `session.info`, plus the two flags `state()` reads straight from `session.json`.
-pub fn read_session(dir: &Path) -> Option<Value> {
-    let body = read_json(&freehand_session::paths::session_json(dir))?;
-    let mut info = match body {
-        Value::Object(map) => map,
-        _ => return None,
-    };
-    let meta_path = freehand_session::paths::meta_json(dir);
-    let meta = read_json(&meta_path).unwrap_or(Value::Null);
-    let has_meta = meta.as_object().map(|map| !map.is_empty()).unwrap_or(false);
-    info.insert("turns".into(), meta.get("turn").cloned().unwrap_or_else(|| json!(0)));
-    let updated = if has_meta {
-        mtime(&meta_path)
+/// `session._header` (0.2.1): the header `session.json` holds, before any of the files the summary reads.
+/// The single implementation is `freehand_session::info`; this wrapper keeps the crate's JSON `Value` shape.
+pub fn read_session_header(dir: &Path) -> Option<Value> {
+    let header = freehand_session::info::header(dir);
+    if header.is_empty() {
+        None
     } else {
-        mtime(&freehand_session::paths::session_json(dir))
-    };
-    info.insert("updated".into(), json!(updated));
-    let records = read_json(&freehand_session::paths::messages_json(dir));
-    let (asked, has_messages) = match records {
-        Some(Value::Array(items)) if !items.is_empty() => items
-            .last()
-            .and_then(|record| number_of(record.get("time")))
-            .map(|time| (time, true))
-            .unwrap_or((0.0, false)),
-        _ => (0.0, false),
-    };
-    // `messages.json` is written when the first snapshot finishes. Until then the transcript already holds the
-    // person's first message, and the session must be listed under it (upstream's turn/meta path has the same
-    // visible result).
-    let has_messages = has_messages || !freehand_session::store::transcript_preview(dir).is_empty();
-    info.insert("has_messages".into(), json!(has_messages));
-    let asked = if asked == 0.0 { updated } else { asked };
-    info.insert("asked".into(), json!(asked));
-    if !truthy(info.get("title")) {
-        // `session.info`: a session without a chosen title is named by the first words of its first user message.
-        // The agent stores that line in `preview` when the first message is sent (`session.set_preview`), so the
-        // fallback reads it first — no transcript parse on every sidebar poll — and only sessions written before
-        // that field existed (or with an empty preview) fall back to reading the transcript.
-        let preview = info
-            .get("preview")
-            .and_then(Value::as_str)
-            .filter(|text| !text.is_empty())
-            .map(str::to_string);
-        let title = preview.unwrap_or_else(|| freehand_session::store::transcript_preview(dir));
-        info.insert("title".into(), Value::String(title));
+        Some(Value::Object(header))
     }
-    Some(Value::Object(info))
+}
+
+/// `session.info(d, include=...)` (0.2.1): the header alone decides whether this session belongs to a list; a
+/// session the predicate excludes is never joined with `.state/meta.json`, `messages.json` or the transcript.
+pub fn info(dir: &Path, include: Option<&dyn Fn(&Value) -> bool>) -> Option<Value> {
+    let found = match include {
+        Some(check) => freehand_session::info::info_with(
+            dir,
+            Some(&|header: &Map<String, Value>| check(&Value::Object(header.clone()))),
+        ),
+        None => freehand_session::info::info_with(dir, None),
+    };
+    if found.is_empty() {
+        None
+    } else {
+        Some(Value::Object(found))
+    }
+}
+
+/// `session.info` without the list filter (the session's files joined into the summary).
+pub fn read_session(dir: &Path) -> Option<Value> {
+    info(dir, None)
 }
 
 /// `session.project_path`: the selected folder, and only when the key is *missing* does it fall
@@ -479,8 +751,8 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
         "service": service_text(&config, &kind, auth_json),
         "account": account_text(&config, auth_json),
         "progress_updates": config.get(k::PROGRESS_UPDATES) == Some(&Value::Bool(true)),
-        "next_question": config.get(k::NEXT_QUESTION) == Some(&Value::Bool(true)),
-        "suggestion_turn": null,
+        "request_user_input": matches!(config.get(k::REQUEST_USER_INPUT), None | Some(Value::Bool(true))),
+        "next_question": config.get(k::NEXT_QUESTION) == Some(&Value::Bool(true)), "suggestion_turn": null,
         "provider": config
             .get("provider")
             .and_then(Value::as_str)
@@ -846,290 +1118,6 @@ fn build_history(dir: &Path) -> Value {
 ///
 /// *first* is the number of the first turn in the slice (its user entry's `n`), *image_offset* how many stored
 /// images belong to earlier turns — the two values [`HistoryIndex`] carries for a page.
-pub fn history_records(dir: &Path, records: &[Value], first: usize, image_offset: usize) -> Value {
-    let mut out: Vec<Value> = Vec::new();
-    let mut pending: Option<Value> = None;
-    let mut stored = freehand_workbench::export::stored_images(dir)
-        .into_iter()
-        .skip(image_offset);
-    let mut asked = first as u64;
-    for event in records {
-        let kind = event.get("kind").and_then(Value::as_str).unwrap_or("");
-        let text_of = |key: &str| event.get(key).cloned().unwrap_or(Value::String(String::new()));
-        // The fixture journal writes `ts`, not `at`; upstream's `export.timeline` maps it to `ts` and `history`
-        // reads that. Keep `at` for older journals that already used the API's spelling.
-        let at = event
-            .get("at")
-            .or_else(|| event.get("ts"))
-            .cloned()
-            .unwrap_or(Value::Null);
-        // `export._timeline`: a tool call that never got a result is yielded at the next user/assistant/interrupt
-        // line, and only an interrupt makes it "stopped" (a user message before a result means "no result").
-        if matches!(kind, "user" | "interrupt" | "assistant" | "rewind") {
-            if let Some(mut tool) = pending.take() {
-                tool["stopped"] = json!(kind == "interrupt");
-                tool["ok"] = json!(false);
-                tool["status"] = json!(if kind == "interrupt" { "stopped" } else { "no result" });
-                out.push(tool);
-            }
-        }
-        match kind {
-            "user" if truthy(event.get("context_only")) => {
-                // `export._timeline`: a shared `!command` is a `shared` entry, not one of the person's messages.
-                out.push(json!({ "type": "shared", "text": text_of("text") }));
-            }
-            "user" => {
-                let queued = truthy(event.get("queued"));
-                let images = event.get("images").and_then(Value::as_u64).unwrap_or(0);
-                // `export.stored_images` (`history`, `control.history`): the files in `images/` are matched to
-                // the messages by the count each journal entry records, so a rewound message keeps its pictures.
-                let mut pictures: Vec<Value> = Vec::new();
-                for _ in 0..images {
-                    if let Some(path) = stored.next() {
-                        pictures.push(json!(path.file_name().map(|name| name.to_string_lossy().into_owned())));
-                    }
-                }
-                // `export._timeline`: `user_text` strips the <context> block the first message carried (F87).
-                let mut entry = json!({
-                    "type": "user",
-                    "text": freehand_workbench::export::user_text(text_of("text").as_str().unwrap_or_default()),
-                    "queued": queued,
-                    "images": images,
-                    "at": at,
-                    "pictures": pictures,
-                });
-                if !queued {
-                    entry["n"] = json!(asked);
-                    asked += 1;
-                }
-                out.push(entry);
-            }
-            "shared" => out.push(json!({ "type": "shared", "text": text_of("text") })),
-            "assistant" => out.push(json!({ "type": "assistant", "text": text_of("text"), "at": at })),
-            "reasoning" => out.push(json!({ "type": "thought", "text": text_of("text"), "at": at })),
-            // `export.timeline` only makes a `finish` entry from a `tool_call` with `tool == "finish"`.
-            // A journal line with `kind: "finish"` (what the headless fixture writes) is not shown as history.
-            "finish" => {}
-            "compaction" | "compaction_failed" => out.push(json!({
-                "type": "compaction",
-                "note": freehand_workbench::export::compaction_note_with(
-                    event.get("tokens_before"),
-                    event.get("estimated_tokens_after"),
-                    event.get("error"),
-                    truthy(event.get("fallback")),
-                ),
-            })),
-            // `control.edit_event` (F63): a transcript edit is an interface-visible context line, with the same
-            // note text the terminal and the HTML export show.
-            "transcript_edit" => {
-                if let Some(viewed) = event.get("viewed").filter(|value| truthy(Some(value))) {
-                    out.push(json!({
-                        "type": "context_edit",
-                        "viewed": true,
-                        "note": freehand_workbench::export::viewed_note(viewed),
-                    }));
-                } else {
-                    let note = freehand_workbench::export::edit_note(
-                        event.get("tokens_before"),
-                        event.get("tokens_after_est"),
-                        event.get("items_before"),
-                        event.get("items_after"),
-                        event.get("images_before"),
-                        event.get("images_after"),
-                    );
-                    out.push(json!({
-                        "type": "context_edit",
-                        "you": event.get("when").and_then(Value::as_str) == Some("between turns"),
-                        "note": note,
-                        "tokens_before": event.get("tokens_before").cloned().unwrap_or(Value::Null),
-                        "tokens_after": event.get("tokens_after_est").cloned().unwrap_or(Value::Null),
-                    }));
-                }
-            }
-            "interrupt" => {
-                if let Some(Value::Object(last)) = out.last_mut() {
-                    if last.get("type").and_then(Value::as_str) == Some("assistant") {
-                        last.insert("cut".into(), json!(true));
-                    }
-                }
-                out.push(json!({ "type": "interrupt", "at": at }));
-            }
-            "refusal" => out.push(json!({ "type": "turn_end", "status": "stopped_refusal", "summary": "" })),
-            "turn_end" => out.push(json!({
-                "type": "turn_end",
-                "status": text_of("status"),
-                "summary": text_of("summary"),
-                "at": at,
-            })),
-            "changes" => out.push(json!({
-                "type": "changes",
-                "files": event.get("files").cloned().unwrap_or_else(|| json!([])),
-                "commit": event.get("commit").cloned().unwrap_or(Value::Null),
-                "to": event.get("to").cloned().unwrap_or(Value::Null),
-            })),
-            // `export.timeline`: a rewind takes the entries before the n-th non-queued user start back, so the
-            // history the page redraws after one shows what is left — not the turns that were undone.
-            "rewind" => {
-                let starts: Vec<usize> = out
-                    .iter()
-                    .enumerate()
-                    .filter(|(_, entry)| {
-                        entry.get("type").and_then(Value::as_str) == Some("user") && !truthy(entry.get("queued"))
-                    })
-                    .map(|(index, _)| index)
-                    .collect();
-                let wanted = event.get("users").and_then(Value::as_i64).unwrap_or(0).max(0) as usize;
-                let n = wanted.saturating_sub(first);
-                let cut = starts.get(n).copied().unwrap_or(out.len());
-                out.truncate(cut);
-                // `history` assigns `n` from the timeline's *visible* user entries, so a rewind that drops turns
-                // must not leave the counter inflated by their numbers.
-                asked = first as u64
-                    + out
-                        .iter()
-                        .filter(|entry| {
-                            entry.get("type").and_then(Value::as_str) == Some("user") && !truthy(entry.get("queued"))
-                        })
-                        .count() as u64;
-            }
-            "tool_call" => {
-                // Journals written by the turn engine use `tool_call`/`tool_result`; the headless fixture uses the
-                // final tool name as `kind`. Keep the call pending until its result or the next boundary.
-                if let Some(tool) = pending.take() {
-                    out.push(tool);
-                }
-                let name = event.get("tool").and_then(Value::as_str).unwrap_or("");
-                let args = match event.get("args") {
-                    Some(Value::String(raw)) => {
-                        serde_json::from_str::<Value>(raw).unwrap_or_else(|_| Value::String(raw.clone()))
-                    }
-                    Some(value) => value.clone(),
-                    None => json!({}),
-                };
-                if name == "finish" {
-                    // `export.timeline`: a `tool_call` named finish becomes a `finish` entry; `control.history`
-                    // replays it as `{"type": "finish", "summary", "at"}` (F63).
-                    out.push(json!({
-                        "type": "finish",
-                        "summary": args.get("summary").and_then(Value::as_str).unwrap_or(""),
-                        "at": at,
-                    }));
-                } else {
-                    pending = Some(json!({
-                        "type": "tool",
-                        "name": name,
-                        "args": args,
-                        "done": false,
-                        "ok": false,
-                        "status": "",
-                        "at": at,
-                    }));
-                }
-            }
-            "tool_result" => {
-                if let Some(mut tool) = pending.take() {
-                    let same = tool.get("name").and_then(Value::as_str) == event.get("tool").and_then(Value::as_str);
-                    if same {
-                        let result = event.get("result").cloned().unwrap_or_else(|| event.clone());
-                        tool["done"] = json!(true);
-                        tool["at"] = result.get("ts").cloned().unwrap_or(Value::Null);
-                        if tool.get("name").and_then(Value::as_str) == Some("bash") {
-                            let took = format!("{:.1}s", number_of(result.get("duration_s")).unwrap_or(0.0));
-                            let killed = truthy(result.get("killed"));
-                            let exit = result.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
-                            let ok = exit == 0 && !killed;
-                            tool["ok"] = json!(ok);
-                            tool["status"] = json!(if killed {
-                                format!("killed after {took}")
-                            } else if ok {
-                                took
-                            } else {
-                                format!("exit {exit} · {took}")
-                            });
-                            // `control.history`: `output=clip(export.bash_output(e).rstrip("\n"))` (F63).
-                            let args_map = tool.get("args").and_then(Value::as_object).cloned().unwrap_or_default();
-                            let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
-                            tool["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
-                        } else if tool.get("name").and_then(Value::as_str) == Some("request_user_input") {
-                            // `control.history` (0.2.0) for the `tool_call`/`tool_result` journal shape: the same
-                            // `questions.receipt` label and body the kind-per-call shape gets below.
-                            let receipt = result
-                                .get("result")
-                                .map(|value| string_of(Some(value)))
-                                .unwrap_or_default();
-                            let (status, output) = freehand_agent::questions::receipt(&receipt);
-                            tool["status"] = json!(status);
-                            tool["output"] = json!(output);
-                            tool["ok"] = json!(true);
-                        } else {
-                            tool["ok"] = json!(true);
-                        }
-                        tool["result"] = result;
-                    }
-                    out.push(tool);
-                }
-            }
-            "bash" | "apply_patch" | "view_image" | "request_user_input" => {
-                let result = event.get("result").cloned().unwrap_or(Value::Null);
-                let done = result.is_object() && !result.as_object().map(Map::is_empty).unwrap_or(true);
-                let args = event.get("args").cloned().unwrap_or_else(|| json!({}));
-                let mut entry = json!({
-                    "type": "tool",
-                    "name": kind,
-                    "args": args,
-                    "done": done,
-                    "ok": true,
-                    "status": "",
-                    "at": result.get("ts").cloned().unwrap_or(Value::Null),
-                });
-                if kind == "bash" && done {
-                    let took = format!("{:.1}s", number_of(result.get("duration_s")).unwrap_or(0.0));
-                    let killed = truthy(result.get("killed"));
-                    let exit = result.get("exit_code").and_then(Value::as_i64).unwrap_or(-1);
-                    let ok = exit == 0 && !killed;
-                    entry["ok"] = json!(ok);
-                    entry["status"] = json!(if killed {
-                        format!("killed after {took}")
-                    } else if ok {
-                        took
-                    } else {
-                        format!("exit {exit} · {took}")
-                    });
-                    // `control.history`: the replay carries the command's clipped output from its output file.
-                    let args_map = args.as_object().cloned().unwrap_or_default();
-                    let output = freehand_workbench::export::bash_output(&args_map, result.as_object());
-                    entry["output"] = json!(super::turn::clip(output.trim_end_matches('\n')));
-                } else if kind == "request_user_input" && done {
-                    // `control.history` (0.2.0): `entry["status"], entry["output"] = questions.receipt(r["result"])`
-                    // — the label and the body a `request_user_input` result is replayed with.
-                    let receipt = result
-                        .get("result")
-                        .map(|value| string_of(Some(value)))
-                        .unwrap_or_default();
-                    let (status, output) = freehand_agent::questions::receipt(&receipt);
-                    entry["status"] = json!(status);
-                    entry["output"] = json!(output);
-                } else if !done {
-                    entry["ok"] = json!(false);
-                    entry["status"] = json!(if truthy(event.get("stopped")) {
-                        "stopped"
-                    } else {
-                        "no result"
-                    });
-                }
-                out.push(entry);
-            }
-            _ => {}
-        }
-    }
-    if let Some(mut tool) = pending.take() {
-        tool["ok"] = json!(false);
-        tool["status"] = json!("no result");
-        out.push(tool);
-    }
-    Value::Array(out)
-}
-
 /// `control.Controller.context`: one transcript item as the context view shows it.
 pub fn item_summary(item: &Value) -> Value {
     let serialised = py_json_dump(item);

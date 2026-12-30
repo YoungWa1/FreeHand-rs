@@ -246,8 +246,13 @@ pub(super) fn check_m9_rest(repo: &mut Repo, cid: &str) -> Outcome {
             }
             let attached = repo.exists("crates/freehand-cli/src/live.rs")
                 && repo.text("crates/freehand-cli/src/live.rs").contains("fn paste_image");
+            // 0.2.1 refactor: `submit_with_images` lives in `agent/submit.rs` (declared by `mod submit;` in agent.rs).
             let agent_rs = "crates/freehand-agent/src/agent.rs";
-            let images = repo.exists(agent_rs) && repo.text(agent_rs).contains("submit_with_images");
+            let agent_submit = "crates/freehand-agent/src/agent/submit.rs";
+            let images = repo.exists(agent_rs)
+                && repo.text(agent_rs).contains("mod submit;")
+                && repo.exists(agent_submit)
+                && repo.text(agent_submit).contains("pub fn submit_with_images");
             if !attached || !images {
                 return manual(
                     "两条链路已有代码锚点，但图片附件（paste_image → submit_with_images）尚未接线",

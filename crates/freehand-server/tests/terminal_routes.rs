@@ -466,6 +466,27 @@ async fn closing_a_terminal_removes_it_and_its_process_tree() {
 #[tokio::test]
 async fn two_terminals_are_independent() {
     let _serial = serial();
+    // Pin the shell this test opens to cmd.exe on Windows. PowerShell 7 under two ConPTYs in the same test
+    // process shares/echoes typed input across consoles, which makes this independence assertion flaky for
+    // reasons unrelated to the terminal table; the contract under test holds for every shell, and cmd.exe
+    // gives a stable one here. Restore the ambient SHELL on drop so other tests see the developer's value.
+    #[cfg(windows)]
+    struct ShellGuard(Option<std::ffi::OsString>);
+    #[cfg(windows)]
+    impl Drop for ShellGuard {
+        fn drop(&mut self) {
+            match self.0.take() {
+                Some(value) => std::env::set_var("SHELL", value),
+                None => std::env::remove_var("SHELL"),
+            }
+        }
+    }
+    #[cfg(windows)]
+    let _shell = {
+        let previous = std::env::var_os("SHELL");
+        std::env::set_var("SHELL", r"C:\Windows\System32\cmd.exe");
+        ShellGuard(previous)
+    };
     let fixture = Fixture::new();
     fixture.seed(SID);
     let app = fixture.app();
@@ -474,6 +495,21 @@ async fn two_terminals_are_independent() {
     let one = first["id"].as_str().expect("id").to_string();
     let two = second["id"].as_str().expect("id").to_string();
     assert_ne!(one, two);
+
+    // Let each shell finish starting and print its prompt before typing; ConPTY shells may take a moment to
+    // become ready under load, and input sent before the prompt can race the shell's own startup.
+    for id in [&one, &two] {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        loop {
+            let poll = poll(&app, &fixture.hub, SID, Some(id), 0).await;
+            let text = poll["items"][0]["output"].as_str().unwrap_or("");
+            if text.contains('>') || text.contains('$') || text.contains('#') {
+                break;
+            }
+            assert!(Instant::now() < deadline, "the shell prompt never appeared: {poll}");
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    }
 
     for (id, text) in [(&one, "echo A-ONLY\r"), (&two, "echo B-ONLY\r")] {
         let (status, value) = terminal_action(
@@ -488,11 +524,11 @@ async fn two_terminals_are_independent() {
     let b = wait_for(&app, &fixture.hub, SID, &two, "B-ONLY", Duration::from_secs(15)).await;
     assert!(
         !a["items"][0]["output"].as_str().unwrap_or("").contains("B-ONLY"),
-        "the second terminal's input leaked into the first"
+        "the second terminal's input leaked into the first: {a}"
     );
     assert!(
         !b["items"][0]["output"].as_str().unwrap_or("").contains("A-ONLY"),
-        "the first terminal's input leaked into the second"
+        "the first terminal's input leaked into the second: {b}"
     );
     for id in [one, two] {
         let _ = terminal_action(

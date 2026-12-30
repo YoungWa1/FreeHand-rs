@@ -62,6 +62,12 @@ pub struct Entry {
 #[derive(Debug, Default)]
 pub struct StaticFiles {
     entries: BTreeMap<String, Entry>,
+    /// `server.LANGUAGE_PACKS` (0.2.1): the page's translation packs, kept apart from the `entries` map so the
+    /// page map and its contract ("only four suffixes, no locale files") stay what they were. Upstream keeps them
+    /// zlib-compressed (level 1) and inflates per request; this build has no compression dependency and snapshots
+    /// the bytes as they are (a caller sees the same: the startup snapshot is what `/locale-*.js` serves, with the
+    /// JS type).
+    language_packs: BTreeMap<String, Vec<u8>>,
     dir: Option<PathBuf>,
 }
 
@@ -72,6 +78,7 @@ impl StaticFiles {
     /// cannot run, and the desktop shell would never notice because its repair check is a 404.
     pub fn load(dir: &Path) -> io::Result<Self> {
         let mut entries = BTreeMap::new();
+        let mut language_packs = BTreeMap::new();
         for entry in fs::read_dir(dir)? {
             let path = entry?.path();
             if !path.is_file() {
@@ -80,10 +87,18 @@ impl StaticFiles {
             let Some(ext) = path.extension().and_then(|e| e.to_str()) else {
                 continue;
             };
-            let Some((_, ctype)) = TYPES.iter().find(|(suffix, _)| *suffix == ext) else {
+            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
                 continue;
             };
-            let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
+            // `server.STATIC`: `p.suffix in TYPES and not p.name.startswith("locale-")`, and
+            // `LANGUAGE_PACKS = {... p for p in WEB.glob("locale-*.js")}`.
+            if name.starts_with("locale-") {
+                if ext == "js" {
+                    language_packs.insert(format!("/{name}"), fs::read(&path)?);
+                }
+                continue;
+            }
+            let Some((_, ctype)) = TYPES.iter().find(|(suffix, _)| *suffix == ext) else {
                 continue;
             };
             let address = if name == "index.html" {
@@ -101,6 +116,7 @@ impl StaticFiles {
         }
         Ok(Self {
             entries,
+            language_packs,
             dir: Some(dir.to_path_buf()),
         })
     }
@@ -124,6 +140,28 @@ impl StaticFiles {
 
     pub fn paths(&self) -> impl Iterator<Item = &str> {
         self.entries.keys().map(String::as_str)
+    }
+
+    /// `LANGUAGE_PACKS`: the `/locale-*.js` addresses of the startup snapshot.
+    pub fn language_packs(&self) -> impl Iterator<Item = &str> {
+        self.language_packs.keys().map(String::as_str)
+    }
+
+    /// The bytes of one translation pack, or `None` when there is no such file.
+    pub fn language_pack(&self, address: &str) -> Option<Bytes> {
+        self.language_packs.get(address).cloned().map(Bytes::from)
+    }
+
+    /// What the fallback route serves for *address*: a page file or a language pack, with its content type.
+    /// `server.Handler.get` answers both from the startup snapshot; `/` theming stays the caller's.
+    pub fn lookup(&self, address: &str) -> Option<Entry> {
+        if let Some(entry) = self.entries.get(address) {
+            return Some(entry.clone());
+        }
+        self.language_pack(address).map(|body| Entry {
+            body,
+            ctype: "text/javascript; charset=utf-8",
+        })
     }
 
     pub fn dir(&self) -> Option<&Path> {
