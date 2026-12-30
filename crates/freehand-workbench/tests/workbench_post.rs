@@ -1482,6 +1482,169 @@ fn connection_refuses_an_open_address_and_keeps_a_saved_model_list() {
     assert_eq!(config["connections"][id.as_str()]["models"], json!(["prod-gpt"]));
 }
 
+/// 0.2.2 (`connections.mutate`): Add connection can finish a profile long after the form opened. The preset applies
+/// to the current profile, keeping newer edits, including edits to fields the preset supplies.
+#[test]
+fn connection_preset_merge_preserves_newer_edits_and_applies_untouched_fields() {
+    let scratch = Scratch::new("connectionpreset");
+    let home = scratch.dir("home");
+    let host = FakeHost::new(home.clone());
+    let cfg = json!({"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "old"});
+    let cid = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "name": "Work", "config": cfg}),
+    )
+    .expect("save")["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let edited = json!({"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "new",
+                        "context_window": 64000});
+    call(
+        &host,
+        "connection",
+        json!({"operation": "save", "id": cid, "name": "Updated", "config": edited}),
+    )
+    .expect("edit");
+    let saved = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "id": cid, "name": "Work", "config": cfg,
+               "preset": {"model": "preset"}, "default": true}),
+    )
+    .expect("finish preset");
+    assert_eq!(saved["id"], cid);
+    let config = json_file(&home.join("config.json"));
+    assert_eq!(
+        config["connections"][cid.as_str()],
+        json!({"name": "Updated", "config": edited})
+    );
+    assert_eq!(config["active_connection"], cid);
+    assert_eq!(config["model"], "new");
+    assert_eq!(config["context_window"], 64000);
+
+    // Fields the person left at the profile's value take the preset's value.
+    let applied = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "id": cid, "name": "ignored", "config": edited,
+               "preset": {"model": "preset-model", "reasoning_effort": "low"}}),
+    )
+    .expect("apply preset");
+    assert_eq!(applied["id"], cid);
+    let config = json_file(&home.join("config.json"));
+    assert_eq!(config["connections"][cid.as_str()]["name"], "Updated");
+    assert_eq!(config["connections"][cid.as_str()]["config"]["model"], "preset-model");
+    assert_eq!(config["connections"][cid.as_str()]["config"]["reasoning_effort"], "low");
+    assert_eq!(config["connections"][cid.as_str()]["config"]["context_window"], 64000);
+
+    // A preset without an existing connection or not an object is refused before anything is written.
+    assert_refused(
+        call(
+            &host,
+            "connection",
+            json!({"operation": "save", "name": "New", "config": cfg, "preset": {"model": "preset"}}),
+        ),
+        400,
+        "Choose an existing connection and a service preset.",
+    );
+    assert_refused(
+        call(
+            &host,
+            "connection",
+            json!({"operation": "save", "id": cid, "name": "Work", "config": edited, "preset": null}),
+        ),
+        400,
+        "Choose an existing connection and a service preset.",
+    );
+}
+
+/// A preset finishes the profile that was shown; if another window replaced its identity or deleted it, refuse before
+/// saving the key (409 changed, 404 deleted, checked before the Copilot-key refusal).
+#[test]
+fn connection_preset_rejects_a_replaced_or_deleted_target_before_saving_the_key() {
+    let _plaintext = PlaintextEnv::new();
+    let scratch = Scratch::new("connectionpresetstale");
+    let home = scratch.dir("home");
+    let host = FakeHost::new(home.clone());
+    let cfg = json!({"provider": "anthropic", "auth": "api_key", "api_key_env": "TEAM_KEY", "model": "old"});
+    let cid = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "name": "Work", "config": cfg}),
+    )
+    .expect("save")["id"]
+        .as_str()
+        .expect("id")
+        .to_string();
+    let stale = json!({"operation": "save", "id": cid, "name": "Work", "config": cfg, "preset": cfg,
+                       "key": "fixture-only-key", "default": true});
+    call(
+        &host,
+        "connection",
+        json!({"operation": "save", "id": cid, "name": "Updated",
+               "config": {"provider": "anthropic", "auth": "api_key", "api_key_env": "NEW_KEY", "model": "old"}}),
+    )
+    .expect("replace identity");
+    let before = read(&home.join("config.json"));
+    assert_refused(
+        call(&host, "connection", stale.clone()),
+        409,
+        "Connection changed. Reopen Models and try again.",
+    );
+    assert_eq!(read(&home.join("config.json")), before);
+    assert!(
+        !home.join("auth.json").exists(),
+        "the key is not written before the profile check"
+    );
+
+    // The stale preset is refused for a different identity with 409 before the Copilot key rule.
+    let copilot_cfg = json!({"provider": "copilot", "model": "auto"});
+    let copilot = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "name": "Copilot", "config": copilot_cfg}),
+    )
+    .expect("save copilot")["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    assert_refused(
+        call(
+            &host,
+            "connection",
+            json!({"operation": "save", "id": copilot, "name": "Copilot", "key": "secret",
+                   "config": {"provider": "openai-responses", "model": "m"},
+                   "preset": {"provider": "copilot"}}),
+        ),
+        409,
+        "Connection changed. Reopen Models and try again.",
+    );
+    assert_refused(
+        call(
+            &host,
+            "connection",
+            json!({"operation": "save", "id": copilot, "name": "Copilot", "key": "secret",
+                   "config": copilot_cfg, "preset": {"provider": "copilot"}}),
+        ),
+        400,
+        "Use GitHub Copilot sign-in instead of saving an API key.",
+    );
+    assert!(!home.join("auth.json").exists());
+
+    call(
+        &host,
+        "connection",
+        json!({"operation": "delete", "id": cid, "confirm": true}),
+    )
+    .expect("delete");
+    assert_refused(call(&host, "connection", stale), 404, "Connection not found.");
+    let config = json_file(&home.join("config.json"));
+    assert!(config["connections"].get(cid.as_str()).is_none());
+    assert!(!home.join("auth.json").exists());
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // Missing context / parameters.
 

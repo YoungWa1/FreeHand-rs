@@ -1,7 +1,7 @@
 {
   "name": "web-ui-running-segments-and-zh",
   "registered": "docs/18 L-68",
-  "against": "freehand 0.2.1 (vendor/freehand-0.2.1/src/freehand/web)",
+  "against": "freehand 0.2.2 (vendor/freehand-0.2.2/src/freehand/web)",
   "files": [
     "app.css",
     "app.js",
@@ -34,16 +34,16 @@
     "workbench.js"
   ],
   "patch": "patches/web-ui.patch",
-  "summary": "上游 0.2.1 全量同步（2026-12-30）：app.css/panels.css/workbench.css/index.html 用 git merge-file 三方合并（0 冲突，上游新增 window-drag、asks 徽标、connection 图标、Markdown 预览、问题草稿/队列答复等样式全部进入，本地 L-77 单滚动等样式保留）；app.ts、sessions-panel.ts（上游侧栏 0.2.1 的项目重命名/搜索、sidebar_limits、activityRows/liveRow/sessionTime、question_drafts 等合并回拆出的侧栏文件）、workbench.ts、i18n.ts、md.ts、panels.ts、state.ts、terminal.ts、timeline.ts 先在 web-src/*.ts 上三方合并再人工解决冲突；i18n 采用上游 0.2.1 的 locale 包架构（langs 列表、locale-*.js 动态加载、tr(key, ...values)）并合入本地 zh 词条/品牌名/模式与流式降频、F64 排除等补丁；locale-*.js 14 个新文件做 Freehand→FreeHand-rs 品牌改名后登记进本补丁（keys 与 i18n zh 词典一致）。app.ts 保留 K-1 foldRun/foldPart、固定 liveLabel、autoOpen、streamDraw 合批、EventSource→fetch Bearer 事件流、sentKey 回滚、questionForm 草稿/分组答复、insert now 队列、tryAgain 改为 /api/resume 等；sessions-panel.js 与 transcript.js 仍为本地新增文件。",
+  "summary": "上游 0.2.2 全量同步（2026-12-30）：app.css/workbench.css 三方合并（app.css 0 冲突，保留本地 L-77 单滚动与 #insert-mode 样式，合入 .web-copy/.web-ref/link-confirmation、问题卡片单列与移动端布局、signin-notice 间距等）；app.ts 合入 0.2.2 活动状态阶段（view.phase: Thinking/Writing/Retrying…、liveIsModelText/model-status、waitingForAnswer）、resumeTurn/turn_resume、reasoning 状态、tool 事件、return_id 回放、picker 选择、Try again 按钮进度、问题卡片 header/note/range 状态、移除 Settings→Context 界面；保留本地 K-1/L-68 的 foldRun/live-body 排序、autoOpen、thinking 折叠块、L-99 去 confirm 等；workbench.ts 合入任务列表分页 More…/首屏预览/刷新错误、改动文件选择对象与 unstage 重命名路径、连接名不参与预设匹配（provider 默认）、未完成连接提交 preset、signInVersion 防重复/取消/滚动定位与 settings signin 服务归属；md.ts 合入可选外框管道表格行；i18n.ts 合入 Link copied/Copy link address/Thinking (status)/Writing 词条并删除 Conversation context 词条、localize 的 shimmer Thinking 特判、.web-ref 根与 .web-copy 排除；14 个 locale-*.js 按 0.2.2 更新后做 Freehand→FreeHand-rs 品牌改名；auth.js 保留本地 sessionStorage token 偏离。",
   "apply": "cd crates/freehand-server/web && git -c core.autocrlf=false -c core.eol=lf apply ../../../patches/web-ui.patch",
   "after_upstream_update": [
-    "按 docs/16 §7.25 用新上游的 src/freehand/web/ 覆盖 crates/freehand-server/web/（保留本地新增文件 sessions-panel.js、transcript.js；MANIFEST.json 随后重算）",
-    "在仓库根执行 git -c core.autocrlf=false -c core.eol=lf apply --directory=crates/freehand-server/web patches/web-ui.patch；冲突时按 docs/18 L-68 的复核点重放（foldRun/liveLabel/tick、i18n patterns/excluded/roots、workbench About 更新卡片、Windows 路径、占位符恢复）",
+    "按 docs/16 用新上游的 src/freehand/web/ 覆盖 crates/freehand-server/web/（保留本地新增文件 sessions-panel.js、transcript.js；MANIFEST.json 随后重算）",
+    "在仓库根执行 git -c core.autocrlf=false -c core.eol=lf apply --directory=crates/freehand-server/web patches/web-ui.patch；冲突时按 docs/18 L-68/L-77 等的复核点重放（foldRun/live-body 排序与 autoOpen、auth.js sessionStorage、i18n zh 词典与排除规则、app.css 单滚动）",
     "重算 crates/freehand-server/web/MANIFEST.json 中全部 29 个与上游不同的文件（patches/web-ui.json 的 files 列表：15 个原有补丁文件 + 14 个 locale-*.js 品牌改名语言包）及本地新增 sessions-panel.js、transcript.js 的 sha256/bytes（其余文件摘要应仍等于上游）",
-    "重新生成 patches/web-ui.patch（git diff --no-index --no-prefix a b）",
+    "重新生成 patches/web-ui.patch（在临时 a/ 放上游文件、b/ 放本地文件后 git diff --no-index --no-prefix a b）",
     "运行 cargo test -p freehand-gates --test gates repository_static_checks_pass 与 cargo test -p freehand-gates --test gates acceptance_gate_passes：A-M6-09 会验证“上游原文 + patches/web-ui.patch == 本目录”",
     "运行 Web 冒烟（node --test tools/web-tests/*.test.mjs）与全量测试",
-    "前端已 TypeScript 化：按上游新 web/*.js 重放补丁后，把差异回写到 crates/freehand-server/web-src/*.ts（保持一对一文件），运行 node tools/web-types/build.mjs 重新生成 web/*.js，再重算 MANIFEST.json 并重新生成 patches/web-ui.patch"
+    "前端已 TypeScript 化：按上游新 web/*.js 重放补丁后，把差异回写到 crates/freehand-server/web-src/*.ts（保持一对一文件），运行 node --disable-warning=ExperimentalWarning tools/web-types/build.mjs --manifest 重新生成 web/*.js 并更新 MANIFEST.json，再重新生成 patches/web-ui.patch"
   ],
   "local_additions": [
     "sessions-panel.js",

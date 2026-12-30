@@ -1,84 +1,94 @@
-//! What a turn is "at" for the interface's live activity line (`control.Controller.turn`).
+//! What a turn is "at" for the interface's live activity line (`control.doing`, 0.2.2).
 //!
 //! The web page and the TUI both show one line per turn: thinking, writing, running a command (its description or
 //! first line), retrying or compacting. This is the pure state transition; the event transport lives elsewhere.
 
-use serde_json::{json, Value};
+use serde_json::{json, Map, Value};
 
-/// `control.doing(event, was)`: the new activity state, `was` when the event says nothing new, `None` when the turn
-/// ended. `label` carries the model's description of the latest step across the thinking that follows it.
+use crate::py::{py_str, truthy};
+
+/// The `kind` of a [`doing`] state, if it has one.
+pub fn doing_kind(state: Option<&Value>) -> Option<&str> {
+    state.and_then(|state| state.get("kind")).and_then(Value::as_str)
+}
+
+/// `control.doing(event, was)`: the new activity state, `was` when the event says nothing new, and `None` once the
+/// turn ended.
+///
+/// 0.2.2 keeps a manual retry visible until the first response event and drops a step's description when the turn
+/// returns to thinking or starts compacting; a described command owns its label only while it runs.
 pub fn doing(event: &Value, was: Option<&Value>) -> Option<Value> {
     let kind = event.get("type").and_then(Value::as_str).unwrap_or("");
-    let mut label = serde_json::Map::new();
-    if let Some(label_text) = was
-        .and_then(|state| state.get("label"))
-        .and_then(Value::as_str)
-        .filter(|text| !text.is_empty())
-    {
-        label.insert("label".into(), Value::String(label_text.to_string()));
+    if kind == "model_call" && doing_kind(was) == Some("retrying") {
+        return was.cloned();
     }
-    fn with_label(kind: &str, extra: Value, label: &serde_json::Map<String, Value>) -> Option<Value> {
-        let mut out = serde_json::Map::new();
-        out.insert("kind".into(), Value::String(kind.to_string()));
-        if let Value::Object(extra) = extra {
-            out.extend(extra);
-        }
-        out.extend(label.clone());
-        Some(Value::Object(out))
+    if matches!(kind, "model_call" | "reasoning" | "tool_end" | "retry_end") {
+        return if doing_kind(was) == Some("thinking") {
+            was.cloned()
+        } else {
+            Some(json!({"kind": "thinking"}))
+        };
     }
-    match kind {
-        "model_call" | "reasoning" | "tool_end" | "retry_end" => {
-            if kind == "reasoning"
-                && was.and_then(|state| state.get("kind")).and_then(Value::as_str) == Some("thinking")
-            {
-                return was.cloned();
-            }
-            with_label("thinking", json!({}), &label)
-        }
-        "text" => {
-            if was.and_then(|state| state.get("kind")).and_then(Value::as_str) == Some("writing") {
-                return was.cloned();
-            }
-            with_label("writing", json!({}), &label)
-        }
-        "tool_start" => {
-            let args = event
-                .get("args")
-                .filter(|args| args.is_object())
-                .cloned()
-                .unwrap_or_else(|| json!({}));
-            let description = args
-                .get("description")
-                .and_then(Value::as_str)
-                .map(|text| text.split_whitespace().collect::<Vec<_>>().join(" "))
-                .unwrap_or_default();
-            let description: String = description.chars().take(120).collect();
-            let line = if !description.is_empty() {
-                description.clone()
-            } else {
-                args.get("command")
-                    .and_then(Value::as_str)
-                    .unwrap_or("")
-                    .lines()
-                    .map(str::trim)
-                    .find(|line| !line.is_empty())
-                    .unwrap_or("")
-                    .to_string()
-            };
-            if !description.is_empty() {
-                label.insert("label".into(), Value::String(description));
-            }
-            let line: String = line.chars().take(160).collect();
-            if event.get("name").and_then(Value::as_str) == Some("bash") {
-                with_label("command", json!({ "text": line }), &label)
-            } else {
-                let name = event.get("name").and_then(Value::as_str).unwrap_or("");
-                with_label("tool", json!({ "text": name }), &label)
-            }
-        }
-        "retry" => with_label("retrying", json!({}), &label),
-        "compaction_start" => with_label("compacting", json!({}), &label),
-        "turn_end" | "idle" | "interrupt" => None,
-        _ => was.cloned(),
+    if kind == "text" {
+        return if doing_kind(was) == Some("writing") {
+            was.cloned()
+        } else {
+            Some(json!({"kind": "writing"}))
+        };
     }
+    if kind == "tool_start" {
+        let empty = Map::new();
+        let args = event.get("args").and_then(Value::as_object).unwrap_or(&empty);
+        let description = match args.get("description").and_then(Value::as_str) {
+            Some(text) => text
+                .split_whitespace()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .chars()
+                .take(120)
+                .collect::<String>(),
+            None => String::new(),
+        };
+        let command = match args.get("command").filter(|value| truthy(value)) {
+            Some(value) => py_str(value),
+            None => String::new(),
+        };
+        let line = if !description.is_empty() {
+            description.clone()
+        } else {
+            command
+                .lines()
+                .map(str::trim)
+                .find(|line| !line.is_empty())
+                .unwrap_or("")
+                .to_string()
+        };
+        let line: String = line.chars().take(160).collect();
+        let name = match event.get("name").filter(|value| truthy(value)) {
+            Some(value) => py_str(value),
+            None => String::new(),
+        };
+        let mut state = Map::new();
+        if name == "bash" {
+            state.insert("kind".into(), Value::String("command".into()));
+            state.insert("text".into(), Value::String(line));
+        } else {
+            state.insert("kind".into(), Value::String("tool".into()));
+            state.insert("text".into(), Value::String(name));
+        }
+        if !description.is_empty() {
+            state.insert("label".into(), Value::String(description));
+        }
+        return Some(Value::Object(state));
+    }
+    if matches!(kind, "turn_resume" | "retry") {
+        return Some(json!({"kind": "retrying"}));
+    }
+    if kind == "compaction_start" {
+        return Some(json!({"kind": "compacting"}));
+    }
+    if matches!(kind, "turn_end" | "idle" | "interrupt") {
+        return None;
+    }
+    was.cloned()
 }

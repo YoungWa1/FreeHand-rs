@@ -59,6 +59,14 @@ fn the_message_still_cuts_the_body_at_2000_characters() {
 }
 
 #[test]
+fn context_overflow_is_classified_from_the_code_or_the_service_body() {
+    assert!(ModelError::new(400, r#"{"error":{"code":"context_length_exceeded"}}"#).is_context_overflow());
+    assert!(ModelError::new(500, r#"{"error":{"message":"maximum context length exceeded"}}"#).is_context_overflow());
+    assert!(!ModelError::new(500, r#"{"error":{"message":"request entity too large"}}"#).is_context_overflow());
+    assert!(!ModelError::new(429, "too many requests; maximum context length exceeded").is_context_overflow());
+}
+
+#[test]
 fn the_stream_s_own_retry_after_ms_is_read_from_the_body() {
     let failure = StreamFailure::new(
         Some("server_overloaded".into()),

@@ -15,6 +15,8 @@ use std::sync::OnceLock;
 use regex::Regex;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+use crate::link::{self, LinkSpan};
+
 /// The prefix of a block's first line and of the lines after it, in cells of the same width.
 ///
 /// `gutter(console, mark, body, rest)` (`ui.gutter`) renders `body` in `console.width - mark.cell_len` cells and
@@ -140,6 +142,9 @@ pub struct LogState {
     pub lines: Vec<String>,
     /// Derived alongside `lines`: how each visual line joins the next (`None` at a logical line end).
     pub wraps: Vec<Option<Wrap>>,
+    /// Derived alongside `lines`: the clickable web links drawn on each visual line, in display cells (`ui.ScreenLog`
+    /// keeps their OSC 8 marks and `link_at` reads them back).
+    pub links: Vec<Vec<LinkSpan>>,
     /// The pane's width, as last drawn.
     pub width: usize,
     /// Lines scrolled back from the newest.
@@ -249,6 +254,7 @@ impl LogState {
         self.starts.truncate(index);
         self.lines.truncate(start);
         self.wraps.truncate(start);
+        self.links.truncate(start);
         if self.offset > 0 {
             self.offset = self.offset.saturating_sub(removed);
         }
@@ -261,6 +267,7 @@ impl LogState {
         self.starts.clear();
         self.lines.clear();
         self.wraps.clear();
+        self.links.clear();
         self.offset = 0;
         self.top = 0;
     }
@@ -360,6 +367,16 @@ impl LogState {
         shown
     }
 
+    /// `ui.ScreenLog.link_at`: the address of the link drawn on display cell *cell* of line *line*, when the
+    /// renderer made it (`tui.ScreenLog.link_at`).
+    pub fn link_at(&self, line: usize, cell: usize) -> Option<String> {
+        self.links
+            .get(line)?
+            .iter()
+            .find(|span| span.start <= cell && cell < span.end)
+            .map(|span| span.url.clone())
+    }
+
     pub fn scroll(&mut self, lines: isize) {
         let next = self.offset as isize + lines;
         self.offset = next.max(0) as usize;
@@ -384,6 +401,7 @@ impl LogState {
         self.starts.truncate(index);
         self.lines.truncate(line);
         self.wraps.truncate(line);
+        self.links.truncate(line);
         for i in index..self.blocks.len() {
             let width = self.width;
             let block = &mut self.blocks[i];
@@ -391,13 +409,14 @@ impl LogState {
                 Some(build) => build(width),
                 None => block.raw.clone(),
             };
-            let raw = raw.into_iter().map(|line| clean_line(&line)).collect();
-            let (folded, wraps) = fold_with_wraps(raw, width, block.gutter.as_ref());
+            let parsed: Vec<ParsedLine> = raw.iter().map(|line| parse_marked_line(line)).collect();
+            let (folded, wraps, links) = fold_rich(parsed, width, block.gutter.as_ref());
             block.lines = folded;
             self.starts.push(line);
             line += block.lines.len();
             self.lines.extend(block.lines.iter().cloned());
             self.wraps.extend(wraps);
+            self.links.extend(links);
         }
         self.starts.truncate(self.blocks.len());
     }
@@ -486,6 +505,157 @@ pub fn highlight_matches(
         }
     }
     out
+}
+
+/// One logical line after its link marks were read and the rest of its escapes removed.
+struct ParsedLine {
+    text: String,
+    spans: Vec<LinkSpan>,
+}
+
+/// Read the renderer's link marks out of a raw line: the visible text loses every escape, and each registered web
+/// address becomes a cell span. A mark whose address the renderer did not make is not a link (`tui.ScreenLog.link_at`).
+fn parse_marked_line(raw: &str) -> ParsedLine {
+    let mut text = String::new();
+    let mut spans: Vec<LinkSpan> = Vec::new();
+    let mut active: Option<(String, link::LinkStyle)> = None;
+    let mut last = 0usize;
+    let mut cell = 0usize;
+    for caps in link::marker_pattern().captures_iter(raw) {
+        let whole = caps.get(0).expect("the whole match");
+        push_parsed_segment(
+            &raw[last..whole.start()],
+            &mut text,
+            &mut spans,
+            &mut cell,
+            active.as_ref(),
+        );
+        let parameter = caps.get(1).map(|value| value.as_str()).unwrap_or("");
+        let url = caps.get(2).map(|value| value.as_str()).unwrap_or("");
+        active = if url.is_empty() || !link::is_registered(url) {
+            None
+        } else {
+            link::parse_marker(parameter, url)
+        };
+        last = whole.end();
+    }
+    push_parsed_segment(&raw[last..], &mut text, &mut spans, &mut cell, active.as_ref());
+    ParsedLine { text, spans }
+}
+
+fn push_parsed_segment(
+    segment: &str,
+    text: &mut String,
+    spans: &mut Vec<LinkSpan>,
+    cell: &mut usize,
+    active: Option<&(String, link::LinkStyle)>,
+) {
+    let cleaned = clean_line(segment);
+    let width = cells(&cleaned);
+    if width == 0 {
+        return;
+    }
+    if let Some((url, style)) = active {
+        let start = *cell;
+        match spans.last_mut() {
+            Some(last) if last.url == *url && last.style == *style && last.end == start => last.end = start + width,
+            _ => spans.push(LinkSpan {
+                start,
+                end: start + width,
+                url: url.clone(),
+                style: *style,
+            }),
+        }
+    }
+    text.push_str(&cleaned);
+    *cell += width;
+}
+
+/// One wrapped part of a logical line: its text, how it joins the next line, and the character range it covers.
+fn divide_range_parts(text: &str, width: usize) -> Vec<(String, Option<Wrap>, usize, usize)> {
+    let chars: Vec<char> = text.chars().collect();
+    let breaks = break_positions(text, width);
+    let mut out = Vec::new();
+    let mut start = 0;
+    for at in breaks {
+        if at <= start || at >= chars.len() {
+            continue;
+        }
+        let join = if chars[at - 1].is_whitespace() || chars[at].is_whitespace() {
+            Wrap::Space
+        } else {
+            Wrap::Join
+        };
+        let raw_part: String = chars[start..at].iter().collect();
+        out.push((rstrip_end(&raw_part, width), Some(join), start, at));
+        start = at;
+    }
+    let raw_part: String = chars[start..].iter().collect();
+    out.push((rstrip_end(&raw_part, width), None, start, chars.len()));
+    out
+}
+
+/// `fold_with_wraps` plus the link spans of each visual line: the same break positions move each logical span into
+/// the part (and after the gutter prefix) it is drawn on.
+fn fold_rich(
+    raw: Vec<ParsedLine>,
+    width: usize,
+    gutter: Option<&Gutter>,
+) -> (Vec<String>, Vec<Option<Wrap>>, Vec<Vec<LinkSpan>>) {
+    let width = width.max(1);
+    let available = match gutter {
+        Some(g) => width.saturating_sub(g.width()).max(1),
+        None => width,
+    };
+    let mut out = Vec::new();
+    let mut wraps = Vec::new();
+    let mut links: Vec<Vec<LinkSpan>> = Vec::new();
+    let mut first_row = true;
+    for line in raw {
+        let chars: Vec<char> = line.text.chars().collect();
+        let mut cell_at = vec![0usize; chars.len() + 1];
+        for (index, ch) in chars.iter().enumerate() {
+            cell_at[index + 1] = cell_at[index] + cell_width(*ch);
+        }
+        let parts = if cells(&line.text) <= available {
+            vec![(line.text.clone(), None, 0, chars.len())]
+        } else {
+            divide_range_parts(&line.text, available)
+        };
+        for (part, join, start, _end) in parts {
+            let body = match gutter {
+                Some(_) => part.trim_end(),
+                None => part.as_str(),
+            };
+            let body_width = cells(body);
+            let (prefix_cells, visual) = match gutter {
+                Some(g) => {
+                    let prefix = if first_row { &g.first } else { &g.rest };
+                    (g.width(), format!("{prefix}{body}"))
+                }
+                None => (0, part.clone()),
+            };
+            let part_start = cell_at.get(start).copied().unwrap_or_else(|| cells(&line.text));
+            let mut line_links = Vec::new();
+            for span in &line.spans {
+                let from = span.start.max(part_start);
+                let to = span.end.min(part_start + body_width);
+                if from < to {
+                    line_links.push(LinkSpan {
+                        start: prefix_cells + (from - part_start),
+                        end: prefix_cells + (to - part_start),
+                        url: span.url.clone(),
+                        style: span.style,
+                    });
+                }
+            }
+            out.push(visual);
+            wraps.push(join);
+            links.push(line_links);
+            first_row = false;
+        }
+    }
+    (out, wraps, links)
 }
 
 /// Fold logical lines to `width` cells, keeping a gutter out of the text's share (`ui.gutter`).
@@ -684,290 +854,6 @@ fn rstrip_end(line: &str, width: usize) -> String {
     chars.into_iter().collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn match_cells_measures_each_gap_once_and_skips_overlaps() {
-        // Two hits: cells 0 and 12 (`hello world hello`).
-        assert_eq!(match_cells("hello world hello", "hello"), vec![0, 12]);
-        // Non-overlapping: `aaaa` holds two `aa`, not three.
-        assert_eq!(match_cells("aaaa", "aa"), vec![0, 2]);
-        // Wide characters count as two cells, so the offset is a cell offset and not a character index.
-        assert_eq!(match_cells("中文abc中文", "abc"), vec![4]);
-        assert_eq!(match_cells("中文中文", "中文"), vec![0, 4]);
-        // Nothing to find, and an empty query (upstream returns before searching).
-        assert_eq!(match_cells("hello", "zzz"), Vec::<usize>::new());
-        assert_eq!(match_cells("hello", ""), Vec::<usize>::new());
-        assert_eq!(match_cells("", "x"), Vec::<usize>::new());
-    }
-
-    #[test]
-    fn highlight_matches_marks_every_match_and_the_one_in_view_apart() {
-        let frags = vec![("class:x".to_string(), "ab cd ab".to_string())];
-        let starts = match_cells("ab cd ab", "ab");
-        assert_eq!(starts, vec![0, 6]);
-        let out = highlight_matches(&frags, &starts, cells("ab"), Some(6));
-        let text: String = out.iter().map(|(_, text)| text.as_str()).collect();
-        assert_eq!(text, "ab cd ab", "the words are untouched");
-        // One fragment per cell, and the two `a`/`b` pairs carry the search classes: the second is `current`.
-        let marked: Vec<(String, String)> = out
-            .iter()
-            .filter(|(style, _)| style.contains("search"))
-            .map(|(style, text)| (style.clone(), text.clone()))
-            .collect();
-        assert_eq!(
-            marked,
-            vec![
-                ("class:x class:search".to_string(), "a".to_string()),
-                ("class:x class:search".to_string(), "b".to_string()),
-                ("class:x class:search.current".to_string(), "a".to_string()),
-                ("class:x class:search.current".to_string(), "b".to_string()),
-            ]
-        );
-        // A styled line split across fragments is walked once, in display order.
-        let split = vec![("a".to_string(), "x".to_string()), ("b".to_string(), "ab".to_string())];
-        let out = highlight_matches(&split, &match_cells("xab", "ab"), 2, None);
-        assert_eq!(
-            out,
-            vec![
-                ("a".to_string(), "x".to_string()),
-                ("b class:search".to_string(), "a".to_string()),
-                ("b class:search".to_string(), "b".to_string()),
-            ]
-        );
-        // No matches: every cell keeps its own style and gains nothing.
-        let plain = vec![("class:x".to_string(), "ab".to_string())];
-        assert_eq!(
-            highlight_matches(&plain, &[], 2, None),
-            vec![
-                ("class:x".to_string(), "a".to_string()),
-                ("class:x".to_string(), "b".to_string()),
-            ]
-        );
-    }
-
-    #[test]
-    fn terminal_control_sequences_never_reach_the_screen() {
-        let mut log = LogState::new(80);
-        log.push(vec![
-            "before\x1b[2Jafter".to_string(),
-            "clip\x1b]52;c;secret\x07 text".to_string(),
-            "bell\x07ok".to_string(),
-        ]);
-        assert_eq!(log.lines, vec!["beforeafter", "clip text", "bellok"]);
-        let terminated_osc = "\x1b]52;c;secret\x1b\\".to_string();
-        assert_eq!(clean_line(&terminated_osc), "");
-        assert_eq!(clean_line("a\tb"), "a\tb");
-    }
-
-    #[test]
-    fn push_appends_in_order() {
-        let mut log = LogState::new(20);
-        let a = log.push(vec!["one".into()]);
-        let b = log.push(vec!["two".into(), "three".into()]);
-        assert_eq!(log.lines, vec!["one", "two", "three"]);
-        assert_eq!(log.starts, vec![0, 1]);
-        assert_ne!(a, b);
-    }
-
-    #[test]
-    fn redraw_from_replaces_in_place_and_never_duplicates() {
-        let mut log = LogState::new(40);
-        log.push(vec![" › run it".into()]);
-        let id = log.push(vec![" ├─ Running 1 shell command…".into()]);
-        log.push(vec![" ╰─ ✓ Done".into()]);
-        log.redraw_from(id, vec![" ├─ Ran 1 shell command".into()]);
-        assert_eq!(log.lines, vec![" › run it", " ├─ Ran 1 shell command", " ╰─ ✓ Done"]);
-        assert!(!log.lines.iter().any(|l| l.contains("Running")));
-    }
-
-    #[test]
-    fn redraw_from_shifts_later_blocks() {
-        let mut log = LogState::new(60);
-        let id = log.push(vec!["a".into()]);
-        log.push(vec!["b".into()]);
-        log.redraw_from(id, vec!["a1".into(), "a2".into(), "a3".into()]);
-        assert_eq!(log.lines, vec!["a1", "a2", "a3", "b"]);
-        assert_eq!(log.starts, vec![0, 3]);
-    }
-
-    #[test]
-    fn drop_from_cleans_up() {
-        let mut log = LogState::new(60);
-        let keep = log.push(vec!["keep".into()]);
-        let cut = log.push(vec!["half a reply".into(), "more".into()]);
-        log.drop_from(cut);
-        assert_eq!(log.lines, vec!["keep"]);
-        assert_eq!(log.blocks.len(), 1);
-        assert_eq!(log.index_of(keep), Some(0));
-        assert_eq!(log.index_of(cut), None);
-    }
-
-    #[test]
-    fn drop_from_unknown_id_is_a_no_op() {
-        let mut log = LogState::new(60);
-        log.push(vec!["keep".into()]);
-        log.drop_from(999);
-        assert_eq!(log.lines, vec!["keep"]);
-    }
-
-    #[test]
-    fn empty_blocks_add_no_lines() {
-        let mut log = LogState::new(60);
-        log.push(Vec::new());
-        assert!(log.lines.is_empty());
-        assert_eq!(log.viewport(10), Vec::<String>::new());
-    }
-
-    #[test]
-    fn long_line_folds_and_keeps_the_gutter() {
-        let mut log = LogState::new(20);
-        log.push_gutter(vec!["one two three four five six".into()], Gutter::new(" ├─ ", " │  "));
-        assert_eq!(log.lines[0], " ├─ one two three");
-        assert_eq!(log.lines[1], " │  four five six");
-        assert_eq!(log.wraps, vec![Some(Wrap::Space), None]);
-    }
-
-    #[test]
-    fn a_chopped_word_joins_without_a_space() {
-        let mut log = LogState::new(10);
-        log.push(vec!["abcdefghijklmno".into()]);
-        assert_eq!(log.lines, vec!["abcdefghij", "klmno"]);
-        assert_eq!(log.wraps, vec![Some(Wrap::Join), None]);
-    }
-
-    #[test]
-    fn reflow_keeps_the_same_block_when_lines_reflow() {
-        let mut log = LogState::new(40);
-        log.push(vec![" › ask".into()]);
-        log.push_gutter(
-            vec![
-                "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen \
-                 seventeen eighteen nineteen twenty"
-                    .into(),
-            ],
-            Gutter::new(" ├─ ", " │  "),
-        );
-        log.push(vec![" ╰─ ✓ done".into()]);
-        log.view(3);
-        log.scroll(2);
-        log.view(3);
-        let (block, within) = log.anchor();
-        assert_eq!(block, 1, "the pane starts inside the reply");
-        assert_eq!(within, 0);
-        log.reflow(16);
-        log.view(3);
-        assert_eq!(log.anchor().0, 1, "still inside the reply after the resize");
-        assert!(log.top >= log.starts[1] && log.top < log.lines.len());
-    }
-
-    #[test]
-    fn gutter_blank_lines_keep_the_prefix() {
-        let mut log = LogState::new(20);
-        log.push_gutter(
-            vec!["first".into(), String::new(), "third".into()],
-            Gutter::new(" ├─ ", " │  "),
-        );
-        assert_eq!(log.lines, vec![" ├─ first", " │  ", " │  third"]);
-    }
-
-    #[test]
-    fn redraw_from_zero_returns_to_the_newest() {
-        let mut log = LogState::new(30);
-        for i in 0..10 {
-            log.push(vec![format!("line {i}")]);
-        }
-        log.view(3);
-        log.scroll(5);
-        assert!(log.offset > 0);
-        log.redraw_from(0, vec!["line 0".into()]);
-        assert_eq!(log.offset, 0);
-    }
-
-    #[test]
-    fn wide_characters_take_two_cells() {
-        assert_eq!(cells("中文"), 4);
-        assert_eq!(cells("🚀"), 2);
-        let mut log = LogState::new(10);
-        log.push(vec!["中文中文中文".into()]);
-        assert_eq!(log.lines, vec!["中文中文中", "文"]);
-    }
-
-    #[test]
-    fn reflow_keeps_the_anchor_block_and_line() {
-        let mut log = LogState::new(20);
-        for i in 0..10 {
-            log.push(vec![format!("line {i}")]);
-        }
-        log.view(4); // newest four: lines 6..9
-        log.scroll(3);
-        log.view(4); // top 3
-        assert_eq!(log.top, 3);
-        let (block, within) = log.anchor();
-        assert_eq!((block, within), (3, 0));
-        log.reflow(10);
-        let shown = log.view(4);
-        assert_eq!(log.top, 3, "the pane still starts on line 3");
-        assert_eq!(shown[0], "line 3");
-    }
-
-    #[test]
-    fn reflow_at_the_bottom_stays_at_the_bottom() {
-        let mut log = LogState::new(40);
-        for i in 0..5 {
-            log.push(vec![format!("line {i}")]);
-        }
-        log.view(3);
-        assert_eq!(log.offset, 0);
-        log.reflow(20);
-        assert_eq!(log.offset, 0);
-        assert_eq!(log.view(2).last().unwrap(), "line 4");
-    }
-
-    #[test]
-    fn reflow_force_shows_the_newest() {
-        let mut log = LogState::new(20);
-        for i in 0..10 {
-            log.push(vec![format!("line {i}")]);
-        }
-        log.view(3);
-        log.scroll(4);
-        assert!(log.offset > 0);
-        log.reflow_force(12);
-        assert_eq!(log.offset, 0);
-    }
-
-    #[test]
-    fn viewport_marks_how_far_back_it_is() {
-        let mut log = LogState::new(30);
-        for i in 0..10 {
-            log.push(vec![format!("line {i}")]);
-        }
-        log.view(3);
-        log.scroll(2);
-        let shown = log.viewport(3);
-        assert_eq!(shown.len(), 3);
-        assert!(shown[2].contains("newer lines"));
-        assert_eq!(shown[0], "line 5");
-    }
-
-    #[test]
-    fn new_output_does_not_push_a_scrolled_back_view() {
-        let mut log = LogState::new(30);
-        for i in 0..10 {
-            log.push(vec![format!("line {i}")]);
-        }
-        log.view(3);
-        log.scroll(4);
-        let before = log.viewport(3);
-        log.push(vec!["new output".into()]);
-        let after = log.viewport(3);
-        assert_eq!(before[..2], after[..2], "the pane keeps looking at the same lines");
-    }
-}
-
 /// `ui.clean` (0.1.4, `ui.clean`): text from the model or a command with terminal control sequences removed.
 ///
 /// Written raw, a CSI/OSC sequence acts on the terminal (clears the screen, moves the cursor, sets the clipboard)
@@ -985,16 +871,4 @@ pub fn clean(text: &str) -> String {
 }
 
 #[cfg(test)]
-mod clean_tests {
-    use super::clean;
-
-    #[test]
-    fn csi_osc_charset_and_c0_controls_are_removed_but_layout_stays() {
-        assert_eq!(clean("a\x1b[31mred\x1b[0m b"), "ared b");
-        assert_eq!(clean("x\x1b]0;title\x07y"), "xy");
-        assert_eq!(clean("x\x1b]0;title\x1b\\y"), "xy");
-        assert_eq!(clean("x\x1b(BY"), "xY");
-        assert_eq!(clean("a\x00b\x07c\x1b[2Jd"), "abcd");
-        assert_eq!(clean("line\tone\nline two"), "line\tone\nline two");
-    }
-}
+mod tests;

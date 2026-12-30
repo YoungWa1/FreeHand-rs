@@ -49,6 +49,75 @@ pub fn new_config(cwd: &Path, interactive: bool, overrides: Option<&Map<String, 
     new_config_with(cwd, interactive, overrides, &load_settings(), &models_cache())
 }
 
+/// `session.new_config(..., settings=…)` (0.2.2): build the config from *settings* already in memory, while the
+/// model catalogue still comes from `models.json` as usual.
+pub fn new_config_from_settings(
+    cwd: &Path,
+    interactive: bool,
+    overrides: Option<&Map<String, Value>>,
+    settings: &Map<String, Value>,
+) -> Map<String, Value> {
+    new_config_with(cwd, interactive, overrides, settings, &models_cache())
+}
+
+/// `session.create(..., config=…)` (0.2.2): the `config.json` a new session gets when the caller had already chosen
+/// one (for example the web picker's connection and model before the worktree or scratch folder existed).
+///
+/// The folder the session really runs in (`cwd`) replaces `workdir`; `project_instructions` is filled with *trusted*
+/// only when the supplied config lacks it, and a session without a project (`project` false) always has project
+/// instructions off. *trusted* is whether the project folder is explicitly trusted (`trust(...) is True`).
+pub fn create_config(
+    cwd: &Path,
+    interactive: bool,
+    overrides: Option<&Map<String, Value>>,
+    supplied: Option<&Map<String, Value>>,
+    project: bool,
+    trusted: bool,
+) -> Map<String, Value> {
+    let config = match supplied {
+        Some(config) => config.clone(),
+        None => new_config(cwd, interactive, overrides),
+    };
+    finish_create_config(cwd, config, project, trusted)
+}
+
+/// [`create_config`] with the settings and the model cache injected, so the path that builds the config is a pure
+/// function of its inputs. It mirrors `session.create`'s config block over `new_config`.
+pub fn create_config_with(
+    cwd: &Path,
+    interactive: bool,
+    overrides: Option<&Map<String, Value>>,
+    supplied: Option<&Map<String, Value>>,
+    project: bool,
+    trusted: bool,
+    settings: &Map<String, Value>,
+    cache: &Map<String, Value>,
+) -> Map<String, Value> {
+    let config = match supplied {
+        Some(config) => config.clone(),
+        None => new_config_with(cwd, interactive, overrides, settings, cache),
+    };
+    finish_create_config(cwd, config, project, trusted)
+}
+
+fn finish_create_config(
+    cwd: &Path,
+    mut config: Map<String, Value>,
+    project: bool,
+    trusted: bool,
+) -> Map<String, Value> {
+    // `config = dict(config, workdir=str(cwd))`: the worktree or scratch folder now exists.
+    config.insert("workdir".to_string(), Value::String(cwd.to_string_lossy().into_owned()));
+    if !project {
+        config.insert("project_instructions".to_string(), Value::Bool(false));
+    } else {
+        config
+            .entry("project_instructions".to_string())
+            .or_insert(Value::Bool(trusted));
+    }
+    config
+}
+
 /// [`new_config`] with the settings and the model cache injected, so the result is a pure function of its inputs.
 pub fn new_config_with(
     cwd: &Path,

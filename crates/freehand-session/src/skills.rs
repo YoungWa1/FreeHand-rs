@@ -322,10 +322,8 @@ pub fn first_chars(text: &str, limit: usize) -> String {
 /// `LISTED_CHARS` (`100`), exported for the CLI listing.
 pub const LISTED_CHARS_EXPORT: usize = LISTED_CHARS;
 
-/// The visible `<context>` block (`session.context_block`): environment, user/project
-/// instruction files, skills and the MCP server names. `mcp_names` is what the caller knows (the person's settings
-/// plus, for ACP, the session's private servers); `own_command` is how the model's bash reaches them.
-/// `session.CUSTOM_CONTEXT_MAX` (0.2.1): characters kept of the `custom_context` setting.
+/// `session.CUSTOM_CONTEXT_MAX` (0.2.1): characters kept of the `custom_context` setting (removed upstream in
+/// 0.2.2; kept for 0.2.1 callers).
 pub const CUSTOM_CONTEXT_MAX: usize = 20_000;
 
 /// `session.custom_context` (0.2.1): the person's `custom_context` setting, trimmed; empty when unset.
@@ -338,6 +336,9 @@ pub fn custom_context(settings: &Map<String, Value>) -> String {
 }
 
 /// `session.custom_context_block` (0.2.1): the setting as the block put in front of a later message, or "".
+///
+/// Upstream 0.2.2 removed the `custom_context` setting and this block from `session.context_block`; the helper is
+/// kept so 0.2.1 callers in this workspace still build, and no longer feeds [`context_block`].
 pub fn custom_context_block(settings: &Map<String, Value>) -> String {
     let text = custom_context(settings);
     if text.is_empty() {
@@ -347,6 +348,11 @@ pub fn custom_context_block(settings: &Map<String, Value>) -> String {
     }
 }
 
+/// `session.context_block` (0.2.2): environment, user/project instruction files, skills and the MCP server names.
+///
+/// `mcp_names` is what the caller knows (the person's settings plus, for ACP, the session's private servers);
+/// `own_command` is how the model's bash reaches them. Settings are loaded only when `mcp_names` is `None`; the
+/// 0.2.1 `custom_context` prefix is gone.
 pub fn context_block(
     cwd: &Path,
     max_chars: usize,
@@ -354,12 +360,44 @@ pub fn context_block(
     mcp_names: Option<&[String]>,
     own_command: &str,
 ) -> String {
-    let settings = crate::settings::load_settings();
-    let mut parts: Vec<String> = Vec::new();
-    let own_context = custom_context(&settings);
-    if !own_context.is_empty() {
-        parts.push(format!("<custom_context>\n{own_context}\n</custom_context>"));
+    match mcp_names {
+        Some(names) => context_block_with_names(cwd, max_chars, project, names, own_command),
+        None => {
+            let settings = crate::settings::load_settings();
+            let names = mcp_server_names(&settings);
+            context_block_with_names(cwd, max_chars, project, &names, own_command)
+        }
     }
+}
+
+/// [`context_block`] with the settings injected, so callers that already hold them skip the disk read and tests can
+/// check the block without touching `$FREEHAND_HOME`. `mcp_names` still wins when given; `settings` only supplies
+/// the server names. The `custom_context` setting is ignored (removed upstream in 0.2.2).
+pub fn context_block_with_settings(
+    cwd: &Path,
+    max_chars: usize,
+    project: bool,
+    mcp_names: Option<&[String]>,
+    own_command: &str,
+    settings: &Map<String, Value>,
+) -> String {
+    match mcp_names {
+        Some(names) => context_block_with_names(cwd, max_chars, project, names, own_command),
+        None => {
+            let names = mcp_server_names(settings);
+            context_block_with_names(cwd, max_chars, project, &names, own_command)
+        }
+    }
+}
+
+fn context_block_with_names(
+    cwd: &Path,
+    max_chars: usize,
+    project: bool,
+    names: &[String],
+    own_command: &str,
+) -> String {
+    let mut parts: Vec<String> = Vec::new();
     parts.push(format!("<environment>\n{}\n</environment>", environment(cwd)));
     let mut files: Vec<(PathBuf, &str)> = Vec::new();
     if let Some(user) = user_file() {
@@ -385,12 +423,8 @@ pub fn context_block(
         parts.push(format!("<{tag} path=\"{shown}\">\n{}\n</{tag}>", text.trim()));
     }
     parts.extend(skills_section(cwd, project));
-    let names: Vec<String> = match mcp_names {
-        Some(names) => names.to_vec(),
-        None => mcp_server_names(&settings),
-    };
     if !names.is_empty() {
-        parts.push(mcp_note(&names, own_command));
+        parts.push(mcp_note(names, own_command));
     }
     format!("<context>\n{}\n</context>\n\n", parts.join("\n"))
 }

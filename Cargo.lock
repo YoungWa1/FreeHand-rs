@@ -587,7 +587,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-agent"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "freehand-core",
  "freehand-providers",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-cli"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "clap",
@@ -627,7 +627,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-control"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-core"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -660,7 +660,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-extras"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "freehand-agent",
  "freehand-cli",
@@ -673,7 +673,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-gates"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "freehand-core",
  "regex",
@@ -683,7 +683,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-providers"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "base64 0.22.1",
  "freehand-core",
@@ -704,7 +704,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-routing"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "freehand-core",
  "serde",
@@ -713,7 +713,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-server"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -740,7 +740,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-session"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "freehand-core",
  "libc",
@@ -752,7 +752,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-tui"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "arboard",
  "crossterm",
@@ -767,7 +767,7 @@ dependencies = [
 
 [[package]]
 name = "freehand-workbench"
-version = "0.2.1"
+version = "0.2.2"
 dependencies = [
  "freehand-agent",
  "freehand-core",

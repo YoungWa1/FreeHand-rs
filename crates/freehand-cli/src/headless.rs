@@ -368,7 +368,6 @@ async fn resume_session(
     let project = cfg.get(k::PROJECT_INSTRUCTIONS) != Some(&Value::Bool(false));
     let task = crate::usercommands::expand(&workdir, task, project, &taken_commands())
         .unwrap_or_else(|| task.trim().to_string());
-    let task = context::with_custom_context(&task);
     // `ui.run_headless(message=...)` takes the interactive branch: `agent.submit()` both appends the message and
     // runs one turn (`ui.run_headless`). That turn is `replied`, leaves `meta.status` idle and does not overwrite
     // `result.md`. The headless `run()` path below would instead report `done`, finish the session and replace the
@@ -1186,7 +1185,6 @@ fn json_str(value: &Value) -> String {
 
 #[cfg(feature = "workbench")]
 mod checkpoint;
-mod context;
 
 #[cfg(test)]
 mod tests;

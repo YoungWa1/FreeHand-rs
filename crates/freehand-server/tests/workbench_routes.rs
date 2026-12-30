@@ -432,3 +432,66 @@ async fn percent_encoded_terminal_input_is_refused_by_the_gate() {
         "{body}"
     );
 }
+
+#[tokio::test]
+async fn workbench_tasks_reports_the_running_turns_doing_object() {
+    let fixture = Fixture::new();
+    let dir = fixture.seed_session();
+    fs::create_dir_all(dir.join(".state")).expect("state dir");
+    fs::write(
+        dir.join(".state").join("meta.json"),
+        serde_json::to_vec(&json!({
+            "turn": 1,
+            "status": "running",
+            "model_calls": 2,
+            "bash_calls": 1
+        }))
+        .expect("meta"),
+    )
+    .expect("meta.json");
+
+    let controller = fixture.hub.controller(SID).expect("controller");
+    controller.set_busy(true);
+    controller.observe(
+        "tool_start",
+        &json!({ "name": "bash", "args": { "description": "  Run   tests ", "command": "cargo test" } }),
+    );
+    assert_eq!(
+        controller.doing(),
+        Some(json!({ "kind": "command", "text": "Run tests", "label": "Run tests" }))
+    );
+
+    let app = fixture.app();
+    let response = send(&app, request(Method::GET, "/api/workbench/tasks", &fixture.hub)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_of(response).await;
+    let row = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == SID)
+        .unwrap_or_else(|| panic!("session row missing: {body}"));
+    assert_eq!(row["busy"], true);
+    assert_eq!(
+        row["doing"],
+        json!({ "kind": "command", "text": "Run tests", "label": "Run tests" }),
+        "0.2.2 Activity draws the object shape `Controller.doing()` returns, not a bare string"
+    );
+    assert_eq!(row["steps"], 2);
+    assert_eq!(row["commands"], 1);
+
+    // An ended turn clears the live step; Activity keeps the row without a `doing` object.
+    controller.observe("turn_end", &json!({ "status": "replied", "summary": "done" }));
+    controller.set_busy(false);
+    let response = send(&app, request(Method::GET, "/api/workbench/tasks", &fixture.hub)).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = json_of(response).await;
+    let row = body["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .find(|item| item["id"] == SID)
+        .unwrap_or_else(|| panic!("session row missing: {body}"));
+    assert_eq!(row["busy"], false);
+    assert_eq!(row["doing"], Value::Null, "{row}");
+}

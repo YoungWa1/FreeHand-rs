@@ -67,8 +67,12 @@ fn tab_and_arrows_walk_the_questions_while_drafts_stay_with_each_one() {
         json!({"questions": [{"title": "Which branch?", "options": ["main", "dev"]}, {"title": "Squash?"}]}),
     );
     app.key(Action::OpenQuestion);
-    app.key(Action::Insert("dev".to_string()));
-    // Tab moves to the second question and Shift-Tab back; each keeps its own draft.
+    // Up from the first choice puts the highlight on the row to type on; typing there is the answer (0.2.2).
+    app.key(Action::AnswerPrev);
+    app.key(Action::Insert("feature".to_string()));
+    assert_eq!(app.answering.as_ref().unwrap().answers[0], "feature");
+    assert_eq!(app.answering.as_ref().unwrap().text, "feature");
+    // Tab moves to the second question; Shift-Tab back; each keeps its own draft.
     let tab = typing_key(&app, "tab");
     assert_eq!(tab, Action::NextList);
     app.key(tab);
@@ -87,10 +91,10 @@ fn tab_and_arrows_walk_the_questions_while_drafts_stay_with_each_one() {
         0,
         "← at the start goes to the previous question"
     );
-    assert_eq!(app.answering.as_ref().unwrap().text, "dev");
+    assert_eq!(app.answering.as_ref().unwrap().text, "feature");
     let right = typing_key(&app, "right");
     assert_eq!(right, Action::MoveRight);
-    // `dev` is one of the options: it counts as picked, so → moves to the next question at once.
+    // At the end of the typed text → moves to the next question.
     app.key(right);
     assert_eq!(app.answering.as_ref().unwrap().at, 1);
     assert_eq!(app.answering.as_ref().unwrap().text, "ab");
@@ -99,11 +103,11 @@ fn tab_and_arrows_walk_the_questions_while_drafts_stay_with_each_one() {
     assert_eq!(back, Action::PrevList);
     app.key(back);
     assert_eq!(app.answering.as_ref().unwrap().at, 0);
-    // Closing keeps the drafts; F2 shows the question last in view with its text.
+    // The answer key leaves for the draft, keeping the answers; the same key opens it again.
     app.key(Action::CloseQuestion);
     assert!(app.answering.is_none());
     app.key(Action::OpenQuestion);
-    assert_eq!(app.answering.as_ref().unwrap().text, "dev");
+    assert_eq!(app.answering.as_ref().unwrap().text, "feature");
     assert!(sent.lock().unwrap().is_empty(), "nothing was sent by moving around");
 }
 
@@ -121,12 +125,18 @@ fn an_empty_answer_flashes_and_f3_skips_and_trims_the_answers_sent() {
     assert!(app.answering.is_some());
     let frame = app.frame().join("\n");
     assert!(
-        frame.contains("Choose or type an answer; F3 skips the request"),
+        frame.contains("Type an answer, or press esc to cancel"),
         "the empty Enter says what to do: {frame}"
     );
     app.key(Action::Insert("  dev  ".to_string()));
     app.key(Action::AnswerConfirm);
     app.key(Action::Insert("  hi ".to_string()));
+    app.key(Action::AnswerConfirm);
+    let review = app.question_prompt().join("\n");
+    assert!(
+        review.contains("Review your answers") && review.contains("Submit answers"),
+        "{review}"
+    );
     app.key(Action::AnswerConfirm);
     let sent = sent.lock().unwrap().clone();
     assert!(sent[0].ends_with("Branch?\ndev\nMessage?\nhi"), "{:?}", sent[0]);
@@ -162,8 +172,8 @@ fn taking_back_a_queued_answer_reopens_its_question_with_the_draft() {
     );
     app.submit_text("work on this");
     assert!(app.is_busy());
-    app.key(Action::OpenQuestion);
-    app.key(Action::Insert("dev".to_string()));
+    // The pending question opens by itself; the first choice is highlighted and Enter takes it (0.2.2).
+    assert!(app.answering.is_some(), "the pending question opens on the next pump");
     app.key(Action::AnswerConfirm);
     assert!(app.answering.is_none());
     assert!(questions.snapshot().is_empty(), "the answer left the pending list");
@@ -171,12 +181,14 @@ fn taking_back_a_queued_answer_reopens_its_question_with_the_draft() {
     app.pump();
     assert_eq!(app.queued.len(), 1);
     assert!(app.queued[0].starts_with("Reply to "), "{:?}", app.queued);
-    // Taking it back does not put the wire text in the input: the question reopens with "dev" in it.
+    // Taking it back does not put the wire text in the input: the question reopens with "dev" chosen.
     app.key(Action::TakeBack);
     assert!(app.queued.is_empty());
     assert!(app.input.is_empty(), "an answer is not a message to edit");
     let answering = app.answering.as_ref().expect("the question is open again");
-    assert_eq!(answering.text, "dev");
+    assert_eq!(answering.answers[0], "dev");
+    assert_eq!(answering.text, "", "a chosen option is not text in the typing row");
+    assert_eq!(answering.focus[0], 0, "the highlight is on the chosen choice");
     assert_eq!(questions.snapshot().len(), 1);
     assert_eq!(questions.snapshot()[0]["draft"], json!(["dev"]));
 }

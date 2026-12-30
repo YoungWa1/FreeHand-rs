@@ -303,8 +303,13 @@ pub fn push_plan(root: &Path, upstream: Option<&Value>) -> Result<(String, Strin
                 code: "workbench",
             });
         };
+        let into = ref_branch(&reference).to_string();
+        // A branch that tracks another name on its own remote starts tracking the one it is pushed to.
+        let merge = try_git(root, &["config", "--get", &format!("branch.{branch}.merge")]);
+        let upstream_remote = try_git(root, &["config", "--get", &format!("branch.{branch}.remote")]);
+        let track = into == branch && merge != reference && remote == upstream_remote;
         let remote = remote_name(&Value::String(remote), &remotes)?;
-        return Ok((branch, remote, ref_branch(&reference).to_string(), false));
+        return Ok((branch, remote, into, track));
     }
     let default = if remotes.iter().any(|name| name == "origin") {
         "origin".to_string()

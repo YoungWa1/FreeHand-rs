@@ -216,8 +216,9 @@ pub(crate) async fn p_sessions(
     // `git worktree add`: directories, files and a child process, all of it off the async runtime like every other
     // blocking call. The refusals are unchanged; only the thread that produces them moves.
     let worktree = data.get("worktree").cloned();
+    let picker = data.get("picker").cloned();
     let create_hub = Arc::clone(&hub);
-    match blocking::run(move || create_hub.create(location, worktree.as_ref())).await {
+    match blocking::run(move || create_hub.create_with_picker(location, worktree.as_ref(), picker.as_ref())).await {
         Ok(controller) => {
             let id = controller
                 .dir()

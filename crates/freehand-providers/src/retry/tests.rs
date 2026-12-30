@@ -76,7 +76,7 @@ fn a_non_retryable_code_wins_over_the_status() {
 #[test]
 fn the_non_retryable_set_is_the_upstream_one() {
     // Verbatim from `agent.NON_RETRYABLE_CODES`: any drift here changes which failures are final.
-    assert_eq!(NON_RETRYABLE_CODES.len(), 19);
+    assert_eq!(NON_RETRYABLE_CODES.len(), 20);
     for code in [
         "subscription_sharing_usage_limit_exceeded",
         "subscription_sharing_user_not_eligible",
@@ -86,6 +86,7 @@ fn the_non_retryable_set_is_the_upstream_one() {
         "chatpass_v2_scope_not_authorized",
         "chatpass_v2_invalid_authorization_context",
         "insufficient_quota",
+        "credit_balance_exhausted",
         "quota_exceeded",
         "usage_limit_reached",
         "billing_hard_limit_reached",

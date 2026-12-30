@@ -206,7 +206,20 @@ pub fn base64(data: &[u8]) -> String {
 
 // ---- an image off the clipboard (`inputs.InputCompleter.get_completions`) -------------------------------------------------------- //
 
-/// The platform `clipboard_image` should behave as (`sys.platform` upstream).
+/// inputs.ClipboardError: the clipboard could not be read at all, which is not the same as holding no image
+/// (0.2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClipboardError(pub String);
+
+impl std::fmt::Display for ClipboardError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for ClipboardError {}
+
+/// The platform clipboard_image should behave as (sys.platform upstream).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Platform {
     Darwin,
@@ -242,19 +255,58 @@ impl Platform {
 /// `System.Drawing` are part of Windows itself, so this needs no new crate. Everything is best effort: a missing
 /// PowerShell, a clipboard with no image, or a session without a usable desktop all answer `None`.
 pub fn clipboard_image(platform: Platform, env: &mut dyn ClipboardEnv) -> Option<Vec<u8>> {
-    let result = match platform {
+    clipboard_image_result(platform, env).ok().flatten()
+}
+
+/// inputs.clipboard_image in 0.2.2: the image on the clipboard as PNG bytes, None when it holds none, or the
+/// reason the clipboard could not be read at all.
+pub fn clipboard_image_result(
+    platform: Platform,
+    env: &mut dyn ClipboardEnv,
+) -> Result<Option<Vec<u8>>, ClipboardError> {
+    match platform {
         Platform::Darwin => darwin_image(env),
         Platform::Linux => linux_image(env),
         Platform::Windows => windows_image(env),
         Platform::Other => Ok(None),
-    };
-    result.ok().flatten()
+    }
 }
 
 /// Convenience for the TUI driver: this platform's clipboard image with the real environment.
 pub fn clipboard_image_now() -> Option<Vec<u8>> {
     let mut env = SystemEnv;
     clipboard_image(Platform::current(), &mut env)
+}
+
+/// clipboard_image_now preserving the reason a clipboard could not be read (0.2.2).
+pub fn clipboard_image_result_now() -> Result<Option<Vec<u8>>, ClipboardError> {
+    let mut env = SystemEnv;
+    clipboard_image_result(Platform::current(), &mut env)
+}
+
+/// Turn a helper failure into ClipboardError: a timeout names the helper that did not answer, anything else
+/// keeps the error text (inputs.clipboard_image except clauses).
+fn helper_error(argv: &[&str], error: String) -> ClipboardError {
+    if error.contains("timed out") {
+        let program = argv
+            .first()
+            .map(|program| {
+                Path::new(program)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| program.to_string())
+            })
+            .unwrap_or_default();
+        ClipboardError(format!("{program} did not answer"))
+    } else if error.is_empty() {
+        ClipboardError("OSError".to_string())
+    } else {
+        ClipboardError(error)
+    }
+}
+
+fn run_image(env: &mut dyn ClipboardEnv, argv: &[&str], timeout: Duration) -> Result<Output, ClipboardError> {
+    env.run(argv, None, timeout).map_err(|error| helper_error(argv, error))
 }
 
 /// `None` for empty output, so a helper that replied with nothing is "no image" rather than a zero-byte one.
@@ -273,26 +325,31 @@ fn offers_png(types: &[u8]) -> bool {
         .any(|kind| kind == "image/png")
 }
 
-fn linux_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
+fn linux_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, ClipboardError> {
     let wayland = env.var("WAYLAND_DISPLAY").is_some_and(|value| !value.is_empty());
     if wayland && env.which("wl-paste") {
-        let types = env.run(&["wl-paste", "--list-types"], None, IMAGE_TIMEOUT)?;
+        let types = run_image(env, &["wl-paste", "--list-types"], IMAGE_TIMEOUT)?;
         if offers_png(&types.stdout) {
-            let data = env.run(&["wl-paste", "--type", "image/png"], None, IMAGE_TIMEOUT)?;
+            let data = run_image(env, &["wl-paste", "--type", "image/png"], IMAGE_TIMEOUT)?;
             return Ok(non_empty(data.stdout));
         }
-        // No image/png on the Wayland clipboard: upstream falls on to the X11 probe instead of giving up.
+        // 0.2.2: return None in the Wayland branch; a clipboard that was read and holds no PNG is an answer, not
+        // a reason to ask X11 as well.
+        return Ok(None);
     }
     if env.which("xclip") {
         let arguments = ["xclip", "-selection", "clipboard", "-t", "TARGETS", "-o"];
-        let targets = env.run(&arguments, None, IMAGE_TIMEOUT)?;
+        let targets = run_image(env, &arguments, IMAGE_TIMEOUT)?;
         if offers_png(&targets.stdout) {
             let arguments = ["xclip", "-selection", "clipboard", "-t", "image/png", "-o"];
-            let data = env.run(&arguments, None, IMAGE_TIMEOUT)?;
+            let data = run_image(env, &arguments, IMAGE_TIMEOUT)?;
             return Ok(non_empty(data.stdout));
         }
+        return Ok(None);
     }
-    Ok(None)
+    Err(ClipboardError(
+        "install wl-clipboard (Wayland) or xclip (X11)".to_string(),
+    ))
 }
 
 /// Windows: `arboard`'s image first, then the PowerShell fallback for clipboards it cannot decode.
@@ -302,7 +359,7 @@ fn linux_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
 /// `System.Windows.Forms.Clipboard` asks for the image and `System.Drawing` saves it as PNG, which is read back here.
 /// The script exits non-zero when the clipboard has no image (exit 3) or when it cannot reach the clipboard at all, so
 /// both are the same quiet `None` here.
-fn windows_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
+fn windows_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, ClipboardError> {
     // `R-M9-05` asks for the platform API first: `arboard` turns clipboard pixels into RGBA and the existing PNG
     // encoder stores them. The PowerShell path stays as the fallback for clipboards `arboard` cannot read.
     if let Some(data) = env.native_image() {
@@ -313,11 +370,11 @@ fn windows_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> 
     if !env.which(&program) {
         return Ok(None);
     }
-    let temporary = TempDir::create().map_err(|error| error.to_string())?;
+    let temporary = TempDir::create().map_err(|error| ClipboardError(error.to_string()))?;
     let path = temporary.path.join("clip.png");
     let script = windows_script(&path);
     let arguments = [program.as_str(), "-NoProfile", "-STA", "-Command", script.as_str()];
-    let output = env.run(&arguments, None, POWERSHELL_IMAGE_TIMEOUT)?;
+    let output = run_image(env, &arguments, POWERSHELL_IMAGE_TIMEOUT)?;
     if !output.success {
         return Ok(None);
     }
@@ -326,7 +383,7 @@ fn windows_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> 
     if size == 0 {
         return Ok(None);
     }
-    let data = std::fs::read(&path).map_err(|error| error.to_string())?;
+    let data = std::fs::read(&path).map_err(|error| ClipboardError(error.to_string()))?;
     Ok(non_empty(data))
 }
 
@@ -360,8 +417,8 @@ pub fn ps_single_quoted(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-fn darwin_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
-    let temporary = TempDir::create().map_err(|error| error.to_string())?;
+fn darwin_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, ClipboardError> {
+    let temporary = TempDir::create().map_err(|error| ClipboardError(error.to_string()))?;
     for (class, name) in [("PNGf", "clip.png"), ("TIFF", "clip.tiff")] {
         let path = temporary.path.join(name);
         // Upstream writes the clipboard through `osascript` because the clipboard class is only reachable from
@@ -371,7 +428,7 @@ fn darwin_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
              try\nwrite (the clipboard as \u{ab}class {class}\u{bb}) to f\nend try\nclose access f",
             path.display()
         );
-        env.run(&["osascript", "-e", &script], None, IMAGE_TIMEOUT)?;
+        run_image(env, &["osascript", "-e", &script], IMAGE_TIMEOUT)?;
         let size = std::fs::metadata(&path).map(|metadata| metadata.len()).unwrap_or(0);
         if size == 0 {
             continue;
@@ -388,12 +445,12 @@ fn darwin_image(env: &mut dyn ClipboardEnv) -> Result<Option<Vec<u8>>, String> {
                 "--out",
                 &png.to_string_lossy(),
             ];
-            env.run(&arguments, None, SIPS_TIMEOUT)?;
+            run_image(env, &arguments, SIPS_TIMEOUT)?;
             png
         } else {
             path
         };
-        let data = std::fs::read(&path).map_err(|error| error.to_string())?;
+        let data = std::fs::read(&path).map_err(|error| ClipboardError(error.to_string()))?;
         return Ok(non_empty(data));
     }
     Ok(None)

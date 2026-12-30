@@ -25,8 +25,7 @@ interface ViewState {
   waiting: any[];
   images: any[];
   turnStart: number;
-  label: string;
-  workDescription: string;
+  phase: string;
   filter: string;
   editing: any;
   popupItems: any[];

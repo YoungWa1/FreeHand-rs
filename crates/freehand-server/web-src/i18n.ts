@@ -334,6 +334,8 @@
     "Copy diagnostics": "复制诊断信息",
     "Copy image": "复制图片",
     "Copy its path": "复制路径",
+    "Link copied": "链接已复制",
+    "Copy link address": "复制链接地址",
     "Copy path": "复制路径",
     "Copy reply": "复制回复",
     "Copy saved": "副本已保存",
@@ -1193,6 +1195,7 @@
     "Theme, type and spacing. The theme follows you to every window.": "主题、文字与间距。主题会同步到每个窗口。",
     "There is no session yet": "还没有会话",
     "Thinking": "思考强度",
+    "Thinking (status)": "思考中",
     "This browser cannot show notifications.": "这个浏览器无法显示通知。",
     "This connection lists no models.": "该连接没有提供模型列表。",
     "This conversation and new ones": "当前会话及新会话",
@@ -1337,6 +1340,7 @@
     "Wrap diff lines": "差异自动换行",
     "Wrap long lines": "长行换行",
     "Write a skill": "编写技能",
+    "Writing": "正在回复",
     "Writing a reply": "正在写回复",
     "Yes, I trust this folder": "是，我信任这个文件夹",
     "Yesterday": "昨天",
@@ -1600,9 +1604,6 @@
     "Remove worktree?": "移除工作树？",
     "Remove skill?": "移除技能？",
     "restored": "已恢复",
-    "Conversation context": "对话上下文",
-    "Sent when a conversation starts and at the front of each later turn.": "在对话开始时发送，并在之后每一轮的开头发送。",
-    "Anything the model should keep in mind…": "希望模型始终记住的内容…",
   };
 
   // Local patch additions and kept Simplified Chinese wording (docs/18 L-68; FreeHand-rs brand name L-69).
@@ -1678,7 +1679,6 @@
     "Project ready. Start a new conversation there; the original conversation history is preserved.": "项目已就绪。可在其中新建会话；原会话历史会保留。",
     "Resolve conflicting files in your editor, then stage.": "请在编辑器中解决冲突文件，然后暂存。",
     "Git uses its own credentials. Do not put passwords in remote URLs.": "Git 使用它自己的凭据。不要在远程 URL 中写入密码。",
-    "Thinking": "思考",
     "FreeHand-rs's server cannot be reached. Is `freehand web` still running? What you typed is kept.": "无法连接 FreeHand-rs 服务。`freehand web` 还在运行吗？你输入的内容已保留。",
     "This page is from a server that has since restarted. Open the address `freehand web` printed (running it again prints it); what you typed is kept.": "此页面来自一个已经重启过的服务。请打开 `freehand web` 打印的地址（重新运行会再次打印）；你输入的内容已保留。",
     "This conversation has no asset ticket; reopen it.": "此会话没有资源票据，请重新打开。",
@@ -2124,7 +2124,9 @@
       const english = reverseSource(source);
       if (english !== null) source = english;
     }
-    const value = source === null ? null : translate(source);
+    // The settings label “Thinking” names an effort level; the same word in a live row names an action.
+    const value = messages && source === "Thinking" && node.parentElement?.classList?.contains("shimmer")
+      ? messages["Thinking (status)"] : source === null ? null : translate(source);
     if (source !== value) {
       if (!saved) originals.set(node, {});
       originals.get(node)[key] = { source, value };
@@ -2139,7 +2141,7 @@
     + ".file-name,.commit-row,.palette-option,#title,.terminal-screen,.d-body,.diagnostic,.model-status,"
     + "#next-question-text,.raw,.receipt .said:not(.builtin),.row .name,.proj-head .name,.name,.row .meta,"
     + ".pop .sub,.welcome b,#crumb,.file-card-name,.sent-file-name";
-  const roots = ".code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
+  const roots = ".web-ref,.code-tools,#side,#head,#drawer,#dialog,dialog,.pop,#findbar,#dock,#notice,#toasts,.termdock,"
     + "#log .welcome,#log details.work > summary,#log .turn > summary,#log .step.asked > summary,"
     + "#log .step > summary > .status,#log .retry-status,"
     + "#log .note,#log .asked-skipped,"
@@ -2153,11 +2155,11 @@
       const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
       while (walker.nextNode()) {
         const node = walker.currentNode;
-        if (node.parentElement?.closest(excluded) && !node.parentElement.closest(".code-tools")) continue;
+        if (node.parentElement?.closest(excluded) && !node.parentElement.closest(".code-tools,.web-copy")) continue;
         localize(node, "text", node.nodeValue);
       }
       for (const node of root.querySelectorAll("[placeholder],[aria-label],[title]")) {
-        if (node.closest(excluded) && !node.closest(".code-tools")) continue;
+        if (node.closest(excluded) && !node.closest(".code-tools,.web-copy")) continue;
         for (const key of ["placeholder", "aria-label", "title"]) {
           if (key === "title" && node.matches("#sessions .row, .proj-head")) continue;
           localize(node, key, node.getAttribute(key));

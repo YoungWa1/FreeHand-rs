@@ -141,19 +141,4 @@ mod tests {
         assert!(records[1]["commit"].is_null());
         let _ = std::fs::remove_dir_all(&dir);
     }
-
-    #[test]
-    fn custom_context_is_put_in_front_of_a_resumed_message() {
-        let dir = std::env::temp_dir().join(format!("fh-headless-ctx-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("config.json"), "{\"custom_context\": \"Be concise.\"}\n").unwrap();
-        // `session.custom_context_block`: the setting as the block, trimmed.
-        let settings = freehand_session::settings::load_settings_under(&dir);
-        assert_eq!(
-            freehand_session::skills::custom_context_block(&settings),
-            "<custom_context>\nBe concise.\n</custom_context>\n\n"
-        );
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 }

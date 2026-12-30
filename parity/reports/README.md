@@ -2,7 +2,9 @@
 
 本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-30）如下**。
 
-> **0.2.1 重录已完成（2026-12-30）**：`parity/reports/parity-0.2.1-2026-12-30.json` 为最新报告（上游 0.2.1 / tree `39d18259fe87ff09…`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 为工作树 0.2.1 debug `freehand.exe` 的 SHA-256）。`parity/baselines` 的 124 条均已按 0.2.1 重录（`source.lock.version=0.2.1`）。`A-M9-06` 恢复 auto-pass，验收汇总 46 实判 / 73 existence / 0 manual / 0 auto-fail。
+> **0.2.2 重录已完成（2026-12-30）**：`parity/reports/parity-0.2.2-2026-12-30.json` 为最新报告（上游 0.2.2 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 为工作树 0.2.2 debug `freehand.exe` 的 SHA-256）。`parity/baselines` 124 条均已按 0.2.2 重录（`source.lock.version=0.2.2`）。`parity/guard/manifest.json` 重录（recorded 217 文件）。`A-M9-06` 恢复 auto-pass，验收汇总 90 实判 / 29 manual / 0 auto-fail。
+
+> **0.2.1 重录已完成（2026-12-30，现为 0.2.2 锁之前的上一版报告）**：`parity/reports/parity-0.2.1-2026-12-30.json` 为最新报告（上游 0.2.1 / tree `39d18259fe87ff09…`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 为工作树 0.2.1 debug `freehand.exe` 的 SHA-256）。`parity/baselines` 的 124 条均已按 0.2.1 重录（`source.lock.version=0.2.1`）。`A-M9-06` 恢复 auto-pass，验收汇总 46 实判 / 73 existence / 0 manual / 0 auto-fail。
 >
 > **0.2.0 重录已完成（2026-12-28）**：`parity/reports/parity-0.2.0-2026-12-28.json`（上游 0.2.0 / tree `324c0af983edcd77…`，124/124）作为历史记录保留。重录环境与归一化见下方「0.2.0 重录环境与归一化（2026-12-28）」。
 
@@ -13,11 +15,18 @@
 | `parity-0.1.3-2026-12-08.json`、`parity-0.1.3-2026-12-09.json` | 0.1.3 | 历史（124/124 通过） |
 | `parity-0.1.4-2026-12-09.json`、`parity-0.1.4-2026-12-11.json` | 0.1.4 | 历史 |
 | `parity-0.1.5-2026-12-11.json` | 0.1.5 | 历史（缺可校验来源字段） |
-| **`parity-0.2.1-2026-12-30.json`** | **0.2.1** | **最新；Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；含 `generated_at`、`upstream.version=0.2.1`、`upstream.tree_sha256`（与 `UPSTREAM.lock` 一致）、`source_digest`（工作树 debug 二进制 SHA256）** |
+| **`parity-0.2.2-2026-12-30.json`** | **0.2.2** | **最新；Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；来源字段与 0.2.2 锁一致** |
+| `parity-0.2.1-2026-12-30.json` | 0.2.1 | 上一版最新（Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；与 0.2.2 锁不匹配，`A-M9-06` 暂用它之外的 0.2.2 报告） |
 | `parity-0.2.0-2026-12-28.json` | 0.2.0 | 历史（124/124；来源与 0.2.1 锁不匹配后由 0.2.1 报告取代） |
 | `parity-0.1.6-2026-12-21.json` | 0.1.6 | 历史（124/124 通过） |
 
-`parity/baselines` 的 124 条 `record.json` 均已按 `UPSTREAM.lock` 0.2.1 重录（`source.lock.version=0.2.1`）。
+`parity/baselines` 的 124 条 `record.json` 当前仍是 0.2.1 重录（`source.lock.version=0.2.1`）；**0.2.2 重录待办**：按下方同一台架与归一化，用 `FreeHand-0.2.2` 重录 124 条基线与 `parity-0.2.2-2026-12-30.json`，再 `freehand-gates guard --record`。
+
+## 0.2.2 重录待办（2026-12-30）
+
+- 上游：`E:\Agent\FreeHand\FreeHand-0.2.2`（`UPSTREAM.lock` 0.2.2 / 62 文件 / 29,785 行 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`）；解释器沿用 Python 3.13.9（`E:\Agent\FreeHand\.venv\Scripts\python.exe`）。
+- 台架与归一化沿用下方 0.2.1 说明（`d7c65f9` 恢复、TMP 可写、产品名/locale 补丁、`context_prompt`、`opencode-go`、CSP、随机快照 commit id、crash seed 落盘等待）；0.2.2 移除了 `custom_context`、新增 `keys.answer` 等配置面变化，重录时按需增删归一化并记录。
+- 产出：`parity/reports/parity-0.2.2-2026-12-30.json`（`upstream.version=0.2.2`、`upstream.tree_sha256=1f4a9ef5…`、`generated_at`、`source_digest`），`parity/baselines` 124 条 `source.lock.version=0.2.2`，`cargo run -p freehand-gates -- guard --record`；完成后 `A-M9-06` 恢复 auto-pass，并同步 `docs/11`/`docs/25`/`docs/README.md`/`README.md` 的验收与差分口径。
 
 ## 0.2.1 重录环境与归一化（2026-12-30）
 

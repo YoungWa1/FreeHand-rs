@@ -226,9 +226,10 @@
   }
   // A gateway routes different brands of models. Its own mark stays the same when the model changes.
   const connectionService = (p: any, presets: any) => p.config?.gateway ? null
-    : presets.find((x: any) => x.id === p.preset || x.name === p.name)
+    : presets.find((x: any) => x.id === p.preset)
+      // Names are editable, including on unfinished connections that Add connection may reuse.
       || presets.find((x: any) => x.id !== "custom" && (x.config.api_base || "") === (p.config?.api_base || "")
-        && x.config.provider === p.config?.provider
+        && x.config.provider === (p.config?.provider || "openai-responses")
         && (x.config.auth === "chatgpt") === (p.config?.auth === "chatgpt"));
   const connectionMark = (p: any, presets: any) => {
     const name = p.name || "";
@@ -717,7 +718,7 @@
           for (const f of data.files) {
             const check = el("input"); check.type = "checkbox"; check.setAttribute("aria-label", `Select ${f.path}`);
             check.addEventListener("change", () => {
-              if (check.checked) chosen.add(f.path); else chosen.delete(f.path);
+              if (check.checked) chosen.add(f); else chosen.delete(f);
               selection.hidden = !chosen.size;
             });
             const name = button("", () => show(f, false), "file-name");
@@ -747,14 +748,20 @@
           message.input.placeholder = "Commit message";
           message.input.value = commitDrafts.get(data.root) || "";
           message.input.addEventListener("input", () => commitDrafts.set(data.root, message.input.value));
-          const selectedPaths = () => {
+          const selectedPaths = (action: any) => {
             if (!chosen.size) throw new Error("Select files first.");
-            return [...chosen];
+            const paths: any[] = [];
+            for (const file of chosen as Set<any>) {
+              // Restoring just the destination leaves the old path's deletion staged.
+              if (action === "unstage" && file.index === "R") paths.push(file.from);
+              paths.push(file.path);
+            }
+            return paths;
           };
-          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths() })),
-            button("Unstage", () => op("unstage", { paths: selectedPaths() })),
+          selection.append(button("Stage selected", () => op("stage", { paths: selectedPaths("stage") })),
+            button("Unstage", () => op("unstage", { paths: selectedPaths("unstage") })),
             button("Discard unstaged…", async () => {
-              const paths = selectedPaths();
+              const paths = selectedPaths("discard");
               if (await danger("Discard unstaged changes?", paths.join("\n"), "Discard"))
                 await op("discard", { paths, confirm: true });
             }, "danger"));
@@ -901,11 +908,23 @@
       // Cards are kept by conversation and changed in place as the list is fetched again, so a clock keeps
       // running, a button pressed keeps its state, and a card that leaves the tab folds away instead of vanishing.
       let filter = "running", first = true, items: any[] = [];
+      const pageSize = 50;
+      let limit = pageSize;
       const cards = new Map(), list = el("div", "act-list"), tabs = el("div", "wb-tabs act-tabs");
       const bar = el("div", "act-bar"), all = el("button", "btn act-all", tr("Mark all reviewed"));
+      const more = button(tr("More…"), () => {
+        const matches = items.filter((tests as any)[filter]);
+        for (const s of matches.slice(limit, limit + pageSize)) {
+          const card = make(s);
+          cards.set(s.id, card);
+          fill(card, s);
+          list.append(card);
+        }
+        limit += pageSize;
+        more.hidden = matches.length <= limit;
+      }, "act-more");
       all.type = "button";
       bar.append(tabs, all);
-      body.replaceChildren(bar, list);
       const reviewedAt = (s: any) => (s.id in seen ? seen[s.id] : s.seen || 0);
       const unread = (s: any) => !s.busy && s.updated > reviewedAt(s) + 1;
       const failed = (s: any) => !s.busy && ["error", "failed", "interrupted"].includes(s.status);
@@ -925,9 +944,8 @@
           : `${Math.floor(t / 3600)}:${pad(Math.floor(t / 60) % 60)}:${pad(t % 60)}`;
       };
       const doingText = (d: any) => !d ? tr("Working in another window")
-        : ({ thinking: tr("Working"), writing: tr("Writing a reply"),
-          retrying: tr("Retrying…"), compacting: tr("Compacting the context…"),
-          tool: tr("Using $1…", d.text) } as any)[d.kind] || d.text || tr("Working…");
+        : ({ thinking: "Thinking", writing: tr("Writing"),
+          retrying: tr("Retrying…"), compacting: tr("Compacting the context…") } as any)[d.kind] || tr("Working");
       const statusText = (s: any) => ({ replied: tr("Done"), error: tr("Failed"),
         failed: tr("Failed"), interrupted: tr("Interrupted") } as any)[s.status]
         || (s.status ? s.status.replace(/_/g, " ") : tr("Idle"));
@@ -945,12 +963,12 @@
         for (const id of ids) if (cards.get(id) && !(tests as any)[filter](items.find((s) => s.id === id) || {})) {
           leave(cards.get(id)); cards.delete(id);
         }
-        drawTabs();
+        draw();
         toast(ids.length === 1 ? tr("Marked as reviewed")
           : tr("$1 marked as reviewed", ids.length), [tr("Undo"), () => {
           for (const [id, at] of before) unmarkSeen(id, at);
           drawSessions();
-          load().catch(() => {});
+          draw();
         }]);
       };
       const make = (s: any) => {
@@ -1017,13 +1035,10 @@
           const count = s.question_count === 1 ? tr("1 question") : tr("$1 questions", s.question_count);
           side.replaceChildren(count, icon("chev"));
         } else if (s.busy) {
-          // what the conversation's own live line says: its latest step's description, kept while the model
-          // thinks between steps; a command only when its step has none, as the conversation shows it
-          const d = s.doing, raw = d?.kind === "command" && !d.label;
-          now.className = "act-now" + (raw ? " cmd" : "");
-          now.replaceChildren(...(raw ? [icon("prompt"), el("code", "", d.text)]
-            : [el("span", "shimmer", d?.label || doingText(d))]));
-          now.title = raw ? d.text : d?.label || "";
+          const label = s.doing?.label;
+          now.className = "act-now";
+          now.replaceChildren(el("span", label ? "shimmer model-status" : "shimmer", label || doingText(s.doing)));
+          now.title = label || "";
           card.dataset.since = String(s.since || s.updated);
           side.replaceChildren(el("span", "act-clock", clock(Number(card.dataset.since))));
         } else {
@@ -1061,11 +1076,14 @@
         if (first || (filter === "answers" && !answers)) {
           filter = answers ? "answers" : !items.some(tests.running) && items.some(unread) ? "unread" : "running";
         }
+        if (first) body.replaceChildren(bar, list, more);
         first = false;
         draw();
       };
       const draw = () => {
-        const shown = items.filter((tests as any)[filter]);
+        const matches = items.filter((tests as any)[filter]);
+        const shown = matches.slice(0, limit);
+        more.hidden = matches.length <= limit;
         const ids = new Set(shown.map((s) => s.id));
         for (const [id, card] of cards) if (!ids.has(id)) { leave(card); cards.delete(id); }
         let at = null;                                  // in the order of the list, new ones in their place
@@ -1089,19 +1107,38 @@
         tab.addEventListener("click", () => {
           if (filter === key) return;
           filter = key;
+          limit = pageSize;
           for (const card of cards.values()) card.remove();
           cards.clear();
           list.replaceChildren();
-          load().catch(() => {});
+          draw();
         });
         tabs.append(tab);
       }
       all.addEventListener("click", () => review(items.filter((tests as any)[filter]).map((s) => s.id)));
+      // The sidebar already knows about live work. Don't hold it back while other windows and history load.
+      const known = new Map();
+      for (const s of activityRows(view.overview)) {
+        const busy = rowBusy(s), question_count = liveRow(s) ? view.state.questions?.length : s.question_count;
+        if (busy || question_count) known.set(s.id, { ...s, busy, question_count });
+      }
+      if (known.size) {
+        const preview = el("div", "act-list");
+        const rows = [...known.values()];
+        filter = rows.some(tests.answers) ? "answers" : "running";
+        for (const s of rows.filter((tests as any)[filter]).slice(0, pageSize)) {
+          const card = make(s);
+          fill(card, { ...s, since: s.asked, doing: { kind: "working" } });
+          preview.append(card);
+        }
+        body.prepend(preview);
+      }
       await load();
       if (!active(body)) return;
       // A sidebar review changes local state; don't wait for the next server poll to reflect it here.
       addEventListener("freehand-read-change", draw);
-      let tick = 0;
+      const problem = text("", "wb-error");
+      let tick = 0, refreshing = false;
       const timer = setInterval(() => {
         if (!active(body)) {
           removeEventListener("freehand-read-change", draw);
@@ -1112,7 +1149,14 @@
           const clockNode = card.querySelector(".act-clock");
           if (clockNode) clockNode.textContent = clock(Number(card.dataset.since));
         }
-        if (++tick % 3 === 0) load().catch(() => {});
+        if (++tick % 3 === 0 && !refreshing) {
+          refreshing = true;
+          load().then(() => problem.remove()).catch((error: any) => {
+            if (!active(body)) return;
+            problem.textContent = error.message;
+            bar.after(problem);
+          }).finally(() => { refreshing = false; });
+        }
       }, 1000);
     },
     async workspaces(body: any) {
@@ -1383,6 +1427,7 @@
       let data = await request("connections");
       if (!active(body)) return;
       body.classList.add("models-simple");
+      let signInVersion = 0;
       const ordered = [...data.presets.filter((p: any) => p.id === "chatgpt"),
         ...data.presets.filter((p: any) => !["chatgpt", "custom", "ollama", "lmstudio"].includes(p.id)),
         ...["ollama", "lmstudio", "custom"].map((id) => data.presets.find((p: any) => p.id === id)).filter(Boolean)];
@@ -1451,14 +1496,19 @@
       const state = (p: any) => p.credential?.ready ? ["ok", tr("Ready")]
         : signs(p) || p.config.auth === "google" ? ["warn", tr("Needs you to sign in")]
           : ["warn", tr("Needs an API key")];
-      const save = async (p: any, change: any, key = null) => {
-        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
-        await (loadOverview as any)();
+      const refreshConnections = async () => {
+        await loadOverview();
         if (!view.session) { view.models = null; drawModel(); }
         data = await request("connections");
         if (active(body)) draw();
       };
+      const save = async (p: any, change: any, key = null) => {
+        await post("connection", { id: p.id, name: p.name, config: { ...p.config, ...change }, key });
+        await refreshConnections();
+      };
       const draw = () => {
+        // Cancel and Other services replace the form without closing the Settings panel.
+        signInVersion++;
         const current = data.items.find((p: any) => p.id === data.active);
         if ((modelsView as any).open === undefined) {
           const first = current?.credential?.ready ? null : (current || null);
@@ -1550,14 +1600,12 @@
             return sub("GitHub Copilot", p.credential?.ready
               ? tr("Signed in with your Copilot subscription.")
               : tr("Requires the optional official SDK; uses your Copilot subscription."),
-            button(tr("Sign in with GitHub"), () => signIn(() => request("connections")
-              .then((d: any) => { data = d; if (active(body)) draw(); }), "copilot"), "ink"));
+            button(tr("Sign in with GitHub"), () => signIn(refreshConnections, "copilot"), "ink"));
           }
           if (signs(p)) {
             if (p.credential?.ready) return sub(tr("ChatGPT"), tr("Signed in with your ChatGPT plan."));
             return sub(tr("ChatGPT"), tr("Sign in with your ChatGPT plan to use it."),
-              button(tr("Sign in with ChatGPT"),
-              () => signIn(() => request("connections").then((d: any) => { data = d; if (active(body)) draw(); })), "ink"));
+              button(tr("Sign in with ChatGPT"), () => signIn(refreshConnections), "ink"));
           }
           // Vertex AI: Google's own tools keep the sign-in; there is no key to paste here
           if (p.config.auth === "google") return sub(tr("Google Cloud sign-in"),
@@ -1963,7 +2011,7 @@
           // made the default once a model is chosen from what it lists
           const later = asDefault && !config.model && ["ollama", "lmstudio", "custom"].includes(preset.id);
           const result = await post("connection", unfinished
-            ? { id: unfinished.id, name: unfinished.name, config: { ...unfinished.config, ...config },
+            ? { id: unfinished.id, name: unfinished.name, config: unfinished.config, preset: config,
               key: key.value.trim() || null, default: asDefault && !later }
             : { name: unique(named.value.trim() || name || "Custom"), config, key: key.value.trim() || null,
               default: asDefault && !later });
@@ -1991,17 +2039,24 @@
       };
       // SDK startup can take time on first use; keep polling until the device code is ready.
       const signIn = async (then: any, service = "chatgpt", agreed = false) => {
+        // The action may be at the bottom of a scrolled page. Reveal each new message without moving focus.
+        const reveal = (node: any) => { if (active(node)) node.scrollIntoView({ block: "nearest" }); };
         let signin: any;
+        const version = ++signInVersion;
+        const current = () => version === signInVersion && active(body);
         body.querySelector(".signin-notice")?.remove();       // one failure shown, however often it is tried
         try {
           ({ signin } = await api("/api/login", agreed ? { service, allow_plaintext: true } : { service }));
         } catch (error) {
+          if (!current()) return;
           const notice = el("div", "card signin-notice", "");
           notice.append(text((error as any).message, "wb-error"));
           notice.setAttribute("role", "alert");
-          if (active(body)) body.prepend(notice);
+          body.prepend(notice);
+          reveal(notice);
           return;
         }
+        if (!current()) return;
         if (signin?.consent) {
           // Copilot's runtime runs with its keychain off: the person agrees to a credential file before any device
           // code is issued, instead of authorizing on GitHub and being refused afterwards.
@@ -2009,18 +2064,25 @@
             tr("FreeHand-rs runs the official Copilot runtime with its system keychain turned off, so your "
                 + "GitHub sign-in is kept in a file under $1 instead of the keychain.", signin.consent));
           ask.setAttribute("role", "group");
-          ask.append(actions("", button(tr("Cancel"), () => ask.remove()),
-            button(tr("Continue"), () => { ask.remove(); return signIn(then, service, true); }, "ink")));
-          body.querySelector(".signin-consent")?.remove();
-          body.prepend(ask);
+          // Keep the original button busy through consent and the device flow. A second poller for the
+          // same SDK login would otherwise run the connection callback twice.
+          const accepted = await new Promise<boolean>((resolve) => {
+            ask.append(actions("", button(tr("Cancel"), () => resolve(false)),
+              button(tr("Continue"), () => resolve(true), "ink")));
+            body.querySelector(".signin-consent")?.remove();
+            body.prepend(ask);
+          });
+          ask.remove();
+          if (accepted && active(body)) return signIn(then, service, true);
           return;
         }
         let opened = false;
         const notice = el("div", "card signin-notice", tr("Starting sign-in…"));
         notice.setAttribute("role", "status");
         body.prepend(notice);
+        reveal(notice);
         try {
-          for (let i = 0; i < 400 && active(body); i++) {
+          for (let i = 0; i < 400 && current(); i++) {
             if (signin?.error) throw new Error(signin.error);
             if (signin?.url && !opened) {
               opened = true;
@@ -2030,16 +2092,24 @@
               notice.replaceChildren(text(signin.code
                 ? tr("Enter code $1 on GitHub.", signin.code)
                 : tr("Finish signing in in your browser.")), link);
+              reveal(notice);
             }
             if (signin?.done) { await then(); notice.remove(); return; }
             await new Promise((r) => setTimeout(r, 1500));
+            if (!current()) return;
             const next = await api(withCwd("/api/settings")).catch(() => null);
+            // Settings reports the latest sign-in across services. An untagged result belongs to ChatGPT.
+            if (next?.signin && (next.signin.service ?? "chatgpt") !== service) {
+              notice.remove();
+              return;
+            }
             if (next?.signin) signin = next.signin;
           }
-          if (active(body)) throw new Error(tr("Sign-in timed out. Try again."));
+          if (current()) throw new Error(tr("Sign-in timed out. Try again."));
         } catch (error) {
-          if (active(body)) notice.replaceChildren(text((error as any).message, "wb-error"));
+          if (current()) notice.replaceChildren(text((error as any).message, "wb-error"));
           notice.setAttribute("role", "alert");
+          reveal(notice);
         }
       };
       draw();

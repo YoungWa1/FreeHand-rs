@@ -239,3 +239,42 @@ fn push_plan_names_the_tracked_remote_branch() {
     let error = flow::push_plan(&cwd, Some(&json!("--set-upstream"))).expect_err("option-looking remote");
     assert_eq!(error.message, "Invalid remote name.");
 }
+
+#[test]
+fn a_branch_started_from_origin_main_is_not_pushed_onto_main() {
+    for (push_default, into) in [(None, "feature"), (Some("upstream"), "main")] {
+        let scratch = Scratch::new("push-track-main");
+        let cwd = scratch.dir("work");
+        repo(&cwd);
+        let remote = scratch.dir("remote.git");
+        git(&remote, &["init", "-q", "--bare"]);
+        git(&cwd, &["remote", "add", "origin", &remote.to_string_lossy()]);
+        git(&cwd, &["push", "-q", "origin", "main"]);
+        git(&cwd, &["fetch", "-q", "origin"]);
+        git(&cwd, &["switch", "-q", "-c", "feature", "--track", "origin/main"]);
+        if let Some(push_default) = push_default {
+            git(&cwd, &["config", "push.default", push_default]);
+        }
+        fs::write(cwd.join("a.txt"), "two\n").expect("change");
+        git(&cwd, &["commit", "-q", "-am", "feature work"]);
+        let shown = flow::summary(&cwd, false).expect("summary")["push_to"]
+            .as_str()
+            .expect("push_to")
+            .to_string();
+        assert_eq!(shown, format!("origin/{into}"));
+        let (branch, remote_name, target, track) = flow::push_plan(&cwd, None).expect("plan");
+        assert_eq!(
+            (branch.as_str(), remote_name.as_str(), target.as_str(), track),
+            ("feature", "origin", into, into == "feature")
+        );
+        flow::push_with(&cwd, None, Some(&json!(shown))).expect("push");
+        assert_eq!(git(&remote, &["log", "-1", "--format=%s", into]).trim(), "feature work");
+        assert_eq!(
+            git(&cwd, &["rev-parse", "--abbrev-ref", "@{upstream}"]).trim(),
+            format!("origin/{into}")
+        );
+        if into == "feature" {
+            assert_eq!(git(&remote, &["log", "-1", "--format=%s", "main"]).trim(), "initial");
+        }
+    }
+}

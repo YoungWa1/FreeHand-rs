@@ -318,6 +318,10 @@ pub fn status_rows(root: &Path, names: &[String]) -> Result<Vec<Value>, ActionEr
 
 /// `workbench.push_target`: `(remote, remote ref)` a push of `branch` that has an upstream goes to. `None` without
 /// an upstream.
+///
+/// The remote branch is the tracked one only when it lives on the upstream's remote and has this branch's own name
+/// (or `push.default` says to push to the upstream); a branch started from `origin/main` tracks `main`, and must not
+/// be pushed onto it.
 pub fn push_target(
     root: &Path,
     branch: &str,
@@ -350,10 +354,13 @@ pub fn push_target(
         upstream_remote.clone()
     };
     let merge = config(&format!("branch.{branch}.merge"));
-    let reference = if remote == upstream_remote && merge.starts_with("refs/heads/") {
+    let own = format!("refs/heads/{branch}");
+    let tracked = remote == upstream_remote && merge.starts_with("refs/heads/");
+    let push_default = config("push.default");
+    let reference = if tracked && (merge == own || matches!(push_default.as_str(), "upstream" | "tracking")) {
         merge
     } else {
-        format!("refs/heads/{branch}")
+        own
     };
     Ok(Some((remote, reference)))
 }

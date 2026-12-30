@@ -705,6 +705,7 @@ fn build_client(timeout: Duration) -> reqwest::Client {
     // header that this port cannot suppress without replacing the HTTP stack. Everything else about the header
     // set matches upstream; `tests/replay.rs` records the artifact as transport-owned.
     reqwest::Client::builder()
+        .min_tls_version(reqwest::tls::Version::TLS_1_2)
         .connect_timeout(timeout)
         .read_timeout(timeout)
         // 0.1.6: only the configured endpoint may receive the API request and its headers; a 3xx is reported.

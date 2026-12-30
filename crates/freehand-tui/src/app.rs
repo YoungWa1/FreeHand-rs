@@ -36,8 +36,10 @@ use crate::layout::{FooterState, Hint, Layout, Slam, SLAM_FPS};
 use crate::log::LogState;
 use crate::render::{fit, Renderer};
 
+mod links;
 mod questions;
-pub use questions::Answering;
+use questions::AnswerMemory;
+pub use questions::{answer_key_label, parse_answer_key, Answering, TYPING_PAUSE};
 
 /// What the screen says while a turn runs (`ui.py`'s summary line before there is one).
 pub const RUNNING: &str = " ├─ Running …";
@@ -119,6 +121,21 @@ pub trait Turn {
     /// sentence for both because upstream does. The bytes travel with the token so the message can carry them.
     fn paste_image(&mut self) -> Option<Image> {
         None
+    }
+    /// `ui.Interactive.paste_image`: Ctrl-V (`pasted=false`) or a paste that brought no text (`pasted=true`), with
+    /// the reason the clipboard could not be read kept separate from an empty one (0.2.2). The default keeps a
+    /// driver's old `paste_image`.
+    fn paste_image_result(&mut self, pasted: bool) -> Result<Option<Image>, String> {
+        let _ = pasted;
+        Ok(self.paste_image())
+    }
+    /// Hand a web link to the desktop's browser (`ui.Interactive.on_link`, 0.2.2); false where there is none.
+    fn open_url(&mut self, url: &str) -> bool {
+        crate::link::open_url(url)
+    }
+    /// Copy text for a link that has no browser to open in (`ui.Interactive.on_link`, 0.2.2).
+    fn copy_text(&mut self, text: &str) {
+        crate::clipboard::set_text(text);
     }
     /// `!command` (`ui.Interactive.command`): run it in the person's shell and stream its output through the same
     /// `tool_start`/`tool_output`/`tool_end` path a bash tool uses.
@@ -221,10 +238,22 @@ pub struct App {
     /// The `request_user_input` box the runtime asks its questions through (`ui.Interactive.question_boxes`), when
     /// the driver installed one. The interface reads its pending list and answers through it.
     pub questions: Option<Arc<freehand_agent::questions::Questions>>,
-    /// The pending question being answered, once F2 opened its answer box (`tui.InputArea.question`).
+    /// The pending question being answered, once the answer key opened its dialog (`tui.InputArea.question`).
     pub answering: Option<Answering>,
-    /// Drafts typed in the answer box, kept while the panel is closed (`tui.InputArea.answers_for` / `answers` / `at`).
-    pub(super) answer_memory: Option<(String, Vec<String>, usize)>,
+    /// Drafts, focus and review row kept while the dialog is closed (`tui.InputArea.answers_for` / `answers` / `at`).
+    pub(super) answer_memory: Option<AnswerMemory>,
+    /// The request the person left for the draft; it stays on its card and does not open by itself (`left`, 0.2.2).
+    pub(super) question_left: Option<String>,
+    /// When the message draft last changed to something non-empty; a question waits for `TYPING_PAUSE` (`typed_at`).
+    pub(super) typed_at: Option<Instant>,
+    /// The key that opens a pending question and returns from it (`keys.answer`, default F2).
+    pub answer_key: crate::input::Key,
+    /// Click targets of the question card, in frame coordinates, from the last `frame`.
+    pub(super) question_hits: Vec<questions::QuestionHit>,
+    /// Rows of the last frame that hold the question card (`question_click`).
+    pub(super) question_area: Option<(usize, usize)>,
+    /// Whether the terminal says it draws the palette as it is (`style.true_colour`); chooses the link colour.
+    pub true_colour: bool,
     /// Messages the question box handed back (`ui.Interactive.send_answer`), drained on the UI thread.
     pub(super) answer_outbox: Option<Arc<Mutex<VecDeque<String>>>>,
     /// Images pasted into the input, in the order their `[Image #n]` tokens were inserted (`ui.Interactive.select`).
@@ -327,6 +356,12 @@ impl App {
             questions: None,
             answering: None,
             answer_memory: None,
+            question_left: None,
+            typed_at: None,
+            answer_key: crate::input::Key::new("f2"),
+            question_hits: Vec::new(),
+            question_area: None,
+            true_colour: crate::theme::true_colour(),
             answer_outbox: None,
             images: Vec::new(),
             pastes: std::collections::BTreeMap::new(),
@@ -366,6 +401,40 @@ impl App {
     /// no background probe is still readable.
     pub fn set_color(&mut self, name: &str) {
         self.log_color = crate::theme::palette(name);
+    }
+
+    /// Whether links use the true-colour palette value (`style.true_colour`); tests pin it for deterministic bytes.
+    pub fn set_true_colour(&mut self, on: bool) {
+        self.true_colour = on;
+    }
+
+    /// `ui.Interactive.make_prompt` (0.2.2): the answer key from `keys.answer`, F2 when absent or unusable. An
+    /// unusable setting is said once, so a key that seems to do nothing is explained.
+    pub fn set_answer_key_from_settings(&mut self, settings: &Value) {
+        let keys = settings.get("keys").and_then(Value::as_object);
+        let configured = keys.and_then(|keys| keys.get("answer"));
+        if keys.and_then(|keys| keys.get("answer")).is_none() {
+            self.answer_key = crate::input::Key::new("f2");
+            return;
+        }
+        match questions::parse_answer_key(configured) {
+            Some(key) => self.answer_key = key,
+            None => {
+                self.answer_key = crate::input::Key::new("f2");
+                self.flash(
+                    "\"keys\": {\"answer\": …} in the config is not a function key or Ctrl with a letter: F2 answers",
+                );
+            }
+        }
+    }
+
+    /// Remember when the draft last changed to something, so a question waits for a pause in the typing (0.2.2).
+    fn input_changed(&mut self) {
+        self.typed_at = if self.input.is_empty() {
+            None
+        } else {
+            Some(Instant::now())
+        };
     }
 
     /// Draw a run of log lines: plain for non-code lines by their role, [`crate::theme::highlight`] between fences and
@@ -411,6 +480,8 @@ impl App {
             mode: self.mode,
             modal: self.asking.is_some(),
             answering: self.answering.is_some(),
+            question_pending: !self.pending_questions().is_empty(),
+            answer_key: Some(self.answer_key.clone()),
         }
     }
 
@@ -450,6 +521,10 @@ impl App {
         // The questions belong to the session that was open: a switch leaves its answer box behind.
         self.answering = None;
         self.answer_memory = None;
+        self.question_left = None;
+        self.question_hits.clear();
+        self.question_area = None;
+        self.typed_at = None;
         self.command = None;
         self.interaction = None;
         if !reset.banner.is_empty() {
@@ -609,6 +684,12 @@ impl App {
                 None
             }
             Action::Paste(text) => {
+                if text.is_empty() {
+                    // 0.2.2: a terminal's own paste key (Cmd+V) sends the clipboard's text, and a copied screenshot
+                    // has none — that paste attaches the clipboard image or says why not (`on_paste("")`).
+                    self.paste_image(true);
+                    return None;
+                }
                 let lines = text.trim_end_matches(char::from(10)).matches(char::from(10)).count() + 1;
                 if text.chars().count() > 1500 || lines > 20 {
                     let n = self.next_paste_id;
@@ -637,6 +718,7 @@ impl App {
                     let (start, end) = (self.byte_at(start), self.byte_at(end));
                     let token = self.input[start..end].to_string();
                     self.input.replace_range(start..end, "");
+                    self.input_changed();
                     self.cursor = self.input[..start].chars().count();
                     if let Some(_n) = token
                         .strip_prefix("[Image #")
@@ -697,6 +779,7 @@ impl App {
                         let (start, end) = (self.byte_at(start), self.byte_at(end));
                         self.remember();
                         self.input.replace_range(start..end, "");
+                        self.input_changed();
                         self.cursor = self.input[..start].chars().count();
                     }
                 }
@@ -711,6 +794,7 @@ impl App {
                 if let Some((text, cursor)) = self.undo.pop() {
                     self.redo.push((std::mem::take(&mut self.input), self.cursor));
                     self.input = text;
+                    self.input_changed();
                     self.cursor = cursor.min(self.char_len());
                     self.menu_dismissed = false;
                 }
@@ -720,6 +804,7 @@ impl App {
                 if let Some((text, cursor)) = self.redo.pop() {
                     self.undo.push((std::mem::take(&mut self.input), self.cursor));
                     self.input = text;
+                    self.input_changed();
                     self.cursor = cursor.min(self.char_len());
                     self.menu_dismissed = false;
                 }
@@ -758,6 +843,7 @@ impl App {
                     let (start, end) = (self.byte_at(start), self.byte_at(end));
                     self.remember();
                     self.input.replace_range(start..end, "");
+                    self.input_changed();
                 }
                 None
             }
@@ -776,6 +862,7 @@ impl App {
                 let (start, end) = (self.byte_at(start), self.byte_at(end));
                 self.remember();
                 self.input.replace_range(start..end, "");
+                self.input_changed();
                 self.input_anchor = None;
                 None
             }
@@ -788,6 +875,7 @@ impl App {
                     let text = self.vi_register.clone();
                     self.remember();
                     self.input.insert_str(byte, &text);
+                    self.input_changed();
                     self.cursor = at + text.chars().count() - usize::from(after);
                 }
                 None
@@ -806,6 +894,7 @@ impl App {
                 let start = self.byte_at(from);
                 let end = self.byte_at(self.cursor);
                 self.input.replace_range(start..end, "");
+                self.input_changed();
                 self.cursor = from;
                 None
             }
@@ -868,6 +957,7 @@ impl App {
             Action::Submit => self.submit(),
             Action::ClearInput => {
                 self.input.clear();
+                self.input_changed();
                 self.cursor = 0;
                 self.menu_dismissed = false;
                 self.flash("Cleared · ↑ brings it back");
@@ -942,6 +1032,7 @@ impl App {
                 match self.session.edit_input(&text, cursor) {
                     Ok(Some(edited)) => {
                         self.input = edited;
+                        self.input_changed();
                         self.cursor = self.char_len();
                         self.pastes.clear();
                         self.menu_dismissed = false;
@@ -956,39 +1047,7 @@ impl App {
                 None
             }
             Action::PasteImage => {
-                match self.turn.paste_image() {
-                    // Upstream adds the separating space itself (`ui.Interactive.activity`), so a second Ctrl-V does not glue
-                    // two tokens together. An empty token means the driver already reported the refusal.
-                    Some(image) if !image.token.is_empty() => {
-                        if !image.bytes.is_empty() {
-                            let budget = self.session.image_max_bytes();
-                            match freehand_core::attachments::prepare(&image.bytes, budget) {
-                                Ok(bytes) => {
-                                    let image = Image {
-                                        token: image.token,
-                                        bytes,
-                                        label: image.label,
-                                    };
-                                    self.insert(&format!("{} ", image.token));
-                                    self.images.push(image);
-                                }
-                                Err(error) => {
-                                    self.flash(format!("clipboard was not attached ({error})"));
-                                }
-                            }
-                        } else {
-                            self.insert(&format!("{} ", image.token));
-                            self.images.push(image);
-                        }
-                    }
-                    Some(_) => {}
-                    // `ui.Interactive.paste_image`: only macOS is told about Cmd+V; elsewhere it would be wrong.
-                    None => self.flash(if cfg!(target_os = "macos") {
-                        "No image on the clipboard (Cmd+V pastes text)"
-                    } else {
-                        "No image on the clipboard"
-                    }),
-                }
+                self.paste_image(false);
                 None
             }
             Action::ModelPicker => {
@@ -1072,6 +1131,7 @@ impl App {
 
     fn submit(&mut self) -> Option<i32> {
         let text = std::mem::take(&mut self.input);
+        self.input_changed();
         let text = expand_pastes(&text, &self.pastes);
         self.pastes.clear();
         self.cursor = 0;
@@ -1559,6 +1619,8 @@ impl App {
             questions.clear();
         }
         self.answering = None;
+        self.answer_memory = None;
+        self.question_left = None;
         self.finish_turn(&json!({"type": "interrupt"}));
     }
 
@@ -1600,11 +1662,11 @@ impl App {
         // Guard against a turn that keeps producing events without ever ending.
         for _ in 0..100_000 {
             if !self.busy && self.queued.is_empty() {
-                self.sync_question();
+                changed |= self.sync_question();
                 return changed;
             }
             let Some(event) = self.turn.next_event() else {
-                self.sync_question();
+                changed |= self.sync_question();
                 return changed;
             };
             self.apply_event(&event);
@@ -1824,11 +1886,27 @@ impl App {
         }
     }
 
-    /// The button came up: the text the selection covers, ready for the clipboard (`tui.py:copy`).
+    /// The button came up: a click (no drag, not a word) on a link or the question card acts; otherwise the text the
+    /// selection covers is ready for the clipboard (`tui.py:copy`).
     pub fn mouse_release(&mut self, row: usize, col: usize) -> Option<String> {
+        let pos = crate::selection::Pos { row, col };
+        let click = self.selection.as_ref().is_some_and(|selection| {
+            selection.pressed && !selection.word && selection.anchor == pos && selection.cursor == pos
+        });
         let selection = self.selection.as_mut()?;
-        selection.drag(crate::selection::Pos { row, col });
-        selection.release()?;
+        selection.drag(pos);
+        let _ = selection.release();
+        if click {
+            if self.question_click(row, col) {
+                self.selection = None;
+                return None;
+            }
+            if let Some(url) = self.link_at(row, col) {
+                self.selection = None;
+                self.follow_link(&url);
+                return None;
+            }
+        }
         let frame = self.frame();
         // `frame()` just refreshed the viewport; `top` and `height` align `wraps` with the frame's log rows.
         let mut wraps = vec![None; frame.len()];
@@ -1875,18 +1953,16 @@ impl App {
             Vec::new()
         };
         let question = self.question_lines();
-        // The pending `request_user_input` question sits above the input area (`_question_text`'s window). A picker
-        // takes the whole area's place, so nothing of it is drawn while one is open.
-        let prompt = if asking { Vec::new() } else { self.question_prompt() };
+        // The pending `request_user_input` question sits above the input area (closed card), or takes its place
+        // while open (`_question_text` 0.2.2). A picker takes the whole area's place and draws neither.
+        let qview = if asking { None } else { Some(self.question_view()) };
+        let prompt = qview.as_ref().map(|view| view.lines.clone()).unwrap_or_default();
         let answering = self.answering.is_some();
         let mut typed = Vec::new();
         let mut input_cursor_at: Option<(usize, usize)> = None;
         self.input_cursor = None;
         if answering {
-            // `ConditionalContainer(answer, filter=answering)`: the answer box takes the input's row while it is open.
-            let (row, cursor_col) = self.answer_row();
-            typed.push(row);
-            input_cursor_at = Some((0, cursor_col.min(width.saturating_sub(1))));
+            // The open dialog draws its own row to type on inside `prompt`.
         } else if !asking && input::accepts_keys(self.mode) {
             let selection = self
                 .input_anchor
@@ -1969,7 +2045,36 @@ impl App {
             + status.len();
         let log_height = self.layout.height.saturating_sub(chrome);
         let view = self.log.view(log_height);
-        let mut lines = self.painted_lines(view);
+        let log_top = self.log.top;
+        let links: Vec<Vec<crate::link::LinkSpan>> = (0..view.len())
+            .map(|index| self.log.links.get(log_top + index).cloned().unwrap_or_default())
+            .collect();
+        let mut lines = self.painted_log(&view, &links);
+        let prompt_row = lines.len() + menu.len() + help.len() + stage_lines.len();
+        if let Some(view) = &qview {
+            if view.lines.is_empty() {
+                self.question_area = None;
+                self.question_hits.clear();
+            } else {
+                self.question_area = Some((prompt_row, prompt_row + view.lines.len()));
+                self.question_hits = view
+                    .hits
+                    .iter()
+                    .map(|hit| questions::QuestionHit {
+                        row: hit.row + prompt_row,
+                        start: hit.start,
+                        end: hit.end,
+                        action: hit.action,
+                    })
+                    .collect();
+                if let Some((relative_row, col)) = view.cursor {
+                    self.input_cursor = Some((prompt_row + relative_row, col.min(width.saturating_sub(1))));
+                }
+            }
+        } else {
+            self.question_area = None;
+            self.question_hits.clear();
+        }
         if let Some((typed_row, col)) = input_cursor_at {
             // The input is drawn after the log, menu, help panel and before modal questions/footer.
             let row = lines.len() + menu.len() + help.len() + stage_lines.len() + prompt.len() + typed_row;
@@ -1999,7 +2104,6 @@ impl App {
         lines.push(self.layout.footer(&footer_state));
         lines
     }
-
     /// The user's status-line command output, one row above the footer (`tui.InputArea._status_row`).
     fn status_row(&self) -> Vec<String> {
         match self.session.status_line_text() {
@@ -2025,8 +2129,9 @@ impl App {
         };
         let mut state = FooterState::new(model, self.session.effort());
         state.hint = if self.answering.is_some() {
-            // `tui.InputArea._hints`: an answer box says what Enter does, before anything else it could say.
-            Hint::answering()
+            // `tui.InputArea._hints` 0.2.2: the answer key returns to the message.
+            let label = questions::answer_key_label(&self.answer_key);
+            Hint::answering_key(&label)
         } else if self.busy {
             Hint::busy()
         } else if self.finding.is_active() {
@@ -2124,6 +2229,53 @@ impl App {
         self.redo.clear();
     }
 
+    /// `ui.Interactive.paste_image`: Ctrl-V (`pasted=false`) or a paste that brought no text (`pasted=true`). Every
+    /// way out says something: a key that seems to do nothing cannot be told from one the terminal never passed on
+    /// (0.2.2).
+    fn paste_image(&mut self, pasted: bool) {
+        match self.turn.paste_image_result(pasted) {
+            Err(reason) => self.flash(if pasted {
+                format!("Nothing to paste: no text on the clipboard, and no image could be read ({reason})")
+            } else {
+                format!("Could not read the clipboard ({reason})")
+            }),
+            Ok(Some(image)) if !image.token.is_empty() => {
+                if !image.bytes.is_empty() {
+                    let budget = self.session.image_max_bytes();
+                    match freehand_core::attachments::prepare(&image.bytes, budget) {
+                        Ok(bytes) => {
+                            let image = Image {
+                                token: image.token,
+                                bytes,
+                                label: image.label,
+                            };
+                            self.insert(&format!("{} ", image.token));
+                            self.images.push(image);
+                        }
+                        Err(error) => {
+                            self.flash(format!("clipboard was not attached ({error})"));
+                        }
+                    }
+                } else {
+                    self.insert(&format!("{} ", image.token));
+                    self.images.push(image);
+                }
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => {
+                // `ui.Interactive.paste_image`: only macOS is told about Cmd+V; elsewhere it would be wrong. A paste
+                // that brought no text was Cmd+V, so its hint is not repeated.
+                self.flash(if pasted {
+                    "Nothing to paste: no text or image on the clipboard"
+                } else if cfg!(target_os = "macos") {
+                    "No image on the clipboard (Cmd+V pastes text)"
+                } else {
+                    "No image on the clipboard"
+                })
+            }
+        }
+    }
+
     fn insert(&mut self, text: &str) {
         self.input_anchor = None;
         // `tui.InputBuffer.insert_text`: a caret inside a placeholder moves to its end first, so the token stays
@@ -2136,9 +2288,11 @@ impl App {
         self.remember();
         let at = self.byte_at(self.cursor);
         self.input.insert_str(at, text);
+        self.input_changed();
         self.cursor += text.chars().count();
         self.menu_dismissed = false;
         self.menu_selected = 0;
+        self.input_changed();
     }
 
     fn backspace(&mut self) {
@@ -2150,8 +2304,10 @@ impl App {
         let start = self.byte_at(self.cursor - 1);
         let end = self.byte_at(self.cursor);
         self.input.replace_range(start..end, "");
+        self.input_changed();
         self.cursor -= 1;
         self.menu_dismissed = false;
+        self.input_changed();
     }
 
     fn delete(&mut self) {
@@ -2163,7 +2319,9 @@ impl App {
         let start = self.byte_at(self.cursor);
         let end = self.byte_at(self.cursor + 1);
         self.input.replace_range(start..end, "");
+        self.input_changed();
         self.menu_dismissed = false;
+        self.input_changed();
     }
 
     fn history_prev(&mut self) {
@@ -2180,6 +2338,7 @@ impl App {
         };
         self.history_at = Some(at);
         self.input = self.history[at].clone();
+        self.input_changed();
         self.cursor = self.char_len();
         self.input_anchor = None;
     }
@@ -2189,9 +2348,11 @@ impl App {
         if index + 1 < self.history.len() {
             self.history_at = Some(index + 1);
             self.input = self.history[index + 1].clone();
+            self.input_changed();
         } else {
             self.history_at = None;
             self.input = self.draft.clone();
+            self.input_changed();
         }
         self.cursor = self.char_len();
         self.input_anchor = None;

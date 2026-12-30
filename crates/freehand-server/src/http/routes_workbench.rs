@@ -78,6 +78,9 @@ impl GetHost for HubHost<'_> {
             dir,
             live: Some(Live {
                 busy: controller.busy(),
+                // `control.Controller.doing` (0.2.2): the live activity object Activity draws
+                // (`{"kind": "command", "text": …, "label": …}`), or `None`.
+                doing: controller.doing(),
                 meta,
                 ..Live::default()
             }),
@@ -167,6 +170,13 @@ impl GetHost for HubHost<'_> {
 
     fn listed_sessions(&self) -> Vec<Value> {
         control::listed_sessions(&self.hub.sessions_root())
+    }
+
+    /// 0.2.2 (`workbench.Workbench.get`, `tasks`): `hub.listed_sessions(include)` filters headless histories before
+    /// one untitled transcript is read for its title.
+    fn listed_task_sessions(&self) -> Vec<Value> {
+        self.hub
+            .listed_sessions(Some(&|info: &Value| control::is_interactive(info)))
     }
 
     fn row(&self, record: &Value) -> Value {

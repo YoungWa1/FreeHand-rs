@@ -327,11 +327,7 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
             return Err(py_bad("Choose either replacing or removing the key."));
         }
         let config = config.expect("save has a validated config");
-        // `connections.credential`: Copilot signs in through its SDK, so a saved key would be a second, unused credential.
-        if (key.is_some() || py_truthy(params.body.get("remove_key"))) && config_provider(&config) == "copilot" {
-            return Err(py_bad("Use GitHub Copilot sign-in instead of saving an API key."));
-        }
-        return save_connection(host, params, cid, name, key, config);
+        return save_connection(host, params, cid, name, key, config, params.body.get("preset"));
     }
     // `connections.mutate`: the model list a connection saves. It is cleaned before the lock is taken, and the ID is
     // required (`connections.mutate`), exactly as upstream orders those two checks.
@@ -577,9 +573,10 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
     host: &H,
     params: &Params,
     cid: Option<String>,
-    name: String,
+    mut name: String,
     key: Option<String>,
     mut config: Map<String, Value>,
+    preset: Option<&Value>,
 ) -> Result<Value, ActionError> {
     let home = host.home();
     let _guard = lock_file(&home.join("config.lock"), LockKind::Config)?;
@@ -594,6 +591,46 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
         if !profiles.contains_key(existing) {
             return Err(ActionError::not_found("Connection not found."));
         }
+    }
+    if let Some(preset) = preset {
+        // Add connection can finish an existing profile long after the form opened (0.2.2): apply the preset to the
+        // current profile, keeping edits made in the meantime, before writing any key.
+        let preset = match (cid.as_deref(), preset.as_object()) {
+            (Some(_), Some(preset)) => preset,
+            _ => return Err(py_bad("Choose an existing connection and a service preset.")),
+        };
+        let id = cid.as_deref().unwrap_or_default();
+        let stored = profiles.get(id).and_then(Value::as_object).cloned().unwrap_or_default();
+        let current = stored
+            .get("config")
+            .and_then(Value::as_object)
+            .cloned()
+            .unwrap_or_default();
+        if identity(&current) != identity(&config) {
+            return Err(ActionError {
+                status: 409,
+                message: "Connection changed. Reopen Models and try again.".to_string(),
+                code: "workbench",
+            });
+        }
+        name = stored
+            .get("name")
+            .and_then(Value::as_str)
+            .unwrap_or_default()
+            .trim()
+            .to_string();
+        let mut merged = current.clone();
+        for (key, value) in preset {
+            if current.get(key) == config.get(key) {
+                merged.insert(key.clone(), value.clone());
+            }
+        }
+        config = validate_connection(Some(&Value::Object(merged)))?;
+    }
+    // `connections.credential`: Copilot signs in through its SDK, so a saved key would be a second, unused credential.
+    // Checked after a preset merge (0.2.2), which can change the provider the profile names.
+    if (key.is_some() || py_truthy(params.body.get("remove_key"))) && config_provider(&config) == "copilot" {
+        return Err(py_bad("Use GitHub Copilot sign-in instead of saving an API key."));
     }
     let active = data
         .get("active_connection")
@@ -624,7 +661,13 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
         .filter(|text| !text.is_empty())
         .is_some()
         || py_truthy(config.get(k::GATEWAY));
-    if !shares_variable && cid != "current" {
+    // Custom connections get isolated credentials unless the person explicitly shares a variable (and those signed
+    // by a sign-in, Copilot's or Google's, take none).
+    if !shares_variable
+        && cid != "current"
+        && provider != "copilot"
+        && config.get(k::AUTH).and_then(Value::as_str) != Some("google")
+    {
         config.insert(
             "api_key_env".into(),
             Value::String(format!("FREEHAND_CONNECTION_{}_API_KEY", cid.to_uppercase())),

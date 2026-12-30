@@ -62,6 +62,25 @@ fn retry_backoff_skeleton_is_exact_and_jitter_stays_in_range() {
     }
 }
 
+#[test]
+fn context_overflow_matches_the_runtime_phrases_and_rate_limits_win() {
+    for body in [
+        r#"{"error":{"message":"maximum context length exceeded"}}"#,
+        "The input token count (130000) exceeds the model token limit (128000)",
+        "Please reduce the length of the messages and try again.",
+        "This model's maximum context window exceeds the limit",
+    ] {
+        assert!(context_overflow(body), "{body}");
+    }
+    for body in [
+        r#"{"error":{"message":"HTTP 413 request entity too large"}}"#,
+        "Too many requests: maximum context length exceeded? retry later",
+        "the service is temporarily unavailable",
+    ] {
+        assert!(!context_overflow(body), "{body}");
+    }
+}
+
 /// A gateway can nest the service body inside its own message. `error_detail`/`innermost` call each other once per
 /// layer, so the recursion is capped: past the limit the text is returned as it is instead of growing the stack.
 ///

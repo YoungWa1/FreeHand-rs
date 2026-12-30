@@ -25,7 +25,7 @@ use crate::http::auth::{AllowedGet, AllowedPost};
 use crate::http::blocking;
 use crate::http::body::JsonBody;
 use crate::http::reply;
-use crate::hub::{Hub, SignInState};
+use crate::hub::Hub;
 use axum::extract::State;
 use axum::http::{StatusCode, Uri};
 use axum::response::Response;
@@ -93,22 +93,10 @@ fn key_service_for(id: &str) -> Option<&'static Service> {
         .find(|spec| spec.id == id && spec.auth != Some("google"))
 }
 
-/// `copilot.INSTALL`, the sentence every unavailable path shows.
-pub(crate) const COPILOT_INSTALL: &str =
-    "Install Copilot support with Python 3.11+: uv tool install --python 3.12 \"freehand-ai[copilot]\".";
-
 /// `copilot.INSTALL`: the provider name, as `providers.COPILOT`.
 pub(crate) const COPILOT: &str = "copilot";
 /// `copilot.invoke`'s default (`copilot.INSTALL`): the long operations' idle budget.
 const COPILOT_TIMEOUT: Duration = Duration::from_secs(300);
-/// `cli.login_copilot` / `server.Hub.preset`: the browser sign-in's budget.
-const COPILOT_LOGIN_TIMEOUT: Duration = Duration::from_secs(600);
-/// `copilot.available()` (`copilot.available`, Rust spec §7.2): the interpreter named by
-/// `FREEHAND_COPILOT_PYTHON` really can `import copilot, freehand.copilot_bridge`. The probe is honest on a machine
-/// with no SDK, which is what makes the settings row report "not available" instead of pretending.
-fn copilot_available() -> bool {
-    freehand_core::copilot::available()
-}
 /// `copilot.ready()` (`copilot.available`): available **and** signed in (a cached status file under *home*, or
 /// a GitHub token in the environment).
 fn copilot_ready(home: &Path) -> bool {
@@ -189,11 +177,8 @@ pub(crate) async fn p_settings(
     JsonBody(data): JsonBody,
 ) -> Result<Response, RouteError> {
     let key = py_str(data.get("key"));
-    let value = match control::clean_text_setting(&key, data.get("value").cloned().unwrap_or(Value::Null)) {
-        Ok(value) => value,
-        Err(message) => return Err(refuse(StatusCode::BAD_REQUEST, message)),
-    };
-    if key != "custom_context" && !settings_key_allowed(&key, &value) {
+    let value = data.get("value").cloned().unwrap_or(Value::Null);
+    if !settings_key_allowed(&key, &value) {
         return Err(refuse(
             StatusCode::BAD_REQUEST,
             format!("{key} cannot be set to that here."),
@@ -314,10 +299,6 @@ pub fn settings_body(hub: &Hub, location: Option<&Path>) -> Value {
     for (key, _) in SETTINGS {
         values.insert(key.to_string(), settings.get(key).cloned().unwrap_or(Value::Null));
     }
-    values.insert(
-        "custom_context".to_string(),
-        settings.get("custom_context").cloned().unwrap_or(Value::Null),
-    );
     let paths = hub
         .settings_path
         .clone()
@@ -899,295 +880,6 @@ fn sign_out(hub: &Hub, service: &str) -> Result<(), RouteError> {
     Err(RouteError::api(StatusCode::BAD_REQUEST, "There is no such credential."))
 }
 
-/// `Hub.sign_in_copilot` (`server.Hub.sign_in_copilot`): start the official runtime's device-code sign-in on a worker thread,
-/// republish its state — the verification URL and code as they arrive, then `done` or `error` — on the hub, and
-/// answer the page after at most a second.
-///
-/// The first check is upstream's, and it is what makes every path on a machine without the optional Python SDK a
-/// plain 400 with [`COPILOT_INSTALL`]; nothing can be faked, because `available()` is the real import probe.
-fn sign_in_copilot(hub: Arc<Hub>, allow_plaintext: bool) -> Result<Value, RouteError> {
-    if !copilot_available() {
-        return Err(RouteError::api(StatusCode::BAD_REQUEST, COPILOT_INSTALL));
-    }
-    // `server.Hub.sign_in_copilot` (0.1.4): the page is asked first, so no device code is issued for a sign-in the runtime
-    // could only keep in a file the person never agreed to.
-    if !allow_plaintext {
-        let consent = hub.freehand_home().join("copilot-sdk");
-        return Ok(json!({
-            "service": COPILOT,
-            "consent": consent.to_string_lossy(),
-            "url": Value::Null,
-            "code": Value::Null,
-            "error": Value::Null,
-            "done": false,
-        }));
-    }
-    // `server.Hub.sign_in_copilot`: an unfinished Copilot sign-in is answered as it stands rather than started twice.
-    let current = hub.signin_snapshot();
-    let running = current.service.as_deref() == Some(COPILOT) && current.done != Some(true) && current.error.is_none();
-    if running {
-        return Ok(current.as_json());
-    }
-
-    let state = SignInState {
-        url: None,
-        code: None,
-        error: None,
-        done: Some(false),
-        service: Some(COPILOT.to_string()),
-    };
-    hub.set_signin(state.clone());
-
-    let (sender, receiver) = std::sync::mpsc::channel::<()>();
-    let worker = Arc::clone(&hub);
-    let notice = sender.clone();
-    let spawned = std::thread::Builder::new()
-        .name("freehand-copilot-signin".to_string())
-        .spawn(move || {
-            // `notify` (`server.Hub.sign_in_copilot.notify`): `state.update(message["login"])` for the device code; only the two
-            // documented display fields (`url`, `code`) are kept, never a credential.
-            let home = worker.freehand_home();
-            let outcome = {
-                let mut notify = |message: &Value| {
-                    let Some(login) = message.get("login").filter(|value| truthy(Some(value))) else {
-                        return;
-                    };
-                    let mut next = worker.signin_snapshot();
-                    if let Some(url) = login.get("url").filter(|value| truthy(Some(value))) {
-                        next.url = Some(py_str_of_value(url));
-                    }
-                    if let Some(code) = login.get("code").filter(|value| truthy(Some(value))) {
-                        next.code = Some(py_str_of_value(code));
-                    }
-                    worker.set_signin(next);
-                    let _ = notice.send(());
-                };
-                let mut data = serde_json::Map::new();
-                data.insert("allow_plaintext".to_string(), Value::Bool(true));
-                freehand_core::copilot::invoke_with(
-                    &home,
-                    "login",
-                    Some(&data),
-                    Some(&mut notify),
-                    COPILOT_LOGIN_TIMEOUT,
-                )
-            };
-            // `server.Hub.sign_in_copilot`: a completed sign-in is `done`; a runtime failure is its message; an unauthenticated
-            // answer is the fixed sentence upstream raises as a `CopilotError`.
-            let mut final_state = worker.signin_snapshot();
-            match outcome {
-                Ok(result) if truthy(result.get("authenticated")) => final_state.done = Some(true),
-                Ok(_) => {
-                    final_state.error = Some("GitHub Copilot sign-in was not completed.".to_string());
-                }
-                Err(error) => final_state.error = Some(error.to_string()),
-            }
-            worker.set_signin(final_state);
-            let _ = sender.send(());
-        });
-    if spawned.is_err() {
-        let mut failed = hub.signin_snapshot();
-        failed.error =
-            Some("Could not sign in with GitHub Copilot. Check the SDK installation and network.".to_string());
-        hub.set_signin(failed);
-        return Ok(hub.signin_snapshot().as_json());
-    }
-    // `ready.wait(1)`: long enough for the device code, never a whole browser sign-in.
-    let _ = receiver.recv_timeout(Duration::from_secs(1));
-    Ok(hub.signin_snapshot().as_json())
-}
-
-/// The `auth.json` store the server's OAuth flow writes to: the hub's FreeHand home, the same files and bytes
-/// the CLI's `Store` uses (`$FREEHAND_HOME/auth.json`, `auth.lock`, `host_id`).
-struct ServerAuthStore {
-    root: PathBuf,
-}
-
-impl ServerAuthStore {
-    fn new(root: &Path) -> Self {
-        ServerAuthStore {
-            root: root.to_path_buf(),
-        }
-    }
-
-    fn auth_path(&self) -> PathBuf {
-        freehand_session::paths::auth_json_under(&self.root)
-    }
-
-    fn lock_path(&self) -> PathBuf {
-        freehand_session::paths::auth_lock_under(&self.root)
-    }
-
-    fn host_id_path(&self) -> PathBuf {
-        freehand_session::paths::host_id_under(&self.root)
-    }
-}
-
-/// Owner-only ACL/permissions for credentials and the home directory: Unix `0600`, Windows `icacls` to the
-/// current user (plus SYSTEM/Administrators with `(OI)(CI)` on the parent). The CLI uses the same helper
-/// (`freehand_core::fsutil::restrict_owner`, `docs/30` IT-10).
-fn private_permissions(path: &Path) {
-    freehand_core::fsutil::restrict_owner(path, false);
-    if let Some(parent) = path.parent() {
-        if parent.is_dir() {
-            freehand_core::fsutil::restrict_owner(parent, true);
-        }
-    }
-}
-
-impl freehand_providers::oauth::LoginStore for ServerAuthStore {
-    fn host_id(&self) -> Result<String, freehand_providers::oauth::AuthError> {
-        let path = self.host_id_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
-            let value = text.trim();
-            if value.starts_with("urn:uuid:") {
-                return Ok(value.to_string());
-            }
-        }
-        let _ = std::fs::create_dir_all(&self.root);
-        let value = format!("urn:uuid:{}", freehand_providers::oauth::uuid4());
-        freehand_core::fsutil::write_atomic_unique(
-            &path,
-            format!(
-                "{value}
-"
-            )
-            .as_bytes(),
-        )
-        .map_err(freehand_providers::oauth::AuthError::from)?;
-        private_permissions(&path);
-        Ok(value)
-    }
-
-    fn active(&self) -> Result<Option<Value>, freehand_providers::oauth::AuthError> {
-        let data = self.load()?;
-        Ok(data
-            .get("active")
-            .and_then(Value::as_str)
-            .and_then(|subject| data.get("accounts").and_then(|accounts| accounts.get(subject)))
-            .filter(|account| account.is_object())
-            .cloned())
-    }
-
-    fn load(&self) -> Result<Value, freehand_providers::oauth::AuthError> {
-        let path = self.auth_path();
-        let mut data = match std::fs::read_to_string(&path) {
-            Ok(text) => serde_json::from_str::<Value>(&text).map_err(|error| {
-                freehand_providers::oauth::AuthError::new(format!(
-                    "{} is not valid JSON ({error}). Fix it, or move the file away.",
-                    path.display()
-                ))
-            })?,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Object(serde_json::Map::new()),
-            Err(error) => {
-                return Err(freehand_providers::oauth::AuthError::new(format!(
-                    "{} cannot be read ({error}).",
-                    path.display()
-                )))
-            }
-        };
-        freehand_core::secrets::reveal_document(&mut data);
-        if freehand_core::secrets::has_unrevealed_secrets(&data) {
-            return Err(freehand_providers::oauth::AuthError::new(format!(
-                "{} contains a DPAPI-sealed credential that this Windows user cannot unseal; sign in again",
-                path.display()
-            )));
-        }
-        let Some(object) = data.as_object_mut() else {
-            return Err(freehand_providers::oauth::AuthError::new(format!(
-                "{} must hold a JSON object ({{...}}). Fix it, or move the file away.",
-                path.display()
-            )));
-        };
-        object.entry("active").or_insert(Value::Null);
-        object
-            .entry("accounts")
-            .or_insert_with(|| Value::Object(serde_json::Map::new()));
-        Ok(data)
-    }
-
-    fn save(&self, data: &Value) -> Result<(), freehand_providers::oauth::AuthError> {
-        let _ = std::fs::create_dir_all(&self.root);
-        let path = self.auth_path();
-        // Sealed like the CLI `Store` (`secrets::protect_for_save`): with FREEHAND_ENCRYPT_AUTH=1 a new token is
-        // sealed (and a sealed file is never downgraded to plaintext) — F75.
-        let mut stored = data.clone();
-        freehand_core::secrets::protect_for_save(&mut stored, Some(&path))
-            .map_err(freehand_providers::oauth::AuthError::new)?;
-        let text = freehand_session::store::py_dumps_indent_ascii(&stored);
-        freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
-            .map_err(freehand_providers::oauth::AuthError::from)?;
-        private_permissions(&path);
-        Ok(())
-    }
-
-    fn lock(&self, timeout_ms: u64) -> Result<freehand_core::lock::Guard, freehand_providers::oauth::AuthError> {
-        let _ = std::fs::create_dir_all(&self.root);
-        freehand_core::lock::acquire_path(&self.lock_path(), timeout_ms)
-            .map_err(freehand_providers::oauth::AuthError::from)
-    }
-}
-
-/// `Hub.sign_in` (`server.Hub.sign_in`): start the ChatGPT browser sign-in through the shared OAuth module and
-/// return its state (with `url` as soon as the flow has an authorize address, waited for up to 20 s like
-/// upstream's `ready.wait(20)`). The page opens the URL and polls `GET /api/settings` until `signin.done`.
-pub fn sign_in(hub: &Arc<Hub>) -> Value {
-    let state = SignInState {
-        url: None,
-        error: None,
-        done: Some(false),
-        code: None,
-        service: None,
-    };
-    hub.set_signin(state);
-    let worker_hub = Arc::clone(hub);
-    let (url_tx, url_rx) = std::sync::mpsc::channel::<String>();
-    let url_slot = std::sync::Mutex::new(Some(url_tx));
-    let spawned = std::thread::Builder::new()
-        .name("freehand-signin".to_string())
-        .spawn(move || {
-            let store = ServerAuthStore::new(&worker_hub.freehand_home());
-            let open_browser = |url: &str| {
-                // Publish the address before waking the waiting request, so its snapshot always carries it.
-                let mut current = worker_hub.signin_snapshot();
-                current.url = Some(url.to_string());
-                worker_hub.set_signin(current);
-                if let Ok(mut slot) = url_slot.lock() {
-                    if let Some(sender) = slot.take() {
-                        let _ = sender.send(url.to_string());
-                    }
-                }
-            };
-            let notify = |_text: &str| {};
-            let mut deps = freehand_providers::oauth::Deps::real();
-            deps.open_browser = Some(&open_browser);
-            deps.notify = &notify;
-            let outcome = freehand_providers::oauth::login(&store, &deps);
-            let mut state = worker_hub.signin_snapshot();
-            match outcome {
-                Ok(_) => {
-                    state.done = Some(true);
-                    state.error = None;
-                }
-                Err(error) => {
-                    state.done = Some(false);
-                    state.error = Some(error.to_string());
-                }
-            }
-            worker_hub.set_signin(state);
-        });
-    if spawned.is_err() {
-        let mut failed = hub.signin_snapshot();
-        failed.done = Some(false);
-        failed.error = Some("Could not start the ChatGPT sign-in.".to_string());
-        hub.set_signin(failed);
-        return hub.signin_snapshot().as_json();
-    }
-    // Ready when the address exists, the flow failed early (the sender is dropped), or 20 s have passed.
-    let _ = url_rx.recv_timeout(Duration::from_secs(20));
-    hub.signin_snapshot().as_json()
-}
-
 /// `session.set_default_provider` → `connections.switch_provider` (`session.set_default_provider`, `connections.py:...`):
 /// write the provider with its preset keys, as the active connection profile.
 fn set_default_provider(hub: &Hub, name: &str, extra: &Map<String, Value>) -> Result<(), RouteError> {
@@ -1426,8 +1118,142 @@ fn random_id() -> String {
     bytes.iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
+/// The `auth.json` store the server's OAuth flow writes to: the hub's FreeHand home, the same files and bytes
+/// the CLI's `Store` uses (`$FREEHAND_HOME/auth.json`, `auth.lock`, `host_id`).
+struct ServerAuthStore {
+    root: PathBuf,
+}
+
+impl ServerAuthStore {
+    fn new(root: &Path) -> Self {
+        ServerAuthStore {
+            root: root.to_path_buf(),
+        }
+    }
+
+    fn auth_path(&self) -> PathBuf {
+        freehand_session::paths::auth_json_under(&self.root)
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        freehand_session::paths::auth_lock_under(&self.root)
+    }
+
+    fn host_id_path(&self) -> PathBuf {
+        freehand_session::paths::host_id_under(&self.root)
+    }
+}
+
+/// Owner-only ACL/permissions for credentials and the home directory: Unix `0600`, Windows `icacls` to the
+/// current user (plus SYSTEM/Administrators with `(OI)(CI)` on the parent). The CLI uses the same helper
+/// (`freehand_core::fsutil::restrict_owner`, `docs/30` IT-10).
+fn private_permissions(path: &Path) {
+    freehand_core::fsutil::restrict_owner(path, false);
+    if let Some(parent) = path.parent() {
+        if parent.is_dir() {
+            freehand_core::fsutil::restrict_owner(parent, true);
+        }
+    }
+}
+
+impl freehand_providers::oauth::LoginStore for ServerAuthStore {
+    fn host_id(&self) -> Result<String, freehand_providers::oauth::AuthError> {
+        let path = self.host_id_path();
+        if let Ok(text) = std::fs::read_to_string(&path) {
+            let value = text.trim();
+            if value.starts_with("urn:uuid:") {
+                return Ok(value.to_string());
+            }
+        }
+        let _ = std::fs::create_dir_all(&self.root);
+        let value = format!("urn:uuid:{}", freehand_providers::oauth::uuid4());
+        freehand_core::fsutil::write_atomic_unique(
+            &path,
+            format!(
+                "{value}
+"
+            )
+            .as_bytes(),
+        )
+        .map_err(freehand_providers::oauth::AuthError::from)?;
+        private_permissions(&path);
+        Ok(value)
+    }
+
+    fn active(&self) -> Result<Option<Value>, freehand_providers::oauth::AuthError> {
+        let data = self.load()?;
+        Ok(data
+            .get("active")
+            .and_then(Value::as_str)
+            .and_then(|subject| data.get("accounts").and_then(|accounts| accounts.get(subject)))
+            .filter(|account| account.is_object())
+            .cloned())
+    }
+
+    fn load(&self) -> Result<Value, freehand_providers::oauth::AuthError> {
+        let path = self.auth_path();
+        let mut data = match std::fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str::<Value>(&text).map_err(|error| {
+                freehand_providers::oauth::AuthError::new(format!(
+                    "{} is not valid JSON ({error}). Fix it, or move the file away.",
+                    path.display()
+                ))
+            })?,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Object(serde_json::Map::new()),
+            Err(error) => {
+                return Err(freehand_providers::oauth::AuthError::new(format!(
+                    "{} cannot be read ({error}).",
+                    path.display()
+                )))
+            }
+        };
+        freehand_core::secrets::reveal_document(&mut data);
+        if freehand_core::secrets::has_unrevealed_secrets(&data) {
+            return Err(freehand_providers::oauth::AuthError::new(format!(
+                "{} contains a DPAPI-sealed credential that this Windows user cannot unseal; sign in again",
+                path.display()
+            )));
+        }
+        let Some(object) = data.as_object_mut() else {
+            return Err(freehand_providers::oauth::AuthError::new(format!(
+                "{} must hold a JSON object ({{...}}). Fix it, or move the file away.",
+                path.display()
+            )));
+        };
+        object.entry("active").or_insert(Value::Null);
+        object
+            .entry("accounts")
+            .or_insert_with(|| Value::Object(serde_json::Map::new()));
+        Ok(data)
+    }
+
+    fn save(&self, data: &Value) -> Result<(), freehand_providers::oauth::AuthError> {
+        let _ = std::fs::create_dir_all(&self.root);
+        let path = self.auth_path();
+        // Sealed like the CLI `Store` (`secrets::protect_for_save`): with FREEHAND_ENCRYPT_AUTH=1 a new token is
+        // sealed (and a sealed file is never downgraded to plaintext) — F75.
+        let mut stored = data.clone();
+        freehand_core::secrets::protect_for_save(&mut stored, Some(&path))
+            .map_err(freehand_providers::oauth::AuthError::new)?;
+        let text = freehand_session::store::py_dumps_indent_ascii(&stored);
+        freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
+            .map_err(freehand_providers::oauth::AuthError::from)?;
+        private_permissions(&path);
+        Ok(())
+    }
+
+    fn lock(&self, timeout_ms: u64) -> Result<freehand_core::lock::Guard, freehand_providers::oauth::AuthError> {
+        let _ = std::fs::create_dir_all(&self.root);
+        freehand_core::lock::acquire_path(&self.lock_path(), timeout_ms)
+            .map_err(freehand_providers::oauth::AuthError::from)
+    }
+}
+
 mod models;
 pub(crate) use models::*;
+mod signin;
+pub use signin::sign_in;
+use signin::sign_in_copilot;
 
 // ----------------------------------------------------------------------------------------------------------------------
 // Small shared helpers

@@ -15,13 +15,13 @@
   "lock": {
    "captured": "2026-12-30",
    "files": 62,
-   "lines": 29195,
+   "lines": 29785,
    "note": "Fingerprint of the baseline snapshot the port is measured against. When it changes, the fixtures, the documentation's file:line references and the verified acceptance results all have to be re-checked; nothing will fail loudly on its own.",
    "paths": [
     {
      "lines": 3,
      "path": "__init__.py",
-     "sha256": "afb8098ca924438999fe3d7d29936003ec4ef14cf7ac03a12f8737d1ec4b9f2e"
+     "sha256": "9faa7c4cc5992ed035da9d4fa62b0eb7bafed9d935375bb1eb4d5c461a48dfb7"
     },
     {
      "lines": 12,
@@ -54,14 +54,14 @@
      "sha256": "f76d4e051d2f93c2c7b0b7b0ed8efa270d945e5e008d70d16876cef4a3b8848d"
     },
     {
-     "lines": 460,
+     "lines": 470,
      "path": "connections.py",
-     "sha256": "3548b8fedbd5b9108b61005893174ae40a8ca82fef322dbab166bb0a38e073c2"
+     "sha256": "6c8cf35116cc8d93e271145d8276e999f76ae5a2b7b9f9b0042a3235834b812a"
     },
     {
-     "lines": 1508,
+     "lines": 1518,
      "path": "control.py",
-     "sha256": "fe4b10aa72920c08359b62ee85bd978867349cd758edf481d092e228b749ce9a"
+     "sha256": "de4fee3083e8411f80630e4a8fdcfd811de02775ee00601eab97b6adbb17bd55"
     },
     {
      "lines": 412,
@@ -71,7 +71,7 @@
     {
      "lines": 200,
      "path": "daemon.py",
-     "sha256": "e70f59e8616eef150d6cf7a40becde1ed722fa91a9884c206d39ed0dda2a1bc3"
+     "sha256": "129bf83f352c0c6477d78f9952da84c4008b1fcb1b01caf82f4b66e6f7e10133"
     },
     {
      "lines": 576,
@@ -79,9 +79,9 @@
      "sha256": "49a046df8f2946fe26c17a7ec95f2f48e92cd2451f3a70bd1e1b5712969bd1ac"
     },
     {
-     "lines": 277,
+     "lines": 282,
      "path": "gitflow.py",
-     "sha256": "4dcd5bbbcaa226a8522e7ba9de3ee8b1dce0058c135fdf37b529d3096eb30738"
+     "sha256": "8be79474be0bc6347de5854532d859f0763ca7617f9e12111c758065cb5d2666"
     },
     {
      "lines": 34,
@@ -94,14 +94,14 @@
      "sha256": "3f6873bd2236677e5ffe154838446ae674c002ada44598c19357be4a01db5d05"
     },
     {
-     "lines": 106,
+     "lines": 108,
      "path": "html_preview.py",
-     "sha256": "ece4bd29a7c0400f76a1dfc8e017a015a5be18ba1a3286f256fbcc78b4d6a359"
+     "sha256": "a0810a0df1a32ec89518c9f3d3edd65c0128c7700b3eac0f71b50ed2f8379006"
     },
     {
-     "lines": 446,
+     "lines": 455,
      "path": "inputs.py",
-     "sha256": "972effd1d97dc15f1e5b37d76d4c0fc288b8c532ca7b04a0e4976280b74246d1"
+     "sha256": "4cf5de6d6682b1f5b4f2d371a1b34ea6c008193da70dc8d79ddf0d7387ea7db9"
     },
     {
      "lines": 1,
@@ -124,9 +124,9 @@
      "sha256": "cf9b5b5fffc46602aea5258ce5aa81d93f2ec2dcaaeb1837e34fea02f95acda7"
     },
     {
-     "lines": 589,
+     "lines": 601,
      "path": "mcp.py",
-     "sha256": "58f137c4d8d63e052d1b416d6702a466caf70e1589a947789203094b26627a5e"
+     "sha256": "e72117a25bdd2f4c1a08cc1cf2ff1f0b81852ec6c9223672fdbcf555983e74d5"
     },
     {
      "lines": 401,
@@ -139,9 +139,9 @@
      "sha256": "183e2430cb18c54da3ff584448fdd2c2922e8f2634176c8a47625ab1dc0f704e"
     },
     {
-     "lines": 161,
+     "lines": 162,
      "path": "modelicons.py",
-     "sha256": "235cf0d4315847bcbc5e3d996b40aa5d640b788bc13c6656388f6217c57144ca"
+     "sha256": "ddd8def379d70547a843ceffb046b3be2ebcae3f621b7fcb75527543f8a1f8f3"
     },
     {
      "lines": 172,
@@ -164,14 +164,14 @@
      "sha256": "23cca71ed66bbd86eeef4b75359163caac7aab2e26e61f5d07c6cfe74d549b58"
     },
     {
-     "lines": 2276,
+     "lines": 2353,
      "path": "runtime/agent.py",
-     "sha256": "c180645234f0f8b62eca91e8c0cabe11879bcce880f6e0b99a218e76a6bd2c9d"
+     "sha256": "405e8ee755901d408b515c609c8bc258ea3aea1f33b9e9702fa9b83ec2510c1e"
     },
     {
-     "lines": 561,
+     "lines": 562,
      "path": "runtime/auth.py",
-     "sha256": "ae8393a0565800713389fcd357ae1c0005ad8190b544d4b6f0184db7f20ec93f"
+     "sha256": "4f043a3138e3290b683d70d8fb5f15d7fb69ebb2990b33aa60c21225bf273e69"
     },
     {
      "lines": 182,
@@ -204,9 +204,9 @@
      "sha256": "25f60499c29b53dd9c724105b07adda95262461de8b622378760844184957542"
     },
     {
-     "lines": 2136,
+     "lines": 2137,
      "path": "runtime/providers.py",
-     "sha256": "6a306b2df37f59bdf9991eb53177671bbf1261923f54779a54d51be437978fc8"
+     "sha256": "c714787a602f51b5c956e1af276393af6b5d00e8d096282293e3478c9558a2bb"
     },
     {
      "lines": 39,
@@ -224,9 +224,9 @@
      "sha256": "fc5ea86b52a34f981842d2065b4f8568d00b04ca613005e3dd8c36cca566caa0"
     },
     {
-     "lines": 217,
+     "lines": 227,
      "path": "runtime/wsclient.py",
-     "sha256": "fc1dd7d5a73aee5b960837491671cdc01f7d452de5c810761e42df0ede7b1eb3"
+     "sha256": "6b7fb81e9868b169404ba344fabdfa0ad0936b12e85876ef26236c322cd495c3"
     },
     {
      "lines": 95,
@@ -234,19 +234,19 @@
      "sha256": "8ac843bc45bce2f619ee1c8b3aff963a7870886569b23be3bd4d9a65203582c5"
     },
     {
-     "lines": 1583,
+     "lines": 1607,
      "path": "server.py",
-     "sha256": "59342d14419ac6660cfb155bca8fd5dfeb0ed845e732c3cb40a56a359819529d"
+     "sha256": "f1b75532e78b3a86c8841a5a4a882b0d7a5db58f7465501cf9430917f1a67846"
     },
     {
-     "lines": 1507,
+     "lines": 1503,
      "path": "session.py",
-     "sha256": "1ec407afa63fd94b1b00bb1e896d5b7debee4160ef045ef606c352e6fed838bc"
+     "sha256": "3f4a757f12bd7b43c2d2f367e66b87ef808504317319c40a7677a30c5945c0de"
     },
     {
-     "lines": 149,
+     "lines": 151,
      "path": "session_search.py",
-     "sha256": "a1f3829217c98d6bf9be99dd5f9a5dc2029b4be2c3d2d3ef82c9a4e91336e6f2"
+     "sha256": "20a2fefbf90e4e53298898a7b9b06fcf81036ecf3106bd21d05fed54c007cace"
     },
     {
      "lines": 154,
@@ -264,9 +264,9 @@
      "sha256": "e90d23dcb347e81c94ab77a461e486f59ebf3aa1ca10443675d262727543efb2"
     },
     {
-     "lines": 137,
+     "lines": 156,
      "path": "style.py",
-     "sha256": "c26baf8314714a59e9fd2986d0bdac4e21430fbc5de65fee83575c9fa9c052d8"
+     "sha256": "9ad9fc025de0217816a3ed9aab9b3e7b270389ebb42288a20d24e7a670aa843c"
     },
     {
      "lines": 156,
@@ -294,14 +294,14 @@
      "sha256": "16606391bdc41a4493cdb75edf152c06ff2a5569887e53250c4c955b1c20972e"
     },
     {
-     "lines": 2136,
+     "lines": 2472,
      "path": "tui.py",
-     "sha256": "8181061769c349399f4facb2c2fc04fb12e4bab5c25c6ba666c166b9b43194cd"
+     "sha256": "906fba370267faf3509eb79b8810fac8bb0ada1047df89dc75c60f3d49f60a5d"
     },
     {
-     "lines": 3861,
+     "lines": 3908,
      "path": "ui.py",
-     "sha256": "ba9952572ab1f569c3ca9510b29f58768e9dbd63c7f40c4d5d37d74284b672b1"
+     "sha256": "b7de8fa692b41f74d53d402cab55131b88039fd658b8759fc3def680f7859011"
     },
     {
      "lines": 107,
@@ -319,9 +319,9 @@
      "sha256": "5a23dd0821825d3dc87e996933d6266e86c871bdc01da18f20859d35030995ad"
     },
     {
-     "lines": 920,
+     "lines": 948,
      "path": "workbench.py",
-     "sha256": "423018cd9bb817c6513a1be2ffc033af48ca394b821ac6246aa8a8ce9bfbf583"
+     "sha256": "d79b0556db81bb7cab368773452eb4dd45f90429d193a38ade79ac01b7504117"
     },
     {
      "lines": 90,
@@ -329,9 +329,9 @@
      "sha256": "0ddfe19c00fbbd8f131e09374d40b148bde9cd1e41428aeaf23163b3a920f0c1"
     }
    ],
-   "tree_sha256": "39d18259fe87ff09709896dd7956582f207587b9f816290824504f334206720e",
+   "tree_sha256": "1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf",
    "upstream": "microsoft/FreeHand",
-   "version": "0.2.1"
+   "version": "0.2.2"
   },
   "upstream": {
    "spec": "docs/17-parity-strategy.md §2.5",

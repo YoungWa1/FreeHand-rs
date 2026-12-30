@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use freehand_agent::agent::Agent;
 use freehand_agent::questions::Questions;
 
-use freehand_tui::app::App;
+use freehand_tui::app::{App, Image};
 
 /// One session's question box and the queue its replies travel through.
 pub(crate) fn bridge() -> (Arc<Questions>, Arc<Mutex<VecDeque<String>>>) {
@@ -78,8 +78,8 @@ pub(crate) fn apply_conversation_settings(agent: &mut Agent) {
     }
 }
 
-/// `ui.Interactive.start_turn`: a first message carries the `<context>` block; a later one the `custom_context`
-/// block (`session.custom_context_block`, 0.2.1).
+/// `ui.Interactive.start_turn`: a first message carries the `<context>` block; a later one is the text itself (0.2.2
+/// removed the `custom_context` prefix).
 pub(crate) fn first_message(shared: &Arc<Mutex<super::Shared>>, cwd: &std::path::Path, text: &str) -> String {
     let fresh = {
         let mut guard = shared.lock().unwrap_or_else(|error| error.into_inner());
@@ -88,9 +88,35 @@ pub(crate) fn first_message(shared: &Arc<Mutex<super::Shared>>, cwd: &std::path:
         fresh
     };
     if !fresh {
-        let settings = crate::headless::load_settings();
-        return format!("{}{}", freehand_session::skills::custom_context_block(&settings), text);
+        return text.to_string();
     }
     let trusted = crate::headless::trust(&crate::headless::load_settings(), cwd) == Some(true);
     format!("{}{}", crate::headless::context_block(cwd, 40_000, trusted), text)
+}
+
+impl super::LiveTurn {
+    /// `inputs.clipboard_image` 0.2.2: `Ok(None)` when the clipboard holds no image, `Err` when it could not be
+    /// read at all (missing helper, failure or timeout).
+    pub(crate) fn clipboard_image(&mut self) -> Result<Option<Image>, String> {
+        let bytes = match freehand_tui::clipboard::clipboard_image_result_now() {
+            Ok(Some(bytes)) => bytes,
+            Ok(None) => return Ok(None),
+            Err(error) => return Err(error.to_string()),
+        };
+        self.pasted += 1;
+        Ok(Some(Image {
+            token: format!("[Image #{}]", self.pasted),
+            bytes,
+            label: "clipboard".to_string(),
+        }))
+    }
+}
+
+/// `ui.Interactive.on_link`'s fallback: the address goes through the same clipboard chain as a copy (`pbcopy`,
+/// `wl-copy`, `xclip`, `clip`, then OSC 52).
+pub(crate) fn copy_link_text(text: &str) {
+    let mut env = freehand_tui::clipboard::SystemEnv;
+    let stdout = std::io::stdout();
+    let mut out = stdout.lock();
+    let _ = freehand_tui::clipboard::copy_to_clipboard(text, &mut env, &mut out);
 }

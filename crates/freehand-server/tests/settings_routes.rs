@@ -234,7 +234,6 @@ async fn settings_document_has_every_documented_field() {
             "request_user_input",
             "next_question",
             "context_prompt",
-            "custom_context",
         ])
     );
     assert_eq!(keys(&body["paths"]), set(&["config", "sessions"]));

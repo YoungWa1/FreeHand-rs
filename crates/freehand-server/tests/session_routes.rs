@@ -432,6 +432,7 @@ async fn session_returns_state_and_history() {
             "stopping",
             "retry",
             "transport_notice",
+            "resuming",
             "elsewhere",
             "pinned",
             "archived",

@@ -186,6 +186,15 @@ impl ModelError {
         }
     }
 
+    /// Whether the provider reported that the input no longer fits its context window.
+    ///
+    /// The dedicated code is authoritative. Otherwise this reads the service's body with the same phrases as
+    /// `_compaction.overflow`; callers check this before retrying, including when the status is 5xx and a
+    /// `Retry-After` header is present.
+    pub fn is_context_overflow(&self) -> bool {
+        self.code() == Some("context_length_exceeded") || freehand_core::text::context_overflow(self.body())
+    }
+
     /// The text shown to the person: `HTTP <status>: <body cut to 2000 characters>` when the service answered with a
     /// status; a transport failure, a stream failure and an interruption render their own sentence (upstream renders
     /// those as the exception's message, never as `HTTP 200: …`).

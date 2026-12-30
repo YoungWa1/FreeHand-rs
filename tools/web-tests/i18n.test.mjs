@@ -19,7 +19,7 @@ function harness({ text = "Worked for 12.3s", excluded = false, attributes = {} 
   const attrs = new Map(Object.entries(attributes));
   const textNode = {
     nodeValue: text,
-    parentElement: excluded ? { closest: (sel) => (sel === ".code-tools" ? null : {}) } : null,
+    parentElement: excluded ? { closest: (sel) => (sel.includes(".code-tools") ? null : {}) } : null,
   };
   const attrNode = {
     closest: () => null,
@@ -109,6 +109,24 @@ test("text without a translation stays as it is", () => {
 });
 
 test("lowercase toast text and the newly added prompts translate in Chinese", () => {
+  for (const [english, chinese] of [
+    ["Writing", "正在回复"],
+    ["Thinking (status)", "思考中"],
+    ["Link copied", "链接已复制"],
+    ["Copy link address", "复制链接地址"],
+  ]) {
+    const { window, textNode } = harness({ text: english });
+    window.freehandLanguage("zh");
+    assert.equal(textNode.nodeValue, chinese, english);
+  }
+  // The effort label keeps its own wording; a live row's "Thinking" reads as an action (0.2.2).
+  {
+    const { window, textNode } = harness({ text: "Thinking" });
+    textNode.parentElement = { closest: () => null, classList: { contains: (name) => name === "shimmer" } };
+    window.freehandLanguage("zh");
+    assert.equal(textNode.nodeValue, "思考中");
+    assert.equal(window.freehandI18n.tr("Thinking"), "思考强度");
+  }
   for (const [english, chinese] of [
     ["moved to the trash", "已移到废纸篓"],
     ["Moved to the trash", "已移到废纸篓"],

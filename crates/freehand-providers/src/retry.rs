@@ -31,6 +31,7 @@ pub const NON_RETRYABLE_CODES: &[&str] = &[
     "chatpass_v2_scope_not_authorized",
     "chatpass_v2_invalid_authorization_context",
     "insufficient_quota",
+    "credit_balance_exhausted",
     "quota_exceeded",
     "usage_limit_reached",
     "billing_hard_limit_reached",

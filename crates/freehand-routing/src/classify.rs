@@ -26,6 +26,7 @@ pub const SWITCH_CODES: &[&str] = &[
     "chatpass_v2_scope_not_authorized",
     "chatpass_v2_invalid_authorization_context",
     "insufficient_quota",
+    "credit_balance_exhausted",
     "quota_exceeded",
     "usage_limit_reached",
     "billing_hard_limit_reached",
@@ -119,6 +120,10 @@ mod tests {
         assert_eq!(classify(403, None, Some("request")), FailureClass::Switch);
         assert_eq!(classify(404, None, Some("request")), FailureClass::Switch);
         assert_eq!(classify(400, Some("insufficient_quota"), None), FailureClass::Switch);
+        assert_eq!(
+            classify(400, Some("credit_balance_exhausted"), None),
+            FailureClass::Switch
+        );
         assert_eq!(classify(404, Some("model_not_found"), None), FailureClass::Switch);
     }
 

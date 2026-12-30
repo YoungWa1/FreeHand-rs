@@ -234,37 +234,12 @@ impl Controller {
     }
 }
 
-impl Controller {
-    /// `session.custom_context_block()` (0.2.1) over the controller's live settings: the block put in front of a
-    /// later message, or "".
-    pub(crate) fn custom_context_block(&self) -> String {
-        freehand_session::skills::custom_context_block(&load_settings(self.settings_path.as_deref()))
-    }
-}
-
-/// `server.TEXT_SETTINGS` in `POST /api/settings` (0.2.1): `custom_context` is null or a string of at most
-/// [`freehand_session::skills::CUSTOM_CONTEXT_MAX`] characters; surrounding space is dropped and an empty string
-/// means "remove". Every other key is returned unchanged for the caller's own validation.
+/// `server.TEXT_SETTINGS` in `POST /api/settings`: upstream 0.2.2 removed the text settings table and the
+/// `custom_context` setting with it. Every key now goes to the caller's own validation (`SETTINGS`); `custom_context`
+/// is refused with the same 400 sentence an unknown setting gets.
 pub fn clean_text_setting(key: &str, value: Value) -> Result<Value, String> {
-    if key != "custom_context" {
-        return Ok(value);
+    if key == "custom_context" {
+        return Err(format!("{key} cannot be set to that here."));
     }
-    match value {
-        Value::Null => Ok(Value::Null),
-        Value::String(text) => {
-            if text.chars().count() > freehand_session::skills::CUSTOM_CONTEXT_MAX {
-                return Err(format!(
-                    "{key} is at most {} characters.",
-                    freehand_session::skills::CUSTOM_CONTEXT_MAX
-                ));
-            }
-            let trimmed = text.trim();
-            Ok(if trimmed.is_empty() {
-                Value::Null
-            } else {
-                Value::String(trimmed.to_string())
-            })
-        }
-        _ => Err(format!("{key} cannot be set to that here.")),
-    }
+    Ok(value)
 }

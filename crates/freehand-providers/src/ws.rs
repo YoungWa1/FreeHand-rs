@@ -415,6 +415,7 @@ use url::Url;
 use crate::error::StreamFailure;
 use crate::jsonpy;
 use crate::sse::SseEvent;
+use crate::ws_tls::tls_config;
 
 type Socket = WebSocketStream<MaybeTlsStream<ProxyTunnel>>;
 
@@ -594,17 +595,6 @@ pub fn percent_decode(text: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-/// The default TLS configuration for the HTTPS-proxy leg (`ssl.create_default_context()` upstream).
-fn proxy_tls_config() -> std::sync::Arc<rustls::ClientConfig> {
-    let mut roots = rustls::RootCertStore::empty();
-    roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
-    std::sync::Arc::new(
-        rustls::ClientConfig::builder()
-            .with_root_certificates(roots)
-            .with_no_client_auth(),
-    )
-}
-
 /// The stream a CONNECT tunnel runs over: plain TCP for an `http://` proxy, TLS for an `https://` proxy (F13).
 pub enum ProxyTunnel {
     Plain(Prefixed<TcpStream>),
@@ -729,7 +719,7 @@ pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result
     if proxy.scheme() == "https" {
         let server_name = rustls::pki_types::ServerName::try_from(proxy_host.to_string())
             .map_err(|_| WsError::Protocol("the proxy host is not a valid TLS server name".to_string()))?;
-        let tls = tokio_rustls::TlsConnector::from(proxy_tls_config())
+        let tls = tokio_rustls::TlsConnector::from(tls_config())
             .connect(server_name, tcp)
             .await
             .map_err(|error| WsError::Io(error.to_string()))?;
@@ -836,7 +826,8 @@ impl WsConn {
                     .map_err(|error| WsError::Io(error.to_string()))?,
             )),
         };
-        let (socket, _answer) = tokio_tungstenite::client_async_tls_with_config(request, stream, None, None)
+        let connector = tokio_tungstenite::Connector::Rustls(tls_config());
+        let (socket, _answer) = tokio_tungstenite::client_async_tls_with_config(request, stream, None, Some(connector))
             .await
             .map_err(socket_error)?;
         Ok(Self {

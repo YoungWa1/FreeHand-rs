@@ -456,23 +456,14 @@ fn language_packs_are_served_apart_from_the_page_snapshot() {
 // ---- settings helpers ----------------------------------------------------------------------------------------------
 
 #[test]
-fn custom_context_setting_trims_and_validates() {
+fn custom_context_is_no_longer_a_text_setting_in_022() {
     assert_eq!(clean_text_setting("other", json!(1)).unwrap(), json!(1));
-    assert_eq!(clean_text_setting("custom_context", Value::Null).unwrap(), Value::Null);
-    assert_eq!(
-        clean_text_setting("custom_context", json!("  hi  ")).unwrap(),
-        json!("hi")
-    );
-    assert_eq!(clean_text_setting("custom_context", json!("   ")).unwrap(), Value::Null);
-    assert!(clean_text_setting("custom_context", json!(3)).is_err());
-    let long = "x".repeat(freehand_session::skills::CUSTOM_CONTEXT_MAX + 1);
-    assert_eq!(
-        clean_text_setting("custom_context", json!(long)).unwrap_err(),
-        format!(
-            "custom_context is at most {} characters.",
-            freehand_session::skills::CUSTOM_CONTEXT_MAX
-        )
-    );
+    for value in [Value::Null, json!("  hi  "), json!(3)] {
+        assert_eq!(
+            clean_text_setting("custom_context", value).unwrap_err(),
+            "custom_context cannot be set to that here."
+        );
+    }
 }
 
 #[test]

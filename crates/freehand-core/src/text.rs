@@ -141,6 +141,18 @@ pub fn retry_delay<F: FnMut() -> f64>(attempt: i64, mut unit: F) -> f64 {
     retry_delay_base(attempt) * (0.9 + 0.2 * unit())
 }
 
+/// Whether an error body describes an exhausted context window rather than a retryable service failure.
+///
+/// This is `_compaction.overflow` from the Python runtime. Rate-limit wording takes precedence because some
+/// gateways include generic request guidance in a throttling response. A bare HTTP 413 is intentionally not an
+/// overflow: it can be the server's byte limit, while explicit prompt/token-limit wording still matches.
+pub fn context_overflow(body: &str) -> bool {
+    if rate_limit_regex().is_match(body) {
+        return false;
+    }
+    context_overflow_regex().is_match(body)
+}
+
 fn collapse_whitespace(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
@@ -153,6 +165,21 @@ fn title_regex() -> &'static Regex {
 fn tag_regex() -> &'static Regex {
     static RE: OnceLock<Regex> = OnceLock::new();
     RE.get_or_init(|| Regex::new(r"<[^>]+>").expect("tag regex"))
+}
+
+fn rate_limit_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| Regex::new(r"(?i)rate limit|too many requests|throttl").expect("rate-limit regex"))
+}
+
+fn context_overflow_regex() -> &'static Regex {
+    static RE: OnceLock<Regex> = OnceLock::new();
+    RE.get_or_init(|| {
+        Regex::new(
+            r"(?i)context[_ ](?:length|window).*(?:exceed|limit)|exceeds.*context (?:window|length)|maximum context|prompt (?:is )?too long|input token count.*exceeds|maximum prompt length|prompt token limit exceeded|exceeded model token limit|context window exceeds|reduce the length of the messages|exceeds the available context size|exceeded the model's context size",
+        )
+        .expect("context-overflow regex")
+    })
 }
 
 #[cfg(test)]

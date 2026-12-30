@@ -47,7 +47,8 @@ fn an_answer_box_owns_the_keys_the_message_input_would_take() {
     assert_eq!(action("enter"), Some(Action::AnswerConfirm));
     assert_eq!(action("up"), Some(Action::AnswerPrev));
     assert_eq!(action("down"), Some(Action::AnswerNext));
-    assert_eq!(action("esc"), Some(Action::CloseQuestion));
+    assert_eq!(action("esc"), Some(Action::SkipQuestion));
+    assert_eq!(action("f3"), Some(Action::SkipQuestion));
     assert_eq!(action("f2"), Some(Action::CloseQuestion));
     assert_eq!(action("ctrl+c"), Some(Action::CloseQuestion));
     assert_eq!(action("y"), Some(Action::Insert("y".to_string())));
@@ -66,11 +67,29 @@ fn an_answer_box_owns_the_keys_the_message_input_would_take() {
         action_for_ctx(&Key::parse("?"), &busy),
         Some(Action::Insert("?".to_string()))
     );
-    // F2 opens the first pending question when nothing is being answered yet (`filter=typing`).
+    // The answer key opens the first pending question when nothing is being answered yet (`filter=typing`).
     assert_eq!(
-        action_for_ctx(&Key::parse("f2"), &Context::new("hi")),
+        action_for_ctx(&Key::parse("f2"), &Context::new("hi").with_question_pending()),
         Some(Action::OpenQuestion)
     );
+    assert_eq!(
+        action_for_ctx(&Key::parse("f2"), &Context::new("hi")),
+        None,
+        "with no question waiting F2 is unbound"
+    );
+    // 0.2.2: the configured answer key leaves an open dialog and opens a waiting request, taking priority over
+    // the editing binding it has in common (Ctrl-Y is redo outside a question).
+    let f4 = Key::parse("f4");
+    let ctrl_y = Key::parse("ctrl+y");
+    let open = Context::new("").with_answering().with_answer_key(f4.clone());
+    assert_eq!(action_for_ctx(&f4, &open), Some(Action::CloseQuestion));
+    assert_eq!(action_for_ctx(&Key::parse("f2"), &open), None);
+    let plain = Context::new("hi")
+        .with_question_pending()
+        .with_answer_key(ctrl_y.clone());
+    assert_eq!(action_for_ctx(&ctrl_y, &plain), Some(Action::OpenQuestion));
+    let none = Context::new("hi").with_answer_key(ctrl_y.clone());
+    assert_eq!(action_for_ctx(&ctrl_y, &none), Some(Action::Redo));
     // A paste keeps its spaces: the answer is one line (`data.replace("\n", " ")`).
     assert_eq!(bracketed_paste("a\nb", &ctx), Action::Paste("a b".to_string()));
 }

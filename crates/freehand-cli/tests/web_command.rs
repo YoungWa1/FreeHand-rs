@@ -673,3 +673,87 @@ fn stop_keeps_web_json_and_the_process_when_the_server_does_not_answer() {
     let _ = busy.kill();
     let _ = busy.wait();
 }
+
+/// `daemon.ensure` 0.2.2: replacing an older idle server asks `/api/shutdown` with `only_if_idle`; a terminal that
+/// opened between the ping and the request keeps the old server alive and is reported stale instead.
+#[test]
+fn replacing_an_old_build_keeps_the_server_when_a_terminal_is_running() {
+    let sandbox = Sandbox::new("idle-terminal");
+    // The folder is trusted so the page can create a session to own its terminal.
+    let key = freehand_session::skills::project_key(&sandbox.work);
+    let settings = serde_json::json!({"projects": {key: "trusted"}});
+    std::fs::write(sandbox.home.join("config.json"), settings.to_string()).unwrap();
+    let first = sandbox
+        .command()
+        .env("FREEHAND_WEB_BUILD", "build-one")
+        .args(["web", "--background"])
+        .output()
+        .expect("first build starts");
+    assert!(
+        first.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    let old = sandbox.state();
+    let _old_server = Server::of(&old);
+    let old_url = old["url"].as_str().unwrap().to_string();
+    let old_pid = old["pid"].as_u64().unwrap();
+    let (port, token) = split_url(&old_url);
+    let post = |path: &str, body: Value| -> (u16, String) {
+        let payload = body.to_string();
+        let addr = SocketAddr::new(Ipv4Addr::LOCALHOST.into(), port);
+        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(3)).expect("connect");
+        stream.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        let request = format!(
+            "POST {path} HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\n\
+             Content-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}",
+            payload.len()
+        );
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut raw = Vec::new();
+        stream.read_to_end(&mut raw).unwrap();
+        let text = String::from_utf8_lossy(&raw).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").expect("HTTP reply");
+        let status = head.lines().next().unwrap().split(' ').nth(1).unwrap().parse().unwrap();
+        (status, body.to_string())
+    };
+    let (status, body) = post(
+        "/api/sessions",
+        serde_json::json!({"cwd": sandbox.work.to_string_lossy()}),
+    );
+    assert_eq!(status, 200, "{body}");
+    let id = serde_json::from_str::<Value>(&body).unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let (status, body) = post(
+        "/api/workbench/terminal",
+        serde_json::json!({"action": "start", "session": id, "name": "keep"}),
+    );
+    assert_eq!(status, 200, "terminal start: {body}");
+
+    let second = sandbox
+        .command()
+        .env("FREEHAND_WEB_BUILD", "build-two")
+        .args(["web", "--background"])
+        .output()
+        .expect("second build runs");
+    assert!(
+        second.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&second.stderr)
+    );
+    let line: Value = serde_json::from_str(String::from_utf8_lossy(&second.stdout).trim()).expect("one JSON line");
+    assert_eq!(line["reused"], true, "{line}");
+    assert_eq!(line["stale"], true, "{line}");
+    assert_eq!(line["url"].as_str().unwrap(), old_url);
+    assert_eq!(
+        sandbox.state()["pid"].as_u64().unwrap(),
+        old_pid,
+        "the old server keeps running"
+    );
+    assert!(
+        freehand_process(old_pid as u32),
+        "the old build still serves its terminal"
+    );
+}

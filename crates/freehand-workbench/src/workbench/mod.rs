@@ -5,6 +5,7 @@
 
 use freehand_core::keys as k;
 
+pub mod activity;
 pub mod get;
 pub mod post;
 pub(crate) mod safe_path;
@@ -245,7 +246,9 @@ pub use gitcmd::*;
 #[derive(Debug, Clone, Default)]
 pub struct Live {
     pub busy: bool,
-    pub doing: Option<String>,
+    /// `Controller.doing()` (`control.py`, 0.2.2): the running turn's current step as the object shape Activity
+    /// draws (`{"kind": …, "label": …}`), or `None`.
+    pub doing: Option<Value>,
     pub asked_at: Option<f64>,
     pub elsewhere_since: Option<f64>,
     pub meta: Option<Value>,
@@ -314,6 +317,17 @@ pub trait GetHost: Send + Sync {
     /// `hub.listed_sessions()`: `session.info` dicts, newest first.
     fn listed_sessions(&self) -> Vec<Value> {
         Vec::new()
+    }
+
+    /// `hub.listed_sessions(lambda s: bool(s.get("interactive")))` for Activity (`tasks`, 0.2.2).
+    ///
+    /// Upstream filters on the session header before resolving missing titles, so a headless job's large untitled
+    /// transcript is never read; the default filters after listing, and a host that can filter early overrides it.
+    fn listed_task_sessions(&self) -> Vec<Value> {
+        self.listed_sessions()
+            .into_iter()
+            .filter(|session| py_truthy(session.get("interactive")))
+            .collect()
     }
 
     /// `hub.row(s)`.

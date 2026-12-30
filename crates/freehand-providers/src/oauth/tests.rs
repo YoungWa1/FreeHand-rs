@@ -152,3 +152,32 @@ fn a_connection_that_stalls_before_its_request_is_dropped_without_a_404() {
         "a stalled connection received a premature response: {response:?}"
     );
 }
+
+#[test]
+fn the_callback_page_waits_for_the_credentials_to_be_saved() {
+    use std::io::Write;
+
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let worker = std::thread::spawn(move || {
+        let (server, _) = listener.accept().unwrap();
+        handle_connection(server, "expected")
+    });
+    let mut client = TcpStream::connect(address).unwrap();
+    client
+        .write_all(
+            b"GET /auth/callback?code=ok&state=expected HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        )
+        .unwrap();
+    let mut response = String::new();
+    client.read_to_string(&mut response).unwrap();
+    let result = worker.join().unwrap().expect("matching callback");
+
+    assert!(result.get("code") == Some("ok"));
+    assert!(response.contains("Return to Freehand to check your sign-in status."));
+    assert!(!response.contains("Signed in."));
+    assert_eq!(
+        result.text,
+        "You can close this window. Return to Freehand to check your sign-in status."
+    );
+}

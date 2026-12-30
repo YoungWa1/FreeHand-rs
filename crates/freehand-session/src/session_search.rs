@@ -248,6 +248,8 @@ impl Index {
         let mut stmt =
             db.prepare_cached("SELECT body FROM messages WHERE sid=? AND instr(folded, ?) ORDER BY rowid LIMIT 1")?;
         let encoded = needle.as_bytes();
+        // The UI needs the entire match in the preview to highlight it (0.2.2).
+        let width = 80.max(needle.chars().count());
         for session in found {
             let Some(sid) = session.get("id").and_then(Value::as_str) else {
                 continue;
@@ -260,7 +262,7 @@ impl Index {
                     if let Some(at) = char_find(&lower, needle) {
                         let chars: Vec<char> = line.chars().collect();
                         let start = at.saturating_sub(40).min(chars.len());
-                        let end = (at + 80).min(chars.len());
+                        let end = (at + width).min(chars.len());
                         let mut excerpt = String::new();
                         if at > 40 {
                             excerpt.push('…');

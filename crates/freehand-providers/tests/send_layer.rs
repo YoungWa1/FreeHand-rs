@@ -225,6 +225,129 @@ async fn chat_streamed_call_matches_the_python_request_fixture() {
     assert_eq!(sent.usage["output_tokens_details"]["reasoning_tokens"], 0);
 }
 
+#[tokio::test]
+async fn chat_stream_distinguishes_reused_and_missing_tool_call_indexes() {
+    let stream = [
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"first","type":"function","function":{"name":"read","arguments":"{\"path\":"}}]}}]}"#,
+        "",
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"\"a\"}"}}]}}]}"#,
+        "",
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"function":{"name":"write","arguments":"{}"}}]}}]}"#,
+        "",
+        r#"data: {"choices":[{"delta":{"tool_calls":[{"index":0,"id":"second","type":"function","function":{"name":"exec","arguments":"{}"}}]}}]}"#,
+        "",
+        r#"data: {"choices":[{"delta":{},"finish_reason":"tool_calls"}]}"#,
+        "",
+        "data: [DONE]",
+        "",
+    ]
+    .join("\n");
+    let http = FakeOnce::new(response("text/event-stream", &stream));
+    let cfg = SendConfig::new(
+        Provider::Chat,
+        json!({
+            "model": "meta/llama-4-70b",
+            "api_base": "https://openrouter.ai/api/v1",
+            "prompt": "p",
+            "stream": true,
+            "session_id": SESSION,
+        }),
+    );
+    let sent = send(&[], &cfg, &[], &http).await.expect("send");
+    let calls = sent.items[0]["tool_calls"].as_array().expect("tool calls");
+    assert_eq!(calls.len(), 3);
+    assert_eq!(calls[0]["id"], "first");
+    assert_eq!(calls[0]["function"]["arguments"], r#"{"path":"a"}"#);
+    // The repeated index 0 is ordered before the unindexed continuation (assigned index 1).
+    assert_eq!(calls[1]["id"], "second");
+    assert_eq!(calls[1]["function"]["name"], "exec");
+    assert_eq!(calls[2]["id"], "call_2");
+    assert_eq!(calls[2]["function"]["name"], "write");
+}
+
+#[tokio::test]
+async fn openrouter_byok_usage_adds_the_upstream_inference_cost() {
+    for stream in [false, true] {
+        let usage = json!({
+            "prompt_tokens": 10,
+            "completion_tokens": 2,
+            "cost": 0.00001,
+            "is_byok": true,
+            "cost_details": {"upstream_inference_cost": 0.00007},
+        });
+        let (content_type, body) = if stream {
+            (
+                "text/event-stream",
+                [
+                    r#"data: {"choices":[{"delta":{"content":"done"}}]}"#.to_string(),
+                    String::new(),
+                    format!(
+                        r#"data: {{"choices":[{{"delta":{{}},"finish_reason":"stop"}}],"usage":{}}}"#,
+                        usage
+                    ),
+                    String::new(),
+                    "data: [DONE]".to_string(),
+                    String::new(),
+                ]
+                .join("\n"),
+            )
+        } else {
+            (
+                "application/json",
+                json!({
+                    "choices": [{"message": {"role": "assistant", "content": "done"}, "finish_reason": "stop"}],
+                    "usage": usage,
+                })
+                .to_string(),
+            )
+        };
+        let http = FakeOnce::new(response(content_type, &body));
+        let cfg = SendConfig::new(
+            Provider::Chat,
+            json!({
+                "model": "anthropic/claude-sonnet-5.5",
+                "api_base": "https://openrouter.ai/api/v1",
+                "prompt": "p",
+                "stream": stream,
+                "session_id": SESSION,
+            }),
+        );
+        let sent = send(&[], &cfg, &[], &http).await.expect("send");
+        assert!(
+            (sent.usage["cost_usd"].as_f64().unwrap() - 0.00001).abs() < 1e-12,
+            "stream={stream}: {}",
+            sent.usage
+        );
+        assert!(
+            (sent.usage["byok_cost_usd"].as_f64().unwrap() - 0.00008).abs() < 1e-12,
+            "stream={stream}: {}",
+            sent.usage
+        );
+    }
+}
+
+#[test]
+fn context_exhausted_recognises_the_three_provider_reasons_only_when_incomplete() {
+    for reason in [
+        "model_context_window_exceeded",
+        "context_window_exceeded",
+        "context_length_exceeded",
+    ] {
+        assert!(freehand_providers::context_exhausted(&json!({
+            "status": "incomplete",
+            "incomplete_details": {"reason": reason},
+        })));
+    }
+    assert!(!freehand_providers::context_exhausted(&json!({
+        "status": "completed",
+        "incomplete_details": {"reason": "model_context_window_exceeded"},
+    })));
+    assert!(!freehand_providers::context_exhausted(&json!({
+        "status": "incomplete",
+        "incomplete_details": {"reason": "max_output_tokens"},
+    })));
+}
+
 // --------------------------------------------------------------------------------------------------------------- //
 // 3. Anthropic: the Messages request and its SDK-shaped stream.
 

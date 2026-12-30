@@ -202,6 +202,30 @@ fn effort_fragments_follow_the_upstream_branch_order() {
 }
 
 #[test]
+fn provider_effort_fields_require_a_complete_domain() {
+    for (domain, model, expected) in [
+        ("deepseek.com", "custom", json!({"thinking": {"type": "enabled"}})),
+        ("groq.com", "gpt-oss", json!({"reasoning_effort": "high"})),
+        (
+            "generativelanguage.googleapis.com",
+            "custom",
+            json!({"reasoning_effort": "high"}),
+        ),
+    ] {
+        for host in [domain.to_string(), format!("api.{domain}")] {
+            assert_eq!(
+                Value::Object(effort(Some(&json!("high")), &host, model)),
+                expected,
+                "{host}"
+            );
+        }
+        for host in [format!("other{domain}"), format!("{domain}.example")] {
+            assert!(effort(Some(&json!("high")), &host, model).is_empty(), "{host}");
+        }
+    }
+}
+
+#[test]
 fn a_tool_result_sent_as_content_parts_becomes_a_plain_string() {
     // R-03 (`providers._plain`): the wire copy gets `_plain(content)`; the transcript keeps what the model wrote.
     let fixtures = fixtures();

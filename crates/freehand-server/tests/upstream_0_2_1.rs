@@ -6,7 +6,6 @@
 //! | `server.project_names` / `project_matches` | disambiguation still counts renamed folders |
 //! | `Hub.overview` | `activity`, `project_name`, `sidebar_limits` |
 //! | `Hub.search_results` | hits by renamed project, folder name and body line |
-//! | `server.TEXT_SETTINGS` | `custom_context` validation and removal |
 //! | `server.open_settings_file` | exclusive creation, malformed file kept, errors |
 //! | `control.Controller.reply_image` | per-turn freeze under `image-blobs/reply-<turn>-<sha256>` |
 //! | `POST /api/sessions/{sid}/resume` | \`turn\` type check and refusal of a non-current turn |
@@ -66,7 +65,7 @@ impl Fixture {
             web_dir: None,
             ..ServerConfig::default()
         };
-        let mut hub = Hub::new(workspace.clone(), "test-build", "0.2.1", config);
+        let mut hub = Hub::new(workspace.clone(), "test-build", "0.2.2", config);
         hub.set_port(PORT);
         hub.settings_path = Some(settings.clone());
         hub.sessions_root = Some(root.join("sessions"));
@@ -423,91 +422,6 @@ async fn search_finds_a_renamed_project_by_name_and_folder_and_a_body_line() {
     assert_eq!(hits[0]["line"], "A line about the ZeBra crossing");
 }
 
-// ---- settings: custom_context and conversation defaults -----------------------------------------------
-
-#[tokio::test]
-async fn settings_save_and_clear_custom_context_and_conversation_defaults() {
-    let fixture = Fixture::new();
-    let app = fixture.app();
-    let shown = json_of(send(&app, signed_get("/api/settings?no_project=1", &fixture.hub)).await).await;
-    assert_eq!(shown["global_conversation_settings"], true);
-    assert!(
-        shown.get("sidebar_limits").is_none(),
-        "sidebar_limits belong to /api/state: {shown}"
-    );
-    assert!(shown["values"].get("request_user_input").is_some(), "{shown}");
-    assert!(shown["values"].get("custom_context").is_some(), "{shown}");
-
-    write_settings(&fixture.settings, &json!({ "web_theme": "dark" }));
-    let (status, body) = post_json(
-        &app,
-        &fixture.hub,
-        "/api/settings",
-        &json!({ "key": "custom_context", "value": "  keep this  " }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["values"]["custom_context"], "keep this");
-    assert_eq!(fixture.settings_json()["custom_context"], "keep this");
-
-    let (status, body) = post_json(
-        &app,
-        &fixture.hub,
-        "/api/settings",
-        &json!({ "key": "custom_context", "value": "   " }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["values"]["custom_context"], Value::Null);
-    assert!(fixture.settings_json().get("custom_context").is_none());
-
-    let (status, body) = post_json(
-        &app,
-        &fixture.hub,
-        "/api/settings",
-        &json!({ "key": "custom_context", "value": 5 }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "custom_context cannot be set to that here.");
-    let too_long = "x".repeat(freehand_session::skills::CUSTOM_CONTEXT_MAX + 1);
-    let (status, body) = post_json(
-        &app,
-        &fixture.hub,
-        "/api/settings",
-        &json!({ "key": "custom_context", "value": too_long }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        body["error"],
-        format!(
-            "custom_context is at most {} characters.",
-            freehand_session::skills::CUSTOM_CONTEXT_MAX
-        )
-    );
-
-    let (status, body) = post_json(
-        &app,
-        &fixture.hub,
-        "/api/settings",
-        &json!({ "key": "request_user_input", "value": false }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-    assert_eq!(body["values"]["request_user_input"], false);
-    assert_eq!(fixture.settings_json()["request_user_input"], false);
-    let (status, body) = post_json(
-        &app,
-        &fixture.hub,
-        "/api/settings",
-        &json!({ "key": "request_user_input", "value": 1 }),
-    )
-    .await;
-    assert_eq!(status, StatusCode::BAD_REQUEST);
-    assert_eq!(body["error"], "request_user_input cannot be set to that here.");
-}
-
 // ---- open_settings_file -------------------------------------------------------------------------------
 
 struct Recording {
@@ -557,7 +471,7 @@ async fn settings_open_route_reports_a_missing_settings_folder() {
         web_dir: None,
         ..ServerConfig::default()
     };
-    let mut hub = Hub::new(fixture.workspace.clone(), "test-build", "0.2.1", config);
+    let mut hub = Hub::new(fixture.workspace.clone(), "test-build", "0.2.2", config);
     hub.set_port(PORT);
     hub.settings_path = Some(missing);
     hub.sessions_root = Some(fixture.root.join("sessions"));
@@ -854,7 +768,7 @@ async fn locale_language_packs_are_served_from_the_startup_snapshot() {
         web_dir: Some(web),
         ..ServerConfig::default()
     };
-    let mut hub = Hub::new(fixture.workspace.clone(), "test-build", "0.2.1", config);
+    let mut hub = Hub::new(fixture.workspace.clone(), "test-build", "0.2.2", config);
     hub.set_port(PORT);
     hub.settings_path = Some(fixture.settings.clone());
     hub.sessions_root = Some(fixture.root.join("sessions"));

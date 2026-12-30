@@ -42,6 +42,9 @@ impl Agent {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
         self.sync()?;
+        // 0.2.2 (`agent.Agent.start`): repair a crashed turn's open calls before this message is appended, so the
+        // journal and the flushed harness note come before the person's message.
+        self.start();
         let before;
         if let Some(client) = self.client.clone() {
             let mut ctx = TurnCtx::new(
@@ -63,8 +66,9 @@ impl Agent {
             self.push_user_item(item);
         } else {
             // No client yet (a `submit` before the session's first `run`): the Responses message shape is the
-            // crate's default, and the notes are left for the first turn to flush.
+            // crate's default; notes still go in front of the message in the configured provider's note shape.
             before = self.store.items.len();
+            self.flush_notes_for_provider();
             let item = turn::user_parts_message(text, &images);
             self.push_user_item(item);
         }
@@ -108,6 +112,8 @@ impl Agent {
     /// `context_only`, and no turn starts.
     pub fn add_user_context(&mut self, text: &str) -> io::Result<()> {
         let _lock = self.lock_session()?;
+        // 0.2.2 (`agent.Agent.start`): the UI's session open repairs open calls before any between-turns message.
+        self.start();
         // `load_transcript_if_edited(when="between turns")`: an edit on disk wins, exactly as it does before a submit.
         if let Some(client) = self.client.clone() {
             let mut ctx = TurnCtx::new(
@@ -125,6 +131,7 @@ impl Agent {
             let item = client.user_parts(text, &[]);
             self.push_user_item(item);
         } else {
+            self.flush_notes_for_provider();
             let item = turn::user_parts_message(text, &[]);
             self.push_user_item(item);
         }

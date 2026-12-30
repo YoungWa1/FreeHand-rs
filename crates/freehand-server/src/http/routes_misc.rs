@@ -408,6 +408,18 @@ fn wait_for(child: &mut std::process::Child, timeout: Duration) -> Result<Option
     }
 }
 
+/// The configured program and macOS application of a supported editor (`server.run_file_command`, 0.2.2).
+/// A request's editor field is never used as the executable itself.
+fn editor_entry(editor: &str) -> Option<(&'static str, &'static str)> {
+    match editor {
+        "code" => Some(("code", "Visual Studio Code")),
+        "cursor" => Some(("cursor", "Cursor")),
+        "windsurf" => Some(("windsurf", "Windsurf")),
+        "zed" => Some(("zed", "Zed")),
+        _ => None,
+    }
+}
+
 /// The argv the source builds for one validated action (`server.linked_file_action`).
 ///
 /// `target` is the document's URL for `browser` and the path otherwise; `editor` maps to the macOS application name
@@ -420,18 +432,9 @@ pub fn plan_action(action: &str, path: &Path, browser_url: &str, editor: &str) -
         path.to_path_buf()
     };
     if action == "editor" {
-        let apps = [
-            ("code", "Visual Studio Code"),
-            ("cursor", "Cursor"),
-            ("windsurf", "Windsurf"),
-            ("zed", "Zed"),
-        ];
+        // Validated by `run_file_command_with`; if called on its own, an unknown name never becomes the program.
+        let (program, app) = editor_entry(editor).unwrap_or(("code", "Visual Studio Code"));
         if cfg!(target_os = "macos") {
-            let app = apps
-                .iter()
-                .find(|(id, _)| *id == editor)
-                .map(|(_, app)| *app)
-                .unwrap_or(editor);
             return ActionPlan::Spawn {
                 program: OsString::from("/usr/bin/open"),
                 args: vec![
@@ -442,7 +445,7 @@ pub fn plan_action(action: &str, path: &Path, browser_url: &str, editor: &str) -
             };
         }
         return ActionPlan::Spawn {
-            program: OsString::from(editor),
+            program: OsString::from(program),
             args: vec![path.as_os_str().to_os_string()],
         };
     }
@@ -517,7 +520,7 @@ pub fn action_with<E: ActionExecutor>(
             }
         }
         "editor" => {
-            if !flag("can_edit") || !["code", "cursor", "windsurf", "zed"].contains(&editor) {
+            if !flag("can_edit") {
                 return Err(RouteError::api(
                     StatusCode::UNSUPPORTED_MEDIA_TYPE,
                     "Choose a supported editor and a text or code file.",
@@ -539,6 +542,13 @@ pub fn run_file_command_with<E: ActionExecutor>(
     editor: &str,
     executor: &E,
 ) -> Result<(), RouteError> {
+    // 0.2.2: the launcher itself accepts only configured editors, whoever calls it.
+    if action == "editor" && editor_entry(editor).is_none() {
+        return Err(RouteError::api(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            "Choose a supported editor and a text or code file.",
+        ));
+    }
     let plan = plan_action(action, path, browser_url, editor);
     match executor.run(&plan) {
         Ok(None) | Ok(Some(0)) => Ok(()),

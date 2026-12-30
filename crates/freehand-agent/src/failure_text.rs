@@ -87,8 +87,14 @@ pub fn failure_text(
     } else {
         String::new()
     };
-    // `status == 402 or exc.code == "insufficient_quota"` (`agent.Agent.failure_text`): the code wins over the status.
-    if failure.status == 402 || failure.code.as_deref() == Some("insufficient_quota") {
+    // `status == 402 or exc.code in ("insufficient_quota", "credit_balance_exhausted")` (`agent.Agent.failure_text`):
+    // the code wins over the status.
+    if failure.status == 402
+        || matches!(
+            failure.code.as_deref(),
+            Some("insufficient_quota" | "credit_balance_exhausted")
+        )
+    {
         return format!(
             "{host} says the account has no credit or quota left (HTTP {}): {detail}",
             failure.status
@@ -147,9 +153,14 @@ fn scalar(value: &Value) -> String {
     }
 }
 
-/// The `insufficient_quota` arm kept as a named helper for callers that only have the code (`agent.Agent.failure_text`).
+/// The quota arm kept as a named helper for callers that only have the code (`agent.Agent.failure_text`).
 pub fn quota_sentence(failure: &ModelFailure, cfg: &Value) -> Option<String> {
-    if failure.status != 402 && failure.code.as_deref() != Some("insufficient_quota") {
+    if failure.status != 402
+        && !matches!(
+            failure.code.as_deref(),
+            Some("insufficient_quota" | "credit_balance_exhausted")
+        )
+    {
         return None;
     }
     let host = host_of(cfg);

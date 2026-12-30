@@ -14,8 +14,10 @@ pub const NAMES: [&str; 2] = ["dark", "light"];
 pub const THEMES: [&str; 3] = ["auto", "dark", "light"];
 
 /// `style.PALETTES["dark"]`, role → hex.
-pub const DARK: [(&str, &str); 23] = [
+pub const DARK: [(&str, &str); 25] = [
     ("accent", "#A48BFF"),
+    ("link", "#0096AF"),
+    ("link256", "#00AFD7"),
     ("text", "#F5F5F2"),
     ("dim", "#9C9CA1"),
     ("rule", "#55555C"),
@@ -41,8 +43,10 @@ pub const DARK: [(&str, &str); 23] = [
 ];
 
 /// `style.PALETTES["light"]`, role → hex.
-pub const LIGHT: [(&str, &str); 23] = [
+pub const LIGHT: [(&str, &str); 25] = [
     ("accent", "#6B3FF2"),
+    ("link", "#007387"),
+    ("link256", "#005F87"),
     ("text", "#0B0B0C"),
     ("dim", "#66666B"),
     ("rule", "#B4B4AE"),
@@ -278,6 +282,100 @@ pub fn paint(palette: &[(&str, &str)], role: &str, text: &str) -> String {
     }
 }
 
+/// prompt_toolkit's colour depth environment choice (`style.colour_depth`, 0.2.2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ColorDepth {
+    /// `NO_COLOR` set: no colour.
+    Mono,
+    /// `DEPTH_4_BIT`: the 16 ANSI colours.
+    Ansi,
+    /// `DEPTH_8_BIT`: the 256-colour palette (prompt_toolkit's own default).
+    EightBit,
+    /// `DEPTH_24_BIT`: the palette as it is.
+    TrueColor,
+}
+
+/// `prompt_toolkit.output.ColorDepth.from_env`: `NO_COLOR` wins, then an exact
+/// `PROMPT_TOOLKIT_COLOR_DEPTH` value; `None` lets the output decide.
+pub fn colour_depth_with(get: impl Fn(&str) -> Option<String>) -> Option<ColorDepth> {
+    if get("NO_COLOR").is_some_and(|value| !value.is_empty()) {
+        return Some(ColorDepth::Mono);
+    }
+    match get("PROMPT_TOOLKIT_COLOR_DEPTH").as_deref() {
+        Some("DEPTH_1_BIT") => Some(ColorDepth::Mono),
+        Some("DEPTH_4_BIT") => Some(ColorDepth::Ansi),
+        Some("DEPTH_8_BIT") => Some(ColorDepth::EightBit),
+        Some("DEPTH_24_BIT") => Some(ColorDepth::TrueColor),
+        _ => None,
+    }
+}
+
+/// `style.colour_depth`: the full screen's colour depth, with true colour when `COLORTERM` says so.
+pub fn colour_depth() -> Option<ColorDepth> {
+    let explicit = colour_depth_with(|name| std::env::var(name).ok());
+    match explicit {
+        Some(depth) => Some(depth),
+        None if colourterm_true() => Some(ColorDepth::TrueColor),
+        None => None,
+    }
+}
+
+fn colourterm_true() -> bool {
+    matches!(
+        std::env::var("COLORTERM").unwrap_or_default().to_lowercase().as_str(),
+        "truecolor" | "24bit"
+    )
+}
+
+/// `style.true_colour`: whether the palette reaches the screen as it is.
+pub fn true_colour_with(get: impl Fn(&str) -> Option<String>) -> bool {
+    let named = get("COLORTERM")
+        .map(|value| matches!(value.to_lowercase().as_str(), "truecolor" | "24bit"))
+        .unwrap_or(false);
+    if !named {
+        return false;
+    }
+    match colour_depth_with(&get) {
+        Some(ColorDepth::TrueColor) => true,
+        Some(ColorDepth::Mono | ColorDepth::Ansi | ColorDepth::EightBit) => false,
+        None => true,
+    }
+}
+
+/// `style.true_colour` over this process's environment.
+pub fn true_colour() -> bool {
+    true_colour_with(|name| std::env::var(name).ok())
+}
+
+/// The role a Markdown link's words take: `link` where the terminal draws true colour, else the 256-colour
+/// palette value.
+pub fn link_role(true_colour: bool) -> &'static str {
+    if true_colour {
+        "link"
+    } else {
+        "link256"
+    }
+}
+
+/// Like [`paint`], with an optional underline (the Markdown link's words are underlined in the link colour).
+pub fn paint_styled(palette: &[(&str, &str)], role: &str, text: &str, underline: bool) -> String {
+    let Some(hex) = palette.iter().find(|(name, _)| *name == role).map(|(_, hex)| *hex) else {
+        return text.to_string();
+    };
+    let hex = hex.strip_prefix('#').unwrap_or(hex);
+    if hex.len() != 6 {
+        return text.to_string();
+    }
+    let channel = |at: usize| u8::from_str_radix(&hex[at..at + 2], 16).ok();
+    match (channel(0), channel(2), channel(4)) {
+        (Some(r), Some(g), Some(b)) => {
+            let underline = if underline { ";4" } else { "" };
+            format!("\x1b[38;2;{r};{g};{b}{underline}m{text}\x1b[0m")
+        }
+        _ => text.to_string(),
+    }
+}
+
 /// `style.background_theme`: decode an OSC 11 RGB reply, or `None` when it is not one.
 ///
 /// Each component may be 1–4 hex digits; it is scaled by `16^len - 1`, and the palette is light when the Rec. 709
@@ -345,8 +443,12 @@ mod tests {
 
     #[test]
     fn the_palettes_are_the_sources() {
-        assert_eq!(palette("dark").unwrap().len(), 23);
-        assert_eq!(palette("light").unwrap().len(), 23);
+        assert_eq!(palette("dark").unwrap().len(), 25);
+        assert_eq!(palette("light").unwrap().len(), 25);
+        assert_eq!(palette("dark").unwrap()[1], ("link", "#0096AF"));
+        assert_eq!(palette("dark").unwrap()[2], ("link256", "#00AFD7"));
+        assert_eq!(palette("light").unwrap()[1], ("link", "#007387"));
+        assert_eq!(palette("light").unwrap()[2], ("link256", "#005F87"));
         assert_eq!(palette("dark").unwrap()[0], ("accent", "#A48BFF"));
         assert_eq!(palette("light").unwrap()[0], ("accent", "#6B3FF2"));
         assert!(palette("auto").is_none());
@@ -375,6 +477,62 @@ mod tests {
         assert_eq!(highlight(&DARK, "- gone"), paint(&DARK, "del", "- gone"));
         // The `+++`/`---` diff headers are not content.
         assert_eq!(highlight(&DARK, "+++ b/f.rs"), "+++ b/f.rs");
+    }
+
+    #[test]
+    fn colour_depth_reads_no_color_prompt_toolkit_and_colorterm_like_style_py() {
+        let env = |pairs: &'static [(&'static str, &'static str)]| {
+            move |name: &str| {
+                pairs
+                    .iter()
+                    .find(|(key, _)| *key == name)
+                    .map(|(_, value)| value.to_string())
+            }
+        };
+        assert_eq!(colour_depth_with(env(&[])), None);
+        assert_eq!(colour_depth_with(env(&[("COLORTERM", "truecolor")])), None);
+        assert_eq!(
+            colour_depth_with(env(&[("NO_COLOR", "1"), ("COLORTERM", "truecolor")])),
+            Some(ColorDepth::Mono)
+        );
+        assert_eq!(colour_depth_with(env(&[("NO_COLOR", "")])), None);
+        assert_eq!(
+            colour_depth_with(env(&[("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_4_BIT")])),
+            Some(ColorDepth::Ansi),
+            "DEPTH_4_BIT is the 16-colour ANSI depth"
+        );
+        assert_eq!(
+            colour_depth_with(env(&[("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_8_BIT")])),
+            Some(ColorDepth::EightBit)
+        );
+        assert!(!true_colour_with(env(&[
+            ("COLORTERM", "truecolor"),
+            ("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_4_BIT")
+        ])));
+        assert!(
+            !true_colour_with(env(&[("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_24_BIT")])),
+            "true_colour also needs COLORTERM"
+        );
+        assert_eq!(
+            colour_depth_with(env(&[("PROMPT_TOOLKIT_COLOR_DEPTH", "TRUE_COLOR")])),
+            None,
+            "only the enum values from_env checks are accepted"
+        );
+        assert!(true_colour_with(env(&[("COLORTERM", "truecolor")])));
+        assert!(true_colour_with(env(&[("COLORTERM", "24bit")])));
+        assert!(!true_colour_with(env(&[("COLORTERM", "24BIT ")])));
+        assert!(!true_colour_with(env(&[("COLORTERM", "truecolor"), ("NO_COLOR", "1")])));
+        assert!(!true_colour_with(env(&[
+            ("COLORTERM", "truecolor"),
+            ("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_8_BIT")
+        ])));
+        assert!(true_colour_with(env(&[
+            ("COLORTERM", "truecolor"),
+            ("PROMPT_TOOLKIT_COLOR_DEPTH", "DEPTH_24_BIT")
+        ])));
+        assert_eq!(link_role(true), "link");
+        assert_eq!(link_role(false), "link256");
+        assert_eq!(paint(&DARK, "link", "x"), "\x1b[38;2;0;150;175mx\x1b[0m");
     }
 
     #[test]

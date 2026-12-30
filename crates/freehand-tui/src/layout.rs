@@ -138,7 +138,15 @@ impl Hint {
         }
     }
 
-    /// A question's answer box is open: Esc returns to the message (`tui.InputArea._hints`, 0.2.1).
+    /// A question's dialog is open: the answer key returns to the message (`tui.InputArea._hints`, 0.2.2).
+    pub fn answering_key(label: &str) -> Self {
+        Hint {
+            text: format!("{label} returns to your message"),
+            search: false,
+        }
+    }
+
+    /// The 0.2.1 wording, kept for callers that still ask for it.
     pub fn answering() -> Self {
         Hint {
             text: "esc returns to your message".to_string(),

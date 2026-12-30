@@ -17,6 +17,7 @@ use serde_json::{json, Map, Value};
 
 use crate::anthropic::valid_image_source;
 use crate::error::{ModelError, StreamFailure, StreamInterrupted};
+use crate::host::{any_suffix as ends_with_any, matches as domain};
 use crate::jsonpy;
 use crate::sse::SseEvent;
 use freehand_core::hash::sha256_hex;
@@ -93,7 +94,7 @@ pub fn effort(effort: Option<&Value>, host: &str, slug: &str) -> Map<String, Val
         );
         return out;
     }
-    if host.ends_with("deepseek.com") || starts_with_any(slug, &["deepseek-reasoner", "deepseek-v3.2", "deepseek-v4"]) {
+    if domain(host, "deepseek.com") || starts_with_any(slug, &["deepseek-reasoner", "deepseek-v3.2", "deepseek-v4"]) {
         out.insert(
             "thinking".into(),
             json!({"type": if off { "disabled" } else { "enabled" }}),
@@ -196,7 +197,7 @@ pub fn effort(effort: Option<&Value>, host: &str, slug: &str) -> Map<String, Val
         }
         return out;
     }
-    if host.ends_with("groq.com") && starts_with_any(slug, &["gpt-oss", "qwen3"]) {
+    if domain(host, "groq.com") && starts_with_any(slug, &["gpt-oss", "qwen3"]) {
         if !off {
             out.insert("reasoning_effort".into(), Value::String(eff));
         } else if slug.starts_with("qwen3") {
@@ -204,7 +205,7 @@ pub fn effort(effort: Option<&Value>, host: &str, slug: &str) -> Map<String, Val
         }
         return out;
     }
-    if host.contains("generativelanguage.googleapis.com")
+    if domain(host, "generativelanguage.googleapis.com")
         || starts_with_any(
             slug,
             &[
@@ -224,7 +225,7 @@ pub fn effort(effort: Option<&Value>, host: &str, slug: &str) -> Map<String, Val
         )
     {
         // Gemini's own endpoint maps "off" to its default instead of naming an effort (`providers._post`).
-        if !(off && host.contains("generativelanguage.googleapis.com")) {
+        if !(off && domain(host, "generativelanguage.googleapis.com")) {
             out.insert("reasoning_effort".into(), Value::String(eff));
         }
     }
@@ -1018,10 +1019,6 @@ fn glm_thinks_regardless(slug: &str) -> bool {
         return minor_or_later.chars().next().is_some_and(|c| ('3'..='9').contains(&c));
     }
     rest.chars().next().is_some_and(|c| ('6'..='9').contains(&c))
-}
-
-fn ends_with_any(text: &str, suffixes: &[&str]) -> bool {
-    suffixes.iter().any(|suffix| text.ends_with(suffix))
 }
 
 fn starts_with_digit_in(text: &str, low: char, high: char) -> bool {

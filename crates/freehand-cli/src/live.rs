@@ -997,14 +997,15 @@ impl Turn for LiveTurn {
     }
 
     fn paste_image(&mut self) -> Option<Image> {
-        // `ui.Interactive.paste_image`: the clipboard's image as a token; `None` covers "nothing there" and "no clipboard API".
-        let bytes = freehand_tui::clipboard::clipboard_image_now()?;
-        self.pasted += 1;
-        Some(Image {
-            token: format!("[Image #{}]", self.pasted),
-            bytes,
-            label: "clipboard".to_string(),
-        })
+        self.clipboard_image().ok().flatten()
+    }
+
+    fn paste_image_result(&mut self, _pasted: bool) -> Result<Option<Image>, String> {
+        self.clipboard_image()
+    }
+
+    fn copy_text(&mut self, text: &str) {
+        question_box::copy_link_text(text);
     }
 }
 
@@ -1222,6 +1223,8 @@ pub fn open(
         app.enable_history(freehand_session::paths::history_file(), cwd.to_path_buf());
         // `style.py`: the palette the terminal's background asks for. Tests build an App directly and stay plain.
         app.set_color(freehand_tui::theme::detect(None));
+        // `ui.Interactive.make_prompt` 0.2.2: `keys.answer` in the global config, F2 unless set to a usable key.
+        app.set_answer_key_from_settings(&Value::Object(settings.clone()));
     }
     Ok(Interactive {
         app,

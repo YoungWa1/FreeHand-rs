@@ -21,6 +21,8 @@ impl Agent {
             return Err(io::Error::new(io::ErrorKind::Interrupted, "cancelled"));
         }
         self.sync()?;
+        // 0.2.2 (`agent.Agent.start`): repair open calls before the retry's journal line and note.
+        self.start();
         // `load_transcript_if_edited(when="between turns")` runs before the stale check (`agent.Agent.submit`).
         if let Some(client) = self.client.clone() {
             let mut ctx = TurnCtx::new(
@@ -55,6 +57,8 @@ impl Agent {
             ctx.io.cancel = Some(self.control.token());
             turn::flush_notes(&mut ctx);
             drop(ctx);
+        } else {
+            self.flush_notes_for_provider();
         }
         let turn_no = self.meta_u64(meta::TURN);
         journal_event(&self.dir, "turn_resume", json!({"turn": turn_no}))?;

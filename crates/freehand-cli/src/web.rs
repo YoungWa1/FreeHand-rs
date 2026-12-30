@@ -237,7 +237,20 @@ fn background_server() -> Result<i32, String> {
                 println!("{}", startup_line(&state.url, version(), true, true));
                 return Ok(0);
             }
-            let _ = shutdown(&state);
+            // 0.2.2 (`daemon.ensure`): the shutdown is `only_if_idle`. A terminal opened between the ping and this
+            // request answers 409, and the old server is kept (reported stale) instead of being replaced under it.
+            match shutdown_reply(&state, Some("{\"only_if_idle\": true}")) {
+                Some(reply) if reply.status == 409 => {
+                    let old = if state.version.is_empty() {
+                        version()
+                    } else {
+                        state.version.as_str()
+                    };
+                    println!("{}", startup_line(&state.url, old, true, true));
+                    return Ok(0);
+                }
+                _ => {}
+            }
             wait_until_down(state.pid, Duration::from_secs(10));
         }
     }
@@ -540,9 +553,20 @@ fn ping(state: &State) -> PingOutcome {
     }
 }
 
-fn shutdown(state: &State) -> Option<()> {
+fn shutdown_reply(state: &State, body: Option<&str>) -> Option<Reply> {
     let port = port_of(&state.url)?;
-    let reply = request(port, "POST", "/api/shutdown", Some(&state.token), Some("{}")).ok()?;
+    request(
+        port,
+        "POST",
+        "/api/shutdown",
+        Some(&state.token),
+        Some(body.unwrap_or("{}")),
+    )
+    .ok()
+}
+
+fn shutdown(state: &State) -> Option<()> {
+    let reply = shutdown_reply(state, None)?;
     (reply.status == 200).then_some(())
 }
 

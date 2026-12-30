@@ -578,7 +578,8 @@ $ {command}
                     UndoState::Changes { label, files }
                 }
             }
-            Err(error) => UndoState::Disabled(error.to_string()),
+            // 0.2.2 (`ui.Interactive.undo`): a snapshot that cannot check the files is said, not a crash.
+            Err(error) => UndoState::Disabled(format!("The files could not be checked: {error}")),
         }
     }
 

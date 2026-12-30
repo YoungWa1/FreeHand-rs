@@ -731,6 +731,7 @@ pub fn state_of(dir: &Path, cwd: &Path, auth_json: &Path, home: &Path, pending_m
         "stopping": false,
         "retry": null,
         "transport_notice": null,
+        "resuming": false,
         "elsewhere": false,
         "pinned": truthy(info.get("pinned")),
         "archived": truthy(info.get("archived")),

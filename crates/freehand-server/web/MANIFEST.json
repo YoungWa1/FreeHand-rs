@@ -1,16 +1,16 @@
 {
-  "note": "上游 web/ 原样拷贝（0.2.1 为基线：含 14 个新增 locale-*.js 语言包）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的补丁文件（app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js、md.js、terminal.js、timeline.js、panels.js、pen.js、splash.js、state.js、welcome-motion.js、auth.js 及 14 个 locale-*.js 品牌改名）外，其余文件与上游 SHA256 全等。本地新增脚本 sessions-panel.js（会话侧栏，从 app.js 拆出；0.2.1 起同步上游侧栏的 sidebar_limits/项目重命名/活动栏等变更）与 transcript.js（会话事件归约/展示状态 + window.freehandApp 命名空间）都不是上游文件，由 web-src/*.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
+  "note": "上游 web/ 原样拷贝（0.2.2 为基线：含 14 个 locale-*.js 语言包；0.2.1 引入）；前端源码现为 crates/freehand-server/web-src/*.ts，由 tools/web-types 的类型擦除构建生成 web/*.js（tsc 做类型检查）。除 patches/web-ui.json 登记的补丁文件（app.js、i18n.js、workbench.js、index.html、app.css、suggestions.js、md.js、terminal.js、timeline.js、panels.js、pen.js、splash.js、state.js、welcome-motion.js、auth.js 及 14 个 locale-*.js 品牌改名）外，其余文件与上游 SHA256 全等。本地新增脚本 sessions-panel.js（会话侧栏，从 app.js 拆出；0.2.1/0.2.2 同步上游侧栏的 sidebar_limits/项目重命名/活动栏等变更）与 transcript.js（会话事件归约/展示状态 + window.freehandApp 命名空间）都不是上游文件，由 web-src/*.ts 生成，不在 web-ui.patch 内，校验只看 MANIFEST 的 sha256/bytes。",
   "files": [
     {
       "path": "app.css",
-      "sha256": "d0641fb6a102ef43f89a3647da96fff227bad5b4fa53419ccc5b7e8f36402c57",
-      "bytes": 166922,
+      "sha256": "46e0f18784ad5a376134996dd81199a54afeed381c046fd00fc5f4e8321c68b9",
+      "bytes": 167615,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "app.js",
-      "sha256": "09bd18ada9ac71351396992745c5ad359a03ba08492dbae6d742acfa141b5205",
-      "bytes": 361775,
+      "sha256": "ca1bb8d97528e2dcdd0426417c8daeba2f31e46e38e44aea66801fa5ffb0ad66",
+      "bytes": 364032,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -40,8 +40,8 @@
     },
     {
       "path": "i18n.js",
-      "sha256": "8c6a5be0dcc87bb2cee023b7f3ebdda7c2e819eaf57cb0f62b9fc8b16c5edd50",
-      "bytes": 153736,
+      "sha256": "6a62a42fe3ec3f1cce1fdd95ddabda6604de9c362cc292c1eea6dfd10d6faafb",
+      "bytes": 153848,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -52,86 +52,86 @@
     },
     {
       "path": "locale-de.js",
-      "sha256": "2537577ce4d6c2df086523fdeddb9e2e7c1c6c833cab4cb5bc4046007e5ccef4",
-      "bytes": 117706,
+      "sha256": "985793469815e506b260a06c6a860265bc4295d07f8a6667371e3d9dcfc06972",
+      "bytes": 117550,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-es.js",
-      "sha256": "34bda763661bf230aec6a87b76ed8dd6c3f9dd73fcc4c535b5fac62cc16edcc4",
-      "bytes": 116500,
+      "sha256": "3d7a7129ef0eb2fa1b932f4e65f0d297de16a70524b279a93fb855e4ef506435",
+      "bytes": 116341,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-fr.js",
-      "sha256": "d8e7e63eec3f83ff4de46f69f0ae49ea6e893f220f1f95ce44145bb1cc56dd95",
-      "bytes": 122271,
+      "sha256": "b3a61f53f214a79d97e0ce6e02f93a41bf99485546dfa6e0432e69baccb2ee21",
+      "bytes": 122127,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-id.js",
-      "sha256": "8ecd009f4b9085c449e3e8537cafcde8791b099ff3120674ca41a5e16aa47e08",
-      "bytes": 111298,
+      "sha256": "a81a61952dc243c9b10dc02beee4ebc46006216801a2f1d421fa078ec3e6b995",
+      "bytes": 111167,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-it.js",
-      "sha256": "0c24189eb85042c96221af51b21b3929f93699b4148a40377c1f89d761a934e9",
-      "bytes": 117042,
+      "sha256": "9d6cbf4d4b567014a750898aea5746ac4248bd9b63a1a742b8dde5d3db13d15f",
+      "bytes": 116876,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-ja.js",
-      "sha256": "b238939b5bf2b4ec9aee256abdfafc986c48c206009b19a71e6932c515e7f2b1",
-      "bytes": 130434,
+      "sha256": "1c944bb8dc0e37b72e634c2552879b8addcff71a1b9871dfe97635b3148bb284",
+      "bytes": 130301,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-ko.js",
-      "sha256": "35650e2d423336adfad4e2059f9cef49cd94a4c8499478e13671b1a4eb2726c1",
-      "bytes": 118673,
+      "sha256": "26fc2ae38608d5202102d90e6c60976514097e083d2a134249053b2187495346",
+      "bytes": 118535,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-pl.js",
-      "sha256": "c3926bdef1c192d2fa5fb3a65b3a49380c036cb0cfca0777b632b90db10e5857",
-      "bytes": 115989,
+      "sha256": "54af0c8a8c270f76bc1134ecfd0392dd09b5b07b342515ab3250a7f20ca3e341",
+      "bytes": 115836,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-pt-BR.js",
-      "sha256": "e46a43f6defd1d08545f82055b002c017d7e38940ea346262dbe28f94ac7a008",
-      "bytes": 114269,
+      "sha256": "5a2ca90db6fefcbba918637597eb84e1893fc1331d3ac535534e8fb788df8bb1",
+      "bytes": 114122,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-ru.js",
-      "sha256": "110a630955aa85c4726c8a7a423b7725bad2736b2f61b27cbb65d65fcbf9a42f",
-      "bytes": 156294,
+      "sha256": "852036580a22b27067fc348b4989f3a6fd2d9aff6947437feab9a7b430a6335a",
+      "bytes": 156092,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-tr.js",
-      "sha256": "1262e9a24c1fff99bc00c42117dc413d9832f1db84f522f25b99f93a36f0a2ae",
-      "bytes": 115546,
+      "sha256": "db3265e0c254e90483e43fa4cd60101fba14b0d91c104260c907e07cd1797877",
+      "bytes": 115413,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-uk.js",
-      "sha256": "e15232f9575f3d06a13e865f9b6a966be0aef281f0fd4b3655166a9119da4322",
-      "bytes": 156100,
+      "sha256": "f026007eebfc50744fcd697b394e0a9cea51acc29c7328f38b772eb3370296c1",
+      "bytes": 155915,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-vi.js",
-      "sha256": "8c161dc395f2daeab0da60d226906b43c290dcad265bf9ad9101ae9566ca3f6c",
-      "bytes": 126286,
+      "sha256": "cb7a243df38fa9ee8686833480dbe495ea2d4e22f875a4f9201fb35a31691cbd",
+      "bytes": 126137,
       "local_patch": "patches/web-ui.patch"
     },
     {
       "path": "locale-zh-TW.js",
-      "sha256": "b4643cf47836fd0baecdb128133f4c2d33ec5a7322c39f5b3d30f90b81e1a2e4",
-      "bytes": 101363,
+      "sha256": "9236392e206ba631395a36b260260ea246442da2dc2f7a895324441b9212717a",
+      "bytes": 101233,
       "local_patch": "patches/web-ui.patch"
     },
     {
@@ -146,8 +146,8 @@
     },
     {
       "path": "md.js",
-      "sha256": "b309d603cc34976e789668fc468554b17cb1760479e54ab0054cf7c95db33742",
-      "bytes": 64928
+      "sha256": "18bf6e338a1fdedf7823f45594e4d927ef8a4cbc1e478e52c14b564e4f5058a0",
+      "bytes": 65126
     },
     {
       "path": "panels.css",
@@ -202,8 +202,8 @@
     },
     {
       "path": "transcript.js",
-      "sha256": "cd0d3be0e50dce551feee01da54675537aa3ca23a9e57c216a4ea539c5536f5a",
-      "bytes": 9010
+      "sha256": "aa06b9fd2370ab768b2b557913473df0d9e41caa425bc5929efd2e0c7bfc3e99",
+      "bytes": 8983
     },
     {
       "path": "welcome-motion.js",
@@ -217,13 +217,13 @@
     },
     {
       "path": "workbench.css",
-      "sha256": "e8241c9b6e2822e176769f7b7182a6e51379e726622620831d8b9ef9b54fa16b",
-      "bytes": 17200
+      "sha256": "1081665d3f53bc1248737bdadafc813a6ebdf8b1d9e312c59fccfd0fe9eb185b",
+      "bytes": 16820
     },
     {
       "path": "workbench.js",
-      "sha256": "6ee23ef0468485c04d27c11aebe456df446e7f91f6f5a9e2cd6957169d9ad6bc",
-      "bytes": 166956,
+      "sha256": "6f41f9a7ffb2d375e24a16a054cfd2fec7c66a947ea381761a4b430bf5b412ac",
+      "bytes": 169919,
       "local_patch": "patches/web-ui.patch"
     }
   ]

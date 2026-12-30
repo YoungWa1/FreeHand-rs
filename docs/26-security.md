@@ -164,6 +164,12 @@ Freehand 不发送任何分析或用量遥测。除你配置的模型服务/网�
   更新 feed 时检查它。
 - **GitHub Copilot**：使用 Copilot 时，由官方运行时按其自身凭据与条款与 GitHub 通信。
 
+网络加固（上游 0.2.2 同步）：
+- **TLS 1.2+**：WebSocket 直连与 HTTPS 代理腿显式限定 TLS 1.2/1.3（`freehand-providers/src/ws_tls.rs`，rustls 不支持 TLS 1.1）；
+- **provider 主机名匹配**：`freehand-providers/src/host.rs` 只接受精确主机或真子域（如 `deepseek.com` 不等于 `evildeepseek.com`）；
+- **editor 与 HTML 预览地址限制**：自 0.2.2 起工作台/服务端只允许配置的编辑器启动命令（`routes_misc.rs` 重新校验），HTML 预览只接受服务端签发的回环地址与 grant（`freehand-control/src/html_preview.rs`）。
+- **桌面打包依赖**：`desktop/package.json` 的 `overrides` 与 lock 将 `tar` 升到 8.2.3、`minimatch` 升到 11.0.31（上游 #1296/#1325 安全公告）；Windows 桌面关闭窗口默认进托盘，`Ctrl+Q` 或托盘菜单完全退出。
+
 ## 8. 已知边界与未实现项
 
 - **没有沙箱**：处理不可信代码请使用容器/虚拟机（例如 `docs/` 中记录的容器用法）；提示注入是本类工具的固有限制。

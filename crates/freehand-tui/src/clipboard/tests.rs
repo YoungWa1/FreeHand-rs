@@ -318,35 +318,46 @@ fn image_linux_prefers_wl_paste_on_wayland() {
 }
 
 #[test]
-fn image_linux_without_wayland_png_falls_through_to_xclip() {
+fn image_linux_without_wayland_png_is_none_and_does_not_ask_xclip() {
+    // 0.2.2: the Wayland branch returns None when wl-paste holds no PNG; it is not a reason to probe X11 too.
     let mut env = FakeEnv::with(&["wl-paste", "xclip"])
         .var("WAYLAND_DISPLAY", "wayland-0")
         .reply(true, b"text/plain")
         .reply(true, b"image/png")
         .reply(true, b"png-bytes");
-    assert_eq!(clipboard_image(Platform::Linux, &mut env), Some(b"png-bytes".to_vec()));
-    let arguments: Vec<&[String]> = env.calls().iter().map(|call| call.argv.as_slice()).collect();
+    assert_eq!(clipboard_image(Platform::Linux, &mut env), None);
+    assert_eq!(env.calls().len(), 1);
+    assert_eq!(env.calls()[0].argv, vec!["wl-paste", "--list-types"]);
+}
+
+#[test]
+fn clipboard_errors_name_a_missing_reader_and_a_timeout() {
+    // 0.2.2: a clipboard that cannot be read is not the same as one holding no image.
+    let mut env = FakeEnv::default();
     assert_eq!(
-        arguments,
-        vec![
-            &["wl-paste".to_string(), "--list-types".to_string()][..],
-            &[
-                "xclip".to_string(),
-                "-selection".to_string(),
-                "clipboard".to_string(),
-                "-t".to_string(),
-                "TARGETS".to_string(),
-                "-o".to_string()
-            ][..],
-            &[
-                "xclip".to_string(),
-                "-selection".to_string(),
-                "clipboard".to_string(),
-                "-t".to_string(),
-                "image/png".to_string(),
-                "-o".to_string()
-            ][..],
-        ]
+        clipboard_image_result(Platform::Linux, &mut env)
+            .unwrap_err()
+            .to_string(),
+        "install wl-clipboard (Wayland) or xclip (X11)"
+    );
+    let mut env = FakeEnv::with(&["wl-paste"])
+        .var("WAYLAND_DISPLAY", "wayland-0")
+        .failure();
+    assert_eq!(
+        clipboard_image_result(Platform::Linux, &mut env)
+            .unwrap_err()
+            .to_string(),
+        "wl-paste did not answer"
+    );
+    let mut env = FakeEnv::with(&["xclip"]).reply(true, b"UTF8_STRING\n");
+    assert_eq!(clipboard_image_result(Platform::Linux, &mut env), Ok(None));
+    // macOS: osascript timing out names the helper, as upstream's subprocess.TimeoutExpired clause does.
+    let mut env = FakeEnv::default().failure();
+    assert_eq!(
+        clipboard_image_result(Platform::Darwin, &mut env)
+            .unwrap_err()
+            .to_string(),
+        "osascript did not answer"
     );
 }
 

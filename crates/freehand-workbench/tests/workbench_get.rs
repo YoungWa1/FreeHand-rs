@@ -444,7 +444,7 @@ fn workspaces_reports_inventory_and_owning_sessions() {
 }
 
 #[test]
-fn usage_and_tasks_share_the_same_rows() {
+fn usage_and_tasks_share_the_activity_fields_and_differ_in_usage_columns() {
     let scratch = Scratch::new("usage");
     let home = scratch.dir("home");
     let session = scratch.dir("session");
@@ -469,6 +469,7 @@ fn usage_and_tasks_share_the_same_rows() {
         "title": "T",
         "updated": 1.0,
         "asked": 0.0,
+        "interactive": true,
         "meta": {"status": "running", "cost_usd": 0.5, "model_calls": 3, "bash_calls": 2},
     })];
     host.rows
@@ -480,7 +481,7 @@ fn usage_and_tasks_share_the_same_rows() {
         project: None,
         live: Some(Live {
             busy: true,
-            doing: Some("Writing".into()),
+            doing: Some(json!({"kind": "writing", "label": "Writing a reply"})),
             asked_at: Some(2.0),
             elsewhere_since: None,
             meta: Some(json!({"model_calls": 3, "bash_calls": 2})),
@@ -488,7 +489,6 @@ fn usage_and_tasks_share_the_same_rows() {
     }];
     let usage = call(&host, "usage", &[]).expect("usage");
     let tasks = call(&host, "tasks", &[]).expect("tasks");
-    assert_eq!(usage, tasks);
     let row = &usage["items"][0];
     assert_eq!(row["busy"], true);
     assert_eq!(row["status"], "done");
@@ -500,10 +500,134 @@ fn usage_and_tasks_share_the_same_rows() {
     assert_eq!(row["service"], "OpenAI API");
     assert_eq!(row["plan"], false);
     assert_eq!(row["since"], 2.0);
-    assert_eq!(row["doing"], "Writing");
+    assert_eq!(row["doing"], json!({"kind": "writing", "label": "Writing a reply"}));
     assert_eq!(row["steps"], 3);
     assert_eq!(row["commands"], 2);
     assert!(usage["note"].as_str().unwrap().starts_with("Local session estimates"));
+    let task = &tasks["items"][0];
+    for key in [
+        "id", "busy", "status", "summary", "seen", "model", "since", "doing", "steps", "commands",
+    ] {
+        assert_eq!(task[key], row[key], "Activity keeps {key}");
+    }
+    for key in ["cost", "cost_known", "service", "plan", "input", "output"] {
+        assert!(task.get(key).is_none(), "Activity has no usage column {key}: {task}");
+    }
+    assert!(
+        tasks.get("note").is_none(),
+        "only usage carries the estimate note: {tasks}"
+    );
+}
+
+#[test]
+fn tasks_skips_headless_histories_but_usage_still_counts_them() {
+    let scratch = Scratch::new("tasks-headless");
+    let home = scratch.dir("home");
+    let batch = scratch.dir("batch");
+    let chat = scratch.dir("chat");
+    for dir in [&batch, &chat] {
+        fs::create_dir_all(dir.join(".state")).unwrap();
+        fs::write(
+            dir.join(".state").join("meta.json"),
+            r#"{"turn": 1, "status": "running", "model_calls": 7}"#,
+        )
+        .unwrap();
+    }
+    fs::write(batch.join("transcript.json"), r#"[{"role":"user","content":"first"}]"#).unwrap();
+    let listed = vec![
+        json!({
+            "id": "batch",
+            "path": batch.to_string_lossy(),
+            "updated": 2.0,
+            "interactive": false,
+            "meta": {"status": "running", "model_calls": 7},
+        }),
+        json!({
+            "id": "chat",
+            "path": chat.to_string_lossy(),
+            "updated": 1.0,
+            "interactive": true,
+            "meta": {"status": "running", "model_calls": 7},
+        }),
+    ];
+    let mut host = FakeHost::new(home);
+    host.listed = listed.clone();
+    host.rows.insert("chat".into(), json!({"id": "chat", "busy": false}));
+    host.rows.insert("batch".into(), json!({"id": "batch", "busy": true}));
+    let tasks = call(&host, "tasks", &[]).expect("tasks");
+    let rows = tasks["items"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["id"], "chat");
+    assert_eq!(rows[0]["status"], "interrupted");
+    // `meta` is absent: Activity takes the counters from the sidebar's `progress` object instead.
+    let mut progress_host = FakeHost::new(session_home(&scratch));
+    progress_host.listed = vec![json!({
+        "id": "chat",
+        "path": chat.to_string_lossy(),
+        "updated": 1.0,
+        "interactive": true,
+        "progress": {"status": "running", "model_calls": 7},
+    })];
+    progress_host
+        .rows
+        .insert("chat".into(), json!({"id": "chat", "busy": true}));
+    let row = &call(&progress_host, "tasks", &[]).expect("tasks")["items"][0];
+    assert_eq!(row["busy"], true);
+    assert_eq!(row["steps"], 7);
+    let usage = call(&host, "usage", &[]).expect("usage");
+    let ids: std::collections::BTreeSet<String> = usage["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["id"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(ids, ["batch", "chat"].into_iter().map(String::from).collect());
+}
+
+fn session_home(scratch: &Scratch) -> PathBuf {
+    scratch.dir("progress-home")
+}
+
+#[test]
+fn tasks_refreshes_changed_files_and_reports_the_card_fields() {
+    let scratch = Scratch::new("tasks-refresh");
+    let home = scratch.dir("home");
+    let chat = scratch.dir("chat");
+    let state = chat.join(".state");
+    fs::create_dir_all(&state).unwrap();
+    fs::write(chat.join("config.json"), r#"{"model":"first"}"#).unwrap();
+    fs::write(state.join("workbench.json"), r#"{"outcome":"replied"}"#).unwrap();
+    fs::write(state.join("meta.json"), r#"{"turn":1,"status":"done"}"#).unwrap();
+    let mut host = FakeHost::new(home);
+    host.listed = vec![json!({
+        "id": "chat",
+        "path": chat.to_string_lossy(),
+        "updated": 1.0,
+        "interactive": true,
+        "meta": {"status": "done"},
+    })];
+    host.rows.insert("chat".into(), json!({"id": "chat", "busy": false}));
+    let row = &call(&host, "tasks", &[]).expect("tasks")["items"][0];
+    assert_eq!(
+        (row["status"].as_str(), row["model"].as_str()),
+        (Some("replied"), Some("first"))
+    );
+    fs::write(
+        state.join("workbench.json"),
+        r#"{"outcome":"error","summary":"failed build"}"#,
+    )
+    .unwrap();
+    fs::write(chat.join("config.json"), r#"{"model":"changed-longer"}"#).unwrap();
+    let row = &call(&host, "tasks", &[]).expect("tasks")["items"][0];
+    assert_eq!(row["status"], "error");
+    assert_eq!(row["summary"], "failed build");
+    assert_eq!(row["model"], "changed-longer");
+    host.listed[0]["meta"] = json!({"status": "running"});
+    let row = &call(&host, "tasks", &[]).expect("tasks")["items"][0];
+    assert_eq!(row["status"], "interrupted");
+    // A deleted conversation drops out of a complete Activity scan.
+    host.listed.clear();
+    assert_eq!(call(&host, "tasks", &[]).expect("tasks")["items"], json!([]));
 }
 
 /// `ui.service_text`, the hidden dependency of the plan ring: every branch the page can show.
@@ -571,23 +695,24 @@ fn usage_reads_the_service_from_the_sessions_config() {
 }
 
 #[test]
-fn tasks_shares_the_service_and_plan_rows() {
+fn tasks_reads_the_model_from_the_sessions_config() {
     let scratch = Scratch::new("tasks-service");
     let home = scratch.dir("home");
     let session = scratch.dir("session");
     std::fs::create_dir_all(session.join(".state")).unwrap();
-    fs::write(session.join("config.json"), r#"{"provider":"copilot"}"#).unwrap();
+    fs::write(session.join("config.json"), r#"{"provider":"copilot","model":"auto"}"#).unwrap();
     let mut host = FakeHost::new(home);
     host.listed = vec![json!({
         "id": "s1",
         "path": session.to_string_lossy(),
         "updated": 1.0,
+        "interactive": true,
         "meta": {},
     })];
     host.rows.insert("s1".into(), json!({"id": "s1", "busy": false}));
     let value = call(&host, "tasks", &[]).expect("tasks");
-    assert_eq!(value["items"][0]["service"], "GitHub Copilot");
-    assert_eq!(value["items"][0]["plan"], true);
+    assert_eq!(value["items"][0]["model"], "auto");
+    assert!(value["items"][0].get("service").is_none());
 }
 
 #[test]
@@ -1207,6 +1332,33 @@ fn git_stage_unstage_and_discard_change_the_worktree() {
     )
     .expect("discard");
     assert_eq!(fs::read_to_string(repo.join("tracked.txt")).unwrap().trim(), "one");
+}
+
+#[test]
+fn unstaging_a_rename_with_both_paths_clears_the_index() {
+    if !git_available() {
+        return;
+    }
+    let scratch = Scratch::new("gitrename");
+    let mut host = FakeHost::new(scratch.dir("home"));
+    let repo = git_repo(&scratch, "repo");
+    session_at(&mut host, &repo);
+    run_git(&repo, &["mv", "tracked.txt", "moved.txt"]);
+    // The page sends the old and the new path for a staged rename (`workbench.js`: `paths.push(file.from)`).
+    git_body(
+        &host,
+        json!({"action": "unstage", "paths": ["tracked.txt", "moved.txt"]}),
+    )
+    .expect("unstage rename");
+    let out = freehand_core::win::command("git")
+        .args(["status", "--porcelain=v1"])
+        .current_dir(&repo)
+        .output()
+        .unwrap();
+    let status = String::from_utf8_lossy(&out.stdout).into_owned();
+    assert!(status.contains(" D tracked.txt"), "{status}");
+    assert!(status.contains("?? moved.txt"), "{status}");
+    assert!(!status.contains("R "), "{status}");
 }
 
 #[test]

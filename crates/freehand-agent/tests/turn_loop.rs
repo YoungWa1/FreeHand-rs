@@ -2,8 +2,9 @@
 //!
 //! Every assertion here is a statement from `docs/06-impl-agentloop.md` §2.2 or `docs/11-acceptance.md` §5.4:
 //!
-//! * A-M3-07: an edited transcript keeps the edit *in front of* this turn's tail, and `saved_len` must not move
-//!   when the edit is adopted — only `save_transcript` moves it.
+//! * A-M3-07 (0.2.2): an edited transcript keeps the edit *in front of* this turn's tail; adopting it moves
+//!   `saved_len`/`saved_bytes` to the edited file (except an append-only image edit), and the mid-turn tail starts at
+//!   `step_len` with tail items already in the file deduplicated from the live view.
 //! * A-M3-08: a rejected edit rolls back to `transcript.last_good.json`, surfaces the error text in a note whose
 //!   reason names the rejection (400 / 422, or `stream validation`), and a `good = false` save never overwrites that
 //!   copy. R-10 adds the 422 text test and the 200-stream validation branch; a rejection while the edit is pending
@@ -517,8 +518,8 @@ async fn mid_turn_edit_replaces_the_saved_history_and_keeps_only_the_unsaved_tai
     let edited_before = json!({"items": [user("edited-a"), user("edited-b")]});
     std::fs::write(dir.path().join("transcript.json"), py_dumps_indent(&edited_before)).unwrap();
 
-    // During the turn, bash replaces the file with a single item. 0.2.0 moved `saved_len` to what the file held
-    // when the first edit was adopted (2), so this second adoption takes `items[2:]` — the unsaved tail — and the
+    // During the turn, bash replaces the file with a single item. 0.2.0/0.2.2 moved `saved_len` to what the file
+    // held when the first edit was adopted (2), so this second adoption takes `items[2:]` — the unsaved tail — and the
     // file's own content replaces `edited-a`/`edited-b`. `edited-b` is gone because the newest edit removed it
     // (`agent.Agent.load_transcript_if_edited`: "What the file now holds, so that a second edit before the next save
     // takes only the items added after it").

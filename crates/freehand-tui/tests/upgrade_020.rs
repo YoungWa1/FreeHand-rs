@@ -506,38 +506,27 @@ fn a_pending_question_says_who_is_asking_and_f2_opens_its_answer_box() {
         json!({"questions": [{"title": "Which environment?", "options": ["dev", "prod"]}]}),
     );
     assert_eq!(*changed.lock().unwrap(), 1, "the host was told the list changed");
-    assert_eq!(
-        app.question_prompt(),
-        [" ◆ Question for you · F2 to answer", "   Which environment?"],
-        "the card says a question is waiting and how to open it (0.2.1)"
-    );
-    let frame = app.frame().join("\n");
-    assert!(frame.contains(" ◆ Question for you · F2 to answer"), "{frame}");
-    assert!(frame.contains("   Which environment?"), "{frame}");
+    // The closed card lists the choices by number and says how to open it (0.2.2).
+    let card = app.question_prompt().join("\n");
+    assert!(card.contains("◆ Question"), "{card}");
+    assert!(card.contains("Which environment?"), "{card}");
+    assert!(card.contains("1. dev") && card.contains("2. prod"), "{card}");
+    assert!(card.contains("3. Type something else"), "{card}");
+    assert!(card.contains("F2 to answer · or click a choice"), "{card}");
 
-    // F2 opens it: the options, none typed yet, and the keys that end it.
-    app.key(Action::OpenQuestion);
-    assert_eq!(
-        app.question_prompt(),
-        [
-            " ◆ Question for you",
-            "   Which environment?",
-            "",
-            "     dev",
-            "     prod",
-            "",
-            "",
-            "   ↑↓ choose or type your own · enter send · f3 skip · esc back",
-        ]
-    );
+    // With no draft typed, the next frame opens the dialog by itself (0.2.2).
     let frame = app.frame().join("\n");
     assert!(
-        frame.contains(" › Choose above, or type your own answer"),
-        "the answer box takes the input's row and shows its placeholder: {frame}"
+        app.answering.is_some(),
+        "the question opens once the draft has rested: {frame}"
     );
+    assert!(frame.contains("❯ 1. dev"), "{frame}");
+    assert!(frame.contains("2. prod"), "{frame}");
+    assert!(frame.contains("3. Type something else"), "{frame}");
+    assert!(frame.contains("enter select · ↑↓ move · esc skip all"), "{frame}");
     assert!(
-        frame.contains("esc returns to your message"),
-        "the footer says what Esc does: {frame}"
+        frame.contains("F2 returns to your message"),
+        "the footer says what the answer key does: {frame}"
     );
 }
 
@@ -552,22 +541,21 @@ fn the_arrow_keys_answer_with_an_option_and_enter_sends_it_back() {
         json!({"questions": [{"title": "Which environment?", "options": ["dev", "prod"]}]}),
     );
     app.key(Action::OpenQuestion);
-    // ↓ from nothing typed starts at the first option (`pos = -1 if step == 1`), and wraps round.
+    // 0.2.2: the highlight starts on the first choice; moving walks choices and the typing row, then wraps.
+    let prompt = app.question_prompt().join("\n");
+    assert!(prompt.contains("❯ 1. dev"), "{prompt}");
     app.key(Action::AnswerNext);
-    assert!(app.question_prompt().iter().any(|line| line.starts_with("   ❯ dev")));
+    assert!(app.question_prompt().join("\n").contains("❯ 2. prod"));
     app.key(Action::AnswerNext);
-    assert!(app.question_prompt().iter().any(|line| line.starts_with("   ❯ prod")));
-    assert!(!app.question_prompt().iter().any(|line| line.starts_with("   ❯ dev")));
+    assert!(app.question_prompt().join("\n").contains("❯ 3. Type something else"));
     app.key(Action::AnswerNext);
-    assert!(
-        app.question_prompt().iter().any(|line| line.starts_with("   ❯ dev")),
-        "wraps round"
-    );
-    // ↑ from nothing typed starts at the last option (`pos = 0`).
-    app.key(Action::Backspace);
+    assert!(app.question_prompt().join("\n").contains("❯ 1. dev"), "wraps round");
+    // Up from the first choice goes round to the row to type on, then to the last choice.
     app.key(Action::AnswerPrev);
-    assert!(app.question_prompt().iter().any(|line| line.starts_with("   ❯ prod")));
-    // Enter hands the answer back: the question becomes a `Reply to <id>:` message.
+    assert!(app.question_prompt().join("\n").contains("❯ 3. Type something else"));
+    app.key(Action::AnswerPrev);
+    assert!(app.question_prompt().join("\n").contains("❯ 2. prod"));
+    // Enter on the highlighted choice hands the answer back: the question becomes a Reply to <id>: message.
     app.key(Action::AnswerConfirm);
     assert!(app.answering.is_none(), "the box closes once the request is answered");
     assert!(app.pending_questions().is_empty());
@@ -592,38 +580,35 @@ fn a_request_of_several_questions_keeps_the_box_open_until_each_one_is_answered(
         json!({"questions": [{"title": "Which branch?", "options": ["main", "dev"]}, {"title": "Squash?"}]}),
     );
     app.key(Action::OpenQuestion);
-    assert_eq!(
-        app.question_prompt(),
-        [
-            " ◆ Question for you   1  2 ",
-            "   Which branch?",
-            "",
-            "     main",
-            "     dev",
-            "",
-            "",
-            "   ←→ · ↑↓ or type · enter next · f3 skip · esc",
-        ]
-    );
-    // An empty answer does not count; 0.2.1 says what to do instead.
+    let prompt = app.question_prompt().join("\n");
+    assert!(prompt.contains("Question 1 of 2"), "{prompt}");
+    assert!(prompt.contains("❯ 1. main") && prompt.contains("2. dev"), "{prompt}");
+    // An empty typed answer does not count; 0.2.2 says what to do instead.
+    app.key(Action::AnswerPrev);
+    assert!(app.question_prompt().join("\n").contains("❯ 3. Type something else"));
     app.key(Action::AnswerConfirm);
     assert!(app.answering.is_some(), "nothing typed, nothing taken");
-    app.key(Action::Insert("dev".to_string()));
-    app.key(Action::AnswerConfirm);
-    assert!(app.answering.is_some(), "one question of two is not the whole request");
-    assert_eq!(
-        app.question_prompt(),
-        [
-            " ◆ Question for you   1 ✓  2 ",
-            "   Squash?",
-            "",
-            "",
-            "   ←→ question · type your answer · enter send · f3 skip all · esc back",
-        ],
-        "the second question is asked next, marked with the first one answered"
-    );
+    assert!(app
+        .frame()
+        .join("\n")
+        .contains("Type an answer, or press esc to cancel"));
+    // Back on the list a digit picks its choice and moves on to the next question.
+    app.key(Action::AnswerNext);
+    app.key(Action::Insert("2".to_string()));
+    let prompt = app.question_prompt().join("\n");
+    assert!(prompt.contains("Question 2 of 2"), "{prompt}");
+    assert!(prompt.contains("Squash?"), "{prompt}");
     assert!(sent.lock().unwrap().is_empty(), "nothing was sent yet");
     app.key(Action::Insert(" yes ".to_string()));
+    app.key(Action::AnswerConfirm);
+    // The review page lists the answers and sends them on Enter (0.2.2).
+    let review = app.question_prompt().join("\n");
+    assert!(review.contains("Review your answers"), "{review}");
+    assert!(review.contains("Submit answers"), "{review}");
+    assert!(
+        sent.lock().unwrap().is_empty(),
+        "nothing is sent before the review page"
+    );
     app.key(Action::AnswerConfirm);
     assert!(app.answering.is_none());
     let sent = sent.lock().unwrap().clone();
@@ -631,29 +616,36 @@ fn a_request_of_several_questions_keeps_the_box_open_until_each_one_is_answered(
 }
 
 #[test]
-fn f3_skips_the_whole_request_and_escape_only_puts_the_box_away() {
+fn f3_skips_the_whole_request_and_the_answer_key_only_leaves_it() {
     let (questions, sent, _) = question_box();
     let shared = work();
     let mut app = app(&shared);
     app.attach_questions(questions.clone());
     ask(&questions, json!({"questions": [{"title": "Deploy?"}]}));
     app.key(Action::OpenQuestion);
-    // Esc gives the box up without answering: the request is still there to answer later.
-    let esc = input::action_for_ctx(&Key::parse("esc"), &app.context()).expect("a bound key");
-    app.key(esc);
+    // 0.2.2: the answer key (F2) goes back to the draft and leaves the request on its card.
+    app.key(Action::CloseQuestion);
     assert!(app.answering.is_none());
     assert_eq!(app.pending_questions().len(), 1, "the question is still waiting");
     assert!(sent.lock().unwrap().is_empty());
-    // F3 skips the request itself: `Skipped.` goes to the conversation.
+    // Esc declines the whole request.
     app.key(Action::OpenQuestion);
-    let f3 = input::action_for_ctx(&Key::parse("f3"), &app.context()).expect("a bound key");
-    app.key(f3);
+    let esc = input::action_for_ctx(&Key::parse("esc"), &app.context()).expect("a bound key");
+    assert_eq!(esc, Action::SkipQuestion);
+    app.key(esc);
     assert!(app.answering.is_none());
     assert!(app.pending_questions().is_empty());
-    let sent = sent.lock().unwrap().clone();
-    assert!(sent[0].starts_with("Reply to "), "{sent:?}");
-    assert!(sent[0].ends_with("Skipped."), "{sent:?}");
-    // With nothing pending, F2 does nothing at all.
+    let sent_now = sent.lock().unwrap().clone();
+    assert!(sent_now[0].starts_with("Reply to "), "{sent_now:?}");
+    assert!(sent_now[0].ends_with("Skipped."), "{sent_now:?}");
+    // F3 does the same.
+    ask(&questions, json!({"questions": [{"title": "Deploy?"}]}));
+    app.key(Action::OpenQuestion);
+    let f3 = input::action_for_ctx(&Key::parse("f3"), &app.context()).expect("a bound key");
+    assert_eq!(f3, Action::SkipQuestion);
+    app.key(f3);
+    assert!(app.pending_questions().is_empty());
+    // With nothing pending, the answer key does nothing at all.
     app.key(Action::OpenQuestion);
     assert!(app.answering.is_none());
 }
@@ -675,11 +667,9 @@ fn a_waiting_request_says_the_call_is_blocked_on_the_answer() {
         std::thread::sleep(std::time::Duration::from_millis(5));
     }
     let id = app.pending_questions()[0]["id"].as_str().unwrap_or("").to_string();
-    assert_eq!(
-        app.question_prompt(),
-        [" ◆ Question for you · F2 to answer", "   Go ahead?"],
-        "the card names the question; the activity line names the wait"
-    );
+    let card = app.question_prompt().join("\n");
+    assert!(card.contains("◆ Question"), "the card names the question: {card}");
+    assert!(card.contains("Go ahead?"), "{card}");
     app.key(Action::OpenQuestion);
     app.key(Action::Insert("yes".to_string()));
     app.key(Action::AnswerConfirm);

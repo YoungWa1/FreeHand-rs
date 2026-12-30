@@ -272,7 +272,7 @@
 | `A-M9-03` | 进程树终止 | 超时后无残留（`tasklist` 比对前后） |
 | `A-M9-04` | 会话锁 | **终态**：Windows 上无条件 `LockFileEx`（显式标注为**新增语义**，上游 Windows 不加锁）；Unix 用 `flock` 与上游一致；不提供 `FREEHAND_LOCK` 运行期开关（见台账 41/182） |
 | `A-M9-05` | 剪贴板/取图 | 文本与图片各一条链路 |
-| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（`parity-0.2.1-2026-12-30.json` 满足 124/124，与 0.2.1 锁匹配，2026-12-30 重录后恢复 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
+| `A-M9-06` | **共有语义零回归（Windows 原生）** | **Windows 上** L1–L4 与上游零差异：`parity/reports/` 最新全量报告 `fail=0 / baseline_drift=0`，且覆盖 cli/http/session/fuzz 四套件；上游为 `UPSTREAM.lock` 锁定的版本且报告含 `generated_at`/`upstream.version`/`upstream.tree_sha256`/`source_digest`（`parity-0.2.2-2026-12-30.json` 满足 124/124，与 0.2.2 锁匹配，2026-12-30 重录后恢复 auto-pass）。**判据不依赖 WSL2**（2026-12-09 需求方决定，见台账 187） |
 
 **门**：`A-M9-06` 是 M9 的**否决项**——Windows 适配导致共有语义变化，整个 M9 不予验收。判定证据是 Windows 上跑出的 parity 报告，由 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（`crates/freehand-gates/src/acceptance.rs`）机械读取；报告缺失保持 `manual`，报告不绿即 `auto-fail`。
 
@@ -334,8 +334,8 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-30 全量修复后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **90 auto-pass（实判：static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（合计 **119 条判据**），`strict: PASS`。**`existence` 档已取消，永不计入 auto-pass**；默认 `--strict` 只对 auto-fail 失败，新增 `--strict-all` 要求 0 existence / 0 manual / 0 unknown / 0 auto-fail（本机因 29 条交互式 GUI/安装器环境项返回 1，并明示实际 90/0/29/0）。
-runtime 判定方式：门禁 `runner` 在运行时调用真实的 `cargo test -p <crate> --test <target> -- --exact ...` / `node --test`（TAP/libtest 解析、超时与进程树清理、依赖缺失诚实降为 manual），并对 7 组 122 个 golden/fixture 做 sha256 校验（`golden_hashes.json`）；`A-M0-01` 为夹具内容哈希静态实判，`A-M3-12` 直接调用 `freehand_core::pricing` 对照 `harbor_cost.json` 位相等，`A-M2/A-M3/A-M5/A-M6/A-M7/A-M8/A-M9` 的 43 条由真实测试执行。`parity/reports/parity-0.2.1-2026-12-30.json` 仍由 `A-M9-06` 实判（124/124，0 fail / 0 drift）。
+**自动化进展（2026-12-30 上游 0.2.2 同步及 parity 重录后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **90 auto-pass（实判：static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（合计 **119 条判据**），`strict: PASS`。29 条 manual 均为需交互式 Windows 桌面/真实 Electron IPC/拖拽/NSIS 安装环境项并有可执行入口；`existence` 档已取消，永不计入 auto-pass；`--strict-all` 对 29 条 manual 返回失败。
+runtime 判定方式：门禁 `runner` 在运行时调用真实的 `cargo test -p <crate> --test <target> -- --exact ...` / `node --test`（TAP/libtest 解析、超时与进程树清理、依赖缺失诚实降为 manual），并对 7 组 122 个 golden/fixture 做 sha256 校验（`golden_hashes.json`）；`A-M0-01` 为夹具内容哈希静态实判，`A-M3-12` 直接调用 `freehand_core::pricing` 对照 `harbor_cost.json` 位相等，`A-M2/A-M3/A-M5/A-M6/A-M7/A-M8/A-M9` 的 43 条由真实测试执行。`parity-0.2.2-2026-12-30.json` 为 0.2.2 锁的 124/124 报告，`A-M9-06` 实判 auto-pass。
 29 条 manual 均写明原因/所需环境，且有可执行入口：`P0-SH-01/02/03/04/06`、`A-M7-01/04`、`A-M9-01`（交互式 Windows 桌面；`tools/acceptance/desktop-runtime.ps1 -Scenario single-instance|watchdog` 可执行）、`P0-IPC-01..14`（14 条，真实 Electron IPC/对话框 UI 自动化）、`P0-DR-01..05`（5 条，真实拖拽/剪贴板图片）、`P0-PK-01`（打包+一次性安装/卸载环境）、`P0-FE-01`（打包产物内 web/ 比对，需先 package-exe）。既有 46 条实判全部保留无回归；门禁依赖 `cargo`/`node` 与已构建 desktop/web 测试依赖，缺失时按 manual 而非伪通过。
 
 ### 8.1 实判升级（2026-12-27）
@@ -348,7 +348,7 @@ runtime 判定方式：门禁 `runner` 在运行时调用真实的 `cargo test -
 * **真实 web 服务**（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实
   SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
 
-汇总口径（2026-12-30 全量修复后实跑）：**90 auto-pass（static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail**（119）。46 条原有实判 + 44 条由 existence 升级（1 static + 43 runtime）；29 条 manual 为真实交互式 Electron/安装器环境项，清单与理由见上。
+汇总口径（2026-12-30 上游 0.2.2 同步与 parity 重录后实跑）：**90 auto-pass（static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail**（119）。29 条 manual 为真实交互式 Electron/安装器环境项，清单与理由见上。
 
 **原 existence 73 条处理结果**（已无 existence 档）：
 

@@ -508,6 +508,26 @@ pub struct Agent {
     /// carrier. Created once here and borrowed by every [`crate::send_client::SendClient`] the session builds, so
     /// the exclusive `calltrace.lock` is taken once per session instead of blocking 3 s on every later turn.
     pub shared: Arc<crate::send_client::SessionShared>,
+    /// `self._lock_held` (`agent.Agent.__init__`, 0.2.2): this process holds the session lock right now. Shared with
+    /// the [`SessionLock`] guards [`Agent::lock_session`] hands out so `locked_elsewhere` can tell our own lock from
+    /// another process's.
+    lock_held: Arc<AtomicBool>,
+}
+
+/// The per-session advisory lock returned by [`Agent::lock_session`] (0.2.2 tracks whether this process holds it).
+///
+/// Dropping it releases the file lock and clears the agent's `_lock_held` flag, in that order's upstream sense:
+/// `agent.Agent._session_lock`'s `finally` clears the flag and unlocks.
+#[derive(Debug)]
+pub struct SessionLock {
+    _guard: freehand_core::lock::LockGuard,
+    held: Arc<AtomicBool>,
+}
+
+impl Drop for SessionLock {
+    fn drop(&mut self) {
+        self.held.store(false, Ordering::SeqCst);
+    }
 }
 
 mod resume;
@@ -571,7 +591,69 @@ impl Agent {
             user_input: None,
             interactive: true,
             shared: crate::send_client::shared_for_session(dir),
+            lock_held: Arc::new(AtomicBool::new(false)),
         })
+    }
+
+    /// `agent.Agent.start()` (0.2.2) for a resumed session: repair open tool calls a crash left unanswered.
+    ///
+    /// `Agent::open` already loaded state, config, prompt and transcript; what upstream does at the end of `start()`
+    /// is this repair, and it must happen **before** any `submit()` appends the person's message: upstream journals
+    /// `tool_result_repair` first and flushes the harness note in front of the new user item. The transcript format
+    /// comes from the session's configured provider, not from a transport wrapper (so a wrapper that does not
+    /// delegate `pair_calls` cannot silently make the repair a no-op).
+    ///
+    /// Locking matches `locked_elsewhere()`: another process running the session is left alone; this process's own
+    /// [`SessionLock`] allows the repair. Repeating the call is idempotent — paired calls have results, so
+    /// `pair_calls` adds nothing and no journal/note/save is repeated.
+    pub fn start(&mut self) -> bool {
+        if self.resumed && !self.locked_elsewhere() {
+            self.repair_tool_pairs();
+        }
+        self.resumed
+    }
+
+    /// The transcript API the configured provider speaks (`Provider::transcript_api`).
+    fn provider_api(&self) -> freehand_providers::convert::Api {
+        freehand_providers::provider::Provider::get(self.cfg.get(k::PROVIDER).and_then(Value::as_str))
+            .unwrap_or(freehand_providers::provider::Provider::Responses)
+            .transcript_api()
+    }
+
+    /// `repair_tool_pairs()` (`agent.Agent.repair_tool_pairs`, 0.2.2): give every call left without a result an
+    /// error result, note it for the model, journal `tool_result_repair`, and save transcript + meta.
+    fn repair_tool_pairs(&mut self) -> usize {
+        let api = self.provider_api();
+        let added = freehand_providers::cleanup::Cleanup::new(api).pair_calls(&mut self.store.items, NO_RESULT);
+        if added > 0 {
+            self.notes.push(format!(
+                "[harness] {added} tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed."
+            ));
+            let turn = self.meta_u64(meta::TURN);
+            if journal_event(&self.dir, "tool_result_repair", json!({"added": added, "turn": turn})).is_ok() {
+                let _ = self.save_transcript_with_images(true);
+                let t0 = self.t0();
+                let _ = save_meta(&self.dir, &mut self.meta, t0);
+            }
+        }
+        added
+    }
+
+    /// Flush queued notes into the transcript without a [`ModelClient`] (the client-less `submit` paths, where
+    /// the session's configured provider still decides the note item's shape).
+    pub(super) fn flush_notes_for_provider(&mut self) {
+        if self.notes.is_empty() {
+            return;
+        }
+        let text = std::mem::take(&mut self.notes).join("\n");
+        let note = match self.provider_api() {
+            freehand_providers::convert::Api::Responses => freehand_core::tokens::dev_message(&text),
+            freehand_providers::convert::Api::Chat => json!({"role": "user", "content": text}),
+            freehand_providers::convert::Api::Anthropic => {
+                json!({"role": "user", "content": [{"type": "text", "text": text}]})
+            }
+        };
+        self.store.items.push(note);
     }
 
     /// The headless loop: `run_turn` until it stops being a reply, honouring `max_turns` and `max_cost`.
@@ -611,23 +693,43 @@ impl Agent {
     ///
     /// The probe is the ordered non-blocking one: `session.lock` is `LockKind::Session`, so the debug order stack
     /// sees the same nesting the blocking acquisitions do, and a held session is refused at once (`WouldBlock`).
-    pub fn lock_session(&self) -> io::Result<freehand_core::lock::LockGuard> {
+    pub fn lock_session(&self) -> io::Result<SessionLock> {
         let path = freehand_core::lock::session_lock_path(&self.dir);
-        freehand_core::lock::try_acquire_ordered(freehand_core::lock::LockKind::Session, &path).map_err(|error| {
-            if error.kind() == io::ErrorKind::WouldBlock {
-                let name = self
-                    .dir
-                    .file_name()
-                    .map(|name| name.to_string_lossy().into_owned())
-                    .unwrap_or_else(|| self.dir.display().to_string());
-                io::Error::new(
-                    io::ErrorKind::WouldBlock,
-                    format!("session {name} is already running in another Freehand process"),
-                )
-            } else {
-                error
-            }
+        let guard = freehand_core::lock::try_acquire_ordered(freehand_core::lock::LockKind::Session, &path).map_err(
+            |error| {
+                if error.kind() == io::ErrorKind::WouldBlock {
+                    let name = self
+                        .dir
+                        .file_name()
+                        .map(|name| name.to_string_lossy().into_owned())
+                        .unwrap_or_else(|| self.dir.display().to_string());
+                    io::Error::new(
+                        io::ErrorKind::WouldBlock,
+                        format!("session {name} is already running in another Freehand process"),
+                    )
+                } else {
+                    error
+                }
+            },
+        )?;
+        self.lock_held.store(true, Ordering::SeqCst);
+        Ok(SessionLock {
+            _guard: guard,
+            held: Arc::clone(&self.lock_held),
         })
+    }
+
+    /// `locked_elsewhere()` (`agent.Agent.locked_elsewhere`, 0.2.2): whether another Freehand process holds the
+    /// session's lock — a turn runs there now (not in this process).
+    ///
+    /// A resume repairs open tool calls only when this is false, so a second window opening a session that is still
+    /// running elsewhere does not append synthetic results to the live turn's transcript.
+    pub fn locked_elsewhere(&self) -> bool {
+        if self.lock_held.load(Ordering::SeqCst) {
+            return false;
+        }
+        let path = freehand_core::lock::session_lock_path(&self.dir);
+        freehand_core::lock::busy(&path).unwrap_or(false)
     }
 
     /// The interactive loop: [`Agent::run`] without the headless `task.md` first message, and with a plain reply
@@ -711,20 +813,9 @@ impl Agent {
         );
         // `Agent.start()` (`agent.Agent.start`): a resumed session repairs calls a crash left unanswered before
         // the first request. Without it the request is invalid (400) and every later turn repeats the failure.
-        if self.resumed {
-            let added = client.pair_calls(&mut self.store.items, NO_RESULT);
-            if added > 0 {
-                self.notes.push(format!(
-                    "[harness] {added} tool call(s) had no result because the agent process stopped before they returned; each got an error result. Re-run them if still needed."
-                ));
-                let turn = self.meta_u64(meta::TURN);
-                if journal_event(&self.dir, "tool_result_repair", json!({"added": added, "turn": turn})).is_ok() {
-                    let _ = self.save_transcript_with_images(true);
-                    let t0 = self.t0();
-                    let _ = save_meta(&self.dir, &mut self.meta, t0);
-                }
-            }
-        }
+        // 0.2.2: another process may still be running the turn that owns those open calls; leave it alone then.
+        // Callers that submit first have already run `start()`; pairing is idempotent, so a second call adds nothing.
+        let _ = self.start();
         let mut headless_task: Option<String> = None;
         if interactive {
             // `submit()` + `run_turn(interactive=True)` (`agent.Agent.run_turn`): no `task.md` read and no start/resume log.

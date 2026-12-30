@@ -144,11 +144,11 @@ pub enum Action {
     Suspend,
     /// Say this in the footer hint (`tui.Host.activity`, `tui.Host.activity`).
     Flash(&'static str),
-    /// F2 while nothing is answering: open the first pending question (`tui.InputArea._bindings`).
+    /// The answer key while nothing is answering: open the first pending question (0.2.2).
     OpenQuestion,
-    /// F2 or Esc while answering: back to the message (`tui.InputArea._close_question`).
+    /// The answer key while answering: leave the dialog for the draft, keeping the card (`_leave_question`, 0.2.2).
     CloseQuestion,
-    /// F3 while answering: give the whole request up (`tui.InputArea._bindings`).
+    /// Esc or F3 while answering: give the whole request up (`_reply(None)`, 0.2.2).
     SkipQuestion,
     /// Enter in the answer box: take this answer, or send them all (`tui.InputArea._bindings`).
     AnswerConfirm,
@@ -354,6 +354,10 @@ pub struct Context<'a> {
     /// A question's answer box is open (`tui.InputArea.question`): it owns the keys the message input would take
     /// (`answering` in `tui.InputArea._bindings`, which makes `typing` false).
     pub answering: bool,
+    /// A question request is waiting (`bool(self._pending_questions())`, 0.2.2): the answer key opens it.
+    pub question_pending: bool,
+    /// The configured answer key (`keys.answer`, 0.2.2); `None` is the default F2.
+    pub answer_key: Option<Key>,
 }
 
 impl<'a> Default for Context<'a> {
@@ -382,6 +386,8 @@ impl<'a> Default for Context<'a> {
             mode: Mode::FullScreen,
             modal: false,
             answering: false,
+            question_pending: false,
+            answer_key: None,
         }
     }
 }
@@ -472,6 +478,18 @@ impl<'a> Context<'a> {
     /// A question's answer box is open: it owns the keys the message input would take.
     pub fn with_answering(mut self) -> Self {
         self.answering = true;
+        self
+    }
+
+    /// A question request is waiting, so the configured answer key opens it.
+    pub fn with_question_pending(mut self) -> Self {
+        self.question_pending = true;
+        self
+    }
+
+    /// The configured answer key (`keys.answer`).
+    pub fn with_answer_key(mut self, key: Key) -> Self {
+        self.answer_key = Some(key);
         self
     }
 
@@ -606,6 +624,18 @@ pub fn action_for(key: &Key, input: &str) -> Option<Action> {
 
 /// The action a key press means, given the state the upstream filters read.
 pub fn action_for_ctx(key: &Key, ctx: &Context<'_>) -> Option<Action> {
+    // 0.2.2: the answer key leaves an open dialog for the draft, and opens a waiting request from the message.
+    // It is checked before the editing bindings because it may be a Ctrl-letter that the input also uses
+    // (Ctrl-Y redo is the README example). Without a question it keeps whatever else it does.
+    let answer_key = ctx.answer_key.clone().unwrap_or_else(|| Key::new("f2"));
+    if *key == answer_key {
+        if ctx.answering {
+            return Some(Action::CloseQuestion);
+        }
+        if ctx.question_pending && !ctx.modal && !ctx.finding.is_active() {
+            return Some(Action::OpenQuestion);
+        }
+    }
     // ---- bindings with no filter at all (tui.ScreenLog.press, 1097, 1141, 1145, 1150-1179) ------------------------------
     if is_ctrl(key, "_") {
         return Some(Action::Undo);
@@ -679,10 +709,7 @@ pub fn action_for_ctx(key: &Key, ctx: &Context<'_>) -> Option<Action> {
     // ---- a pending question's answer box owns the keys the message input would take (`answering` in
     // `tui.InputArea._bindings`: `typing = ~finding & ~answering`, and its own f2/f3/enter/up/down bindings) --------
     if ctx.answering {
-        if is_plain(key, "esc") || is_plain(key, "f2") {
-            return Some(Action::CloseQuestion);
-        }
-        if is_plain(key, "f3") {
+        if is_plain(key, "esc") || is_plain(key, "f3") {
             return Some(Action::SkipQuestion);
         }
         if is_plain(key, "enter") {
@@ -733,11 +760,6 @@ pub fn action_for_ctx(key: &Key, ctx: &Context<'_>) -> Option<Action> {
         if is_shifted(key, "tab") || is_plain(key, "left") {
             return Some(Action::PrevList);
         }
-    }
-
-    // ---- F2 opens the first pending question once it is waiting (tui.InputArea._bindings, filter=typing) ---------
-    if is_plain(key, "f2") {
-        return Some(Action::OpenQuestion);
     }
 
     // ---- Ctrl-F starts the search, on the full screen only (tui.ScreenLog.search, 1182) --------------------------------

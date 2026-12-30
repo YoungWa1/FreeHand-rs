@@ -113,7 +113,12 @@ pub fn linked_file_for(controller: &Controller, raw: &str, purpose: FilePurpose)
     let workdir = control::session_workdir(controller.dir(), controller.cwd());
     let workdir = control::resolve_path(&workdir);
     let allowed = roots(controller, &workdir);
-    let expanded = control::expand_user(&decoded, &control::home_dir());
+    // 0.2.2 (`session.local_path`): expand only the current user's home. A named `~other` is not looked up and is
+    // the same 400 as any other path that is not a local file path.
+    let expanded = match freehand_session::settings::local_path(&decoded) {
+        Ok(path) => path,
+        Err(_) => return Err(bad_path()),
+    };
     let raw_absolute = expanded.is_absolute();
     let candidate = if raw_absolute {
         expanded

@@ -13,7 +13,7 @@
 //!   same contract `auth.rs::Store::save` already implements; this module only decides *what* to write.
 //! * The authorize URL's parameter order and the form bodies are compared field by field: the Python
 //!   `urlencode` of the same ordered list.
-//! * The loopback pages (`Signed in. …`, `Not found.`, …) are compared literally.
+//! * The loopback pages (`You can close this window. …`, `Not found.`, …) are compared literally.
 //! * `AuthError` messages other than the token-exchange paths are reproduced literally; Rust cannot reproduce
 //!   Python exception text embedded in `malformed ID token (…)`, which is recorded in the module docs upstream
 //!   (`docs/06-impl-session.md` §T-A9).
@@ -717,7 +717,10 @@ fn handle_connection(mut stream: TcpStream, state: &str) -> Option<CallbackResul
         pairs.push(("error".to_string(), "missing_code".to_string()));
         (400, "The callback did not contain an authorization code.")
     } else {
-        (200, "Signed in. You can close this window and return to the terminal.")
+        (
+            200,
+            "You can close this window. Return to Freehand to check your sign-in status.",
+        )
     };
     crate::oauth_close::reply(stream, page(status, reason(status), text));
     Some(CallbackResult {

@@ -269,7 +269,17 @@ fn adopted_edit_keeps_this_turns_tail_and_counts_once() {
     assert_eq!(store.transcript_sha, sha(&disk));
     assert_eq!(
         store.saved_len, 2,
-        "saved_len must NOT be updated on adoption (docs §5.2)"
+        "0.2.2: saved_len moves to what the edited file now holds"
+    );
+    assert_eq!(
+        store.saved_bytes,
+        disk.len(),
+        "0.2.2: saved_bytes moves to the edited file's bytes"
+    );
+    assert_eq!(
+        meta["transcript_edit_tail"],
+        json!([c, d]),
+        "the whole raw tail is kept for a rejected edit"
     );
     assert_eq!(notes.len(), 1);
     assert_eq!(
@@ -305,6 +315,121 @@ fn adoption_without_a_tail_has_no_suffix_in_the_note() {
     assert_eq!(edit.tail, 0);
     assert_eq!(store.items, vec![json!({"a": 2})]);
     assert_eq!(notes[0], "[harness] loaded your edited transcript.json (1 -> 1 items).");
+}
+
+/// 0.2.2: an ordinary rewrite moves `saved_len`/`saved_bytes` to the adopted file, so a second edit before the next
+/// save takes only the items added after it.
+#[test]
+fn adoption_moves_saved_len_and_bytes_to_the_adopted_file() {
+    let dir = TempDir::new("adopt-move");
+    let mut meta = json!({"transcript_edits": 0});
+    let a = json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "a"}]});
+    let b = json!({"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "b"}]});
+    let c = json!({"type": "message", "role": "user", "content": [{"type": "input_text", "text": "c"}]});
+    let mut store = store_with(vec![a.clone(), b.clone()]);
+    save_transcript(&mut store, dir.path(), &mut meta, true).unwrap();
+    store.items.push(c.clone());
+    let disk = write_json(&dir.transcript(), &json!({"items": [a.clone()]})).unwrap();
+    let mut notes = Vec::new();
+    let edited = store
+        .load_transcript_if_edited(dir.path(), &mut meta, &mut notes, "before the call")
+        .unwrap();
+    let Edited::Adopted(edit) = edited else {
+        panic!("expected an adopted edit, got {edited:?}");
+    };
+    assert_eq!(edit.items_before, 2);
+    assert_eq!(edit.items_after, 1);
+    assert_eq!(edit.tail, 1);
+    assert_eq!(store.items, vec![a, c]);
+    assert_eq!(store.saved_len, 1, "saved_len moves to the edited file's length");
+    assert_eq!(store.saved_bytes, disk.len(), "saved_bytes moves to the written file");
+    assert_eq!(meta["transcript_edit_tail"], json!([store.items[1].clone()]));
+    assert_eq!(
+        notes[0],
+        "[harness] loaded your edited transcript.json (2 -> 1 items; the 1 items of the current turn were appended after them)."
+    );
+}
+
+/// 0.2.2: a mid-turn edit's tail starts at `step_len` (the model call began there), the live view drops tail items
+/// the edited file already contains, and the rejection tail keeps the whole raw list.
+#[test]
+fn mid_turn_adoption_starts_tail_at_step_len_and_dedupes_the_live_view() {
+    let dir = TempDir::new("adopt-step-len");
+    let mut meta = json!({"transcript_edits": 0});
+    let u1 = json!({"role": "user", "content": "u1"});
+    let u1_edited = json!({"role": "user", "content": "u1 edited"});
+    let call = json!({"type": "function_call", "name": "bash", "call_id": "c1", "arguments": "{}"});
+    let result = json!({"type": "function_call_output", "call_id": "c1", "output": "one"});
+    let mut store = store_with(vec![u1.clone(), call.clone(), result.clone()]);
+    save_transcript(&mut store, dir.path(), &mut meta, true).unwrap();
+    // Mid-turn saves advanced saved_len to 3, while the model call began when only u1 was saved.
+    store.step_len = Some(1);
+    store.saved_len = 3;
+    store.saved_bytes = 999;
+    let disk = write_json(&dir.transcript(), &json!({"items": [u1_edited.clone(), call.clone()]})).unwrap();
+    let mut notes = Vec::new();
+    let edited = store
+        .load_transcript_if_edited(dir.path(), &mut meta, &mut notes, "mid-turn")
+        .unwrap();
+    let Edited::Adopted(edit) = edited else {
+        panic!("expected an adopted edit, got {edited:?}");
+    };
+    assert_eq!(edit.items_before, 3, "old = items[:saved_len]");
+    assert_eq!(edit.items_after, 2);
+    assert_eq!(edit.tail, 1, "only the result is outside the edited file");
+    assert_eq!(edit.old, vec![u1, call.clone(), result.clone()]);
+    assert_eq!(edit.edited, vec![u1_edited.clone(), call.clone()]);
+    assert_eq!(store.items, vec![u1_edited, call.clone(), result]);
+    assert_eq!(store.saved_len, 2);
+    assert_eq!(store.saved_bytes, disk.len());
+    assert_eq!(
+        meta["transcript_edit_tail"],
+        json!([call, store.items[2].clone()]),
+        "the rejection tail keeps the call the editor kept too"
+    );
+    assert_eq!(
+        notes[0],
+        "[harness] loaded your edited transcript.json (3 -> 2 items; the 1 items of the current turn were appended after them)."
+    );
+}
+
+/// 0.2.2: an append-only image edit (`append_view`) follows the current turn's output and leaves `saved_len` /
+/// `saved_bytes` alone.
+#[test]
+fn append_only_image_edit_follows_the_current_output_and_keeps_saved_len() {
+    let dir = TempDir::new("adopt-append-view");
+    let mut meta = json!({"transcript_edits": 0});
+    let first = json!({"role": "user", "content": "check the screenshot"});
+    let tail = json!({"type": "reasoning", "id": "rs_1", "summary": []});
+    let image = json!({
+        "role": "user",
+        "content": [
+            {"type": "input_text", "text": "viewing image.png"},
+            {"type": "input_image", "image_url": "data:image/png;base64,AAAA"}
+        ]
+    });
+    let mut store = store_with(vec![first.clone()]);
+    save_transcript(&mut store, dir.path(), &mut meta, true).unwrap();
+    let saved_len = store.saved_len;
+    let saved_bytes = store.saved_bytes;
+    store.items.push(tail.clone());
+    let disk = write_json(&dir.transcript(), &json!({"items": [first.clone(), image.clone()]})).unwrap();
+    let mut notes = Vec::new();
+    let edited = store
+        .load_transcript_if_edited(dir.path(), &mut meta, &mut notes, "mid-turn")
+        .unwrap();
+    let Edited::Adopted(edit) = edited else {
+        panic!("expected an adopted edit, got {edited:?}");
+    };
+    assert_eq!(edit.old, vec![first.clone()]);
+    assert_eq!(edit.edited, vec![first.clone(), image.clone()]);
+    assert_eq!(edit.tail, 1);
+    assert_eq!(store.items, vec![first, tail.clone(), image]);
+    assert_eq!(store.saved_len, saved_len, "append_view leaves saved_len alone");
+    assert_eq!(store.saved_bytes, saved_bytes, "append_view leaves saved_bytes alone");
+    assert_eq!(store.transcript_sha, sha(&disk));
+    assert_eq!(meta["transcript_edit_tail"], json!([tail]));
+    assert_eq!(notes[0], "[harness] loaded your edited transcript.json (1 -> 2 items).");
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

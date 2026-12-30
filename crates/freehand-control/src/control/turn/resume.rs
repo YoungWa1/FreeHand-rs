@@ -46,6 +46,7 @@ impl Controller {
                 }));
                 return;
             }
+            controller.end_retry_on_first_stream(kind);
             controller.prepare_observation(kind, &data);
             // A display problem must never stop the turn (`agent.Agent.log`).
             if let Some(event) = observed_event(kind, &data) {

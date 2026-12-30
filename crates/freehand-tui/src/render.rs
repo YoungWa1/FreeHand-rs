@@ -309,7 +309,7 @@ impl Renderer {
             BRANCH.to_string()
         };
         self.in_reply = true;
-        let body = markdown_lines(text);
+        let body = markdown_lines_marked(text);
         let gutter = Gutter::new(mark, rest);
         self.log.push_deferred_gutter(gutter, move |_width| body.clone())
     }
@@ -1156,8 +1156,11 @@ fn render_table(rows: &[Vec<String>]) -> Vec<String> {
 }
 /// What `Md(...)` prints, as plain text (`ui.Md`): headings without `#`, `-` and `1.` list markers, code
 /// blocks unindented, a rule as `---`, links as text and address.
-pub fn markdown_lines(text: &str) -> Vec<String> {
-    let source: Vec<&str> = text.split('\n').collect();
+pub fn markdown_lines_marked(text: &str) -> Vec<String> {
+    // `ui.Md(clean(text))`: terminal escapes in the model's own text are taken out before Markdown is read, so a
+    // hyperlink written into a reply is never one the renderer made.
+    let cleaned = crate::log::clean_line(text);
+    let source: Vec<&str> = cleaned.split('\n').collect();
     let mut blocks: Vec<MdBlock> = Vec::new();
     let mut i = 0;
     while i < source.len() {
@@ -1269,6 +1272,15 @@ pub fn markdown_lines(text: &str) -> Vec<String> {
         out.extend(block.lines.iter().cloned());
     }
     out
+}
+
+/// The Markdown as plain text (`markdown_lines`): the link marks are removed, so exported text and the golden
+/// comparisons see the same words the screen draws.
+pub fn markdown_lines(text: &str) -> Vec<String> {
+    markdown_lines_marked(text)
+        .into_iter()
+        .map(|line| crate::log::clean_line(&line))
+        .collect()
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -1399,11 +1411,23 @@ fn inline(text: &str) -> String {
             let open = if ch == '!' { i + 1 } else { i };
             if let Some((label, url, next)) = parse_link(&chars, open) {
                 let words = inline(&label);
-                out.push_str(&words);
+                let image = ch == '!';
+                // `ui.Md._links` (0.2.2): a picture is its words and address and never a link; a web link is marked
+                // on its words and on its address, both of which may be clicked; any other link stays plain text.
+                let is_web = !image && crate::link::web_link(&url);
+                let (label_text, address_text) = if is_web {
+                    (
+                        crate::link::marked(&url, crate::link::LinkStyle::Label, &words),
+                        crate::link::marked(&url, crate::link::LinkStyle::Address, &url),
+                    )
+                } else {
+                    (words.clone(), url.clone())
+                };
+                out.push_str(&label_text);
                 // `ui._say_once`: a link whose words are its address (`[app/main.py](app/main.py)`) is that address,
                 // once — the address beside it would say the same thing twice.
-                if ch == '!' || !says_once(&words, &url) {
-                    out.push_str(&format!(" ({url})"));
+                if image || !says_once(&words, &url) {
+                    out.push_str(&format!(" ({address_text})"));
                 }
                 i = next;
                 continue;
@@ -1433,7 +1457,16 @@ fn inline(text: &str) -> String {
                 // An autolink (`<https://…>`, `<someone@example.com>`) is that address, once (`ui._say_once`);
                 // anything else between angle brackets is text, as it is upstream.
                 if is_autolink(&inner) {
-                    out.push_str(&inner);
+                    let href = if inner.contains(':') {
+                        inner.clone()
+                    } else {
+                        format!("mailto:{inner}")
+                    };
+                    if crate::link::web_link(&href) {
+                        out.push_str(&crate::link::marked(&href, crate::link::LinkStyle::Label, &inner));
+                    } else {
+                        out.push_str(&inner);
+                    }
                 } else {
                     out.push_str(&format!("<{inner}>"));
                 }

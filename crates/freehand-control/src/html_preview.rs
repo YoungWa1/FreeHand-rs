@@ -53,8 +53,9 @@ const MAX_GRANTS: usize = 128;
 const GRANT_TTL: std::time::Duration = std::time::Duration::from_secs(3600);
 
 struct Inner {
-    /// Insertion-ordered grants, as Python's `dict` keeps them: a grant is `(token, folder)`.
-    roots: Mutex<Vec<(String, PathBuf, std::time::Instant)>>,
+    /// Insertion-ordered grants, as Python's `dict` keeps them: a grant is `(token, folder, source)` where *source*
+    /// is the server-issued address `http://127.0.0.1:<port>/<grant>/` its security policy names (0.2.2).
+    roots: Mutex<Vec<(String, PathBuf, String, std::time::Instant)>>,
     addr: Mutex<Option<SocketAddr>>,
     stop: AtomicBool,
 }
@@ -97,26 +98,28 @@ impl HtmlPreviews {
     pub fn url(&self, path: &Path) -> Result<String, String> {
         let addr = self.ensure_listener()?;
         let root = path.parent().unwrap_or_else(|| Path::new("")).to_path_buf();
-        let grant = {
+        let source = {
             let now = std::time::Instant::now();
             let mut roots = self.inner.roots.lock().unwrap_or_else(PoisonError::into_inner);
-            roots.retain(|(_, _, at)| now.duration_since(*at) < GRANT_TTL);
-            match roots.iter().position(|(_, folder, _)| folder == &root) {
+            roots.retain(|(_, _, _, at)| now.duration_since(*at) < GRANT_TTL);
+            match roots.iter().position(|(_, folder, _, _)| folder == &root) {
                 Some(index) => {
-                    roots[index].2 = now;
-                    roots[index].0.clone()
+                    roots[index].3 = now;
+                    roots[index].2.clone()
                 }
                 None => {
                     while roots.len() >= MAX_GRANTS {
-                        if let Some((index, _)) = roots.iter().enumerate().min_by_key(|(_, (_, _, at))| *at) {
+                        if let Some((index, _)) = roots.iter().enumerate().min_by_key(|(_, (_, _, _, at))| *at) {
                             roots.remove(index);
                         } else {
                             break;
                         }
                     }
                     let grant = token_urlsafe(24);
-                    roots.push((grant.clone(), root, now));
-                    grant
+                    // Only a server-issued address may appear in the preview's security policy.
+                    let source = format!("http://127.0.0.1:{}/{grant}/", addr.port());
+                    roots.push((grant, root, source.clone(), now));
+                    source
                 }
             }
         };
@@ -124,7 +127,7 @@ impl HtmlPreviews {
             .file_name()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        Ok(format!("http://127.0.0.1:{}/{}/{}", addr.port(), grant, quote(&name)))
+        Ok(format!("{source}{}", quote(&name)))
     }
 
     fn ensure_listener(&self) -> Result<SocketAddr, String> {
@@ -246,7 +249,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             501,
             b"Unsupported method ('GET' only).",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     }
@@ -257,7 +260,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             403,
             b"Not a local preview address.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     }
@@ -266,12 +269,16 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
     let pieces: Vec<&str> = decoded.split('/').collect();
     let grant = if pieces.len() > 2 { pieces[1] } else { "" };
     let relative: &[&str] = if pieces.len() > 2 { &pieces[2..] } else { &[] };
-    let root = {
+    let found = {
         let roots = inner.roots.lock().unwrap_or_else(PoisonError::into_inner);
         roots
             .iter()
-            .find(|(token, _, _)| token == grant)
-            .map(|(_, folder, _)| folder.clone())
+            .find(|(token, _, _, _)| token == grant)
+            .map(|(_, folder, source, _)| (folder.clone(), source.clone()))
+    };
+    let (root, source) = match found {
+        Some((folder, source)) => (Some(folder), source),
+        None => (None, "'none'".to_string()),
     };
     let bad = root.is_none()
         || relative.is_empty()
@@ -287,7 +294,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     }
@@ -297,7 +304,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     };
@@ -314,7 +321,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     };
@@ -328,7 +335,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     };
@@ -339,7 +346,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     }
@@ -349,7 +356,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     };
@@ -359,7 +366,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             413,
             b"This preview asset is too large.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     }
@@ -369,7 +376,7 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             404,
             b"Preview file not found.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     };
@@ -380,26 +387,22 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
             413,
             b"This preview asset is too large.",
             "text/plain; charset=utf-8",
-            "",
+            "'none'",
         );
         return;
     }
-    respond(&mut stream, 200, &body, kind, grant);
+    respond(&mut stream, 200, &body, kind, &source);
 }
 
 /// `PreviewHandler.respond` (`html_preview.PreviewHandler.respond`): the headers are the origin's security boundary.
-fn respond(stream: &mut TcpStream, status: u16, body: &[u8], kind: &str, grant: &str) {
+/// *source* is the stored server-issued address for a served grant, or `'none'` for every refusal.
+fn respond(stream: &mut TcpStream, status: u16, body: &[u8], kind: &str, source: &str) {
     let reason = match status {
         200 => "OK",
         403 => "Forbidden",
         404 => "Not Found",
         413 => "Request Entity Too Large",
         _ => "Error",
-    };
-    let source = if grant.is_empty() {
-        "'none'".to_string()
-    } else {
-        format!("http://127.0.0.1:{}/{grant}/", port_of(stream))
     };
     let headers = format!(
         "HTTP/1.1 {status} {reason}\r\nContent-Type: {kind}\r\nContent-Length: {}\r\n\
@@ -413,10 +416,6 @@ fn respond(stream: &mut TcpStream, status: u16, body: &[u8], kind: &str, grant: 
     let _ = stream.write_all(headers.as_bytes());
     let _ = stream.write_all(body);
     let _ = stream.flush();
-}
-
-fn port_of(stream: &TcpStream) -> u16 {
-    stream.local_addr().map(|addr| addr.port()).unwrap_or(0)
 }
 
 /// `secrets.token_urlsafe(24)`: 24 random bytes, base64url without padding — 32 characters.
@@ -482,6 +481,61 @@ pub fn grants_for_test(previews: &HtmlPreviews) -> HashMap<String, PathBuf> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .iter()
-        .map(|(grant, folder, _)| (grant.clone(), folder.clone()))
+        .map(|(grant, folder, _, _)| (grant.clone(), folder.clone()))
         .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn fetch(url: &str, path: Option<&str>) -> (u16, String, String) {
+        let rest = url.strip_prefix("http://").expect("http url");
+        let (authority, default_path) = match rest.split_once('/') {
+            Some((authority, path)) => (authority, format!("/{path}")),
+            None => (rest, "/".to_string()),
+        };
+        let path = path.map(str::to_string).unwrap_or(default_path);
+        let mut stream = TcpStream::connect(authority).expect("connect preview origin");
+        let request = format!("GET {path} HTTP/1.1\r\nHost: {authority}\r\nConnection: close\r\n\r\n");
+        stream.write_all(request.as_bytes()).unwrap();
+        let mut reply = Vec::new();
+        stream.read_to_end(&mut reply).unwrap();
+        let text = String::from_utf8_lossy(&reply).into_owned();
+        let (head, body) = text.split_once("\r\n\r\n").unwrap_or((&text, ""));
+        let status = head
+            .split_whitespace()
+            .nth(1)
+            .and_then(|code| code.parse::<u16>().ok())
+            .unwrap_or(0);
+        (status, head.to_string(), body.to_string())
+    }
+
+    #[test]
+    fn preview_policy_is_bound_to_the_issued_address() {
+        let root = std::env::temp_dir().join(format!("fh-preview-{}-{}", std::process::id(), token_urlsafe(6)));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("document.html"), "<p>hello</p>").unwrap();
+        let previews = HtmlPreviews::new();
+        let url = previews.url(&root.join("document.html")).expect("preview url");
+        let source = url[..=url.rfind('/').unwrap()].to_string();
+        let (status, head, body) = fetch(&url, None);
+        assert_eq!(status, 200, "{head}");
+        assert_eq!(body, "<p>hello</p>");
+        assert!(head.contains(&format!("connect-src {source};")), "{head}");
+        let missing = url.replacen("/document.html", "/missing.html", 1);
+        let (status, head, _) = fetch(&missing, None);
+        assert_eq!(status, 404, "{head}");
+        assert!(head.contains("connect-src 'none';"), "{head}");
+        let origin = format!(
+            "http://{}",
+            url.strip_prefix("http://").unwrap().split('/').next().unwrap()
+        );
+        let (status, head, _) = fetch(&format!("{origin}/unknown/document.html"), None);
+        assert_eq!(status, 404, "{head}");
+        assert!(head.contains("connect-src 'none';"), "{head}");
+        previews.close();
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

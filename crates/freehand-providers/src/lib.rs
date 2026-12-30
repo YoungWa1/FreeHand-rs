@@ -15,6 +15,7 @@ pub mod convert;
 pub mod copilot;
 pub mod error;
 pub mod google;
+mod host;
 pub mod oauth;
 mod oauth_close;
 pub use freehand_core::jsonpy;
@@ -26,9 +27,12 @@ pub mod retry;
 pub mod send;
 pub mod sse;
 pub mod transport;
+mod usage;
 pub mod ws;
+mod ws_tls;
 
 pub use error::{ModelError, StreamFailure, StreamInterrupted};
+pub use usage::context_exhausted;
 
 /// The three APIs the runtime speaks, named as `config.json` names them.
 pub const RESPONSES: &str = "openai-responses";

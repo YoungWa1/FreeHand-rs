@@ -732,6 +732,18 @@ impl Hub {
         cwd: Option<PathBuf>,
         worktree: Option<&Value>,
     ) -> Result<Arc<Controller>, crate::control::RouteError> {
+        self.create_with_picker(cwd, worktree, None)
+    }
+
+    /// `server.Hub.create(cwd, worktree, picker=…)` (0.2.2): the same as [`Hub::create`], with the connection and
+    /// model the page's model picker showed resolved in memory for this session only (see
+    /// [`crate::control::picker_config`]).
+    pub fn create_with_picker(
+        &self,
+        cwd: Option<PathBuf>,
+        worktree: Option<&Value>,
+        picker: Option<&Value>,
+    ) -> Result<Arc<Controller>, crate::control::RouteError> {
         use crate::control as ctl;
 
         let settings = ctl::read_settings(self.settings_path.as_deref())?;
@@ -745,6 +757,8 @@ impl Hub {
                 ));
             }
         }
+        let cache = freehand_session::models::models_cache_under(&self.freehand_home());
+        let selected = ctl::picker_config(picker, cwd.as_deref().unwrap_or(&self.cwd), &settings, &cache)?;
         // `server.Hub.folder`: a worktree is only acted on when a folder was named too; otherwise the ordinary
         // path runs. `isinstance(worktree, dict)` is the 400 before the branch is read.
         let worktree = worktree.filter(|value| truthy(value));
@@ -796,12 +810,23 @@ impl Hub {
             body["project"] = json!(project.to_string_lossy());
             body["worktree"] = json!({ "branch": tree.0, "base": tree.1 });
         }
-        let config = ctl::new_config(&workdir, &settings, instructions);
+        // `session.create(..., config=config)` (0.2.2): the selected config gets the real `workdir`; a session
+        // created without a picker is built from the settings already read for the trust check.
+        let config = freehand_session::config::create_config_with(
+            &workdir,
+            true,
+            None,
+            selected.as_ref(),
+            project.is_some(),
+            instructions,
+            &settings,
+            &cache,
+        );
         // `session.create`: every session has `prompt.md`; a web one also gets the Display Note. Without this,
         // `Agent::start` falls back to a one-line prompt and the model never sees the harness instructions.
         std::fs::write(dir.join("prompt.md"), freehand_core::prompt::session_prompt(true, true)).map_err(io_failure)?;
         write_json(&freehand_session::paths::session_json(&dir), &body).map_err(io_failure)?;
-        write_json(&freehand_session::paths::config_json(&dir), &config).map_err(io_failure)?;
+        write_json(&freehand_session::paths::config_json(&dir), &Value::Object(config)).map_err(io_failure)?;
         let controller = Arc::new(self.make_controller(dir, &workdir));
         self.register_controller(&sid, Arc::clone(&controller));
         Ok(controller)
@@ -894,7 +919,7 @@ pub fn ping_body(hub: &Hub) -> Value {
     json!({
         "build": hub.build,
         "version": hub.version,
-        "busy": hub.busy(),
+        "busy": hub.busy() || hub.terminals_running(),
         "pid": std::process::id(),
     })
 }

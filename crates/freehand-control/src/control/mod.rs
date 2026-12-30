@@ -24,10 +24,13 @@
 //! `FREEHAND_HOME`) is read through [`read_settings`], which keeps upstream's distinction between "no file" (`{}`)
 //! and "a file that cannot be used" (an error the caller turns into a 409 `refused`).
 mod actions;
+mod connections;
 mod session;
 mod suggest;
 #[cfg(test)]
 mod tests_021;
+#[cfg(test)]
+mod tests_022;
 mod turn;
 use crate::http::reply;
 use crate::hub::Hub;
@@ -35,11 +38,14 @@ use crate::sse::Session;
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use base64::Engine as _;
+pub use connections::{activate, clean_models, materialize, picker_config, CONNECTION_SETTINGS};
 use freehand_agent::agent::{tools_gate_after, Agent, Control, RunOutcome, SteerHandle, ToolsGate};
 use freehand_agent::questions::Questions;
 use freehand_agent::send_client::credentials_problem;
 use freehand_agent::transcript::{py_dumps_indent, save_meta, save_transcript};
 use freehand_agent::turn::ModelClient;
+pub use freehand_core::activity::doing;
+pub(crate) use freehand_core::activity::doing_kind;
 pub use freehand_core::py::py_str_or_empty_opt as py_str_or_empty;
 use freehand_core::{keys as k, py::truthy_opt as truthy};
 use freehand_workbench::export::{timeline, TimelineEntry};
@@ -245,6 +251,12 @@ struct Runtime {
     /// `self.pending` (`control.Controller.messages`): settings chosen while a turn runs, applied once it is over. A `Vec` because
     /// Python's dict keeps insertion order and `apply_pending` applies in it.
     pending: Vec<(String, Value)>,
+    /// `self.doing` (`control.py`): what the running turn is at, for Activity's live line and `state()["resuming"]`.
+    doing: Option<Value>,
+    /// `self.retry` (`control.py`): the retry attempt in flight, cleared by the next progress event or turn end.
+    retry: Option<Value>,
+    /// `self.transport_notice` (`control.py`): the fallback notice shown until the next model call or turn end.
+    transport_notice: Option<Value>,
     asked_at: f64,
     /// Short-lived actions (undo/rewind/remove/...) that require an idle session (F86): `send` refuses while
     /// any is in flight, and `idle_guard` refuses to start while a turn is running.
@@ -264,6 +276,9 @@ impl Default for Runtime {
             deferred: Vec::new(),
             interrupted: None,
             pending: Vec::new(),
+            doing: None,
+            retry: None,
+            transport_notice: None,
             asked_at: 0.0,
             idle_ops: 0,
         }
@@ -741,10 +756,10 @@ impl Controller {
             let block = freehand_session::skills::context_block(&self.cwd, 40000, trusted, names.as_deref(), &own);
             return block + &message;
         }
-        let prefix = self.custom_context_block();
+        // 0.2.2 removed the `custom_context` prefix: only a pending `mcp_refresh` note goes in front of the message.
         match refresh {
-            Some(note) => format!("{prefix}{note}\n\n{message}"),
-            None => format!("{prefix}{message}"),
+            Some(note) => format!("{note}\n\n{message}"),
+            None => message,
         }
     }
 
@@ -786,6 +801,15 @@ impl Controller {
                     suggestion_turn.map_or(Value::Null, Value::String),
                 );
                 map.insert("stopping".to_string(), json!(runtime.stopping));
+                map.insert("retry".to_string(), runtime.retry.clone().unwrap_or(Value::Null));
+                map.insert(
+                    "transport_notice".to_string(),
+                    runtime.transport_notice.clone().unwrap_or(Value::Null),
+                );
+                map.insert(
+                    "resuming".to_string(),
+                    json!(doing_kind(runtime.doing.as_ref()) == Some("retrying")),
+                );
                 map.insert("queued".to_string(), json!(runtime.queued));
                 map.insert("queued_messages".to_string(), json!(runtime.waiting));
                 // `control.Controller.state` (0.2.0): `"questions": self.questions.snapshot()` — the open
@@ -823,25 +847,48 @@ impl Controller {
     /// (`control.Controller.__init__`). That marker is written first and its failure is swallowed: an optional file must not
     /// make an otherwise completed turn fail.
     pub fn emit(&self, event: Value) -> u64 {
+        let mut event = event;
         let kind = event.get("type").and_then(Value::as_str).unwrap_or("").to_string();
         let incremental = matches!(kind.as_str(), "text" | "reasoning" | "stream" | "tool_output");
         // `control.Controller.emit` (0.2.0): a `returned` event gets an id and is kept, because a tab can leave
         // before a follow-up is returned; `opening_history` hands the ones the page never saw back with the cursor.
-        let event = if kind == "returned" {
-            let mut event = event;
-            let return_id = random_hex();
+        // 0.2.2 also keeps stopped follow-ups: a `turn_end{status:"interrupted"}` with `give_back` gets a return id
+        // and is stored as the `returned` event a tab that switched chats mid-Stop loads later.
+        let returned = kind == "returned";
+        let stopped_followups = kind == "turn_end"
+            && event.get("status").and_then(Value::as_str) == Some("interrupted")
+            && event.get("give_back").is_some_and(|value| truthy(Some(value)));
+        let return_id = if returned || stopped_followups {
+            let id = random_hex();
             if let Value::Object(map) = &mut event {
-                map.insert("return_id".to_string(), Value::String(return_id));
+                map.insert("return_id".to_string(), Value::String(id.clone()));
             }
-            event
+            Some(id)
         } else {
-            event
+            None
         };
+        {
+            let mut runtime = self.lock_runtime();
+            let next = doing(&event, runtime.doing.as_ref());
+            runtime.doing = next;
+            if kind == "retry" {
+                runtime.retry = Some(event.clone());
+            } else if matches!(
+                kind.as_str(),
+                "model_call" | "text" | "reasoning" | "tool_start" | "retry_end" | "turn_end" | "transport_fallback"
+            ) {
+                runtime.retry = None;
+            }
+            if kind == "transport_fallback" {
+                runtime.transport_notice = Some(event.clone());
+            } else if matches!(kind.as_str(), "model_call" | "turn_end") {
+                runtime.transport_notice = None;
+            }
+        }
         let seq;
         {
             // Same lock as `snapshot_cursor_and_history`: a page loading history observes a cut between whole events.
             let _snapshot_order = self.snapshot_order.lock().unwrap_or_else(PoisonError::into_inner);
-            let returned = kind == "returned";
             match kind.as_str() {
                 "text" => {
                     if let Some(delta) = event.get("delta").and_then(Value::as_str) {
@@ -875,12 +922,26 @@ impl Controller {
                 let path = self.dir.join(".state").join("workbench.json");
                 let _ = write_json_atomic(&path, &marker);
             }
-            let kept = if returned { Some(event.clone()) } else { None };
+            let kept = if returned {
+                Some(event.clone())
+            } else if stopped_followups {
+                Some(json!({
+                    "type": "returned",
+                    "texts": event.get("give_back").cloned().unwrap_or_else(|| json!([])),
+                    "images": event
+                        .get("returned_images")
+                        .cloned()
+                        .filter(|value| value.is_array())
+                        .unwrap_or_else(|| json!([])),
+                    "return_id": return_id.unwrap_or_default(),
+                }))
+            } else {
+                None
+            };
             seq = self.log.emit(event);
-            if let Some(kept) = kept {
+            if let Some(mut kept) = kept {
                 // `self.pending_returns[event["return_id"]] = event`: the stored copy is the one that was emitted,
                 // `seq` included, so a page that later loads it can tell it apart from the replay buffer.
-                let mut kept = kept;
                 if let Value::Object(map) = &mut kept {
                     map.insert("seq".to_string(), json!(seq));
                 }
@@ -1173,13 +1234,34 @@ impl Controller {
         }
     }
 
+    /// `control.Controller.observe` (0.2.2): the first response event after a manual retry ends the visible
+    /// "Retrying…" phase with a `retry_end`.
+    pub(crate) fn end_retry_on_first_stream(&self, kind: &str) {
+        if kind != "stream" {
+            return;
+        }
+        let retrying = {
+            let runtime = self.lock_runtime();
+            runtime.retry.is_some() || doing_kind(runtime.doing.as_ref()) == Some("retrying")
+        };
+        if retrying {
+            self.emit(json!({ "type": "retry_end" }));
+        }
+    }
+
     /// `control.Controller.observe`: translate one agent callback into the interface event, keeping the streamed
     /// reply state the snapshot handoff needs.
     pub fn observe(&self, kind: &str, data: &Value) {
+        self.end_retry_on_first_stream(kind);
         self.prepare_observation(kind, data);
         if let Some(event) = observed_event(kind, data) {
             self.emit(event);
         }
+    }
+
+    /// `control.Controller.doing` (0.2.2): what the running turn is at, for Activity's live line.
+    pub fn doing(&self) -> Option<Value> {
+        self.lock_runtime().doing.clone()
     }
 
     pub fn listeners(&self) -> usize {

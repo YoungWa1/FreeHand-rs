@@ -1,8 +1,9 @@
-//! The model's questions in the answer box (`tui.InputArea` 0.2.1, `questions.py`).
+//! The model's questions in the answer box (`tui.InputArea` 0.2.1 and 0.2.2, `questions.py`).
 //!
-//! Kept out of `app.rs` so the behavioural file stays inside its size budget: this holds the drafts one request keeps
-//! while its panel is closed, the multi-question form, `←/→`/`Tab` between questions, `F2`/`F3`/Enter, reopening an
-//! answered question taken back from the queue, and the question card above the input.
+//! Kept out of `app.rs` so the behavioural file stays inside its size budget: drafts across requests, the
+//! multi-question card, numbered choices, the row to type on, the review page, the configurable answer key,
+//! `←/→`/Tab between questions and pages, clicks on the card, reopening an answered question taken back from the
+//! queue, and the card above the input while the keys stay in the draft.
 
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
@@ -10,77 +11,116 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 
 use super::*;
+use crate::input::Key;
 use crate::log::cells;
+
+/// Seconds a key in the draft must rest before a question may take the keyboard (`tui.TYPING_PAUSE`).
+pub const TYPING_PAUSE: Duration = Duration::from_secs(1);
 
 /// A pending `request_user_input` request being answered (`tui.InputArea.question` / `answers` / `answer`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Answering {
     /// The request as `questions.Questions.snapshot` gives it: `{"id", "wait", "questions": [{"title", "options"}]}`.
     pub request: Value,
-    /// The drafts so far, one per question of the request, in the order they were asked.
+    /// The answers so far, one per question of the request, in the order they were asked.
     pub answers: Vec<String>,
-    /// The question in view (`tui.InputArea.at`).
+    /// The question in view (`tui.InputArea.at`); it equals `answers.len()` on the review page.
     pub at: usize,
-    /// The buffer for the question in view (`tui.InputArea.answer`); always equal to `answers[at]`.
+    /// The row to type an answer on: the own text, empty while a choice is highlighted.
     pub text: String,
     /// Caret position in characters inside `text` (`Buffer.cursor_position`).
     pub cursor: usize,
+    /// The highlighted row of each question: a choice, or the one to type on (`tui.InputArea.focus`, 0.2.2).
+    pub focus: Vec<usize>,
+    /// On the review page: Submit (`0`) or Cancel (`1`) (`tui.InputArea.submit_row`, 0.2.2).
+    pub submit_row: usize,
 }
 
-/// `tui.wrap`: `text` in lines of at most `width` cells, cut where a word is wider than a line.
-pub(crate) fn wrap_cells(text: &str, width: usize) -> Vec<String> {
-    let width = width.max(1);
-    let mut lines: Vec<String> = Vec::new();
-    let mut line = String::new();
-    for part in text.split(' ') {
-        let mut word = part.to_string();
-        while cells(&word) > width {
-            let used = cells(&line) + usize::from(!line.is_empty());
-            let room = width.saturating_sub(used);
-            let (head, rest) = if room > 0 {
-                let mut head = String::new();
-                let mut taken = 0usize;
-                let mut by = 0usize;
-                for ch in word.chars() {
-                    let w = crate::log::cell_width(ch);
-                    if taken + w > room {
-                        break;
-                    }
-                    head.push(ch);
-                    taken += w;
-                    by += ch.len_utf8();
-                }
-                (head, word[by..].to_string())
-            } else {
-                (String::new(), word.clone())
-            };
-            if !line.is_empty() && !head.is_empty() {
-                line.push(' ');
+/// The drafts kept while the card is closed (`tui.InputArea.answers_for` / `answers` / `at` / `focus`, 0.2.2).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AnswerMemory {
+    pub id: String,
+    pub answers: Vec<String>,
+    pub at: usize,
+    pub focus: Vec<usize>,
+    pub submit_row: usize,
+}
+
+/// What a click on the question card does (`ui.Md`/`tui._click` handlers in `_question_text`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QuestionAction {
+    /// Open the card on question *index* (default: the question in view).
+    Open { index: Option<usize>, row: Option<usize> },
+    /// Switch to a question or the review page.
+    Tab(usize),
+    /// A choice, from the list or the closed card.
+    Choose(usize),
+    /// Highlight the row to type on.
+    FocusTyping,
+    /// Enter: confirm the highlighted row or answer.
+    Confirm,
+    /// Esc / the esc hint: skip the whole request.
+    Skip,
+    /// The review page's Submit or Cancel row.
+    SubmitRow(usize),
+}
+
+/// One clickable cell range on a question prompt line, relative to the prompt block.
+#[derive(Debug, Clone)]
+pub(crate) struct QuestionHit {
+    pub row: usize,
+    pub start: usize,
+    pub end: usize,
+    pub action: QuestionAction,
+}
+
+/// The drawn question block: its lines, the clickable parts, and where the typing caret goes when the row to type
+/// on has the keys (relative to the block).
+pub(crate) struct QuestionView {
+    pub lines: Vec<String>,
+    pub hits: Vec<QuestionHit>,
+    pub cursor: Option<(usize, usize)>,
+}
+
+/// `tui.parse_key`: a shortcut from the settings as a key, or `None` for one that is not a function key or Ctrl
+/// with a letter.
+pub fn parse_answer_key(name: Option<&Value>) -> Option<Key> {
+    let text = name.and_then(Value::as_str)?;
+    let text = text.trim().to_lowercase().replace('+', "-");
+    if let Some(number) = text.strip_prefix('f') {
+        if let Ok(index) = number.parse::<u32>() {
+            if number.len() <= 2
+                && number.chars().all(|ch| ch.is_ascii_digit())
+                && !number.starts_with('0')
+                && (1..=24).contains(&index)
+                && text != "f3"
+            {
+                return Some(Key::new(format!("f{index}")));
             }
-            line.push_str(&head);
-            lines.push(std::mem::take(&mut line));
-            word = rest;
         }
-        if !line.is_empty() && cells(&line) + 1 + cells(&word) > width {
-            lines.push(std::mem::take(&mut line));
-            line = word;
-        } else if line.is_empty() {
-            line = word;
-        } else {
-            line.push(' ');
-            line.push_str(&word);
+        return None;
+    }
+    for prefix in ["ctrl-", "control-", "c-"] {
+        if let Some(letter) = text.strip_prefix(prefix) {
+            if letter.len() == 1 {
+                let ch = letter.chars().next()?;
+                if ch.is_ascii_lowercase() && !"mijhcd".contains(ch) {
+                    return Some(Key::with_ctrl(letter));
+                }
+            }
+            return None;
         }
     }
-    if !line.is_empty() || lines.is_empty() {
-        lines.push(line);
-    }
-    lines
+    None
 }
 
-/// `tui.pad`: pad with spaces to `width` cells, measuring wide characters.
-fn pad_cells(text: &str, width: usize) -> String {
-    let used = cells(text);
-    format!("{text}{}", " ".repeat(width.saturating_sub(used)))
+/// `tui.key_label`: how a configured answer key is spelled to the person (`F4`, `Ctrl-Y`).
+pub fn answer_key_label(key: &Key) -> String {
+    if key.ctrl {
+        format!("Ctrl-{}", key.name.to_uppercase())
+    } else {
+        key.name.to_uppercase()
+    }
 }
 
 fn question_list(request: &Value) -> Vec<Value> {
@@ -107,6 +147,19 @@ fn options_of(question: &Value) -> Vec<String> {
         })
         .unwrap_or_default()
 }
+
+fn row_for(question: &Value, text: &str) -> usize {
+    let choices = options_of(question);
+    if choices.iter().any(|choice| choice == text) {
+        choices.iter().position(|choice| choice == text).unwrap_or(0)
+    } else if !text.trim().is_empty() {
+        choices.len()
+    } else {
+        0
+    }
+}
+
+mod view;
 
 impl App {
     /// Hand the answer box the outbox its answers are delivered through (`ui.Interactive.send_answer`).
@@ -148,212 +201,389 @@ impl App {
 
     /// `tui.InputArea._drafts`: the drafts for *request*. Leaving the panel keeps them; another request starts empty,
     /// or with what was answered when its reply was taken back.
-    fn drafts_for(&mut self, request: &Value) -> (String, Vec<String>, usize) {
+    fn drafts_for(&mut self, request: &Value) -> (String, Vec<String>, usize, Vec<usize>, usize) {
         let id = request_id(request);
-        let count = question_list(request).len();
-        if let Some(answering) = &self.answering {
+        let questions = question_list(request);
+        let count = questions.len();
+        if let Some(answering) = self.answering.as_ref() {
             if request_id(&answering.request) == id && answering.answers.len() == count {
-                return (id, answering.answers.clone(), answering.at);
+                return (
+                    id,
+                    answering.answers.clone(),
+                    answering.at,
+                    answering.focus.clone(),
+                    answering.submit_row,
+                );
             }
         }
-        if let Some((cached, answers, at)) = &self.answer_memory {
-            if *cached == id && answers.len() == count {
-                return (id.clone(), answers.clone(), *at);
+        if let Some(memory) = &self.answer_memory {
+            if memory.id == id && memory.answers.len() == count {
+                return (
+                    memory.id.clone(),
+                    memory.answers.clone(),
+                    memory.at,
+                    memory.focus.clone(),
+                    memory.submit_row,
+                );
             }
         }
-        let mut drafts = vec![String::new(); count];
+        let mut answers = vec![String::new(); count];
         if let Some(saved) = request.get("draft").and_then(Value::as_array) {
             for (index, item) in saved.iter().enumerate().take(count) {
                 if let Some(text) = item.as_str() {
-                    drafts[index] = text.to_string();
+                    answers[index] = text.to_string();
                 }
             }
         }
-        self.answer_memory = Some((id.clone(), drafts.clone(), 0));
-        (id, drafts, 0)
+        let focus: Vec<usize> = (0..count)
+            .map(|index| row_for(&questions[index], &answers[index]))
+            .collect();
+        self.answer_memory = Some(AnswerMemory {
+            id: id.clone(),
+            answers: answers.clone(),
+            at: 0,
+            focus: focus.clone(),
+            submit_row: 0,
+        });
+        (id, answers, 0, focus, 0)
     }
 
-    /// `tui.InputArea._answer_changed`: store the buffer and tell the box whether this request's form has text.
-    fn answer_changed(&mut self) {
-        let Some((index, text)) = self
-            .answering
-            .as_ref()
-            .map(|answering| (answering.at, answering.text.clone()))
-        else {
-            return;
-        };
-        let (id, active) = {
-            let Some(answering) = self.answering.as_mut() else {
-                return;
-            };
-            if index < answering.answers.len() {
-                answering.answers[index] = text;
-            }
-            let active = answering.answers.iter().any(|text| !text.trim().is_empty());
-            (request_id(&answering.request), active)
-        };
-        if let Some(questions) = self.questions.as_ref() {
-            questions.draft(&id, active);
-        }
+    fn save_memory(&mut self) {
         if let Some(answering) = self.answering.as_ref() {
-            self.answer_memory = Some((id, answering.answers.clone(), answering.at));
+            self.answer_memory = Some(AnswerMemory {
+                id: request_id(&answering.request),
+                answers: answering.answers.clone(),
+                at: answering.at,
+                focus: answering.focus.clone(),
+                submit_row: answering.submit_row,
+            });
         }
     }
 
-    /// `tui.InputArea._sync_question`, run before every frame: the question in view may have been answered or expired
-    /// on another thread, in which case the box closes and the message input comes back.
-    pub(crate) fn sync_question(&mut self) {
+    /// `tui.InputArea._drafted`: tell the box whether this request's form has text.
+    fn drafted(&mut self) {
         let Some(answering) = self.answering.as_ref() else {
             return;
         };
-        let key = request_id(&answering.request);
-        let found = self
-            .pending_questions()
-            .into_iter()
-            .find(|request| request_id(request) == key);
-        match found {
-            Some(request) => {
-                if let Some(answering) = self.answering.as_mut() {
-                    answering.request = request;
-                }
-            }
-            None => self.close_question(),
+        let active = answering.answers.iter().any(|text| !text.trim().is_empty());
+        let id = request_id(&answering.request);
+        if let Some(questions) = self.questions.as_ref() {
+            questions.draft(&id, active);
         }
+        self.save_memory();
     }
 
-    /// F2: open the first pending request's answer box (`tui.InputArea._bindings`, filter=typing).
+    /// `tui.InputArea._answer_changed`: typing is an answer of its own; a chosen answer leaves the line empty.
+    fn answer_changed(&mut self) {
+        let Some((at, text, choices)) = self.answering.as_ref().map(|answering| {
+            let choices = question_list(&answering.request)
+                .get(answering.at)
+                .map(options_of)
+                .unwrap_or_default();
+            (answering.at, answering.text.clone(), choices)
+        }) else {
+            return;
+        };
+        if at >= self.answering.as_ref().map(|a| a.answers.len()).unwrap_or(0) {
+            return;
+        }
+        if let Some(answering) = self.answering.as_mut() {
+            if !text.is_empty() {
+                answering.focus[at] = choices.len();
+                answering.answers[at] = text;
+            } else if !choices.contains(&answering.answers[at]) {
+                answering.answers[at].clear();
+            }
+        }
+        self.drafted();
+    }
+
+    fn reviewing(&self) -> bool {
+        self.answering
+            .as_ref()
+            .is_some_and(|answering| answering.at >= answering.answers.len())
+    }
+
+    fn typing_row(&self) -> bool {
+        let Some(answering) = self.answering.as_ref() else {
+            return false;
+        };
+        if answering.at >= answering.answers.len() {
+            return false;
+        }
+        let choices = question_list(&answering.request)
+            .get(answering.at)
+            .map(|question| options_of(question).len())
+            .unwrap_or(0);
+        answering.focus.get(answering.at).copied().unwrap_or(0) == choices
+    }
+
+    /// `tui.InputArea._sync_question`, run before every frame: a vanished request closes its dialog, and a waiting
+    /// one opens by itself once the draft has rested for `TYPING_PAUSE` (0.2.2). Returns whether the dialog changed.
+    pub(crate) fn sync_question(&mut self) -> bool {
+        if let Some(answering) = self.answering.as_ref() {
+            let key = request_id(&answering.request);
+            let found = self
+                .pending_questions()
+                .into_iter()
+                .find(|request| request_id(request) == key);
+            match found {
+                Some(request) => {
+                    if let Some(answering) = self.answering.as_mut() {
+                        answering.request = request;
+                    }
+                    return false;
+                }
+                None => {
+                    self.answering = None;
+                    return true;
+                }
+            }
+        }
+        if self.asking.is_some() || self.finding.is_active() {
+            return false;
+        }
+        let pending = self.pending_questions();
+        let Some(request) = pending.into_iter().next() else {
+            return false;
+        };
+        if self.question_left.as_deref() == Some(request_id(&request).as_str()) {
+            return false;
+        }
+        let rested = self.typed_at.is_none_or(|at| at.elapsed() >= TYPING_PAUSE);
+        if !rested {
+            return false;
+        }
+        self.open_request(request, None, None);
+        true
+    }
+
+    /// The configured answer key opens the first pending request (from the draft) or leaves the dialog for it.
     pub(super) fn open_question(&mut self) {
+        if self.answering.is_some() {
+            self.leave_question();
+            return;
+        }
         let Some(request) = self.pending_questions().into_iter().next() else {
             return;
         };
-        self.open_request(request);
+        self.open_request(request, None, None);
     }
 
-    fn open_request(&mut self, request: Value) {
-        let (id, answers, at) = self.drafts_for(&request);
-        let count = answers.len();
-        let at = if count == 0 { 0 } else { at.min(count - 1) };
-        let text = answers.get(at).cloned().unwrap_or_default();
-        let cursor = text.chars().count();
-        let active = answers.iter().any(|text| !text.trim().is_empty());
-        self.answering = Some(Answering {
+    fn open_request(&mut self, request: Value, index: Option<usize>, row: Option<usize>) {
+        let questions = question_list(&request);
+        let count = questions.len();
+        // Load what is remembered for this request without touching a dialog that is not open.
+        let answering = self.answering.take();
+        let (id, answers, at, focus, submit_row) = self.drafts_for(&request);
+        self.answering = answering;
+        let at = if count == 0 {
+            0
+        } else if let Some(index) = index {
+            index.min(count)
+        } else if row.is_some() {
+            // A click on the closed card is about the question it draws, even after leaving the review page.
+            at.min(count - 1)
+        } else {
+            at.min(count)
+        };
+        let answering = Answering {
             request,
             answers,
             at,
-            text,
-            cursor,
-        });
-        self.answer_memory = self
-            .answering
-            .as_ref()
-            .map(|answering| (id.clone(), answering.answers.clone(), answering.at));
-        if let Some(questions) = self.questions.as_ref() {
-            questions.draft(&id, active);
-        }
-    }
-
-    /// `tui.InputArea._close_question`: back to the message input, keeping the drafts for the next F2.
-    pub(super) fn close_question(&mut self) {
-        if let Some(answering) = &self.answering {
-            self.answer_memory = Some((request_id(&answering.request), answering.answers.clone(), answering.at));
-        }
-        self.answering = None;
-    }
-
-    fn show_question(&mut self, index: usize) {
-        let Some(answering) = self.answering.as_mut() else {
-            return;
+            text: String::new(),
+            cursor: 0,
+            focus: if focus.len() == count { focus } else { vec![0; count] },
+            submit_row,
         };
-        if index >= answering.answers.len() {
-            return;
-        }
-        answering.at = index;
-        answering.text = answering.answers[index].clone();
-        answering.cursor = answering.text.chars().count();
-        self.answer_changed();
-    }
-
-    /// `tui.InputArea._picked`: the line holds nothing the person typed (empty, or one of the options).
-    fn picked(&self) -> bool {
-        let Some(answering) = self.answering.as_ref() else {
-            return true;
-        };
-        if answering.text.is_empty() {
-            return true;
-        }
-        question_list(&answering.request)
-            .get(answering.at)
-            .map(|question| options_of(question).contains(&answering.text))
-            .unwrap_or(false)
-    }
-
-    /// ↑ / ↓ in the answer box: the option before or after the one typed, wrapping round (`tui.InputArea._bindings`).
-    fn answer_option(&mut self, step: isize) {
-        let options = {
-            let Some(answering) = self.answering.as_ref() else {
-                return;
-            };
-            let Some(question) = question_list(&answering.request).get(answering.at).cloned() else {
-                return;
-            };
-            options_of(&question)
-        };
-        if options.is_empty() {
-            return;
-        }
-        let Some(answering) = self.answering.as_ref() else {
-            return;
-        };
-        // Nothing typed yet: ↓ starts at the first option, ↑ at the last (`pos = -1 if step == 1 else 0`).
-        let pos = match options.iter().position(|option| *option == answering.text) {
-            Some(at) => at as isize,
-            None if step == 1 => -1,
-            None => 0,
-        };
-        let next = (pos + step).rem_euclid(options.len() as isize) as usize;
-        let text = options[next].clone();
-        if let Some(answering) = self.answering.as_mut() {
-            answering.cursor = text.chars().count();
-            answering.text = text;
-        }
-        self.answer_changed();
-    }
-
-    /// Enter (take this answer) or F3 (skip the whole request) in the answer box (`tui.InputArea._bindings`).
-    pub(super) fn confirm_answer(&mut self, skip: bool) {
-        let Some(answering) = self.answering.as_ref() else {
-            return;
-        };
-        if !skip {
-            if answering.text.trim().is_empty() {
-                // `self.flash("Choose or type an answer; F3 skips the request")`
-                self.flash("Choose or type an answer; F3 skips the request");
-                return;
-            }
-            let count = answering.answers.len();
-            let at = answering.at;
-            if count > 0 {
-                // The next question without an answer, the earlier ones last.
-                let left = (1..count)
-                    .map(|step| (at + step) % count)
-                    .find(|index| answering.answers[*index].trim().is_empty());
-                if let Some(next) = left {
-                    self.show_question(next);
-                    return;
+        self.answering = Some(answering);
+        self.show_question_position(at);
+        if let Some(row) = row {
+            if !self.reviewing() {
+                if let Some(answering) = self.answering.as_mut() {
+                    if let Some(slot) = answering.focus.get_mut(answering.at) {
+                        *slot = row;
+                    }
                 }
             }
         }
-        let Some(answering) = self.answering.as_ref() else {
+        let _ = id;
+        self.save_memory();
+    }
+
+    /// `tui.InputArea._show_question`: move to a question or to the review page, bringing back its answer.
+    fn show_question_position(&mut self, index: usize) {
+        let Some(count) = self.answering.as_ref().map(|answering| answering.answers.len()) else {
             return;
         };
-        let id = request_id(&answering.request);
-        let answers: Vec<String> = answering
-            .answers
+        if index > count {
+            return;
+        }
+        let choices = self
+            .answering
+            .as_ref()
+            .and_then(|answering| question_list(&answering.request).get(index).map(options_of))
+            .unwrap_or_default();
+        let Some(answering) = self.answering.as_mut() else {
+            return;
+        };
+        answering.at = index;
+        if index >= count {
+            answering.submit_row = 0;
+            answering.text.clear();
+            answering.cursor = 0;
+        } else {
+            let text = answering.answers[index].clone();
+            if !text.trim().is_empty() {
+                if let Some(slot) = answering.focus.get_mut(index) {
+                    *slot = row_for(&question_list(&answering.request)[index], &text);
+                }
+            }
+            let own = if choices.iter().any(|choice| choice == &text) {
+                String::new()
+            } else {
+                text
+            };
+            answering.cursor = own.chars().count();
+            answering.text = own;
+        }
+        self.save_memory();
+    }
+
+    fn show_question(&mut self, index: usize) {
+        self.show_question_position(index);
+    }
+
+    /// Leave the dialog for the draft, keeping the request on its card and the answers (`_leave_question`, 0.2.2).
+    fn leave_question(&mut self) {
+        if let Some(answering) = self.answering.as_ref() {
+            self.question_left = Some(request_id(&answering.request));
+        }
+        self.save_memory();
+        self.answering = None;
+    }
+
+    fn choices(&self) -> Vec<String> {
+        self.answering
+            .as_ref()
+            .and_then(|answering| question_list(&answering.request).get(answering.at).map(options_of))
+            .unwrap_or_default()
+    }
+
+    fn pick(&mut self, row: usize) {
+        if self.reviewing() {
+            return;
+        }
+        if let Some(answering) = self.answering.as_mut() {
+            if let Some(slot) = answering.focus.get_mut(answering.at) {
+                *slot = row;
+            }
+        }
+        if row < self.choices().len() {
+            self.confirm();
+        }
+    }
+
+    fn digit(&mut self, number: usize) {
+        if self.reviewing() {
+            if number == 1 || number == 2 {
+                if let Some(answering) = self.answering.as_mut() {
+                    answering.submit_row = number - 1;
+                }
+                self.confirm();
+            }
+            return;
+        }
+        let choices = self.choices().len();
+        if number >= 1 && number <= choices + 1 {
+            self.pick(number - 1);
+        }
+    }
+
+    /// `tui.InputArea._confirm`: Enter answers with the highlighted choice or the typed text.
+    fn confirm(&mut self) {
+        if self.reviewing() {
+            let submit = self
+                .answering
+                .as_ref()
+                .map(|answering| answering.submit_row)
+                .unwrap_or(0);
+            if submit == 0 {
+                self.send_answers();
+            } else {
+                self.reply(None);
+            }
+            return;
+        }
+        let Some((at, choices, row, text)) = self.answering.as_ref().map(|answering| {
+            (
+                answering.at,
+                question_list(&answering.request)
+                    .get(answering.at)
+                    .map(options_of)
+                    .unwrap_or_default(),
+                answering.focus.get(answering.at).copied().unwrap_or(0),
+                answering.text.clone(),
+            )
+        }) else {
+            return;
+        };
+        if row < choices.len() {
+            let chosen = choices[row].clone();
+            if let Some(answering) = self.answering.as_mut() {
+                answering.answers[at] = chosen;
+                answering.text.clear();
+                answering.cursor = 0;
+                if let Some(slot) = answering.focus.get_mut(at) {
+                    *slot = row;
+                }
+            }
+            self.drafted();
+        } else if !text.trim().is_empty() {
+            if let Some(answering) = self.answering.as_mut() {
+                answering.answers[at] = text;
+                if let Some(slot) = answering.focus.get_mut(at) {
+                    *slot = choices.len();
+                }
+            }
+            self.drafted();
+        } else {
+            self.flash("Type an answer, or press esc to cancel");
+            return;
+        }
+        let count = self.answering.as_ref().map(|a| a.answers.len()).unwrap_or(0);
+        if count == 1 {
+            self.send_answers();
+        } else {
+            self.show_question(at + 1);
+        }
+    }
+
+    fn send_answers(&mut self) {
+        let Some(answers) = self.answering.as_ref().map(|a| a.answers.clone()) else {
+            return;
+        };
+        let missing: Vec<usize> = answers
             .iter()
-            .map(|answer| answer.trim().to_string())
+            .enumerate()
+            .filter(|(_, text)| text.trim().is_empty())
+            .map(|(index, _)| index)
             .collect();
+        if let Some(first) = missing.first() {
+            self.flash("Answer every question first, or press esc to cancel");
+            self.show_question(*first);
+            return;
+        }
+        let answers: Vec<String> = answers.into_iter().map(|answer| answer.trim().to_string()).collect();
+        self.reply(Some(answers));
+    }
+
+    fn reply(&mut self, answers: Option<Vec<String>>) {
+        let Some(id) = self.answering.as_ref().map(|a| request_id(&a.request)) else {
+            return;
+        };
         let outcome = match self.questions.as_ref() {
-            Some(questions) => questions.answer(&id, if skip { None } else { Some(&answers) }),
+            Some(questions) => questions.answer(&id, answers.as_deref()),
             None => Ok(()),
         };
         if let Err(reason) = outcome {
@@ -362,6 +592,25 @@ impl App {
         }
         self.answer_memory = None;
         self.answering = None;
+    }
+
+    fn answer_option(&mut self, step: isize) {
+        let Some(answering) = self.answering.as_mut() else {
+            return;
+        };
+        if answering.at >= answering.answers.len() {
+            answering.submit_row = ((answering.submit_row as isize + step).rem_euclid(2)) as usize;
+            return;
+        }
+        let choices = question_list(&answering.request)
+            .get(answering.at)
+            .map(|question| options_of(question).len())
+            .unwrap_or(0);
+        let current = answering.focus.get(answering.at).copied().unwrap_or(0) as isize;
+        let next = (current + step).rem_euclid((choices + 1) as isize) as usize;
+        if let Some(slot) = answering.focus.get_mut(answering.at) {
+            *slot = next;
+        }
     }
 
     fn replace_answer(&mut self, edit: impl FnOnce(&str, usize) -> (String, usize)) {
@@ -374,301 +623,156 @@ impl App {
         self.answer_changed();
     }
 
-    /// The answer row and the caret column: the placeholder when empty, else the buffer with its caret at `cursor`.
-    pub(super) fn answer_row(&self) -> (String, usize) {
+    fn switch_page(&mut self, step: isize) {
         let Some(answering) = self.answering.as_ref() else {
-            return (String::new(), 0);
+            return;
         };
-        if answering.text.is_empty() {
-            let choices = question_list(&answering.request)
-                .get(answering.at)
-                .map(|question| !options_of(question).is_empty())
-                .unwrap_or(false);
-            let placeholder = if choices {
-                "Choose above, or type your own answer"
-            } else {
-                "Type your answer"
-            };
-            return (format!(" › {placeholder}"), 3);
+        let count = answering.answers.len();
+        let pages = count + usize::from(count > 1);
+        let index = answering.at as isize + step;
+        if index >= 0 && (index as usize) < pages {
+            self.show_question(index as usize);
         }
-        let before: String = answering.text.chars().take(answering.cursor).collect();
-        (format!(" › {}", answering.text), 3 + cells(&before))
     }
 
-    /// `tui.InputArea._question_text`: the card above the input area while a question waits, and the active
-    /// question, its options, the offers of earlier questions and the keys that end it.
-    pub fn question_prompt(&mut self) -> Vec<String> {
-        let pending = self.pending_questions();
-        if pending.is_empty() {
-            return Vec::new();
-        }
-        let request = match &self.answering {
-            Some(answering) => answering.request.clone(),
-            None => pending[0].clone(),
+    fn insert_answer_text(&mut self, text: &str) {
+        let Some(answering) = self.answering.as_ref() else {
+            return;
         };
-        let (_id, drafts, at) = self.drafts_for(&request);
-        let questions = question_list(&request);
-        if questions.is_empty() {
-            return Vec::new();
+        if answering.at >= answering.answers.len() {
+            return;
         }
-        let at = at.min(questions.len() - 1);
-        let question = &questions[at];
-        let opened = self.answering.is_some();
-        let width = self.width().saturating_sub(4).max(16);
-        let typed: Vec<String> = drafts.iter().map(|draft| draft.trim().to_string()).collect();
-        let mut head = String::from(" ◆ Question for you");
-        if questions.len() > 1 {
-            let cells_text: Vec<String> = (0..questions.len())
-                .map(|index| {
-                    format!(
-                        " {}{} ",
-                        index + 1,
-                        if typed.get(index).is_some_and(|text| !text.is_empty()) {
-                            " ✓"
-                        } else {
-                            ""
-                        }
-                    )
-                })
-                .collect();
-            let joined = cells_text.concat();
-            if cells(&joined) + 18 <= width {
-                head.push_str("  ");
-                head.push_str(&joined);
-            } else {
-                head.push_str(&format!("  {} of {}", at + 1, questions.len()));
-            }
+        let choices = question_list(&answering.request)
+            .get(answering.at)
+            .map(|question| options_of(question).len())
+            .unwrap_or(0);
+        if let Some(slot) = self.answering.as_mut().and_then(|a| a.focus.get_mut(a.at)) {
+            *slot = choices;
         }
-        if !opened {
-            let used = cells(&head);
-            for hint in [" · F2 to answer", " · F2"] {
-                if used + hint.len() <= width + 3 {
-                    head.push_str(hint);
-                    break;
-                }
-            }
-        }
-        let mut out = vec![head];
-        let title = question.get("title").and_then(Value::as_str).unwrap_or("");
-        let mut lines: Vec<String> = Vec::new();
-        for part in title.lines() {
-            if part.is_empty() {
-                lines.push(String::new());
-            } else {
-                lines.extend(wrap_cells(part, width));
-            }
-        }
-        if lines.is_empty() {
-            lines.push(String::new());
-        }
-        if !opened && lines.len() > 3 {
-            let mut shown = lines[..2].to_vec();
-            shown.push(fit(&format!("{} …", lines[2]), width));
-            lines = shown;
-        }
-        for line in lines {
-            out.push(format!("   {line}"));
-        }
-        if !opened {
-            return out;
-        }
-        let options = options_of(question);
-        let has_options = !options.is_empty();
-        if has_options {
-            out.push(String::new());
-        }
-        let text = self
-            .answering
-            .as_ref()
-            .map(|answering| answering.text.clone())
-            .unwrap_or_default();
-        for option in &options {
-            let selected = text == *option;
-            let mut wrapped = wrap_cells(option, width.saturating_sub(2).max(1));
-            if wrapped.is_empty() {
-                wrapped.push(String::new());
-            }
-            let first = wrapped.remove(0);
-            if selected {
-                out.push(format!("   ❯ {}", pad_cells(&first, width.saturating_sub(2))));
-            } else {
-                out.push(format!("     {first}"));
-            }
-            for line in wrapped {
-                if selected {
-                    out.push(pad_cells(&format!("     {line}"), width + 3));
-                } else {
-                    out.push(format!("     {line}"));
-                }
-            }
-        }
-        let left = (0..questions.len()).any(|index| index != at && typed[index].is_empty());
-        let keys: [Option<(&str, &str, &str)>; 5] = [
-            if questions.len() > 1 {
-                Some(("←→ question", "←→", "←→"))
-            } else {
-                None
-            },
-            if has_options {
-                Some(("↑↓ choose or type your own", "↑↓ or type", "↑↓"))
-            } else {
-                Some(("type your answer", "type", "type"))
-            },
-            if left {
-                Some(("enter next", "enter next", "enter next"))
-            } else {
-                Some(("enter send", "enter send", "enter send"))
-            },
-            if questions.len() > 1 {
-                Some(("f3 skip all", "f3 skip", "f3 skip"))
-            } else {
-                Some(("f3 skip", "f3 skip", "f3 skip"))
-            },
-            Some(("esc back", "esc", "esc")),
-        ];
-        let hints: Vec<String> = (0..3)
-            .map(|length| {
-                keys.iter()
-                    .flatten()
-                    .map(|key| [key.0, key.1, key.2][length])
-                    .collect::<Vec<_>>()
-                    .join(" · ")
-            })
-            .collect();
-        let hint = hints
-            .iter()
-            .find(|hint| cells(hint) <= width)
-            .cloned()
-            .unwrap_or_else(|| fit(&hints[2], width));
-        out.push(String::new());
-        out.push(String::new());
-        out.push(format!("   {hint}"));
-        out
+        self.replace_answer(|current, cursor| {
+            let at: usize = current
+                .char_indices()
+                .nth(cursor)
+                .map(|(index, _)| index)
+                .unwrap_or(current.len());
+            let mut next = current.to_string();
+            next.insert_str(at, text);
+            (next, cursor + text.chars().count())
+        });
     }
 
-    /// Keys while the answer box is open. `Some` when the action belonged to the box, `None` for the keys upstream
-    /// leaves ungated (Ctrl-O, Ctrl-L, PgUp/PgDn, a redraw), which the message loop still answers.
+    /// Keys while the dialog is open (`tui.InputArea._bindings` 0.2.2). `Some` when the action belonged to the
+    /// dialog, `None` for the keys upstream leaves ungated (Ctrl-O, Ctrl-L, PgUp/PgDn).
     pub(super) fn answer_key(&mut self, action: &Action) -> Option<Option<i32>> {
         match action {
             Action::Insert(text) => {
-                let text = text.clone();
-                self.replace_answer(|current, cursor| {
-                    let at: usize = current
-                        .char_indices()
-                        .nth(cursor)
-                        .map(|(index, _)| index)
-                        .unwrap_or(current.len());
-                    let mut next = current.to_string();
-                    next.insert_str(at, &text);
-                    (next, cursor + text.chars().count())
-                });
+                if self.reviewing() {
+                    return Some(None);
+                }
+                if self.typing_row() {
+                    let text = text.clone();
+                    self.insert_answer_text(&text);
+                } else if text.chars().count() == 1 {
+                    if let Some(digit) = text.chars().next().and_then(|ch| ch.to_digit(10)) {
+                        if (1..=9).contains(&digit) {
+                            self.digit(digit as usize);
+                        }
+                    }
+                }
                 Some(None)
             }
-            // A bracketed paste into the answer box loses its line breaks, as upstream's does (`data.replace("\n", " ")`).
             Action::Paste(text) => {
+                if self.reviewing() || self.answering.as_ref().is_none_or(|a| a.at >= a.answers.len()) {
+                    return Some(None);
+                }
                 let text = text.replace('\n', " ");
-                self.replace_answer(|current, cursor| {
-                    let at: usize = current
-                        .char_indices()
-                        .nth(cursor)
-                        .map(|(index, _)| index)
-                        .unwrap_or(current.len());
-                    let mut next = current.to_string();
-                    next.insert_str(at, &text);
-                    (next, cursor + text.chars().count())
-                });
+                self.insert_answer_text(&text);
                 Some(None)
             }
             Action::Backspace => {
-                self.replace_answer(|current, cursor| {
-                    let chars: Vec<char> = current.chars().collect();
-                    if cursor == 0 || cursor > chars.len() {
-                        return (current.to_string(), cursor);
-                    }
-                    let mut next: String = chars[..cursor - 1].iter().collect();
-                    next.extend(&chars[cursor..]);
-                    (next, cursor - 1)
-                });
+                if self.typing_row() {
+                    self.replace_answer(|current, cursor| {
+                        let chars: Vec<char> = current.chars().collect();
+                        if cursor == 0 || cursor > chars.len() {
+                            return (current.to_string(), cursor);
+                        }
+                        let mut next: String = chars[..cursor - 1].iter().collect();
+                        next.extend(&chars[cursor..]);
+                        (next, cursor - 1)
+                    });
+                }
                 Some(None)
             }
             Action::Delete => {
-                self.replace_answer(|current, cursor| {
-                    let chars: Vec<char> = current.chars().collect();
-                    if cursor >= chars.len() {
-                        return (current.to_string(), cursor);
-                    }
-                    let mut next: String = chars[..cursor].iter().collect();
-                    next.extend(&chars[cursor + 1..]);
-                    (next, cursor)
-                });
+                if self.typing_row() {
+                    self.replace_answer(|current, cursor| {
+                        let chars: Vec<char> = current.chars().collect();
+                        if cursor >= chars.len() {
+                            return (current.to_string(), cursor);
+                        }
+                        let mut next: String = chars[..cursor].iter().collect();
+                        next.extend(&chars[cursor + 1..]);
+                        (next, cursor)
+                    });
+                }
                 Some(None)
             }
-            // An arrow moves between the questions unless it has somewhere to go in what the person typed.
             Action::MoveLeft => {
-                let at_start = self.answering.as_ref().is_none_or(|answering| answering.cursor == 0);
-                if self.picked() || at_start {
-                    let index = self.answering.as_ref().map_or(0, |answering| answering.at);
-                    if index > 0 {
-                        self.show_question(index - 1);
+                if self.typing_row() {
+                    let cursor = self.answering.as_ref().map(|a| a.cursor).unwrap_or(0);
+                    if cursor > 0 {
+                        self.replace_answer(|current, cursor| (current.to_string(), cursor - 1));
+                        return Some(None);
                     }
-                } else if let Some(answering) = self.answering.as_mut() {
-                    answering.cursor -= 1;
                 }
+                self.switch_page(-1);
                 Some(None)
             }
             Action::MoveRight => {
-                let at_end = self
-                    .answering
-                    .as_ref()
-                    .is_none_or(|answering| answering.cursor >= answering.text.chars().count());
-                if self.picked() || at_end {
-                    if let Some(answering) = self.answering.as_ref() {
-                        if answering.at + 1 < answering.answers.len() {
-                            let next = answering.at + 1;
-                            self.show_question(next);
-                        }
+                if self.typing_row() {
+                    let (cursor, len) = self
+                        .answering
+                        .as_ref()
+                        .map(|a| (a.cursor, a.text.chars().count()))
+                        .unwrap_or((0, 0));
+                    if cursor < len {
+                        self.replace_answer(|current, cursor| (current.to_string(), cursor + 1));
+                        return Some(None);
                     }
-                } else if let Some(answering) = self.answering.as_mut() {
-                    answering.cursor += 1;
                 }
+                self.switch_page(1);
                 Some(None)
             }
             Action::MoveHome => {
-                if let Some(answering) = self.answering.as_mut() {
-                    answering.cursor = 0;
+                if self.typing_row() {
+                    if let Some(answering) = self.answering.as_mut() {
+                        answering.cursor = 0;
+                    }
                 }
                 Some(None)
             }
             Action::MoveEnd => {
-                if let Some(answering) = self.answering.as_mut() {
-                    answering.cursor = answering.text.chars().count();
+                if self.typing_row() {
+                    if let Some(answering) = self.answering.as_mut() {
+                        answering.cursor = answering.text.chars().count();
+                    }
                 }
                 Some(None)
             }
             Action::NextList => {
-                if let Some(answering) = self.answering.as_ref() {
-                    let next = answering.at + 1;
-                    if next < answering.answers.len() {
-                        self.show_question(next);
-                    }
-                }
+                self.switch_page(1);
                 Some(None)
             }
             Action::PrevList => {
-                if let Some(answering) = self.answering.as_ref() {
-                    if answering.at > 0 {
-                        let prev = answering.at - 1;
-                        self.show_question(prev);
-                    }
-                }
+                self.switch_page(-1);
                 Some(None)
             }
             Action::AnswerConfirm => {
-                self.confirm_answer(false);
+                self.confirm();
                 Some(None)
             }
             Action::SkipQuestion => {
-                self.confirm_answer(true);
+                self.reply(None);
                 Some(None)
             }
             Action::AnswerPrev => {
@@ -680,11 +784,104 @@ impl App {
                 Some(None)
             }
             Action::CloseQuestion | Action::OpenQuestion => {
-                self.close_question();
+                self.leave_question();
                 Some(None)
             }
             _ => None,
         }
+    }
+
+    /// Apply a click on the card/dialog at frame row *row*, cell *col*. Returns whether the click belonged to it.
+    pub(crate) fn question_click(&mut self, row: usize, col: usize) -> bool {
+        let Some((area_start, area_end)) = self.question_area else {
+            return false;
+        };
+        if row < area_start || row >= area_end {
+            return false;
+        }
+        let Some((row, col)) = row.checked_sub(area_start).map(|r| (r, col)) else {
+            return false;
+        };
+        let Some(hit) = self
+            .question_hits
+            .iter()
+            .find(|hit| hit.row == row && hit.start <= col && col < hit.end)
+            .map(|hit| hit.action)
+        else {
+            // Anywhere on a card that is not open opens it; an open dialog ignores a click on its frame.
+            if self.answering.is_none() {
+                let pending = self.pending_questions();
+                if let Some(request) = pending.into_iter().next() {
+                    self.open_request(request, None, None);
+                    return true;
+                }
+            }
+            return false;
+        };
+        match hit {
+            QuestionAction::Open { index, row } => {
+                if self.answering.is_none() {
+                    let pending = self.pending_questions();
+                    if let Some(request) = pending.into_iter().next() {
+                        self.open_request(request, index, row);
+                    }
+                }
+            }
+            QuestionAction::Tab(index) => {
+                if self.answering.is_some() {
+                    self.show_question(index);
+                } else {
+                    let pending = self.pending_questions();
+                    if let Some(request) = pending.into_iter().next() {
+                        self.open_request(request, Some(index), None);
+                    }
+                }
+            }
+            QuestionAction::Choose(index) => {
+                if self.answering.is_some() {
+                    self.pick(index);
+                } else {
+                    let pending = self.pending_questions();
+                    if let Some(request) = pending.into_iter().next() {
+                        self.open_request(request, None, Some(index));
+                    }
+                    self.pick(index);
+                }
+            }
+            QuestionAction::FocusTyping => {
+                if self.answering.is_some() {
+                    let choices = self.choices().len();
+                    if let Some(answering) = self.answering.as_mut() {
+                        if let Some(slot) = answering.focus.get_mut(answering.at) {
+                            *slot = choices;
+                        }
+                    }
+                } else {
+                    let pending = self.pending_questions();
+                    if let Some(request) = pending.into_iter().next() {
+                        let choices = question_list(&request)
+                            .first()
+                            .map(options_of)
+                            .map(|options| options.len())
+                            .unwrap_or(0);
+                        self.open_request(request, None, Some(choices));
+                    }
+                }
+            }
+            QuestionAction::Confirm => {
+                self.confirm();
+            }
+            QuestionAction::Skip => {
+                self.reply(None);
+            }
+            QuestionAction::SubmitRow(row) => {
+                if let Some(answering) = self.answering.as_mut() {
+                    answering.submit_row = row;
+                }
+                self.confirm();
+            }
+        }
+        true
     }
 
     /// ↑ while the model works (`ui.Interactive.take_back`): a queued answer goes back to its question (reopened
@@ -703,7 +900,7 @@ impl App {
                 if let Some(request) = request {
                     self.answer_memory = None;
                     self.answering = None;
-                    self.open_request(request);
+                    self.open_request(request, None, None);
                 }
                 return;
             }
@@ -713,5 +910,6 @@ impl App {
         self.input_anchor = None;
         self.history_at = None;
         self.menu_dismissed = false;
+        self.input_changed();
     }
 }

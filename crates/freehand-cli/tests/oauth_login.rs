@@ -384,8 +384,8 @@ fn a_first_sign_in_writes_upstream_fields_and_bytes() {
         assert_eq!(
             body,
             "<!doctype html><meta charset=utf-8><title>Freehand</title>\
-             <body style='font-family:system-ui;padding:3em'><p>Signed in. You can close this window and return \
-             to the terminal.</p></body>"
+             <body style='font-family:system-ui;padding:3em'><p>You can close this window. Return to Freehand to \
+             check your sign-in status.</p></body>"
         );
     };
     let notify = |text: &str| *notify_text.lock().unwrap() = Some(text.to_string());

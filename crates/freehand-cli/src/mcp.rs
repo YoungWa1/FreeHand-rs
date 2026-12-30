@@ -125,7 +125,13 @@ fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, St
         eprintln!("{}", unknown_server(name, known));
         return Ok(2);
     };
-    let server = server(name, spec, DEFAULT_TIMEOUT_S);
+    // 0.2.2 (`mcp.serve_daemon`): the daemon starts in the caller's folder and resolves the server's folder once;
+    // only the server changes directory, even for a relative `cwd`.
+    let folder = server_folder(spec);
+    let mut resolved_spec = spec.as_object().cloned().unwrap_or_default();
+    resolved_spec.insert("cwd".to_string(), Value::String(path_text(&folder)));
+    let spec = Value::Object(resolved_spec);
+    let server = server(name, &spec, DEFAULT_TIMEOUT_S);
     let mut client = Client::open(&server).map_err(|error| error.to_string())?;
     client.initialize().map_err(|error| error.to_string())?;
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).map_err(|error| error.to_string())?;
@@ -134,7 +140,7 @@ fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, St
     // A bearer token for a loopback endpoint must not be derivable from the clock and pid (F35); the helper is
     // the same 32-byte system-random token the OAuth flows use.
     let token = freehand_providers::oauth::random_token(&freehand_providers::oauth::SystemRng);
-    let state = persistent_state(home, name, spec);
+    let state = persistent_state(home, name, &spec);
     if let Some(parent) = state.parent() {
         let _ = std::fs::create_dir_all(parent);
     }
@@ -687,6 +693,11 @@ fn server(name: &str, spec: &Value, timeout: f64) -> Server {
     }
     built.env = string_map(spec.get("env"));
     built.headers = string_map(spec.get("headers"));
+    built.cwd = spec
+        .get("cwd")
+        .and_then(Value::as_str)
+        .filter(|cwd| !cwd.is_empty())
+        .map(PathBuf::from);
     built.literal = spec.get("_literal").is_some_and(|value| match value {
         Value::Null => false,
         Value::Bool(flag) => *flag,
@@ -847,17 +858,6 @@ fn decode_base64(text: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
-/// `mcp._socket_path`-equivalent state for the loopback daemon: one JSON file per server/spec.
-fn persistent_state(home: &Path, name: &str, spec: &Value) -> PathBuf {
-    use sha2::{Digest, Sha256};
-    let mut hasher = Sha256::new();
-    hasher.update(name.as_bytes());
-    hasher.update(spec.to_string().as_bytes());
-    let digest = hasher.finalize();
-    let key: String = digest.iter().take(8).map(|byte| format!("{byte:02x}")).collect();
-    home.join("mcp").join(format!("{key}.json"))
-}
-
 /// One request over the daemon's loopback socket (`mcp.PersistentClient.request`).
 fn persistent_request(home: &Path, name: &str, spec: &Value, request: Value, timeout: f64) -> Result<Value, String> {
     use std::io::{BufRead, BufReader, Write};
@@ -944,5 +944,11 @@ fn persistent_request(home: &Path, name: &str, spec: &Value, request: Value, tim
     }
 }
 
+mod folder;
+
 #[cfg(test)]
 mod tests;
+
+use folder::{path_text, persistent_state, server_folder};
+#[cfg(test)]
+use folder::{resolve_path, server_folder_in};

@@ -210,3 +210,16 @@ fn a_transcript_edit_with_a_token_estimate_reaches_the_interface() {
     assert_eq!(event["tokens_after_est"], json!(9_600));
     assert!(observed_event("transcript_edit", &json!({"before": 1, "after": 2})).is_none());
 }
+
+#[test]
+fn a_later_interactive_message_has_no_custom_context_prefix() {
+    // 0.2.2 removed the `custom_context` setting and its block from later turns.
+    let cwd = std::env::current_dir().unwrap();
+    let shared = Arc::new(Mutex::new(Shared::new(
+        PathBuf::from("20261230-000000-abc123"),
+        cwd.clone(),
+        Map::new(),
+    )));
+    shared.lock().unwrap().fresh = false;
+    assert_eq!(question_box::first_message(&shared, &cwd, "hello"), "hello");
+}

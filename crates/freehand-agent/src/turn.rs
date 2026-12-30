@@ -264,6 +264,18 @@ impl ModelFailure {
         }
     }
 
+    /// `ModelError::is_context_overflow()` (0.2.2): whether the service said the input no longer fits its context
+    /// window — the dedicated code, or the same phrases `_compaction.overflow` reads (with rate-limit wording
+    /// taking precedence). Used before any retry decision, including a 5xx with `Retry-After`.
+    pub fn is_context_overflow(&self) -> bool {
+        let error = freehand_providers::error::ModelError::new(self.status, self.body.clone());
+        let error = match &self.code {
+            Some(_) => error.with_code(self.code.clone()),
+            None => error,
+        };
+        error.is_context_overflow()
+    }
+
     /// `ModelError.rejects_transcript_edit()` (`agent.ModelError.rejects_transcript_edit`): can this failure be repaired by restoring the
     /// last accepted transcript?
     ///
@@ -620,6 +632,9 @@ pub struct TurnState<'a> {
     pub last_request: Option<u64>,
     /// `resp["_latency_s"]` of the last successful call (`agent.Agent.run_turn`), for `latency_s` and `model_latency_s`.
     pub last_latency_s: f64,
+    /// `self.step_len` (`agent.Agent.__init__`, 0.2.2): `saved_len` when this model call began; a mid-turn edit's
+    /// tail starts here so the call's own items and tool results survive a rejected edit.
+    pub step_len: Option<usize>,
     /// `self._compacting`: true while a summary request runs. It suppresses stream events (`agent.Agent.run_turn`) and
     /// marks the `model_call` journal line with `purpose: "compaction"` (`agent.Agent.run_turn`).
     pub compacting: bool,
@@ -683,6 +698,7 @@ impl<'a> TurnCtx<'a> {
                 request_seq: 0,
                 last_request: None,
                 last_latency_s: 0.0,
+                step_len: None,
                 compacting: false,
                 context_est: None,
                 request_started: None,
@@ -850,6 +866,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
 
         observe(ctx, "model_call", json!({"turn": meta_u64(ctx.state.meta, meta::TURN)}));
+        ctx.state.step_len = Some(ctx.state.store.saved_len); // 0.2.2: a mid-turn edit keeps the items added from here on
         ctx.state.request_started = Some(now(ctx));
         // `agent.Agent.run_turn`: with compaction enabled, remember what this request is made of. After the call the
         // service's reported `input_tokens` become the anchor `context_tokens` reuses.
@@ -869,7 +886,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
             }
         };
 
-        accept_model_reply(ctx, &reply, checkpoint, &mut rollback, &mut overflow_compacted);
+        accept_model_reply(ctx, &reply, checkpoint);
 
         // `agent.Agent.run_turn`: a classifier refusal ends the turn before any output is digested, saved or run.
         if let Some(details) = refusal_details(&reply) {
@@ -940,6 +957,46 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
                 ));
             }
         }
+        if context_exhausted(&reply) {
+            // 0.2.2 (`agent.Agent.run_turn`): a paid, accepted input, but no usable assistant output. Never replay or
+            // run a partial call; keep only the user items (and a Persistent deadline) from the response.
+            ctx.state.store.items.extend(
+                new_items
+                    .iter()
+                    .filter(|item| {
+                        item.get(ik::ROLE).and_then(Value::as_str) == Some("user")
+                            || (persistent && item.get("type").and_then(Value::as_str) == Some("reasoning_deadline"))
+                    })
+                    .cloned(),
+            );
+            if let Some(entries) = prune {
+                let entries = entries.as_array().map(Vec::as_slice).unwrap_or(&[]);
+                ctx.env
+                    .client
+                    .prune_transformations(&mut ctx.state.store.items, entries, &[]);
+            }
+            save_transcript_now(ctx, true)?;
+            save_meta_now(ctx)?;
+            if rollback.is_none() {
+                // Roll back a rejected summary to the accepted input, including mid-turn messages.
+                let accepted = (ctx.state.store.items.clone(), ctx.state.store.edited_pending);
+                match compact_context(ctx, true).await {
+                    Ok(true) => {
+                        rollback = Some(accepted);
+                        overflow_compacted = true;
+                        continue 'turn;
+                    }
+                    Ok(false) => {}
+                    Err(RunErr::Cancelled) => return Ok(TurnEnd::Cancelled),
+                    Err(RunErr::Failed(failure)) => return Err(failure),
+                }
+            }
+            return Ok(TurnEnd::ContextFull(context_full_message(ctx)));
+        }
+        // 0.2.2 (`agent.Agent.run_turn`): the request was accepted, so the previous compaction no longer needs to be
+        // rolled back, and a later overflow may compact again.
+        rollback = None;
+        overflow_compacted = false;
 
         if calls.is_empty() && text.trim().is_empty() && reply.status != "incomplete" {
             if let Some(end) = retry_empty_reply(ctx, &new_items, persistent, &mut empty_replies, prune).await? {
@@ -977,6 +1034,9 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
         if !text.is_empty() {
             journal_event(ctx, "assistant", json!({"text": text}));
+        }
+        if !calls.is_empty() {
+            save_mid_turn(ctx)?; // 0.2.2: the calls are on disk before any of them runs
         }
 
         match run_tool_calls(ctx, &calls).await? {
@@ -1178,7 +1238,7 @@ fn classify_recovery(failure: &ModelFailure, inputs: RecoveryInputs) -> Vec<Reco
     }
     // `agent.Agent.interrupted`: a context overflow gets one forced compaction; if that cannot help (or already ran), the
     // run ends as `context_full` instead of retrying a request that cannot fit.
-    if compaction::overflow(failure.status, failure.code.as_deref(), &failure.body) {
+    if failure.is_context_overflow() {
         candidates.push(if inputs.overflow_compacted {
             Recovery::OverflowExhausted
         } else {
@@ -1253,8 +1313,9 @@ fn retryable(failure: &ModelFailure, layer: Layer, retry_after: Option<f64>) -> 
     if failure.status == 0 && failure.code.as_deref() == Some(freehand_providers::transport::LOCAL_REFUSED_CODE) {
         return false;
     }
-    // 0.1.4 (`agent.Agent.start`): some servers report an overflow as a 5xx; resending cannot make it fit.
-    if compaction::overflow(failure.status, failure.code.as_deref(), &failure.body) {
+    // 0.1.4 (`agent.Agent.start`) / 0.2.2 (`ModelError::is_context_overflow`): some servers report an overflow as a
+    // 5xx; resending cannot make it fit, even when `Retry-After` advises another batch.
+    if failure.is_context_overflow() {
         return false;
     }
     match layer {
@@ -2121,7 +2182,14 @@ async fn run_one_call(
 
     let call_id = call.get(ik::CALL_ID).and_then(Value::as_str);
     let item = ctx.env.client.tool_result(call_id, &result);
+    if ctx.state.store.edited_pending {
+        // An earlier tool in this batch edited the transcript: the result joins what a rejected edit keeps.
+        let mut tail = edit_tail(ctx.state.meta);
+        tail.push(item.clone());
+        set_edit_tail(ctx.state.meta, Some(&tail));
+    }
     ctx.state.store.items.push(item);
+    save_mid_turn(ctx)?; // 0.2.2: and the result, before the next step or a crash
     observe(ctx, "tool_end", json!({"name": name, "args": args, "result": result}));
     Ok(())
 }
@@ -2285,7 +2353,7 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
             match result {
                 Ok(usage) => {
                     let reported = ReportedUsage::from_wire(usage.as_object());
-                    let (cost, known) = usage_cost(&cfg_ka, &model_ka, &reported, usage.get("cost_usd"));
+                    let (cost, known) = usage_cost(&cfg_ka, &model_ka, &reported, usage.as_object());
                     if known {
                         cost_now += cost;
                     }
@@ -2398,12 +2466,7 @@ fn account(ctx: &mut TurnCtx<'_>, reply: &ModelReply) {
     let reported = ReportedUsage::from_wire(reply.usage.as_object());
 
     let priced = crate::agent::py_str(ctx.env.cfg.get(k::MODEL));
-    let (cost, known) = usage_cost(
-        ctx.env.cfg,
-        &priced,
-        &reported,
-        reply.usage.as_object().and_then(|map| map.get("cost_usd")),
-    );
+    let (cost, known) = usage_cost(ctx.env.cfg, &priced, &reported, reply.usage.as_object());
 
     bump(ctx.state.meta, meta::MODEL_CALLS, 1);
     bump(ctx.state.meta, meta::INPUT_TOKENS, reported.input);
@@ -2494,48 +2557,60 @@ fn keepalive_interval(cfg: &Value) -> Option<f64> {
 
 /// The read/write cache rates for a model at this input size, from the same tables `usage_cost` uses.
 fn keepalive_rates(cfg: &Value, model: &str, input: u64) -> Option<(f64, f64)> {
-    let (rates, _) = rates_for(cfg, model, input as i64)?;
+    let rates = rates_for(cfg, model, input as i64, true, false)?;
     (rates.cached_input > 0.0 && rates.cached_input < rates.cache_write)
         .then_some((rates.cached_input, rates.cache_write))
 }
 
-fn rates_for(cfg: &Value, model: &str, input: i64) -> Option<(freehand_core::pricing::Rates, bool)> {
-    if let Some(pricing) = CfgSettings::new(cfg).pricing_per_token() {
-        let mut rates = rates_from(pricing);
-        if let Some(long) = pricing.get("long").and_then(Value::as_object) {
-            let above = pricing
-                .get("long_above")
-                .and_then(Value::as_f64)
-                .map(|v| v as i64)
-                .unwrap_or(LONG_CONTEXT_ABOVE as i64);
-            if input > above {
-                rates = rates_from(long);
+/// `_rates(inp, table=True, byok=False)` (`agent.Agent._rates`, 0.2.2): `pricing_per_token` if configured, else the
+/// built-in table (unless `table` is false for a reported bring-your-own-key total), else the catalogue cache.
+/// A dotted Claude slug such as `claude-sonnet-5.5` finds the table's hyphenated key only on a BYOK call.
+fn rates_for(cfg: &Value, model: &str, input: i64, table: bool, byok: bool) -> Option<Rates> {
+    let pricing = CfgSettings::new(cfg)
+        .pricing_per_token()
+        .filter(|pricing| !pricing.is_empty());
+    if pricing.is_none() && table {
+        let base = base_model(model);
+        if let Some(found) = lookup_pricing(&base) {
+            return Some(match found.long {
+                Some(long) if input > found.long_above as i64 => long,
+                _ => found.base,
+            });
+        }
+        if let Some(found) = cached_pricing(model) {
+            return Some(rates_at(&found, input));
+        }
+        if byok && base.starts_with("claude-") && base.contains('.') {
+            if let Some(found) = lookup_pricing(&base.replace('.', "-")) {
+                return Some(match found.long {
+                    Some(long) if input > found.long_above as i64 => long,
+                    _ => found.base,
+                });
             }
         }
-        return Some((rates, true));
+        return None;
     }
-    if let Some(pricing) = lookup_pricing(&base_model(model)) {
-        let rates = match pricing.long {
-            Some(long) if input > pricing.long_above as i64 => long,
-            _ => pricing.base,
-        };
-        return Some((rates, true));
-    }
-    if let Some(pricing) = cached_pricing(model) {
-        let mut rates = rates_from(&pricing);
-        if let Some(long) = pricing.get("long").and_then(Value::as_object) {
-            let above = pricing
-                .get("long_above")
-                .and_then(Value::as_f64)
-                .map(|v| v as i64)
-                .unwrap_or(LONG_CONTEXT_ABOVE as i64);
-            if input > above {
-                rates = rates_from(long);
-            }
+    pricing.map(|pricing| rates_at(pricing, input))
+}
+
+/// The long-context tier of one map-shaped price table (`pricing_per_token` or `models.json`).
+fn rates_at(pricing: &Map<String, Value>, input: i64) -> Rates {
+    if let Some(long) = pricing
+        .get("long")
+        .and_then(Value::as_object)
+        .filter(|long| !long.is_empty())
+    {
+        let above = pricing
+            .get("long_above")
+            .and_then(Value::as_f64)
+            .filter(|value| *value != 0.0)
+            .map(|value| value as i64)
+            .unwrap_or(LONG_CONTEXT_ABOVE as i64);
+        if input > above {
+            return rates_from(long);
         }
-        return Some((rates, true));
     }
-    None
+    rates_from(pricing)
 }
 
 /// After a call: remember the exact Anthropic prefix for cache keep-alive while tools run (0.1.6).
@@ -2618,7 +2693,10 @@ fn apply_keepalive(ctx: &mut TurnCtx<'_>, event: KeepaliveEvent) {
 
 /// The cost of one call: `pricing_per_token` if configured, else the built-in table, else the price the service
 /// reported. `None` cost with `known = false` drops the cost segment from the status line (`agent.Agent.account`).
-fn usage_cost(cfg: &Value, model: &str, usage: &ReportedUsage, reported_cost: Option<&Value>) -> (f64, bool) {
+///
+/// 0.2.2: when the usage carries `byok_cost_usd` (even `null`), that reported total replaces the price table unless
+/// `pricing_per_token` is configured; `byok_cost_usd: null` falls back to the table (with the dotted-Claude slug).
+fn usage_cost(cfg: &Value, model: &str, usage: &ReportedUsage, usage_map: Option<&Map<String, Value>>) -> (f64, bool) {
     // `agent.Agent.account` computes `max(input - cached - written, 0)` in integers; negative wire values (which no
     // service sends) clamp to zero before the `u64` conversion, so `Usage::plain`'s `saturating_sub` sees the same
     // buckets the Python subtraction did. The long-tier thresholds below still compare the *unclamped* `i64`
@@ -2630,55 +2708,19 @@ fn usage_cost(cfg: &Value, model: &str, usage: &ReportedUsage, reported_cost: Op
         output: usage.output.max(0) as u64,
     };
 
-    if let Some(pricing) = CfgSettings::new(cfg).pricing_per_token() {
-        let rates = rates_from(pricing);
-        let rates = match pricing.get("long").and_then(Value::as_object) {
-            Some(long) => {
-                let above = pricing
-                    .get("long_above")
-                    .and_then(Value::as_f64)
-                    .map(|value| value as i64)
-                    .unwrap_or(LONG_CONTEXT_ABOVE as i64);
-                if usage.input > above {
-                    rates_from(long)
-                } else {
-                    rates
-                }
-            }
-            None => rates,
-        };
+    let byok = usage_map.is_some_and(|map| map.contains_key("byok_cost_usd"));
+    let reported_cost = usage_map.and_then(|map| map.get(if byok { "byok_cost_usd" } else { "cost_usd" }));
+    // Python `isinstance(reported_cost, (int, float))`: booleans are integers there.
+    let reported = reported_cost.and_then(|value| match value {
+        Value::Number(number) => number.as_f64(),
+        Value::Bool(flag) => Some(if *flag { 1.0 } else { 0.0 }),
+        _ => None,
+    });
+    let table = !byok || reported_cost.is_none_or(Value::is_null);
+    if let Some(rates) = rates_for(cfg, model, usage.input, table, byok) {
         return (cost_at(&rates, &tokens), true);
     }
-    if let Some(pricing) = lookup_pricing(&base_model(model)) {
-        let rates = match pricing.long {
-            Some(long) if usage.input > pricing.long_above as i64 => long,
-            _ => pricing.base,
-        };
-        return (cost_at(&rates, &tokens), true);
-    }
-    // `agent.cached_pricing`: the price the catalogue cache (models.json, filled by `freehand models --sync`)
-    // carries for a model that is not in the built-in table (F21). Without it such a model has no cost and
-    // max_cost_usd never fires.
-    if let Some(pricing) = cached_pricing(model) {
-        let rates = rates_from(&pricing);
-        let rates = match pricing.get("long").and_then(Value::as_object) {
-            Some(long) => {
-                let above = pricing
-                    .get("long_above")
-                    .and_then(Value::as_f64)
-                    .map(|value| value as i64)
-                    .unwrap_or(LONG_CONTEXT_ABOVE as i64);
-                if usage.input > above {
-                    rates_from(long)
-                } else {
-                    rates
-                }
-            }
-            None => rates,
-        };
-        return (cost_at(&rates, &tokens), true);
-    }
-    if let Some(cost) = reported_cost.and_then(Value::as_f64) {
+    if let Some(cost) = reported {
         return (cost, true);
     }
     (0.0, false)
@@ -2843,6 +2885,10 @@ struct Adopted {
 ///
 /// Unlike 0.1.6 this *does* move `saved_len`/`saved_bytes` — to what the file now holds — so a second edit before the
 /// next save takes only the items added after it. `save_transcript` is still the only other writer of those fields.
+///
+/// 0.2.2 changed two details: a mid-turn edit's tail starts at `step_len` (when the model call began), not at the
+/// current `saved_len` the mid-turn saves have advanced; and the live view drops tail items the edited file already
+/// contains, while the rejection tail keeps the whole list.
 fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option<Adopted>, ModelFailure> {
     let path = ctx.env.dir.join(crate::TRANSCRIPT);
     let raw = match std::fs::read(&path) {
@@ -2854,8 +2900,6 @@ fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option
     if disk_sha == ctx.state.store.transcript_sha {
         return Ok(None);
     }
-    let tail_start = ctx.state.store.saved_len.min(ctx.state.store.items.len());
-    let tail: Vec<Value> = ctx.state.store.items[tail_start..].to_vec();
     let items = match transcript_items_from(&raw) {
         Ok(items) => items,
         Err(error) => {
@@ -2870,15 +2914,24 @@ fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option
 
     let before = ctx.state.store.saved_len;
     let bytes_before = ctx.state.store.saved_bytes;
-    let old: Vec<Value> = ctx.state.store.items[..tail_start].to_vec();
+    // `start = self.step_len if when == "mid-turn" and self.step_len is not None else self.saved_len`
+    let start = if when == "mid-turn" {
+        ctx.state.step_len.unwrap_or(before)
+    } else {
+        before
+    };
+    let raw_tail: Vec<Value> = ctx.state.store.items[start.min(ctx.state.store.items.len())..].to_vec();
+    let old: Vec<Value> = ctx.state.store.items[..before.min(ctx.state.store.items.len())].to_vec();
     let head = &items[..before.min(items.len())];
     let extra: Vec<Value> = items[before.min(items.len())..].to_vec();
     // `self.items = self.items + extra if append_view else items + tail`
     let append_view =
         when == "mid-turn" && !extra.is_empty() && head == old.as_slice() && extra.iter().all(image_message);
     if !ctx.state.store.edited_pending {
-        set_edit_tail(ctx.state.meta, Some(&tail));
+        // Rejection discards the entire edit, including calls the editor kept. Only deduplicate the live view.
+        set_edit_tail(ctx.state.meta, Some(&raw_tail));
     }
+    let tail: Vec<Value> = raw_tail.into_iter().filter(|item| !items.contains(item)).collect();
     ctx.state.store.items = if append_view {
         let mut merged = ctx.state.store.items.clone();
         merged.extend(extra);
@@ -2925,9 +2978,10 @@ fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option
 
 /// `load_transcript_if_edited(when)` plus the journal/observe around it (`agent.Agent.load_transcript_if_edited`).
 ///
-/// The crucial part is what this function does *not* do: it never touches `saved_len`. Only `save_transcript` may
-/// move it (`docs/06-impl-agentloop.md` §5.2, A-M3-07). (0.2.0: an adopted *edit* does move it, because the file
-/// itself moved — see [`load_transcript_if_edited`].)
+/// This wrapper itself never touches `saved_len`/`saved_bytes`: the adoption in [`load_transcript_if_edited`] moves
+/// them to what the edited file now holds for a non-append-view adoption (0.2.2), and `save_transcript` is the only
+/// other writer. A mid-turn tail starts at `step_len` and is deduplicated from the live view; the raw tail stays in
+/// `meta["transcript_edit_tail"]` for a rejected edit.
 pub(crate) fn adopt_edits(ctx: &mut TurnCtx<'_>, when: &str) -> Result<(), ModelFailure> {
     let Some(edit) = load_transcript_if_edited(ctx, when)? else {
         return Ok(());
@@ -3131,6 +3185,18 @@ fn workdir(ctx: &TurnCtx<'_>) -> PathBuf {
         Some(text) if !text.is_empty() && text != "/app" => PathBuf::from(text),
         _ => ctx.env.dir.join("work"),
     }
+}
+
+/// `save_mid_turn()` (`agent.Agent.save_mid_turn`, 0.2.2): write the calls and each tool result to
+/// `transcript.json` before the next step runs.
+///
+/// A process killed mid-turn then resumes knowing which calls ran; calls still without a result get one from
+/// `repair_tool_pairs()`. `good=False` keeps this unaccepted state out of `transcript.last_good.json`; writing
+/// `meta.json` keeps the transcript hash fresh so the checkpoint is not mistaken for an offline edit on resume.
+fn save_mid_turn(ctx: &mut TurnCtx<'_>) -> Result<(), ModelFailure> {
+    adopt_edits(ctx, "mid-turn")?;
+    save_transcript_now(ctx, false)?;
+    save_meta_now(ctx)
 }
 
 fn save_transcript_now(ctx: &mut TurnCtx<'_>, good: bool) -> Result<(), ModelFailure> {
@@ -3457,6 +3523,15 @@ enum RepairOutcome {
     End(TurnEnd),
 }
 
+/// `providers.context_exhausted(resp)` (0.2.2): a full input window cannot be fixed by continuing the answer as for
+/// `max_tokens`, so a reply with this reason is never replayed and its partial output never runs.
+fn context_exhausted(reply: &ModelReply) -> bool {
+    freehand_providers::context_exhausted(&json!({
+        "status": reply.status,
+        "incomplete_details": reply.incomplete_details,
+    }))
+}
+
 /// Apply the recovery policy of `agent.Agent.run_turn` to a failed model call.
 ///
 /// The decision table lives in [`classify_recovery`]; this function is the effectful half that was
@@ -3757,8 +3832,9 @@ fn persist_turn_end(
 ) -> Result<(), ModelFailure> {
     let tool_calls = calls.len();
     // ---- the teardown order of docs §2.2; do not move a line of this block ------------------------------ //
-    // `agent.Agent.save_transcript` ★ adopt an edit made through bash during this turn. `saved_len` stays where the last
-    // `save_transcript` left it, so the tail is the current turn's items and nothing is appended twice.
+    // `agent.Agent.save_transcript` ★ adopt an edit made through bash during this turn. 0.2.2 moves `saved_len` to
+    // the adopted file (unless an append-only image edit); the mid-turn tail starts at `step_len` and drops items
+    // the edited file already contains, so nothing is appended twice.
     // 0.1.6: the next disposable Copilot session imports the new tool output too; keep this estimate out of billing.
     if !calls.is_empty() && compaction::provider_name(ctx.env.cfg) == "copilot" {
         let extra = compaction::estimate(&Value::Array(ctx.state.store.items[response_start..].to_vec()));
@@ -3802,15 +3878,10 @@ fn persist_turn_end(
 /// Record that the service accepted what we sent (`agent.Agent.run_turn`).
 ///
 /// The rejected-summary fingerprint and the pending-edit flag no longer apply, the reply is accounted into the
-/// cost/token totals and the keepalive state, the compaction usage anchor is stored when compaction is enabled,
-/// and the next turn starts from a clean slate.
-fn accept_model_reply(
-    ctx: &mut TurnCtx<'_>,
-    reply: &ModelReply,
-    checkpoint: Option<Value>,
-    rollback: &mut Option<(Vec<Value>, bool)>,
-    overflow_compacted: &mut bool,
-) {
+/// cost/token totals and the keepalive state, and the compaction usage anchor is stored when compaction is enabled.
+/// Clearing the rollback/flags is the caller's job after the `context_exhausted` branch (0.2.2), which needs the
+/// rollback that was in effect when the request went out.
+fn accept_model_reply(ctx: &mut TurnCtx<'_>, reply: &ModelReply, checkpoint: Option<Value>) {
     // `agent.Agent.run_turn` (0.2.0): the request was accepted, so the last rejected-summary fingerprint no
     // longer applies — a later compaction may try again.
     if let Some(map) = ctx.state.meta.as_object_mut() {
@@ -3822,7 +3893,6 @@ fn accept_model_reply(
     set_edit_tail(ctx.state.meta, None);
     account(ctx, reply);
     prepare_keepalive(ctx, reply);
-    *rollback = None;
     publish_live(ctx);
     // `agent.Agent.run_turn`: the request was accepted, so its real input count anchors the next estimate.
     if let Some(mut checkpoint) = checkpoint {
@@ -3836,8 +3906,6 @@ fn accept_model_reply(
             meta.insert(crate::meta::COMPACTION_USAGE.to_string(), checkpoint);
         }
     }
-    // `agent.Agent.run_turn`: the next turn starts from a clean slate again.
-    *overflow_compacted = false;
 }
 
 /// Handle a completed response that carried neither text nor a tool call (`agent.Agent.run_turn`).

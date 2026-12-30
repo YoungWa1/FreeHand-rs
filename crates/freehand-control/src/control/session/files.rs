@@ -75,6 +75,11 @@ pub fn expand_user(raw: &str, home: &Path) -> PathBuf {
     }
 }
 
+/// `session.local_path` (0.2.2): expand only the current user's home and refuse another account (`~name`).
+pub fn local_path(raw: &str) -> Result<PathBuf, String> {
+    freehand_session::settings::local_path(raw)
+}
+
 /// `Path.home()`: Python reads `USERPROFILE` on Windows and `HOME` elsewhere.
 pub fn home_dir() -> PathBuf {
     if cfg!(windows) {

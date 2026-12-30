@@ -38,7 +38,18 @@ impl SidebarEntry {
         );
         if self.files.as_ref() != Some(&files) {
             let mut summary = info::details(dir, self.header.clone());
-            summary.remove("meta"); // the sidebar needs the turn count, not the full run metadata
+            // Activity needs progress from other windows, but not the full run metadata (0.2.2).
+            let meta = match summary.remove("meta") {
+                Some(Value::Object(map)) => map,
+                _ => Map::new(),
+            };
+            let mut progress = Map::new();
+            for key in ["status", "model_calls", "bash_calls"] {
+                if let Some(value) = meta.get(key) {
+                    progress.insert(key.to_string(), value.clone());
+                }
+            }
+            summary.insert("progress".to_string(), Value::Object(progress));
             self.summary = Some(summary);
             self.files = Some(files);
         }

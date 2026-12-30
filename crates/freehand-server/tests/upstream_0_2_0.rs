@@ -53,7 +53,7 @@ impl Fixture {
             web_dir: None,
             ..ServerConfig::default()
         };
-        let mut hub = Hub::new(workspace.clone(), "test-build", "0.2.1", config);
+        let mut hub = Hub::new(workspace.clone(), "test-build", "0.2.2", config);
         hub.set_port(PORT);
         hub.settings_path = Some(settings);
         hub.sessions_root = Some(root.join("sessions"));

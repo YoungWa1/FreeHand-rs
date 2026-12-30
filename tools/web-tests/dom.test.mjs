@@ -28,6 +28,10 @@ test("markdown and code blocks escape model- and file-authored HTML", () => {
   const block = md.codeBlock("</code><script>alert(3)</script>", "js");
   assert.ok(!block.includes("<script>alert(3)"), `code block did not escape a closing script: ${block}`);
   assert.equal(md.esc(`<a href="x">&'`), "&lt;a href=&quot;x&quot;&gt;&amp;&#39;");
+  // 0.2.2: table rows do not need outer pipes; a line without one ends the table.
+  const table = md.markdown("| a | b |\n| --- | --- |\n1 | 2\nnot a row");
+  assert.ok(table.includes("<td>1</td><td>2</td>"), `row without outer pipes should be a table row: ${table}`);
+  assert.ok(!table.includes("<td>not a row</td>"), `a line without a pipe ends the table: ${table}`);
 });
 
 test("i18n translates chrome but never session titles, project names or messages", () => {

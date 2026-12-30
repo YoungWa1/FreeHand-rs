@@ -205,7 +205,8 @@ async fn typical_two_turn_headless_session_write_amplification() {
     let transcript_size = transcript.len() as u64;
     let meta_size = meta_bytes.len() as u64;
     // Sizes seen at each boundary: at model call 1 only the start save has happened; at model call 2 turn 1's
-    // teardown has saved; after `run` turn 2's teardown has saved; `finish` adds its own transcript (skipped) + meta.
+    // teardown (and the 0.2.2 mid-turn saves before/after its tool call) has saved; after `run` turn 2's teardown
+    // has saved; `finish` adds its own transcript (skipped) + meta.
     let snapshots = client.snapshots();
     assert_eq!(snapshots.len(), 2);
     let (s1, m0) = snapshots[0];
@@ -216,10 +217,17 @@ async fn typical_two_turn_headless_session_write_amplification() {
     assert_eq!(m0, 0, "no meta is written before the first end-of-turn save");
     let before_finish_transcript_bytes = s1 + s2 + s3;
     let before_finish_meta_bytes = m1 + m2;
+    // 0.2.2 `save_mid_turn`: turn 1 has a tool call, so its calls are saved before they run and its result is saved
+    // as it finishes — two more transcript + meta pairs (2,099 bytes for this fixture) beyond the start and
+    // end-of-turn saves.
+    let mid_turn_bytes = 2_099;
     assert_eq!(
         after_run,
-        (5, before_finish_transcript_bytes + before_finish_meta_bytes),
-        "before finish: start save + two end-of-turn saves (3 transcripts + 2 metas)"
+        (
+            9,
+            before_finish_transcript_bytes + before_finish_meta_bytes + mid_turn_bytes
+        ),
+        "before finish: start save + two mid-turn saves + two end-of-turn saves (5 transcripts + 4 metas)"
     );
     assert_eq!(after_run_skipped, (0, 0));
     // `finish()` re-saves the identical transcript and then the changed meta. The transcript bytes are already on
@@ -254,18 +262,18 @@ async fn typical_two_turn_headless_session_write_amplification() {
         "per-save payload sizes of the fixture"
     );
     assert_eq!(
-        before_bytes, 4832,
-        "before: 3 transcripts + 3 metas + the repeated finish transcript"
+        before_bytes, 6931,
+        "before: 5 transcripts + 4 metas + the repeated finish transcript"
     );
     assert_eq!(
-        written_bytes, 3908,
-        "after: start 127 + turn1 553+765 + turn2 924+765 + finish meta 774"
+        written_bytes, 6007,
+        "after: start 127 + turn1 two mid-turn pairs + 553+765 + turn2 924+765 + finish meta 774"
     );
     assert_eq!(
-        before_saves, 7,
-        "3 transcript + 3 meta + 1 repeated finish transcript = 7 writes before"
+        before_saves, 11,
+        "5 transcripts + 4 metas + 1 repeated finish transcript = 11 writes before"
     );
-    assert_eq!(after_saves_per_turn, 3.0, "6 writes over 2 turns after no-change skip");
+    assert_eq!(after_saves_per_turn, 5.0, "10 writes over 2 turns after no-change skip");
 
     println!("== transcript write measurement: headless, 2 turns, 1 tool call ==");
     println!("saves: start transcript={s1}B; turn1 transcript={s2}B + meta={m1}B; turn2 transcript={s3}B + meta={m2}B; finish transcript={s3}B (skipped) + meta={m3}B");

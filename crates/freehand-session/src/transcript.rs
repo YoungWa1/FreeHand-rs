@@ -90,6 +90,9 @@ pub struct TranscriptStore {
     pub transcript_sha: String,
     /// How many items were on disk at the last save; the tail after it is this turn's new items.
     pub saved_len: usize,
+    /// `agent.Agent.step_len` (0.2.2): `saved_len` when the current model call began. A mid-turn edit's rejection
+    /// tail starts here, not at the `saved_len` the mid-turn saves have advanced since.
+    pub step_len: Option<usize>,
     pub saved_bytes: usize,
     pub edited_pending: bool,
     /// Set when `transcript.json` exists but could not be read (an I/O error other than `NotFound`).
@@ -480,12 +483,21 @@ impl TranscriptStore {
 
     /// `load_transcript_if_edited(when)`: adopt an edited `transcript.json`, keeping this turn's tail.
     ///
-    /// `saved_len` is deliberately *not* updated (`agent.Agent.load_transcript_if_edited` has no assignment). That is what stops the
-    /// tail being appended twice if this runs again before the next `save_transcript` (docs §5.2).
+    /// 0.2.2 (matching `agent.Agent.load_transcript_if_edited` and the agent turn loop):
     ///
-    /// `meta` receives `transcript_edits += 1`; `notes` receives the exact warning/success text. The `trace.edit`,
-    /// `journal` and `observe` calls around it belong to the caller, which is why the numbers come back in
-    /// [`Edited::Adopted`].
+    /// * a mid-turn edit's tail starts at `self.step_len` when the model call began (`self.saved_len` otherwise), so
+    ///   items added by mid-turn saves are kept as the tail;
+    /// * the live view drops tail items the edited file already contains (`item not in items`) while the rejection
+    ///   tail (`meta["transcript_edit_tail"]`) keeps the whole raw list;
+    /// * an append-only image edit (`append_view`: the edited file is the old prefix plus only image messages at
+    ///   `when == "mid-turn"`) is placed after the current output instead of before it, preserving the reasoning
+    ///   prefix, and leaves `saved_len`/`saved_bytes` alone;
+    /// * otherwise `saved_len`/`saved_bytes` move to what the file now holds, so a second edit before the next save
+    ///   takes only the items added after it.
+    ///
+    /// `meta` receives `transcript_edits += 1` and, when no edit was pending before, the raw tail under
+    /// `transcript_edit_tail`. `notes` receives the exact warning/success text. The `trace.edit`, `journal` and
+    /// `observe` calls around it belong to the caller, which is why the numbers come back in [`Edited::Adopted`].
     pub fn load_transcript_if_edited(
         &mut self,
         dir: &Path,
@@ -505,9 +517,6 @@ impl TranscriptStore {
             return Ok(Edited::Unchanged);
         }
 
-        let tail_start = self.saved_len.min(self.items.len());
-        let tail: Vec<Value> = self.items[tail_start..].to_vec();
-
         let edited = match parse_transcript_items(&raw) {
             Ok(items) => items,
             Err(error) => {
@@ -520,25 +529,53 @@ impl TranscriptStore {
             }
         };
 
-        // `before = self.saved_len; old = self.items[:before]` — read before anything below changes them.
+        // `before = self.saved_len; bytes_before = self.saved_bytes; old = self.items[:before]`
         let items_before = self.saved_len;
-        let old: Vec<Value> = self.items[..tail_start].to_vec();
         let bytes_before = self.saved_bytes;
+        let old: Vec<Value> = self.items[..items_before.min(self.items.len())].to_vec();
+        // `start = self.step_len if when == "mid-turn" and self.step_len is not None else self.saved_len`
+        let start = if when == "mid-turn" {
+            self.step_len.unwrap_or(items_before)
+        } else {
+            items_before
+        };
+        let raw_tail: Vec<Value> = self.items[start.min(self.items.len())..].to_vec();
+        let head = &edited[..items_before.min(edited.len())];
+        let extra: Vec<Value> = edited[items_before.min(edited.len())..].to_vec();
+        // `append_view = when == "mid-turn" and bool(extra) and items[:before] == old and all(_image_message(...))`
+        let append_view =
+            when == "mid-turn" && !extra.is_empty() && head == old.as_slice() && extra.iter().all(image_message);
+        if !self.edited_pending {
+            // Rejection discards the entire edit, including calls the editor kept. Only deduplicate the live view.
+            set_edit_tail(meta, &raw_tail);
+        }
+        // `tail = [item for item in tail if item not in items]`
+        let tail: Vec<Value> = raw_tail.into_iter().filter(|item| !edited.contains(item)).collect();
         let items_after = edited.len();
         let tail_len = tail.len();
-
-        // `self.items = items + tail`
-        let mut merged = edited.clone();
-        merged.extend(tail);
-        self.items = merged;
+        // `self.items = self.items + extra if append_view else items + tail`
+        self.items = if append_view {
+            let mut merged = self.items.clone();
+            merged.extend(extra);
+            merged
+        } else {
+            let mut merged = edited.clone();
+            merged.extend(tail);
+            merged
+        };
         self.transcript_sha = disk_sha;
+        if !append_view {
+            // What the file now holds, so that a second edit before the next save takes only the items added after it.
+            self.saved_len = items_after;
+            self.saved_bytes = raw.len();
+        }
         self.edited_pending = true;
         if let Some(map) = meta.as_object_mut() {
             let next = map.get("transcript_edits").and_then(Value::as_i64).unwrap_or(0) + 1;
             map.insert("transcript_edits".to_string(), Value::from(next));
         }
 
-        let kept = if tail_len > 0 {
+        let kept = if tail_len > 0 && !append_view {
             format!("; the {tail_len} items of the current turn were appended after them")
         } else {
             String::new()
@@ -569,6 +606,55 @@ impl TranscriptStore {
 fn read_json(path: &Path) -> Option<Value> {
     let raw = std::fs::read(path).ok()?;
     serde_json::from_slice(&raw).ok()
+}
+
+/// `_image_message(item)` (`agent._image_message`, 0.2.0): a user message holding images and nothing but images
+/// and text — the only shape an append-only mid-turn edit may add (`agent.Agent.load_transcript_if_edited`).
+fn image_message(item: &Value) -> bool {
+    if item.get("role").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    let kind = item.get("type");
+    if !matches!(kind, None | Some(Value::Null) | Some(Value::String(_)))
+        || matches!(kind.and_then(Value::as_str), Some(kind) if kind != "message")
+    {
+        return false;
+    }
+    let mut images = false;
+    fn walk(value: &Value, images: &mut bool) -> bool {
+        match value {
+            Value::String(_) | Value::Null => true,
+            Value::Bool(_) | Value::Number(_) => false,
+            Value::Array(items) => items.iter().all(|item| walk(item, images)),
+            Value::Object(map) => {
+                let kind = map.get("type").and_then(Value::as_str);
+                if kind.is_some_and(|kind| freehand_core::tokens::IMAGE_TYPES.contains(&kind)) {
+                    *images = true;
+                    return true;
+                }
+                let is_text = match kind {
+                    None => true,
+                    Some(kind) => matches!(kind, "text" | "input_text" | "output_text"),
+                };
+                is_text && map.get("text").is_some_and(Value::is_string) && !map.contains_key("content")
+            }
+        }
+    }
+    let content = item.get("content").unwrap_or(&Value::Null);
+    walk(content, &mut images) && images
+}
+
+/// `self._edit_tail` in this port: the current turn's raw items kept in `meta["transcript_edit_tail"]` while an edit
+/// is pending, so a rejected edit still has what the turn produced (`turn.set_edit_tail`).
+fn set_edit_tail(meta: &mut Value, tail: &[Value]) {
+    let Some(map) = meta.as_object_mut() else {
+        return;
+    };
+    if tail.is_empty() {
+        map.remove("transcript_edit_tail");
+    } else {
+        map.insert("transcript_edit_tail".to_string(), Value::Array(tail.to_vec()));
+    }
 }
 
 /// `data["items"] if isinstance(data, dict) else data`, plus the "list of dicts" check of `agent.read_json`.

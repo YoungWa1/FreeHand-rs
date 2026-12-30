@@ -236,6 +236,34 @@ pub fn additional_directories(settings: &Map<String, Value>, project: &Path) -> 
     out
 }
 
+/// `session.local_path` (0.2.2): expand only the current user's own home, without looking up other accounts.
+///
+/// `~`, `~/…` (and `~\…` on Windows) name `Path.home()`; another account (`~name`, `~name/…`) is refused with
+/// upstream's `ValueError` message rather than silently treated as a relative folder.
+pub fn local_path(raw: &str) -> Result<PathBuf, String> {
+    local_path_from(raw, &paths::user_home())
+}
+
+fn local_path_from(raw: &str, home: &Path) -> Result<PathBuf, String> {
+    if !raw.starts_with('~') {
+        return Ok(PathBuf::from(raw));
+    }
+    let allowed = raw == "~" || raw.starts_with("~/") || (cfg!(windows) && raw.starts_with("~\\"));
+    if !allowed {
+        return Err("Use ~ for only your own home directory, or give an explicit path.".to_string());
+    }
+    if raw == "~" {
+        return Ok(home.to_path_buf());
+    }
+    // `Path(str(Path.home()) + raw[1:])`: the part after `~` is joined under the home folder, never replacing it.
+    let rest = raw[1..].trim_start_matches(|ch| ch == '/' || (cfg!(windows) && ch == '\\'));
+    if rest.is_empty() {
+        Ok(home.to_path_buf())
+    } else {
+        Ok(home.join(rest))
+    }
+}
+
 /// `session.set_additional_directory`: change the person's file picker without loading configuration from the
 /// added folder. Returns the project's folders after the change.
 ///
@@ -270,7 +298,7 @@ pub fn set_additional_directory_under(
     if raw.is_empty() {
         return Err(SettingsError("Which folder?".to_string()));
     }
-    let expanded = expand_home(&raw);
+    let expanded = local_path(&raw).map_err(|error| SettingsError(format!("Cannot resolve {raw}: {error}")))?;
     let joined = if expanded.is_absolute() {
         expanded.clone()
     } else {
@@ -380,17 +408,6 @@ impl ResolveSelf for Path {
     }
 }
 
-/// `Path.expanduser()`: a leading `~` or `~/` is the home directory.
-fn expand_home(raw: &str) -> PathBuf {
-    if raw == "~" {
-        return paths::user_home();
-    }
-    if let Some(rest) = raw.strip_prefix("~/").or_else(|| raw.strip_prefix("~\\")) {
-        return paths::user_home().join(rest);
-    }
-    PathBuf::from(raw)
-}
-
 /// `os.path.abspath`: make the path absolute and fold `.` and `..` away without touching the disk.
 fn normalize(path: &Path) -> Option<PathBuf> {
     use std::path::Component;
@@ -468,6 +485,28 @@ mod tests {
         let error = read_settings_under(&home).unwrap_err();
         assert!(error.0.contains("is not valid JSON (line 1, column"), "{error}");
         let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn local_path_expands_only_the_users_own_home() {
+        let home = PathBuf::from("H").join("Ada");
+        assert_eq!(local_path_from("docs", &home).unwrap(), PathBuf::from("docs"));
+        assert_eq!(local_path_from("/tmp/docs", &home).unwrap(), PathBuf::from("/tmp/docs"));
+        assert_eq!(local_path_from("~", &home).unwrap(), home);
+        assert_eq!(local_path_from("~/", &home).unwrap(), home);
+        assert_eq!(local_path_from("~/docs", &home).unwrap(), home.join("docs"));
+        assert_eq!(local_path_from("~//docs", &home).unwrap(), home.join("docs"));
+        let error = local_path_from("~other/docs", &home).unwrap_err();
+        assert_eq!(
+            error,
+            "Use ~ for only your own home directory, or give an explicit path."
+        );
+        assert!(local_path_from("~other", &home).is_err());
+        if cfg!(windows) {
+            assert_eq!(local_path_from("~\\docs", &home).unwrap(), home.join("docs"));
+        } else {
+            assert!(local_path_from("~\\docs", &home).is_err());
+        }
     }
 
     #[test]

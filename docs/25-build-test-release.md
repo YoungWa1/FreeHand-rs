@@ -24,17 +24,17 @@ pwsh -File build.ps1 test --workspace --no-fail-fast
 
 # 3b) 前端与桌面（Electron + TypeScript）
 node --test tools/web-tests/*.test.mjs                      # 前端（25 项）
-npm test --prefix desktop                                   # 桌面：tsc 严格类型检查 + Node 测试（45 项）
+npm test --prefix desktop                                   # 桌面：tsc 严格类型检查 + Node 测试（49 项）
 pwsh -File desktop\scripts\build-desktop.ps1                 # 编译 Rust release 运行时 + Electron 解包应用
 
-# 4) 文档 / 验收 / 语料门禁（`crates/freehand-gates`，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.1.6 作上游基线）
+# 4) 文档 / 验收 / 语料门禁（`crates/freehand-gates`，纯 Rust，不需要 Python；默认用仓库内 vendor/freehand-0.2.2 作上游基线）
 cargo test -p freehand-gates --test gates repository_static_checks_pass                          # 结构/上游/前端清单等静态门禁（原 tools\selfcheck.py，已归档，docs/18 L-87）
 cargo test -p freehand-gates --test gates acceptance_gate_passes            # docs/11-acceptance.md 119 条判据（原 tools\acceptance.py，已归档）
 cargo test -p freehand-gates --test gates parity_guard_passes                 # 差分语料防篡改 + 留出隔离 + 反作弊静态检查（原 tools\parity_guard.py，已归档）
 #    上游差分台架（parity.py / parity_modelcalls.py / bench.py）与夹具生成器已归档到仓库外（docs/18 L-87）
 #    需要时从 git 历史 d7c65f9 临时恢复运行；0.1.6 重录见 parity/reports/README.md
 
-# 5) 出 NSIS 安装包（版本号默认跟随上游 0.2.1；四段产品版本用 -ProductVersion）
+# 5) 出 NSIS 安装包（版本号默认跟随上游 0.2.2；四段产品版本用 -ProductVersion）
 pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 ```
 
@@ -57,7 +57,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
 | MSVC 环境 | `C:\Program Files (x86)\Microsoft Visual Studio\2022\BuildTools\Common7\Tools\VsDevCmd.bat` | 只有它提供 `link.exe`；必须由 `build.ps1` / 打包脚本注入 |
 | Python（可选，仅归档工具） | 仓库日常不再需要；原归档工具已不在工作区（`docs/18` L-87），需要复跑时从 git 历史 `d7c65f9` 临时恢复（见 `parity/reports/README.md`）；本机可用 `%LOCALAPPDATA%` 下 `runtime-medium` 的 py-embed `python.exe` | 3.13.9 |
 | NSIS 3.13 | `%LOCALAPPDATA%\runtime-medium\nsis-3.13` | 原始在 `E:\Agent\.tmp-build\nsis\nsis-3.13`（Low）；`makensis.exe` 写不了 Medium target |
-| 上游基线 | `vendor/freehand-0.2.1`（仓库内，62 文件 / 29,195 行；2026-12-30 由 0.2.0 升级） | `UPSTREAM.lock` 钉住；`freehand-gates` 只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`，不读本机其它目录（R4 §4.2） |
+| 上游基线 | `vendor/freehand-0.2.2`（仓库内，62 文件 / 29,785 行；2026-12-30 由 0.2.1 升级） | `UPSTREAM.lock` 钉住；`freehand-gates` 只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`，不读本机其它目录（R4 §4.2） |
 | 构建产物 | `%LOCALAPPDATA%\fh-target`（`CARGO_TARGET_DIR`） | 也可用任意 Medium 可写目录；**不要**放在 `E:\Agent` 下 |
 | 安装包归档 | `dist\installer\` + `version.json` | 仓库内 |
 
@@ -150,7 +150,7 @@ pwsh -File build.ps1 fmt    --all --check                                       
 . .\env.ps1
 pwsh -File build.ps1 test --workspace --no-fail-fast
 node --test tools/web-tests/*.test.mjs                                                # 前端测试（25 项）
-npm --prefix desktop test                                                             # 桌面 Electron+TS 测试（45 项）
+npm --prefix desktop test                                                             # 桌面 Electron+TS 测试（49 项）
 pwsh -File build.ps1 test -p freehand-agent --test bash_tool -- --nocapture      # 单个二进制
 pwsh -File build.ps1 test -p freehand-core -- --list                             # 只列不跑
 ```
@@ -159,7 +159,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 2026-12-24 迭代实跑（Windows，Medium 工具链，清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH`）：`cargo test --workspace --no-fail-fast` **2,047 passed / 0 failed / 0 ignored（142 个测试结果集）**；gates 4/4；桌面壳 `npm test --prefix desktop` **45/45**；前端 **25/25**；静态 `#[test]` 计数 2,030。
 2026-12-27 上游 0.2.0 同步（`docs/18` L-124、台账 `docs/07` 333）后全量 `cargo test --workspace --no-fail-fast`（`-j 4`）实跑 **2,277 passed / 0 failed / 0 ignored（150 个测试结果集）**；静态 `#[test]` 2,149（不含 `freehand-gates` 的 11 个开发者工具测试；下列分 crate 含 gates 合计 2,160；2026-12-29 清理 104 项）；`freehand-agent` 279、`freehand-cli` 312、`freehand-core` 177、`freehand-extras` 46、`freehand-gates` 11、`freehand-providers` 324、`freehand-routing` 17、`freehand-server` 390、`freehand-session` 93、`freehand-tui` 257、`freehand-workbench` 254。
 静态 `#[test]` 计数沿革：**2,019**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）→ 2,030；2026-12-25 F1–F5 回归 +17 → 2,047；2026-12-27 审查修复 +28 + `restrict_once` 回归 1 → 2,076；2026-12-27 上游 0.2.0 同步 +177 → **2,253**；2026-12-29 清理 104 项 → **2,149**（口径同 README：不含 `freehand-gates` 的 11 个开发者工具测试；含 gates 全树 2,160）。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
-2026-12-30 上游 0.2.1 同步（`docs/18` L-129、台账 `docs/07` 346）后静态 `#[test]` 计数以 README 当前状态为准（不含 `freehand-gates` 的 18 个开发者工具测试、含 gates 全树 2,328；分 crate 明细由 `cargo run -p freehand-gates -- check` 输出）；2026-12-30 已用 0.2.1 源码重建并发布 v0.2.1（无签名清单）。2026-12-30 全量修复后：验收机械化（90 auto-pass static 19/runtime 71 + 29 manual + 0 existence + `--strict-all`）、macOS 全量测试/Windows 平台验收/Linux musl 冒烟/性能工作流、发布脚本可选 Authenticode 签名与 commit 后源码包、`release-tests` mock 13/13；全量 `cargo test --workspace --no-fail-fast` **2,349 passed / 0 failed / 0 ignored（145 个结果集）**、桌面 49/49、前端 25/25、fmt/clippy 与三门禁通过；静态 `#[test]` 中 gates 自身 18 个（lib 14 + tests/gates.rs 4），含 gates 2,328。
+2026-12-30 上游 0.2.2 同步（`docs/18` L-133、台账 `docs/07` 352）后静态 `#[test]` 计数以 README 当前状态为准（不含 `freehand-gates` 的 18 个开发者工具测试、含 gates 全树 2,405；分 crate：agent 316、cli 332、control 45、core 189、extras 52、providers 345、routing 20、server 394、session 130、tui 278、workbench 286、gates 18；未发布安装包/标签）。2026-12-30 此前已用 0.2.1 源码重建并发布 v0.2.1（无签名清单）。2026-12-30 全量修复后：验收机械化（90 auto-pass static 19/runtime 71 + 29 manual + 0 existence + `--strict-all`）、macOS 全量测试/Windows 平台验收/Linux musl 冒烟/性能工作流、发布脚本可选 Authenticode 签名与 commit 后源码包、`release-tests` mock 13/13；0.2.2 同步并重录 parity 后全量 `cargo test --workspace --no-fail-fast` **2,426 passed / 0 failed / 0 ignored（150 个结果集）**、桌面 49/49、前端 25/25、fmt/clippy 与三门禁通过；静态 `#[test]` 中 gates 自身 18 个（lib 14 + tests/gates.rs 4），含 gates 2,405。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
@@ -214,7 +214,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 ### 5.1 `cargo test -p freehand-gates --test gates repository_static_checks_pass`（原 `tools/selfcheck.py --strict`，已归档）
 
 机械自检：文档里的 crate 名/测试数/路径/上游行引用、死枚举变体/死导出函数、算了没存的数据、未被生产代码调用的模块、
-`web/` 的 SHA256 清单、**IT-13 生产文件行数（`file-length`：未登记文件 >1,000 行、登记文件超过其基线、登记文件回落到 ≤1,000 行未移出、清单指向已删除文件都会报 problem；豁免清单 `crates/freehand-gates/file-length-allowlist.json`，初始 30 个既有文件为基线，只减不增）**。退出码 1 表示有 problem。只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`（当前 0.2.1），不读环境变量或本机其它目录（R4 §4.2）。输出里的 `reference-copy` 一行在非 GBK 控制台可能显示乱码，不影响结果。
+`web/` 的 SHA256 清单、**IT-13 生产文件行数（`file-length`：未登记文件 >1,000 行、登记文件超过其基线、登记文件回落到 ≤1,000 行未移出、清单指向已删除文件都会报 problem；豁免清单 `crates/freehand-gates/file-length-allowlist.json`，初始 30 个既有文件为基线，只减不增）**。退出码 1 表示有 problem。只认仓库内 `vendor/freehand-<UPSTREAM.lock.version>`（当前 0.2.2），不读环境变量或本机其它目录（R4 §4.2）。输出里的 `reference-copy` 一行在非 GBK 控制台可能显示乱码，不影响结果。
 
 ### 5.2 `cargo test -p freehand-gates --test gates acceptance_gate_passes`（原 `tools/acceptance.py --strict`，已归档）
 
@@ -222,14 +222,14 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 > 判定、汇总与退出码一致；`A-M0-02` 在 freehand-gates 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
 > 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo test -p freehand-gates --test gates repository_static_checks_pass` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
-119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-30 全量修复后实跑：**90 auto-pass（实判：static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（`A-M9-06` 由 `parity-0.2.1-2026-12-30.json` 实判 auto-pass）；`--strict-all` 对 29 条需交互式桌面/安装器的 manual 返回失败。门禁运行时调用真实 `cargo test`/`node --test` 子进程并校验 7 组 122 个 golden 哈希；`existence` 不再作为通过档。任何 auto-fail 都会 `strict: FAIL`。
+119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-30 上游 0.2.2 同步及 parity 重录后实跑：**90 auto-pass（static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（`A-M9-06` 由 `parity-0.2.2-2026-12-30.json` 实判）；`--strict-all` 对 29 条交互式桌面/安装器 manual 返回失败。门禁运行时调用真实 `cargo test`/`node --test` 子进程并校验 7 组 122 个 golden 哈希；`existence` 不再作为通过档。任何 auto-fail 都会 `strict: FAIL`。
 
 **可选依赖跳过（allow-list，2026-12-24；2026-12-27 增补）**：`skip_without_dependency` 只允许以下环境缺失项：桌面壳未打包产物（`four_entry_smoke` 的窗口/桌面项）、**自动化/CI 会话里 Electron 启动即中止 `0x80000003`（无可用 window station，`four_entry_smoke::electron_cannot_open_a_window` 只认这一个退出码，其它退出码仍是失败；`FREEHAND_REQUIRE_DEPS=1` 时照常失败）**、剪贴板/取图、Copilot 真机运行时（`FREEHAND_COPILOT_PYTHON`/官方 CLI 缺失）、上游 checkout 相关项（`A-M9-06` 的 parity 报告由已录报告承担）。2026-12-27 起全量 workspace 测试在本机为 **0 failed**（该桌面冒烟打印 `SKIP ...` 后通过）。CI 的 `test` 步骤输出 `SKIP count` 并写入 step summary；新增跳过项必须在台账说明。
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
 
 ### 5.3 上游基线（只认仓库内 vendor）
 
-- 仓库内 `vendor/freehand-0.2.1`：唯一基线，随仓库分发，`UPSTREAM.lock` 的指纹（62 文件 / 29,195 行）就是它；`vendor/freehand-0.2.0` 与 `vendor/freehand-0.1.6` 为历史基线（旧文档锚点仍可用它们复核）；
+- 仓库内 `vendor/freehand-0.2.2`：唯一基线，随仓库分发，`UPSTREAM.lock` 的指纹（62 文件 / 29,785 行 / tree `1f4a9ef5…`）就是它；`vendor/freehand-0.2.1`、`vendor/freehand-0.2.0` 与 `vendor/freehand-0.1.6` 为历史基线（旧文档锚点仍可用它们复核）；
 - `cargo test -p freehand-gates --test gates repository_static_checks_pass` / `acceptance_gate_passes` 的 `upstream_root` 只认 `vendor/freehand-<UPSTREAM.lock.version>`，不读 `FREEHAND_UPSTREAM` 或本机其它目录（R4 §4.2）；找不到时保持 manual/告警，不会悄悄漂移。
 
 ### 5.4 `tools/parity.py` 与 `tools/parity_modelcalls.py`（已归档；0.1.6 已重录，见 `parity/reports/README.md`）
@@ -280,8 +280,8 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 
 ### 6.1 版本号规则
 
-- `desktop\package.json` 的 `version`：三段 semver，Electron / electron-builder 使用；保持上游 track（当前 `0.2.1`）。
-- `desktop\package.json` 的 `freehandProductVersion`：产品版本（当前 `0.2.1`，与上游一致的三段；也可用四段“上游 track + 构建号”）；`-ProductVersion` 写入它并同步
+- `desktop\package.json` 的 `version`：三段 semver，Electron / electron-builder 使用；保持上游 track（当前 `0.2.2`）。
+- `desktop\package.json` 的 `freehandProductVersion`：产品版本（当前 `0.2.2`，与上游一致的三段；也可用四段“上游 track + 构建号”）；`-ProductVersion` 写入它并同步
   `crates\freehand-core\src\lib.rs` 的 `APP_VERSION`（“关于”面板、`--version` 与更新比较的当前版本；单测允许多一段构建号）。
 - `-Bump` 才会递增三段 semver（口径 `0.1.0 → … → 0.1.999 → 0.2.0 → … → 0.999.999`，到顶拒绝自动进位）；默认不改 semver。
 - 更新验签公钥：`desktop\src\updates.ts` 的 `RELEASE_UPDATE_PUBKEY_HEX`（64 位 hex）；打包门禁要求它是有效的 32 字节公钥且
@@ -390,7 +390,7 @@ pwsh -File desktop\scripts\build-desktop.ps1 -SkipBackendBuild
 | `freehand-workbench` | `rusqlite 0.43`（bundled）、`reqwest`（blocking + rustls-tls）、`sha2`、`thiserror` |
 | `freehand-tui` | `crossterm 0.29`、`arboard 3.7`、`unicode-width 0.2`、`regex` |
 | `freehand-cli` | 聚合入口：全部内部 crate + `clap 4`（derive/env）、`reqwest`（blocking + rustls-tls）、`tokio`、`base64`、`sha2`、`futures-util` |
-| `desktop`（Electron + TypeScript） | `electron 45.3.4`、`electron-builder ^26`、`typescript 5.9.3`、`@types/node`；无 Electron 运行时业务依赖；NSIS 安装器由 `desktop\installer.nsi` + 本机 `makensis` 产出 |
+| `desktop`（Electron + TypeScript） | `electron 45.3.4`、`electron-builder ^26`、`typescript 5.9.3`、`@types/node`；`overrides` 钉安全修复版 `minimatch@>=7 <11.0.1` → `^11.0.10`、`tar@<=8.0.1` → `^8.0.5`（lock 中现为 `minimatch` 11.0.31、`tar` 8.2.3，上游 0.2.2 #1296/#1325）；无 Electron 运行时业务依赖；NSIS 安装器由 `desktop\installer.nsi` + 本机 `makensis` 产出 |
 
 ### 7.3 依赖约束（改依赖前必读）
 
@@ -475,5 +475,5 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 - 当前 `0.2.0.6`：标签 `v0.2.0.6` 指向发布台账提交（`docs(release): 记录 v0.2.0.6 发布台账与校验值`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.6`；`dist/installer/FreeHand_0.2.0.6_x64-setup.exe` 156,873,248 字节，SHA256 `52dacd44df56e5fe429d3473a6d68fd7c0f3207af331a439aa0874686cf07c99`（built_at 2026-12-29T10:37:01+08:00）；源码包 `dist/freehand-rs-src-0.2.0.6.zip` 10,316,840 字节，SHA256 `6a91527ff030583a7b6d4338f103c82b0637c7a973b8fb9cf18fbf1d174420b1`。产品版本 `APP_VERSION` = 0.2.0.6（四段：上游 track `PRODUCT_VERSION`/`VERSION` = 0.2.0 + 构建号），代码 semver `0.2.0`。点击「插入」后「插入」与「撤回」按钮都置灰。
 - 当前 `0.2.0.7`（2026-12-30 补录）：标签 `v0.2.0.7` 指向提交 `3d2eca3`（`release: v0.2.0.7 (unsigned)`，`APP_VERSION` 0.2.0.6→0.2.0.7）；`dist/installer/FreeHand_0.2.0.7_x64-setup.exe` 156,872,429 字节，SHA256 `e8b811779566123d93ee3147fae9793fc1ae0de51c423d2de920f35aa8605991`（built_at 2026-12-29T11:42:51+08:00，取文件 mtime）；无源码 zip、无独立 CHANGELOG/台账条目，同日被 `0.2.0.8` 取代。
 - 当前 `0.2.0.8`：标签 `v0.2.0.8` 指向发布台账提交（`docs(release): 记录 v0.2.0.8 发布台账与校验值`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.8`；`dist/installer/FreeHand_0.2.0.8_x64-setup.exe` 156,911,714 字节，SHA256 `b94481692ddbfda9692584c0f09750a1cfa0d3fee4611ab0e174d05833f2bac5`（built_at 2026-12-29T15:09:41+08:00）；源码包 `dist/freehand-rs-src-0.2.0.8.zip` 10,429,365 字节，SHA256 `da64c7684d79ebfd2cb3b6389b2a8826708583135052beb5346b73b72b5e4856`。产品版本 `APP_VERSION` = 0.2.0.8（四段：上游 track `PRODUCT_VERSION`/`VERSION` = 0.2.0 + 构建号），代码 semver `0.2.0`。安全加固、控制层抽取（`freehand-control`）与等价强类型化。
-- 当前 `0.2.1`：标签 `v0.2.1` 指向提交 `5a06d1d`（`release: v0.2.1`），GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.1；`dist/installer/FreeHand_0.2.1_x64-setup.exe` 157,769,438 字节，SHA256 `86fa79c61f9baac61e83f6e9f954d6a86e6a0176b29c421c62f2bc8d1ba66c99`（built_at 2026-12-30T15:31:29+08:00）；源码包 `dist/freehand-rs-src-0.2.1.zip` 13,639,660 字节，SHA256 `82182dbef1a849898deead3a817d3f24fb327161370065d585b4e03dba99d334`；无签名清单（无 `update-manifest.json/.sig`）。产品版本 `VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.1，workspace/桌面 semver = 0.2.1。
+- 当前已发布 `0.2.1`：标签 `v0.2.1` 指向提交 `5a06d1d`（`release: v0.2.1`），GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.1；`dist/installer/FreeHand_0.2.1_x64-setup.exe` 157,769,438 字节，SHA256 `86fa79c61f9baac61e83f6e9f954d6a86e6a0176b29c421c62f2bc8d1ba66c99`（built_at 2026-12-30T15:31:29+08:00）；源码包 `dist/freehand-rs-src-0.2.1.zip` 13,639,660 字节，SHA256 `82182dbef1a849898deead3a817d3f24fb327161370065d585b4e03dba99d334`；无签名清单（无 `update-manifest.json/.sig`）。产品版本 `VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.1，workspace/桌面 semver = 0.2.1。**2026-12-30 已同步上游 0.2.2 源码/元数据（未发布安装包/源码包/标签）：`VERSION`/`PRODUCT_VERSION`/`APP_VERSION` 与 workspace/桌面 semver 现为 0.2.2，最新已发布产物仍为上表 `v0.2.1`。**
 - 出包时不自动打标签；发布后按本表人工补标，并保证 `dist/installer/version.json` 与标签对应。

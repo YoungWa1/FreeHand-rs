@@ -1,4 +1,5 @@
 use super::*;
+use crate::ws_tls::TLS_VERSIONS;
 use serde_json::json;
 
 /// `account` upstream reads token counters with `int(u.get("input_tokens") or 0)`. The kind of number
@@ -54,4 +55,14 @@ fn reply_from_reads_usage_from_the_terminal_response() {
         &crate::responses_stream::ResponseItems::new(),
     );
     assert_eq!(empty.usage, Usage::default());
+}
+
+#[test]
+fn websocket_and_proxy_tls_start_at_tls_12() {
+    let versions: Vec<_> = TLS_VERSIONS.iter().map(|version| version.version).collect();
+    assert_eq!(
+        versions,
+        vec![rustls::ProtocolVersion::TLSv1_3, rustls::ProtocolVersion::TLSv1_2,]
+    );
+    let _ = tls_config();
 }

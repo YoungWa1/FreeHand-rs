@@ -15,6 +15,7 @@ pub mod files;
 pub mod history;
 pub mod input;
 pub mod layout;
+pub mod link;
 pub mod log;
 pub mod render;
 pub mod selection;
