@@ -2,14 +2,15 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
-## 0.2.1（2026-12-30，上游同步，未发布安装包）
+## 0.2.1（2026-12-30，上游同步，无签名发布）
 
-- 上游 `microsoft/FreeHand` 0.2.0 → **0.2.1** 同步（只同步源码与元数据，**未重建安装包、未发布**）：`vendor/freehand-0.2.1` 入库，`UPSTREAM.lock` 重钉 **0.2.1 / 62 文件 / 29,195 行 / tree `39d18259fe87ff09709896dd7956582f207587b9f816290824504f334206720e`**；`docs/27` 符号表按 0.2.1 重生成。
+- 上游 `microsoft/FreeHand` 0.2.0 → **0.2.1** 同步并完成提交前审查修复：`vendor/freehand-0.2.1` 入库，`UPSTREAM.lock` 重钉 **0.2.1 / 62 文件 / 29,195 行 / tree `39d18259fe87ff09709896dd7956582f207587b9f816290824504f334206720e`**；`docs/27` 符号表按 0.2.1 重生成。
 - 版本：`VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.1，workspace `Cargo.toml`/`Cargo.lock` = 0.2.1，`desktop/package.json` `version`/`freehandProductVersion` = 0.2.1，`tests/fixtures/version.json` = 0.2.1（`APP_VERSION` 回归与上游一致的三段）。
 - 0.2.1 主要内容：`request_user_input: false`；侧栏项目重命名/搜索与 `web_sidebar_limits`；运行时长/待答徽标；Markdown 预览与源切换；外部文件 Show in folder / Copy path；桌面右键菜单与任务栏计数；自动更新默认开启与退出后后台安装（`managed.py`/`pip_updates.py`/`tool_updates.py`）；Try again 改为 `/api/resume` 续跑；TUI F2 答题与撤回；`session_search.py` 本地 SQLite 投影与 `snapshot_gc.py` 快照回收；14 个 `web/locale-*.js` 语言包。8 个 crate 与 `web/`、`desktop/` 源码、前端补丁（29 个文件含 14 locale 品牌改名，`web/` 共 41 文件）已同步。
-- 门禁/文档：`freehand-gates` 验收锚点随 0.2.1 重构更新（P0-DR-05 `agent/submit.rs`、A-M6-07 `StaticFiles::lookup`、A-M9-05 `submit_with_images`）、`docs/10` 测试计数、README 静态 `#[test]` 计数、`parity/guard/manifest.json` 重录；验收 46 auto-pass（实判）/ 73 existence / 0 manual / 0 auto-fail；差异登记 `docs/18` L-129/L-130/L-131、台账 `docs/07` 346/347、`docs/16` §7.51。
+- 门禁/文档：`freehand-gates` 验收锚点随 0.2.1 重构更新（P0-DR-05 `agent/submit.rs`、A-M6-07 `StaticFiles::lookup`、A-M9-05 `submit_with_images`）、`docs/10` 测试计数、README 静态 `#[test]` 计数、`parity/guard/manifest.json` 重录；验收 46 auto-pass（实判）/ 73 existence / 0 manual / 0 auto-fail；差异登记 `docs/18` L-129/L-130/L-131、台账 `docs/07` 346–348、`docs/16` §7.51。
+- 提交前审查修复：更新器子进程超时与强杀（600s/30s/15s）、pip site-packages 布局探测、Hub 单一 SearchIndex 与 SQLite 5s busy_timeout、`gc` safepath 归属与链接不跟随、extras 空值内部更新变量、搜索/TUI 测试稳定性。全量测试 2,335 passed / 0 failed / 0 ignored（145 结果集）。
+- 发布：`FreeHand_0.2.1_x64-setup.exe` 157,769,438 B（SHA256 `86fa79c61f9baac61e83f6e9f954d6a86e6a0176b29c421c62f2bc8d1ba66c99`，built_at 2026-12-30T15:31:29+08:00）；源码包 `freehand-rs-src-0.2.1.zip` 13,639,660 B（SHA256 `82182dbef1a849898deead3a817d3f24fb327161370065d585b4e03dba99d334`）；无签名清单；GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.1，标签 `v0.2.1` → `5a06d1d`。
 - parity 0.2.1 重录：`parity/reports/parity-0.2.1-2026-12-30.json` 124/124（0 fail / 0 drift，来源与 `UPSTREAM.lock` 0.2.1 一致），124 条 `parity/baselines` 与 `parity/guard/manifest.json` 重录，`A-M9-06` 恢复 auto-pass。
-- 未做：未重建安装包/源码包、未打标签、未发布。
 
 ## 0.2.0.8（2026-12-29，无签名发布）
 
