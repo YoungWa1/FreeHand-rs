@@ -259,22 +259,19 @@ $notes
         target_commitish = 'main'
         name             = "FreeHand $Version"
         body             = $body
-        draft            = $false
+        draft            = $true
         prerelease       = $false
     }
     $jsonFile = Join-Path $tmp 'release.json'
     [System.IO.File]::WriteAllText($jsonFile, ($payload | ConvertTo-Json -Depth 5), $utf8)
 
     $existing = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/tags/v$Version" -AllowNotFound
-    $release = $null
-    try { $release = $existing | ConvertFrom-Json } catch { }
-    if ($release -and $release.id) {
-        Write-Host "==> 复用已存在的 release v$Version（id $($release.id)）" -ForegroundColor Yellow
-    } else {
-        $created = Invoke-Api 'POST' "https://api.github.com/repos/$Repo/releases" $jsonFile
-        $release = $created | ConvertFrom-Json
-        if (-not $release.id) { throw "创建 release 失败：$created" }
+    if ($existing -and $existing.Trim()) {
+        throw "GitHub Release v$Version 已存在：已发布版本不可覆盖（R4-07）；请提升版本号"
     }
+    $created = Invoke-Api 'POST' "https://api.github.com/repos/$Repo/releases" $jsonFile
+    $release = $created | ConvertFrom-Json
+    if (-not $release.id) { throw "创建 release 失败：$created" }
     Write-Host "==> Release: $($release.html_url)" -ForegroundColor Green
 
     $uploads = @(@($exeName, $installer), @($zipName, $sourceZip))
@@ -283,20 +280,23 @@ $notes
     }
     foreach ($pair in $uploads) {
         $name, $file = $pair
-        # IT-6: 同名资产先查询，存在则删除后重传（固定策略），避免 422 半发布状态。
-        $assetsText = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/$($release.id)/assets?per_page=100"
-        $parsedAssets = if ($assetsText.Trim()) { $assetsText | ConvertFrom-Json } else { $null }
-        $existingAssets = if ($parsedAssets) { @($parsedAssets) } else { @() }
-        foreach ($old in @($existingAssets | Where-Object { $_.name -eq $name })) {
-            Write-Host "  replacing existing asset $name (id $($old.id))" -ForegroundColor Yellow
-            $null = Invoke-Api 'DELETE' "https://api.github.com/repos/$Repo/releases/assets/$($old.id)"
-        }
+        # R4-07: a fresh draft release has no assets; an existing asset of the same name is a conflict, never a
+        # replacement (no DELETE-and-reupload).
         $uploaded = Invoke-Api 'POST' "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$name" '' $file
         $asset = $uploaded | ConvertFrom-Json
         if (-not $asset.id) { throw "上传失败 $name：$uploaded" }
-        Write-Host "  uploaded $name ($($asset.size) B)"
+        $local = Get-Item -LiteralPath $file
+        $localSha = & $shaOf $file
+        $remote = (Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/assets/$($asset.id)") | ConvertFrom-Json
+        if ([int64]$remote.size -ne [int64]$local.Length) { throw "上传后大小不一致 $name：本地 $($local.Length) B / 远端 $($remote.size) B" }
+        if ($remote.digest -and ($remote.digest -ne "sha256:$localSha")) { throw "上传后 SHA256 不一致 $name：本地 $localSha / 远端 $($remote.digest)" }
+        Write-Host "  uploaded $name ($($remote.size) B, sha256 verified)"
     }
-    Write-Host "done: $($release.html_url)" -ForegroundColor Green
+    # R4-07: publish only after every asset is uploaded and verified; a failed run leaves a draft, not a half release.
+    $publishFile = Join-Path $tmp 'publish.json'
+    [System.IO.File]::WriteAllText($publishFile, '{ "draft": false }', $utf8)
+    $release = (Invoke-Api 'PATCH' "https://api.github.com/repos/$Repo/releases/$($release.id)" $publishFile) | ConvertFrom-Json
+    Write-Host "==> published v${Version}: $($release.html_url)" -ForegroundColor Green
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
 }

@@ -12,6 +12,10 @@
 - 发布：`FreeHand_0.2.1_x64-setup.exe` 157,769,438 B（SHA256 `86fa79c61f9baac61e83f6e9f954d6a86e6a0176b29c421c62f2bc8d1ba66c99`，built_at 2026-12-30T15:31:29+08:00）；源码包 `freehand-rs-src-0.2.1.zip` 13,639,660 B（SHA256 `82182dbef1a849898deead3a817d3f24fb327161370065d585b4e03dba99d334`）；无签名清单；GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.1，标签 `v0.2.1` → `5a06d1d`。
 - parity 0.2.1 重录：`parity/reports/parity-0.2.1-2026-12-30.json` 124/124（0 fail / 0 drift，来源与 `UPSTREAM.lock` 0.2.1 一致），124 条 `parity/baselines` 与 `parity/guard/manifest.json` 重录，`A-M9-06` 恢复 auto-pass。
 
+## 0.2.0.7（2026-12-29，无签名发布；2026-12-30 补录）
+
+- 本版当时未写 CHANGELOG 条目（第四轮独立审查 R4-01 补录）：`release: v0.2.0.7 (unsigned)` 提交 `3d2eca3` 把 `APP_VERSION` 由 0.2.0.6 改为 0.2.0.7 并打标签 `v0.2.0.7`；安装包 `dist/installer/FreeHand_0.2.0.7_x64-setup.exe` 156,872,429 B，SHA256 `e8b811779566123d93ee3147fae9793fc1ae0de51c423d2de920f35aa8605991`（built_at 2026-12-29T11:42:51+08:00，取文件 mtime）；无源码 zip 记录。同日被 0.2.0.8 取代；其源码状态为 0.2.0.6（`be815bf`）之后、0.2.0.8 的安全加固/控制层抽取/等价强类型化（`2a11f94` 起）之前的过渡版本。
+
 ## 0.2.0.8（2026-12-29，无签名发布）
 
 - 安全：审批门按命令位置判定（不再误伤参数里的字样），并对命令替换与深度嵌套 fail-closed；默认开启（deny）。Windows 凭据默认 DPAPI 加封（`FREEHAND_ENCRYPT_AUTH=0` 可关）；trace 目录 `0700`/文件 `0600`；`safepath` 写删改为目录句柄相对操作（Unix `openat`/`unlinkat`/`fstatat`，Windows `NtCreateFile` + `RootDirectory`）。

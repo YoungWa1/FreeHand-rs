@@ -95,18 +95,10 @@ pub fn linked_file_for(controller: &Controller, raw: &str, purpose: FilePurpose)
     let mut text = raw.to_string();
     if text.to_ascii_lowercase().starts_with("file:") {
         // `urlsplit`: `file:///C:/x` is an empty host and the path `/C:/x`; `file://localhost/x` is a local host.
-        let rest = &text[5..];
-        let (netloc, path) = match rest.strip_prefix("//") {
-            Some(after) => match after.find('/') {
-                Some(at) => (&after[..at], &after[at..]),
-                None => (after, ""),
-            },
-            None => ("", rest),
-        };
-        if !(netloc.is_empty() || netloc == "localhost") || !path.starts_with('/') {
+        let Some(path) = file_url_path(&text[5..]) else {
             return Err(bad_path());
-        }
-        text = path.to_string();
+        };
+        text = path;
         // `/C:/…` is how a Windows `file:` URL spells a drive; the leading slash is not part of the path.
         if cfg!(windows) && drive_after_slash(&text) {
             text = text[1..].to_string();
@@ -179,6 +171,26 @@ fn same_location(path: &Path, location: &Path) -> bool {
     }
 }
 
+/// `urllib.parse.urlsplit(raw).path` for the part after `file:`: an empty or `localhost` host and an absolute
+/// path; the query and fragment are dropped (`file:///C:/x?y#z` opens `/C:/x`, like upstream, docs/18 2026-12-30).
+fn file_url_path(rest: &str) -> Option<String> {
+    let (netloc, path) = match rest.strip_prefix("//") {
+        Some(after) => match after.find('/') {
+            Some(at) => (&after[..at], &after[at..]),
+            None => (after, ""),
+        },
+        None => ("", rest),
+    };
+    if !(netloc.is_empty() || netloc == "localhost") || !path.starts_with('/') {
+        return None;
+    }
+    let path = match path.find(['?', '#']) {
+        Some(at) => &path[..at],
+        None => path,
+    };
+    Some(path.to_string())
+}
+
 /// `^[a-zA-Z][a-zA-Z0-9+.-]*:` — `http:`, `data:`, `ftp:` … but not `C:\` or `C:/`.
 fn has_scheme(raw: &str) -> bool {
     let bytes = raw.as_bytes();
@@ -245,6 +257,15 @@ fn hex_value(byte: u8) -> Option<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn file_urls_drop_query_and_fragment() {
+        assert_eq!(file_url_path("///C:/x?y#z"), Some("/C:/x".to_string()));
+        assert_eq!(file_url_path("//localhost/x?a=1"), Some("/x".to_string()));
+        assert_eq!(file_url_path("//other/x"), None);
+        assert_eq!(file_url_path("/tmp/a b#c"), Some("/tmp/a b".to_string()));
+        assert_eq!(file_url_path("relative?x"), None);
+    }
 
     #[test]
     fn schemes_are_told_from_drive_letters() {

@@ -124,6 +124,11 @@ const FILE_LENGTH_LIMIT: usize = 1000;
 /// count it had at that moment. The baseline is a ceiling, not a target: it may only go down.
 const FILE_LENGTH_ALLOWLIST: &str = "crates/freehand-gates/file-length-allowlist.json";
 
+/// SHA-256 of `crates/freehand-gates/file-length-allowlist.json` (line endings normalised to LF) as reviewed on
+/// 2026-12-30. Changing an exemption needs an independent review: update the allowlist and this pin together; the
+/// gate fails when the file differs (R4-09, docs/07 350).
+const FILE_LENGTH_ALLOWLIST_SHA256: &str = "d0a1e7b62fb8c9cc284ef1999b180a0c5c0960db9f77ef28458097230081bb17";
+
 /// A file the gate counts: `crates/**/*.rs` minus the `tests/` directories and the `tests.rs` modules, which are
 /// fixtures rather than shipped code. `src/bin/` binaries stay in scope even when one of them is a test double
 /// (e.g. the Copilot bridge binary): they are compiled into the crate, and excluding the whole
@@ -146,6 +151,15 @@ fn line_count(path: &Path) -> usize {
 fn check_file_length(root: &Path, notes: &mut Vec<String>) -> Vec<String> {
     let mut problems = Vec::new();
     let text = std::fs::read_to_string(root.join(FILE_LENGTH_ALLOWLIST)).unwrap_or_default();
+    if root.join(".git").exists() {
+        let lf = char::from(10).to_string();
+        let normalised = text.lines().collect::<Vec<_>>().join(&lf);
+        if sha256_hex(normalised.as_bytes()) != FILE_LENGTH_ALLOWLIST_SHA256 {
+            problems.push(format!(
+                "[file-length] {FILE_LENGTH_ALLOWLIST} changed since it was reviewed; an exemption needs an independent review: update FILE_LENGTH_ALLOWLIST_SHA256 in check.rs to the reviewed file"
+            ));
+        }
+    }
     let allowlist: serde_json::Value = serde_json::from_str(&text).unwrap_or(serde_json::Value::Null);
     if !allowlist.is_object() {
         problems.push(format!(
@@ -398,6 +412,193 @@ pub struct Outcome {
 
 /// Run every static check (structure, upstream baseline, NUL bytes, Markdown controls, README test count,
 /// production file length, web manifest + patch replay) and return the notes and problems.
+/// Parse the first integer (commas allowed) after *marker* in *text*; `None` when the marker or number is absent.
+fn number_after(text: &str, marker: &str) -> Option<usize> {
+    let tail = text.get(text.find(marker)? + marker.len()..)?;
+    let mut digits = String::new();
+    let mut started = false;
+    for ch in tail.chars() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+            started = true;
+        } else if (ch == ',' && started) || (!started && matches!(ch, ' ' | '`' | '*')) {
+            continue;
+        } else {
+            break;
+        }
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    digits.parse().ok()
+}
+
+/// The `N/M` inside a `**...**` directly after *marker* (the README front-end and desktop suite lines). A later
+/// mention of the same command without a bold ratio is skipped.
+fn ratio_after(text: &str, marker: &str) -> Option<(usize, usize)> {
+    let mut from = 0usize;
+    while let Some(found) = text.get(from..)?.find(marker) {
+        let after = from + found + marker.len();
+        let tail = text.get(after..)?;
+        if let Some(rest) = tail.trim_start().strip_prefix("**") {
+            if let Some(close) = rest.find("**") {
+                let mut parts = rest.get(..close)?.split('/');
+                if let (Some(first), Some(second), None) = (parts.next(), parts.next(), parts.next()) {
+                    if let (Ok(first), Ok(second)) = (first.trim().parse::<usize>(), second.trim().parse::<usize>()) {
+                        return Some((first, second));
+                    }
+                }
+            }
+        }
+        from = after;
+    }
+    None
+}
+
+/// The full-suite claim after *marker*: `<passed> passed / 0 failed / 0 ignored` and the `（<n> …结果集` count.
+fn full_test_claim(text: &str, marker: &str) -> Option<(usize, usize)> {
+    let tail = text.get(text.find(marker)? + marker.len()..)?;
+    let tail = tail.trim_start_matches([' ', '*', '`']);
+    let mut digits = String::new();
+    let mut rest = "";
+    for (at, ch) in tail.char_indices() {
+        if ch.is_ascii_digit() {
+            digits.push(ch);
+        } else if ch == ',' && !digits.is_empty() {
+            continue;
+        } else {
+            rest = tail.get(at..)?;
+            break;
+        }
+    }
+    if digits.is_empty() {
+        return None;
+    }
+    let passed: usize = digits.parse().ok()?;
+    let rest = rest.strip_prefix(" passed / 0 failed / 0 ignored")?;
+    let rest = rest.trim_start_matches([' ', '*', '`', '（', '(']);
+    let results: String = rest
+        .chars()
+        .take_while(|ch| ch.is_ascii_digit() || *ch == ',')
+        .filter(|ch| *ch != ',')
+        .collect();
+    let results: usize = results.parse().ok()?;
+    Some((passed, results))
+}
+
+/// The newest `## ` section of the CHANGELOG (its lines joined with spaces).
+fn latest_changelog_section(text: &str) -> Option<String> {
+    let mut inside = false;
+    let mut out: Vec<&str> = Vec::new();
+    for line in text.lines() {
+        if line.starts_with("## ") {
+            if inside {
+                break;
+            }
+            inside = true;
+        }
+        if inside {
+            out.push(line);
+        }
+    }
+    if out.is_empty() {
+        return None;
+    }
+    Some(out.join(" "))
+}
+
+/// Number of `test(` lines in the `.mjs` files directly under *dir* (Node's `node --test` suites).
+fn node_test_count(dir: &Path) -> usize {
+    let Ok(entries) = std::fs::read_dir(dir) else { return 0 };
+    let mut total = 0usize;
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().and_then(|value| value.to_str()) != Some("mjs") {
+            continue;
+        }
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        total += text.lines().filter(|line| line.starts_with("test(")).count();
+    }
+    total
+}
+
+/// Static cross-checks for the numbers the README states about tests: the freehand-gates count, the "including gates"
+/// total, the front-end and desktop suite sizes, and the current full-suite result (which must also match the latest
+/// CHANGELOG entry when that entry states one).
+fn check_declared_counts(root: &Path) -> Vec<String> {
+    let mut problems = Vec::new();
+    let readme = std::fs::read_to_string(root.join("README.md")).unwrap_or_default();
+    let mut files = Vec::new();
+    rs_files(&root.join("crates"), &mut files);
+    let mut total = 0usize;
+    let mut gates = 0usize;
+    for path in &files {
+        let n = crate::selfcheck::test_attributes(&std::fs::read_to_string(path).unwrap_or_default());
+        total += n;
+        if path.iter().any(|part| part == "freehand-gates") {
+            gates += n;
+        }
+    }
+    match (number_after(&readme, "不含 `freehand-gates` 的 "), number_after(&readme, "含 gates 全树 ")) {
+        (Some(claimed_gates), Some(claimed_total)) => {
+            if claimed_gates != gates {
+                problems.push(format!("README claims {claimed_gates} freehand-gates tests, tree has {gates}"));
+            }
+            if claimed_total != total {
+                problems.push(format!("README claims {claimed_total} tests including gates, tree has {total}"));
+            }
+        }
+        _ => problems.push(
+            "README.md does not state the freehand-gates / including-gates test counts (`不含 `freehand-gates` 的 N 个开发者工具测试，含 gates 全树 M`)".to_string(),
+        ),
+    }
+    // Only the "当前状态" section: the same README keeps older runs as history on the following lines.
+    let section = readme.get(readme.find("## 当前状态").unwrap_or(0)..).unwrap_or(&readme);
+    let web = node_test_count(&root.join("tools/web-tests"));
+    match ratio_after(section, "`node --test tools/web-tests/*.test.mjs`") {
+        Some((passed, total)) if passed == web && total == web => {}
+        Some((passed, total)) => problems.push(format!(
+            "README claims the front-end suite at {passed}/{total}, tools/web-tests has {web} tests"
+        )),
+        None => problems.push(
+            "README.md does not state the front-end suite result (`node --test tools/web-tests/*.test.mjs` **N/N**)"
+                .to_string(),
+        ),
+    }
+    let desktop = node_test_count(&root.join("desktop/test"));
+    match ratio_after(section, "`npm test --prefix desktop`") {
+        Some((passed, total)) if passed == desktop && total == desktop => {}
+        Some((passed, total)) => problems.push(format!(
+            "README claims the desktop suite at {passed}/{total}, desktop/test has {desktop} tests"
+        )),
+        None => problems.push(
+            "README.md does not state the desktop suite result (`npm test --prefix desktop` **N/N**)".to_string(),
+        ),
+    }
+    match full_test_claim(section, "全量 `cargo test --workspace --no-fail-fast` 实跑 ") {
+        Some(claimed) => {
+            let changelog = std::fs::read_to_string(root.join("CHANGELOG.md")).unwrap_or_default();
+            if let Some(entry) = latest_changelog_section(&changelog) {
+                let from_changelog = ["全量测试 ", "`no-fail-fast` 实跑 ", "`no-fail-fast` "]
+                    .iter()
+                    .find_map(|marker| full_test_claim(&entry, marker));
+                if let Some(other) = from_changelog {
+                    if other != claimed {
+                        problems.push(format!(
+                            "README claims the full suite at {}/{} while the latest CHANGELOG entry says {}/{}",
+                            claimed.0, claimed.1, other.0, other.1
+                        ));
+                    }
+                }
+            }
+        }
+        None => problems.push(
+            "README.md does not state the current full-suite result (`全量 `cargo test --workspace --no-fail-fast` 实跑 **N passed / 0 failed / 0 ignored**（M 个测试结果集）`)".to_string(),
+        ),
+    }
+    problems
+}
+
 pub fn run(root: &Path) -> Outcome {
     let mut problems = Vec::new();
     let mut notes = Vec::new();
@@ -406,6 +607,7 @@ pub fn run(root: &Path) -> Outcome {
     problems.extend(check_readme_test_count(root));
     problems.extend(check_file_length(root, &mut notes));
     problems.extend(check_web(root));
+    problems.extend(check_declared_counts(root));
     crate::selfcheck::run(root, &mut notes, &mut problems);
     Outcome { notes, problems }
 }
@@ -503,6 +705,134 @@ mod tests {
         assert_eq!(
             notes,
             vec!["[file-length] 1 grandfathered, 0 over baseline, 0 new over limit".to_string()]
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+    /// The declared-counts gate reads the README suite numbers off the tree (gates, including-gates total, web,
+    /// desktop, full suite) and reports drift instead of trusting the prose.
+    #[test]
+    fn declared_counts_gate_checks_readme_against_tree() {
+        let root = std::env::temp_dir().join(format!("fh-gates-counts-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let at = concat!("#[", "test]");
+        let nl = char::from(10).to_string();
+        let write = |relative: &str, text: &str| {
+            let path = root.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        };
+        write(
+            "crates/demo/src/lib.rs",
+            &[at, "fn a() {}", "", at, "fn b() {}"].join(&nl),
+        );
+        write(
+            "crates/freehand-gates/src/lib.rs",
+            &[
+                r#"const NOTE: &str = "a mention of #[test] in a message";"#,
+                at,
+                "fn g() {}",
+            ]
+            .join(&nl),
+        );
+        write(
+            "tools/web-tests/a.test.mjs",
+            &["test('a', () => {});", "test('b', () => {});", ""].join(&nl),
+        );
+        write(
+            "desktop/test/b.test.mjs",
+            &[
+                "test('a', () => {});",
+                "test('b', () => {});",
+                "test('c', () => {});",
+                "",
+            ]
+            .join(&nl),
+        );
+        let readme_ok = [
+            "# demo",
+            "",
+            "## 当前状态",
+            "",
+            "- 测试：树内 `#[test]` 函数 2 个（不含 `freehand-gates` 的 1 个开发者工具测试，含 gates 全树 3）；全量 `cargo test --workspace --no-fail-fast` 实跑 **10 passed / 0 failed / 0 ignored**（4 个测试结果集）；",
+            "  前端 `node --test tools/web-tests/*.test.mjs` **2/2**；桌面 Electron + TypeScript `npm test --prefix desktop`",
+            "  **3/3**（构建）；",
+            "",
+        ]
+        .join(&nl);
+        write("README.md", &readme_ok);
+        let changelog_ok = [
+            "# 变更记录",
+            "",
+            "## 1.0.0（2026-01-01）",
+            "",
+            "- 全量测试 10 passed / 0 failed / 0 ignored（4 结果集）。",
+            "",
+        ]
+        .join(&nl);
+        write("CHANGELOG.md", &changelog_ok);
+        let problems = check_declared_counts(&root);
+        assert!(problems.is_empty(), "clean tree reported: {}", problems.join(" | "));
+
+        // Wrong gates numbers, a stale desktop ratio and a CHANGELOG that disagrees must all be reported.
+        let readme_bad = [
+            "# demo",
+            "",
+            "## 当前状态",
+            "",
+            "- 测试：树内 `#[test]` 函数 2 个（不含 `freehand-gates` 的 5 个开发者工具测试，含 gates 全树 9）；全量 `cargo test --workspace --no-fail-fast` 实跑 **10 passed / 0 failed / 0 ignored**（4 个测试结果集）；",
+            "  前端 `node --test tools/web-tests/*.test.mjs` **2/2**；桌面 Electron + TypeScript `npm test --prefix desktop`",
+            "  **4/3**（构建）；",
+            "",
+        ]
+        .join(&nl);
+        write("README.md", &readme_bad);
+        let changelog_bad = [
+            "# 变更记录",
+            "",
+            "## 1.0.0（2026-01-01）",
+            "",
+            "- 全量测试 11 passed / 0 failed / 0 ignored（4 结果集）。",
+            "",
+        ]
+        .join(&nl);
+        write("CHANGELOG.md", &changelog_bad);
+        let problems = check_declared_counts(&root);
+        let joined = problems.join(" | ");
+        assert!(
+            problems.iter().any(|line| line.contains("freehand-gates tests")),
+            "{joined}"
+        );
+        assert!(
+            problems.iter().any(|line| line.contains("tests including gates")),
+            "{joined}"
+        );
+        assert!(problems.iter().any(|line| line.contains("desktop suite")), "{joined}");
+        assert!(
+            problems.iter().any(|line| line.contains("latest CHANGELOG")),
+            "{joined}"
+        );
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    /// The exemption list is pinned by a reviewed hash: editing it in the repository without touching the gate
+    /// must fail, while unit-test fixtures outside a repository stay usable.
+    #[test]
+    fn allowlist_change_requires_the_review_pin() {
+        let root = fixture(
+            "pin",
+            &[("crates/demo/src/grandfathered.rs", 1050)],
+            &[("crates/demo/src/grandfathered.rs", 1050)],
+        );
+        let mut notes = Vec::new();
+        assert!(
+            check_file_length(&root, &mut notes).is_empty(),
+            "fixture without .git must pass"
+        );
+        std::fs::create_dir_all(root.join(".git")).unwrap();
+        let problems = check_file_length(&root, &mut Vec::new());
+        assert!(
+            problems.iter().any(|line| line.contains("independent review")),
+            "a changed allowlist inside a repository must fail: {problems:?}"
         );
         let _ = std::fs::remove_dir_all(&root);
     }

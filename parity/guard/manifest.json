@@ -783,6 +783,42 @@
         "bytes": 12650,
         "sha256": "5bd6c901e55061d8e09c1a4aa9d78343c46f4174ac69f74a50e9fade269f164f"
       },
+      "parity/reports/README.md": {
+        "bytes": 8817,
+        "sha256": "4c71be5d5aa8c9a09cf900b3dec1dcb7e7dcfb994ca746b6626666219ed501ed"
+      },
+      "parity/reports/parity-0.1.3-2026-12-08.json": {
+        "bytes": 34422,
+        "sha256": "28630bd71f1e0e8cccfc0fe9647c28dd7b8f016a54ad41b9034c1168b33df09e"
+      },
+      "parity/reports/parity-0.1.3-2026-12-09.json": {
+        "bytes": 34421,
+        "sha256": "36d5d93b3957761794796cc0f9710e5cdb2be4ac68688c81962fba91492e63ec"
+      },
+      "parity/reports/parity-0.1.4-2026-12-09.json": {
+        "bytes": 34422,
+        "sha256": "4a7339d453e232728aa50eefd60f5961968c374cf52986002dde986db27cba9c"
+      },
+      "parity/reports/parity-0.1.4-2026-12-11.json": {
+        "bytes": 34422,
+        "sha256": "4a7339d453e232728aa50eefd60f5961968c374cf52986002dde986db27cba9c"
+      },
+      "parity/reports/parity-0.1.5-2026-12-11.json": {
+        "bytes": 34422,
+        "sha256": "4a7339d453e232728aa50eefd60f5961968c374cf52986002dde986db27cba9c"
+      },
+      "parity/reports/parity-0.1.6-2026-12-21.json": {
+        "bytes": 35452,
+        "sha256": "6e9040a3c72f914b45f54c7226575c58d943a4c0528ef56a853824c8694e90a2"
+      },
+      "parity/reports/parity-0.2.0-2026-12-28.json": {
+        "bytes": 34264,
+        "sha256": "00f969591089e922dcda4242123c3fdc4fdaaa65f32786c6feb18d25b89412c8"
+      },
+      "parity/reports/parity-0.2.1-2026-12-30.json": {
+        "bytes": 35868,
+        "sha256": "a45b9087da8c81decac5f4e25acc0079140a16553cab201a9deff3aa3f7e29fa"
+      },
       "tests/fixtures/GENERATORS.json": {
         "bytes": 489,
         "sha256": "e7b786df9c0d0851ba03c719675ff87ef955c833358e28d620803769d89c2cad"

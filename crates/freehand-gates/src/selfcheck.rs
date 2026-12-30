@@ -129,7 +129,13 @@ pub(crate) fn code_lines(text: &str) -> String {
 
 pub(crate) fn test_attributes(text: &str) -> usize {
     let re = Regex::new(r"#\[(?:tokio::)?test(?:\s*\([^]]*\))?\]").unwrap();
-    re.find_iter(&code_lines(text)).count()
+    // Only a line whose code starts with the attribute declares a test. A mention inside a string literal or an
+    // error message (e.g. checks_runtime.rs "以下 crate 没有任何 #[test]：{}") is not an attribute and must not
+    // inflate the count; comment lines were already dropped by code_lines.
+    code_lines(text)
+        .lines()
+        .filter(|line| re.find(line.trim_start()).is_some_and(|m| m.start() == 0))
+        .count()
 }
 
 fn count_tests(crate_dir: &Path) -> usize {

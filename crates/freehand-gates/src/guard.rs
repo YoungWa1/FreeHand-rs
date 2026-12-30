@@ -85,6 +85,7 @@ fn discover(root: &Path) -> BTreeMap<String, Vec<u8>> {
     }
     for rel in [
         "parity/baselines",
+        "parity/reports",
         "tests/fixtures",
         "crates/freehand-workbench/tests/fixtures",
         "crates/freehand-tui/tests/fixtures/layout",
