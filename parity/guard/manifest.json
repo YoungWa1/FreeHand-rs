@@ -820,8 +820,8 @@
         "sha256": "a45b9087da8c81decac5f4e25acc0079140a16553cab201a9deff3aa3f7e29fa"
       },
       "parity/reports/parity-0.2.2-2026-12-30.json": {
-        "bytes": 35607,
-        "sha256": "db8d7b92951dd0cf546b451745b16df8e3f3673dc4e667a924ef0eaae2e153e2"
+        "bytes": 35637,
+        "sha256": "2f7bd881266e4e874175c3092b38365433a80a3c8004ec25f8ff09b2ade6663c"
       },
       "tests/fixtures/GENERATORS.json": {
         "bytes": 489,

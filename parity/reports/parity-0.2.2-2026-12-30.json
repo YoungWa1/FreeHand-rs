@@ -11,7 +11,7 @@
   "`cli-headless-bash` is retired: it needs a working Git Bash, and the sandbox this harness was recorded in refuses MSYS named pipes, so *both* sides crash with a non-deterministic MSYS report. The headless path is compared without a shell by `cli-headless-basic`/`cli-headless-cjk`, and the shell contract by the agent's `bash_lc_semantics`/`bash_tool` tests; re-record this case only on a host where Git Bash runs.",
   "Normalisation additionally ignores artefacts that cannot be equal by construction: the `doctor` runtime tag (`Python ...` vs `Rust ...`), the per-build `build` fingerprint, absolute Python interpreter paths, the `git repository:` line the task context gains when the scratch dir is inside a checkout, PID/disk-size/UI-byte host metrics, `<frozen ...>` traceback line numbers, and the byte count of a crashed tool result. See tools/parity/normalize.py.",
   "`http-agent-message` waits for the turn to be observed and for the post-turn auto-title thread to settle before reading state and journal; an immediate sample was the source of its 4-vs-6 items race.",
-  "0.2.2 re-record: upstream E:/Agent/FreeHand/FreeHand-0.2.2 run under E:/Agent/FreeHand/.venv/Scripts/python.exe (Python 3.13.9); the port is the working-tree debug binary built from the 0.2.2 sync (HEAD 3565a24 plus uncommitted 0.2.2 changes).",
+  "0.2.2 re-record: upstream E:/Agent/FreeHand/FreeHand-0.2.2 run under E:/Agent/FreeHand/.venv/Scripts/python.exe (Python 3.13.9); the port is the working-tree debug binary built from the 0.2.2 sync (release commit aab8bba (built before the release commit; code equivalent)).",
   "0.2.2 keeps the 0.2.1 local-patch normalisation (FreeHand-rs page name/extra scripts, context_prompt, opencode-go credentials, CSP frame-src, random snapshot commit ids) and the crash-seed transcript wait; test_custom_context is retired upstream and replaced by test_mcp_persistent_folder/test_web_signin_notice in the symbol map."
  ],
  "runtimes": {
@@ -22,7 +22,7 @@
  "source": {
   "binary": "E:\\fh-target\\debug\\freehand.exe",
   "binary_sha256": "943f2463c40938e5fa32cb7d916070713097f4574a3b6450fd5e6a644bd803cc",
-  "git_commit": "3565a24735086136c685e3c434336614ad4cba96"
+  "git_commit": "aab8bba42d044110fd199e913c69521dbf7e7437"
  },
  "source_digest": "943f2463c40938e5fa32cb7d916070713097f4574a3b6450fd5e6a644bd803cc",
  "suites": [
