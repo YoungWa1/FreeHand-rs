@@ -1,20 +1,29 @@
 #requires -Version 7.1
 <#
 .SYNOPSIS
-    一条命令出发布：安装包 + 源码 zip + 提交/推送 + GitHub Release + 上传资产。
+    一条命令出发布：安装包 + 提交/推送 + 源码 zip（取自发布提交）+ GitHub Release + 上传资产。
 
 .DESCRIPTION
     对应 docs/28 §4 / §6 的“发布流程脚本化”。步骤：
-      1. desktop\scripts\package-exe.ps1 -ProductVersion <Version>（构建 NSIS 安装包，同步 APP_VERSION）
-      2. tools\package-source.ps1（源码 zip）
-      3. git add/commit（有变更时）、push main（重试）
-      4. GitHub REST API 建 release（tag v<Version>，target main；已存在则复用）
-      5. 上传 .exe 与 .zip 资产，打印 URL 与 SHA256
+      1. 静态门禁与测试（-SkipTests 可跳过）
+      2. desktop\scripts\package-exe.ps1 -ProductVersion <Version>（构建 NSIS 安装包，同步 APP_VERSION；
+         可选透传 -SignPfx / -SignCertThumbprint / -TimestampUrl / -RequireSigning 做 Authenticode 签名）
+      3. Assert-VersionConsistency（版本号单源一致校验）
+      4. git add/commit（有变更时）、push main（重试；-NoPush/-SkipPush 跳过）
+      5. tools\package-source.ps1 -Commit <HEAD>（源码 zip 取自已提交树，与发布提交一致）
+      6. GitHub REST API 建 release（draft；tag v<Version>，target main；已存在则拒绝）
+      7. 上传 .exe / .zip（及签名清单）资产，读回校验 size/digest，全部通过才 PATCH draft=false
 
     凭据：优先 $env:GITHUB_TOKEN；否则从 Git Credential Manager（`git credential fill`）读取。
+    更新清单签名：$env:FREEHAND_UPDATE_SIGN_KEY 指向仓库外的 ed25519 PKCS#8 PEM 私钥时生成
+    update-manifest.json + .sig（内嵌公钥 RELEASE_UPDATE_PUBKEY_HEX 不在本脚本中修改）；
+    未设置时默认拒绝发布，确需无签名发布需显式 -AllowUnsigned。
+    -ApiBase / -RepoRoot 主要用于本地 mock 测试（默认 https://api.github.com 与脚本上级目录）。
 
 .EXAMPLE
     pwsh -File tools\release.ps1 -Version 0.1.5.26 -NotesFile notes.md
+    pwsh -File tools\release.ps1 -Version 0.1.6.12 -SignPfx C:\certs\release.pfx -RequireSigning
+    pwsh -File tools\release.ps1 -Version 0.2.1 -SkipBuild -SkipTests -NoPush -AllowUnsigned -ApiBase http://127.0.0.1:8787 -Repo owner/repo -RepoRoot <tmp>
 #>
 param(
     [Parameter(Mandatory)][string]$Version,
@@ -24,15 +33,29 @@ param(
     [switch]$AllowUnsigned,
     [switch]$SkipBuild,
     [switch]$DryRun,
-    [switch]$NoPush,
-    [string]$Repo = ''
+    [Alias('SkipPush')][switch]$NoPush,
+    [string]$Repo = '',
+    # 本地 mock 测试可覆盖（默认 GitHub 公共 API）；上传仍使用 create release 响应里的 upload_url。
+    [string]$ApiBase = 'https://api.github.com',
+    # 仓库根目录（默认本脚本上一级；测试可指向临时 git 仓库）。
+    [string]$RepoRoot = '',
+    # 透传给 desktop\scripts\package-exe.ps1 的 Authenticode 签名参数。
+    [string]$SignPfx = '',
+    [string]$SignPfxPassword = '',
+    [string]$SignCertThumbprint = '',
+    [string]$TimestampUrl = '',
+    [switch]$RequireSigning
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
-$root = Split-Path $PSScriptRoot -Parent
+$scriptToolsDir = $PSScriptRoot
+$root = if ($RepoRoot) { [System.IO.Path]::GetFullPath($RepoRoot) } else { Split-Path $PSScriptRoot -Parent }
 Set-Location $root
 if ($Version -notmatch '^\d+\.\d+\.\d+(\.\d+)?$') { throw "版本号必须是三段或四段数字：$Version" }
-. (Join-Path $root 'env.ps1') -Quiet
+$repoEnv = Join-Path $root 'env.ps1'
+if (Test-Path -LiteralPath $repoEnv) { . $repoEnv -Quiet }
+if ($ApiBase -notmatch '^https?://') { throw "-ApiBase 必须是 http(s) URL：$ApiBase" }
+$apiBase = $ApiBase.TrimEnd('/')
 
 function Invoke-Checked([string]$what, [scriptblock]$block) {
     Write-Host "==> $what" -ForegroundColor Cyan
@@ -86,6 +109,51 @@ function Assert-StagedSafe {
     Write-Host ("  staged: " + ($staged -join ', ')) -ForegroundColor DarkGray
 }
 
+function Assert-SourceZipMatchesCommit {
+    # 校验源码 zip 的文件清单与指定提交的树完全一致（-SkipBuild 复用旧 zip 时也强制校验）。
+    param([string]$ZipPath, [string]$Commit)
+    if (-not (Test-Path -LiteralPath $ZipPath -PathType Leaf)) { throw "缺少源码包：$ZipPath" }
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    $zip = [System.IO.Compression.ZipFile]::OpenRead($ZipPath)
+    try {
+        $entries = @($zip.Entries | ForEach-Object { $_.FullName.Replace('\', '/') } | Where-Object { $_ -and -not $_.EndsWith('/') } | Sort-Object -Unique)
+    } finally {
+        $zip.Dispose()
+    }
+    $previousEncoding = [Console]::OutputEncoding
+    [Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)
+    try {
+        $treePaths = & git -C $root ls-tree -r -z --name-only $Commit
+        if ($LASTEXITCODE -ne 0) { throw "git ls-tree 失败：$Commit" }
+    } finally {
+        [Console]::OutputEncoding = $previousEncoding
+    }
+    $expected = @((@($treePaths) -join "`0") -split "`0" | Where-Object { $_ -ne '' } | ForEach-Object { 'freehand-rs/' + $_ } | Sort-Object -Unique)
+    $missing = @($expected | Where-Object { $entries -notcontains $_ })
+    $extra = @($entries | Where-Object { $expected -notcontains $_ })
+    $short = $Commit.Substring(0, [Math]::Min(12, $Commit.Length))
+    if ($missing.Count -gt 0 -or $extra.Count -gt 0) {
+        $msg = "源码包与提交 $short 的文件清单不一致"
+        if ($missing.Count) { $msg += "；缺少: " + (($missing | Select-Object -First 10) -join ', ') }
+        if ($extra.Count) { $msg += "；多出: " + (($extra | Select-Object -First 10) -join ', ') }
+        throw "$msg（-SkipBuild 复用的 zip 必须与当前 HEAD 一致；请去掉 -SkipBuild 重新生成）"
+    }
+    Write-Host "  source zip matches commit $short ($($expected.Count) files)" -ForegroundColor DarkGray
+}
+
+function Get-UpdateSigningState {
+    # 更新清单签名状态：unset / missing / file。私钥路径不得位于仓库工作树内。
+    param([string]$RootPath)
+    $raw = if ($env:FREEHAND_UPDATE_SIGN_KEY) { $env:FREEHAND_UPDATE_SIGN_KEY } else { '' }
+    if (-not $raw) { return @{ Mode = 'unset'; Key = '' } }
+    $full = try { [System.IO.Path]::GetFullPath($raw) } catch { $raw }
+    $rootFull = [System.IO.Path]::GetFullPath($RootPath) + [System.IO.Path]::DirectorySeparatorChar
+    if ($full.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
+        throw "FREEHAND_UPDATE_SIGN_KEY 指向仓库工作树内的私钥路径（禁止）：$full；请把私钥移到仓库外的受限目录。"
+    }
+    if (Test-Path -LiteralPath $full -PathType Leaf) { return @{ Mode = 'file'; Key = $full } }
+    return @{ Mode = 'missing'; Key = $full }
+}
 
 Assert-NoPrivateKeyInRepo
 
@@ -97,32 +165,64 @@ if ($DryRun) {
     git status --short
     Write-Host '  已 staged 的 diff 摘要：'
     git diff --cached --stat
+    $signState = Get-UpdateSigningState -RootPath $root
+    if ($signState.Mode -eq 'file') {
+        Write-Host "  更新清单签名：已启用（ed25519 PKCS#8 PEM：$($signState.Key)；将上传 update-manifest.json + update-manifest.json.sig；不改内嵌公钥 RELEASE_UPDATE_PUBKEY_HEX）" -ForegroundColor Green
+    } elseif ($signState.Mode -eq 'missing') {
+        if ($AllowUnsigned) {
+            Write-Host "  更新清单签名：FREEHAND_UPDATE_SIGN_KEY 指向的文件不存在（$($signState.Key)）；按 -AllowUnsigned 将发布不带签名清单" -ForegroundColor Yellow
+            $signState = @{ Mode = 'unset'; Key = '' }
+        } else {
+            Write-Host "  更新清单签名：FREEHAND_UPDATE_SIGN_KEY 指向的文件不存在（$($signState.Key)）；正式发布将失败（或显式 -AllowUnsigned 发布无签名清单）" -ForegroundColor Yellow
+        }
+    } else {
+        if ($AllowUnsigned) {
+            Write-Host '  更新清单签名：未设置 FREEHAND_UPDATE_SIGN_KEY；按 -AllowUnsigned 将发布不带签名清单（桌面壳回退 Release 资产 SHA-256；不改内嵌公钥）' -ForegroundColor Yellow
+        } else {
+            Write-Host '  更新清单签名：未设置 FREEHAND_UPDATE_SIGN_KEY；正式发布将拒绝（需设置仓库外的 ed25519 私钥 PEM，或显式加 -AllowUnsigned 发布无签名清单）' -ForegroundColor Yellow
+        }
+    }
+    if ($SignPfx -or $SignCertThumbprint) {
+        $which = if ($SignPfx) { "PFX=$SignPfx" } else { "证书指纹=$SignCertThumbprint" }
+        Write-Host "  Authenticode 签名：已启用（$which，时间戳 $(if ($TimestampUrl) { $TimestampUrl } else { 'http://timestamp.digicert.com' })；将签名 freehand-rs.exe / freehand-copilot-bridge.exe / freehand-desktop.exe 与最终安装包）" -ForegroundColor Green
+    } elseif ($RequireSigning) {
+        Write-Host '  Authenticode 签名：已要求 -RequireSigning 但未提供 -SignPfx / -SignCertThumbprint；正式发布将失败' -ForegroundColor Yellow
+    } else {
+        Write-Host '  Authenticode 签名：未提供证书，安装包与二进制保持未签名（SmartScreen 会提示）' -ForegroundColor Yellow
+    }
+    Write-Host "  GitHub API：$apiBase（上传使用 create release 返回的 upload_url；仓库 $Repo）"
+    Write-Host '  源码包：在 commit/push 之后由 tools\package-source.ps1 -Commit <HEAD> 生成'
     $plannedInstaller = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
     $plannedZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
-    $plannedAssets = @(@('installer', $plannedInstaller), @('source zip', $plannedZip))
-    if ($env:FREEHAND_UPDATE_SIGN_KEY) {
-        $plannedAssets += @('update-manifest.json', (Join-Path $root 'dist\update-manifest.json'))
-        $plannedAssets += @('update-manifest.json.sig', (Join-Path $root 'dist\update-manifest.json.sig'))
+    $plannedAssets = @(@('installer', $plannedInstaller))
+    $plannedAssets += @('source zip（commit 后由 HEAD 生成）', $plannedZip)
+    if ($signState.Mode -eq 'file') {
+        $plannedAssets += @('update-manifest.json（临时生成）', '')
+        $plannedAssets += @('update-manifest.json.sig（ed25519 分离签名，临时生成）', '')
     }
     Write-Host '  将上传资产：'
     foreach ($pair in $plannedAssets) {
         $label, $path = $pair
+        if (-not $path) { Write-Host "    $label"; continue }
         $size = if (Test-Path -LiteralPath $path) { "($((Get-Item -LiteralPath $path).Length) B)" } else { '(尚未生成)' }
         Write-Host "    $label  ->  $path  $size"
     }
     exit 0
 }
 
-# 1. 静态门禁 + 测试（可跳过）
-Invoke-Checked 'cargo test -p freehand-gates --test gates repository_static_checks_pass' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates repository_static_checks_pass }
-Invoke-Checked 'cargo test -p freehand-gates --test gates acceptance_gate_passes' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates acceptance_gate_passes }
-Invoke-Checked 'cargo test -p freehand-gates --test gates parity_guard_passes' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates parity_guard_passes }
+# 1. 静态门禁（可随 -SkipTests 跳过）
+if (-not $SkipTests) {
+    Invoke-Checked 'cargo test -p freehand-gates --test gates repository_static_checks_pass' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates repository_static_checks_pass }
+    Invoke-Checked 'cargo test -p freehand-gates --test gates acceptance_gate_passes' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates acceptance_gate_passes }
+    Invoke-Checked 'cargo test -p freehand-gates --test gates parity_guard_passes' { pwsh -NoProfile -File (Join-Path $root 'build.ps1') test -p freehand-gates --test gates parity_guard_passes }
+}
+
 $installer = Join-Path $root "dist\installer\FreeHand_${Version}_x64-setup.exe"
 $sourceZip = Join-Path $root "dist\freehand-rs-src-$Version.zip"
 if ($SkipBuild) {
     # Resume a run whose push/API step failed: reuse the artifacts already produced for this version.
     foreach ($p in @($installer, $sourceZip)) { if (-not (Test-Path -LiteralPath $p)) { throw "缺少已有产物：$p（去掉 -SkipBuild 重新构建）" } }
-    Write-Host '==> 跳过测试与打包，复用已有产物' -ForegroundColor Yellow
+    Write-Host '==> 跳过测试与打包，复用已有产物（随后会校验版本与源码 zip 一致性）' -ForegroundColor Yellow
 } else {
     if (-not $SkipTests) {
         # The same gates CI runs (F108): formatting, clippy, the workspace suite, the Electron+TS desktop tests and frontend tests.
@@ -132,23 +232,20 @@ if ($SkipBuild) {
         Invoke-Checked 'desktop Electron+TypeScript tests' { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\build-desktop.ps1') -TestOnly }
         Invoke-Checked 'web frontend tests' { $webTests = @(Get-ChildItem -LiteralPath (Join-Path $root 'tools\web-tests') -Filter '*.test.mjs' | Sort-Object Name | ForEach-Object { $_.FullName }); Write-Host ('web test files: ' + (($webTests | ForEach-Object { Split-Path $_ -Leaf }) -join ', ')); node --test @webTests }
     }
-    # 2. 安装包与源码包
-    Invoke-Checked "package-exe $Version" { pwsh -NoProfile -File (Join-Path $root 'desktop\scripts\package-exe.ps1') -ProductVersion $Version }
+    # 2. 安装包（可选 Authenticode 签名透传给 package-exe.ps1）
+    $packageArgs = @('-NoProfile', '-File', (Join-Path $root 'desktop\scripts\package-exe.ps1'), '-ProductVersion', $Version)
+    if ($SignPfx) { $packageArgs += @('-SignPfx', $SignPfx) }
+    if ($SignPfxPassword) { $packageArgs += @('-SignPfxPassword', $SignPfxPassword) }
+    if ($SignCertThumbprint) { $packageArgs += @('-SignCertThumbprint', $SignCertThumbprint) }
+    if ($TimestampUrl) { $packageArgs += @('-TimestampUrl', $TimestampUrl) }
+    if ($RequireSigning) { $packageArgs += '-RequireSigning' }
+    Invoke-Checked "package-exe $Version" { & pwsh @packageArgs }
     if (-not (Test-Path -LiteralPath $installer)) { throw "安装包未生成：$installer" }
-    Invoke-Checked "package-source $Version" { pwsh -NoProfile -File (Join-Path $root 'tools\package-source.ps1') -Out $sourceZip }
 }
 
 Assert-VersionConsistency
 
-$shaOf = { param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
-$exeSha = & $shaOf $installer
-$zipSha = & $shaOf $sourceZip
-$exeName = Split-Path $installer -Leaf
-$zipName = Split-Path $sourceZip -Leaf
-Write-Host "  $exeName  $((Get-Item $installer).Length) B  $exeSha"
-Write-Host "  $zipName  $((Get-Item $sourceZip).Length) B  $zipSha"
-
-# 3. 提交与推送
+# 3. 提交与推送（-NoPush / -SkipPush 跳过）
 if (-not $NoPush) {
     Invoke-Checked 'git add' { git add -A }
     Assert-StagedSafe
@@ -165,7 +262,45 @@ if (-not $NoPush) {
     if (-not $pushed) { throw 'git push 失败（GitHub 连接不稳定或凭据无效）' }
 }
 
-# 4. GitHub 凭据（env 优先，否则 GCM）
+$releaseCommitRaw = & git -C $root rev-parse --verify HEAD 2>$null
+$releaseCommitCode = $LASTEXITCODE
+$releaseCommit = ''
+if ($releaseCommitRaw) {
+    $firstCommit = if ($releaseCommitRaw -is [array]) { $releaseCommitRaw[0] } else { $releaseCommitRaw }
+    $releaseCommit = ([string]$firstCommit).Trim()
+}
+if ($releaseCommitCode -ne 0 -or -not $releaseCommit) { throw 'git rev-parse HEAD 失败' }
+
+# 4. 源码 zip：取自已提交的 HEAD（-SkipBuild 复用已有 zip 时强制校验与 HEAD 一致）
+if ($SkipBuild) {
+    $dirty = @(git -C $root status --porcelain)
+    if ($dirty.Count -gt 0) {
+        Write-Host "  [警告] 工作树有未提交改动；-SkipBuild 复用的源码 zip 仍按 HEAD $($releaseCommit.Substring(0, 12)) 校验" -ForegroundColor Yellow
+    }
+    Assert-SourceZipMatchesCommit -ZipPath $sourceZip -Commit $releaseCommit
+} else {
+    if ($NoPush) {
+        $dirty = @(git -C $root status --porcelain)
+        if ($dirty.Count -gt 0) {
+            Write-Host "  [警告] -NoPush/-SkipPush 未提交工作树改动：源码包取自当前 HEAD $($releaseCommit.Substring(0, 12))，不包含未提交改动" -ForegroundColor Yellow
+        }
+    }
+    Invoke-Checked "package-source $Version（commit $($releaseCommit.Substring(0, 12))）" {
+        pwsh -NoProfile -File (Join-Path $scriptToolsDir 'package-source.ps1') -Out $sourceZip -Commit $releaseCommit -RepoRoot $root
+    }
+    if (-not (Test-Path -LiteralPath $sourceZip)) { throw "源码包未生成：$sourceZip" }
+    Assert-SourceZipMatchesCommit -ZipPath $sourceZip -Commit $releaseCommit
+}
+
+$shaOf = { param($p) (Get-FileHash -LiteralPath $p -Algorithm SHA256).Hash.ToLowerInvariant() }
+$exeSha = & $shaOf $installer
+$zipSha = & $shaOf $sourceZip
+$exeName = Split-Path $installer -Leaf
+$zipName = Split-Path $sourceZip -Leaf
+Write-Host "  $exeName  $((Get-Item $installer).Length) B  $exeSha"
+Write-Host "  $zipName  $((Get-Item $sourceZip).Length) B  $zipSha"
+
+# 5. GitHub 凭据（env 优先，否则 GCM）
 $token = $env:GITHUB_TOKEN
 if (-not $token) {
     $lines = "protocol=https`nhost=github.com`n`n" | git credential fill 2>$null
@@ -174,7 +309,7 @@ if (-not $token) {
 }
 if (-not $token) { throw '没有 GitHub 凭据：设置 $env:GITHUB_TOKEN 或先通过 git 登录一次 GitHub' }
 if (-not $Repo) {
-    $origin = git remote get-url origin
+    $origin = git -C $root remote get-url origin 2>$null
     $Repo = if ($origin -match 'github\.com[:/]([^/]+/[^/.]+)(\.git)?$') { $Matches[1] } else { 'YoungWa1/FreeHand-rs' }
 }
 $tmp = Join-Path ([System.IO.Path]::GetTempPath()) ("freehand-release-" + [guid]::NewGuid().ToString('N'))
@@ -189,34 +324,36 @@ $headerFile = Join-Path $tmp 'auth-header.txt'
 # `update-manifest.json.sig`: a detached ed25519 signature over the manifest bytes, hex). The desktop shell verifies
 # the signature with its embedded public key before an automatic install. The private key never lives in the repo:
 # set `FREEHAND_UPDATE_SIGN_KEY` to a PKCS#8 ed25519 PEM and the signature is produced with Node's crypto.
+# The embedded public key (desktop\src\updates.ts RELEASE_UPDATE_PUBKEY_HEX) is intentionally not touched here.
+$signState = Get-UpdateSigningState -RootPath $root
 $manifestPath = Join-Path $tmp 'update-manifest.json'
 $manifestSigPath = Join-Path $tmp 'update-manifest.json.sig'
 $manifest = [ordered]@{ version = $Version; assets = @([ordered]@{ name = $exeName; sha256 = $exeSha }) }
 [System.IO.File]::WriteAllText($manifestPath, ($manifest | ConvertTo-Json -Depth 5), $utf8)
-$signKey = if ($env:FREEHAND_UPDATE_SIGN_KEY) { $env:FREEHAND_UPDATE_SIGN_KEY } else { '' }
-if ($signKey -and (Test-Path -LiteralPath $signKey)) {
-    $signFull = [System.IO.Path]::GetFullPath($signKey)
-    $rootFull = [System.IO.Path]::GetFullPath($root) + [System.IO.Path]::DirectorySeparatorChar
-    if ($signFull.StartsWith($rootFull, [System.StringComparison]::OrdinalIgnoreCase)) {
-        throw "FREEHAND_UPDATE_SIGN_KEY 指向仓库工作树内的私钥路径（禁止）：$signFull；请把私钥移到仓库外的受限目录。"
-    }
-}
 $signed = $false
-if ($signKey -and (Test-Path -LiteralPath $signKey)) {
+if ($signState.Mode -eq 'file') {
     # `node -e <script> <arg1> <arg2>` exposes the user arguments at argv[1]/argv[2] (argv[0] is the node binary;
     # there is no script filename). Reading argv[2]/argv[3] tried to parse the manifest as a private key and made
     # every signed release fail with ERR_OSSL_UNSUPPORTED before the GitHub API was called.
+    $signKeyPath = $signState.Key
     $signScript = 'const c=require("crypto"),f=require("fs");const k=c.createPrivateKey(f.readFileSync(process.argv[1],"utf8"));const d=f.readFileSync(process.argv[2]);process.stdout.write(c.sign(null,d,k).toString("hex"));'
-    $sigHex = (& node -e $signScript $signKey $manifestPath | Out-String).Trim()
+    $sigHex = (& node -e $signScript $signKeyPath $manifestPath | Out-String).Trim()
     if ($LASTEXITCODE -ne 0 -or $sigHex.Length -ne 128) { throw "签名 update-manifest.json 失败（node exit $LASTEXITCODE, sig=$($sigHex.Length) hex）" }
     [System.IO.File]::WriteAllText($manifestSigPath, $sigHex, $utf8)
     $signed = $true
-    Write-Host "  update-manifest.json signed (ed25519, $($sigHex.Length) hex)" -ForegroundColor Green
+    Write-Host "  update-manifest.json signed (ed25519, $($sigHex.Length) hex; key $signKeyPath)" -ForegroundColor Green
 } else {
     if (-not $AllowUnsigned) {
+        if ($signState.Mode -eq 'missing') {
+            throw "FREEHAND_UPDATE_SIGN_KEY 指向的私钥文件不存在：$($signState.Key)；确需无签名发布请显式加 -AllowUnsigned。"
+        }
         throw '未设置 FREEHAND_UPDATE_SIGN_KEY（ed25519 私钥 PKCS#8 PEM）：默认拒绝发布无签名清单；确需发布请显式加 -AllowUnsigned。'
     }
-    Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY：按 -AllowUnsigned 发布不带签名清单：桌面壳不会自动下载/安装无签名更新，只在用户手动检查更新并确认“安装未签名更新”后，按 Release 资产 SHA-256 校验并安装（界面显著标注未签名）。' -ForegroundColor Yellow
+    if ($signState.Mode -eq 'missing') {
+        Write-Host "  [警告] FREEHAND_UPDATE_SIGN_KEY 指向的私钥文件不存在（$($signState.Key)）：按 -AllowUnsigned 发布不带签名清单：桌面壳不会自动下载/安装无签名更新，只在用户手动检查更新并确认“安装未签名更新”后，按 Release 资产 SHA-256 校验并安装（界面显著标注未签名）。" -ForegroundColor Yellow
+    } else {
+        Write-Host '  [警告] 未设置 FREEHAND_UPDATE_SIGN_KEY：按 -AllowUnsigned 发布不带签名清单：桌面壳不会自动下载/安装无签名更新，只在用户手动检查更新并确认“安装未签名更新”后，按 Release 资产 SHA-256 校验并安装（界面显著标注未签名）。' -ForegroundColor Yellow
+    }
 }
 
 function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [string]$uploadFile = '', [switch]$AllowNotFound) {
@@ -235,14 +372,15 @@ function Invoke-Api([string]$method, [string]$url, [string]$bodyFile = '', [stri
     if (-not [int]::TryParse($statusText, [ref]$status)) { throw "GitHub API 状态码无法解析：$statusText" }
     $body = $raw.Substring(0, $index).TrimEnd("`r", "`n")
     if ($status -lt 200 -or $status -ge 300) {
-        if ($AllowNotFound -and $status -eq 404) { return $body }
+        # 404 仅用于“按 tag 查已有 release”的探测，返回 $null 而不是 404 响应体（GitHub 的 404 body 非空）。
+        if ($AllowNotFound -and $status -eq 404) { return $null }
         throw "GitHub API $method $url 失败：HTTP $status $body"
     }
     return $body
 }
 
 try {
-    $commit = (git rev-parse --short HEAD).Trim()
+    $commit = (git -C $root rev-parse --short HEAD).Trim()
     $notes = if ($NotesFile -and (Test-Path -LiteralPath $NotesFile)) { Get-Content -LiteralPath $NotesFile -Raw } else { "变更见提交 $commit。" }
     $body = @"
 ## FreeHand $Version
@@ -265,14 +403,16 @@ $notes
     $jsonFile = Join-Path $tmp 'release.json'
     [System.IO.File]::WriteAllText($jsonFile, ($payload | ConvertTo-Json -Depth 5), $utf8)
 
-    $existing = Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/tags/v$Version" -AllowNotFound
+    $existing = Invoke-Api 'GET' "$apiBase/repos/$Repo/releases/tags/v$Version" -AllowNotFound
     if ($existing -and $existing.Trim()) {
         throw "GitHub Release v$Version 已存在：已发布版本不可覆盖（R4-07）；请提升版本号"
     }
-    $created = Invoke-Api 'POST' "https://api.github.com/repos/$Repo/releases" $jsonFile
+    $created = Invoke-Api 'POST' "$apiBase/repos/$Repo/releases" $jsonFile
     $release = $created | ConvertFrom-Json
     if (-not $release.id) { throw "创建 release 失败：$created" }
+    if (-not $release.upload_url) { throw "创建 release 响应缺少 upload_url：$created" }
     Write-Host "==> Release: $($release.html_url)" -ForegroundColor Green
+    $uploadBaseUrl = ([string]$release.upload_url) -replace '\{[^}]*\}\s*$', ''
 
     $uploads = @(@($exeName, $installer), @($zipName, $sourceZip))
     if ($signed) {
@@ -282,12 +422,14 @@ $notes
         $name, $file = $pair
         # R4-07: a fresh draft release has no assets; an existing asset of the same name is a conflict, never a
         # replacement (no DELETE-and-reupload).
-        $uploaded = Invoke-Api 'POST' "https://uploads.github.com/repos/$Repo/releases/$($release.id)/assets?name=$name" '' $file
+        $sep = if ($uploadBaseUrl.Contains('?')) { '&' } else { '?' }
+        $uploadUrl = $uploadBaseUrl + $sep + 'name=' + [uri]::EscapeDataString($name)
+        $uploaded = Invoke-Api 'POST' $uploadUrl '' $file
         $asset = $uploaded | ConvertFrom-Json
         if (-not $asset.id) { throw "上传失败 $name：$uploaded" }
         $local = Get-Item -LiteralPath $file
         $localSha = & $shaOf $file
-        $remote = (Invoke-Api 'GET' "https://api.github.com/repos/$Repo/releases/assets/$($asset.id)") | ConvertFrom-Json
+        $remote = (Invoke-Api 'GET' "$apiBase/repos/$Repo/releases/assets/$($asset.id)") | ConvertFrom-Json
         if ([int64]$remote.size -ne [int64]$local.Length) { throw "上传后大小不一致 $name：本地 $($local.Length) B / 远端 $($remote.size) B" }
         if ($remote.digest -and ($remote.digest -ne "sha256:$localSha")) { throw "上传后 SHA256 不一致 $name：本地 $localSha / 远端 $($remote.digest)" }
         Write-Host "  uploaded $name ($($remote.size) B, sha256 verified)"
@@ -295,7 +437,7 @@ $notes
     # R4-07: publish only after every asset is uploaded and verified; a failed run leaves a draft, not a half release.
     $publishFile = Join-Path $tmp 'publish.json'
     [System.IO.File]::WriteAllText($publishFile, '{ "draft": false }', $utf8)
-    $release = (Invoke-Api 'PATCH' "https://api.github.com/repos/$Repo/releases/$($release.id)" $publishFile) | ConvertFrom-Json
+    $release = (Invoke-Api 'PATCH' "$apiBase/repos/$Repo/releases/$($release.id)" $publishFile) | ConvertFrom-Json
     Write-Host "==> published v${Version}: $($release.html_url)" -ForegroundColor Green
 } finally {
     Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue

@@ -1,0 +1,96 @@
+name: perf
+
+on:
+  schedule:
+    - cron: "23 3 * * 1"
+  workflow_dispatch:
+    inputs:
+      max_regression_pct:
+        description: "Fail when a measured p50 grows more than this percentage"
+        required: false
+        default: "25"
+        type: string
+      baseline_run_id:
+        description: "Optional successful perf run ID to download as the baseline (default: latest on this branch)"
+        required: false
+        default: ""
+        type: string
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  perf:
+    # Scheduled/manual only: release profiling is evidence, not a pull-request blocker. The first green run on a branch
+    # bootstraps the baseline; later runs download the newest successful `perf-result` artifact and compare p50 values.
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+
+      - name: download previous baseline
+        id: baseline
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REQUESTED_RUN_ID: ${{ inputs.baseline_run_id }}
+        run: |
+          set -euo pipefail
+          mkdir -p benchmarks/baseline
+          run_id="${REQUESTED_RUN_ID:-}"
+          if [ -z "$run_id" ]; then
+            run_id=$(gh run list --workflow perf.yml --status success --branch "$GITHUB_REF_NAME" \
+              --limit 20 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
+          fi
+          path=""
+          if [ -n "$run_id" ] && [ "$run_id" != "$GITHUB_RUN_ID" ]; then
+            if gh run download "$run_id" --name perf-result --dir benchmarks/baseline; then
+              path=$(find benchmarks/baseline -type f -name '*.json' -print -quit)
+            else
+              echo "::warning::baseline artifact from run $run_id was not downloadable; bootstrapping a new baseline"
+              rm -rf benchmarks/baseline
+              mkdir -p benchmarks/baseline
+            fi
+          fi
+          echo "path=$path" >> "$GITHUB_OUTPUT"
+          if [ -n "$path" ]; then echo "baseline: run $run_id -> $path"; else echo "baseline: none (this run bootstraps it)"; fi
+
+      - name: build release runtime
+        run: cargo build --release --locked -p freehand-extras --bin freehand-rs
+
+      - name: run offline performance suite
+        shell: bash
+        env:
+          MAX_REGRESSION_PCT: ${{ inputs.max_regression_pct || '25' }}
+          BASELINE_PATH: ${{ steps.baseline.outputs.path }}
+        run: |
+          set -euo pipefail
+          args=(
+            --bin target/release/freehand-rs
+            --samples 5
+            --warmup 2
+            --messages 2000
+            --label "GitHub Actions ${RUNNER_OS}/${RUNNER_ARCH} ${GITHUB_SHA:0:12}"
+            --json benchmarks/results/perf.json
+          )
+          if [ -n "$BASELINE_PATH" ]; then
+            args+=(--baseline "$BASELINE_PATH" --max-regression-pct "$MAX_REGRESSION_PCT")
+          fi
+          node tools/perf/perf-suite.mjs "${args[@]}"
+
+      - name: upload performance record
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: perf-result
+          path: benchmarks/results/perf.json
+          if-no-files-found: ignore
+          retention-days: 90

@@ -25,8 +25,41 @@ fn parity_guard_passes() {
 
 #[test]
 fn acceptance_gate_passes() {
-    let code = acceptance::run(&repo_root(), &["--strict".to_string()]);
+    let out = std::env::temp_dir().join(format!("fh-acceptance-gate-{}.json", std::process::id()));
+    let _ = std::fs::remove_file(&out);
+    let code = acceptance::run(
+        &repo_root(),
+        &[
+            "--strict".to_string(),
+            "--json".to_string(),
+            "--out".to_string(),
+            out.display().to_string(),
+        ],
+    );
     assert_eq!(code, 0, "acceptance gate reported auto-fail or a modelling mismatch");
+    let report: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&out).expect("acceptance report written"))
+            .expect("valid JSON report");
+    let summary = &report["summary"];
+    assert_eq!(summary["auto-fail"], 0, "gate must not report auto-fail: {report}");
+    assert_eq!(
+        summary["existence"], 0,
+        "existence is no longer a passing strength: {report}"
+    );
+    assert_eq!(
+        summary["unknown"], 0,
+        "no criterion may fall through to unknown: {report}"
+    );
+    assert!(
+        summary["auto-pass"].as_u64().unwrap_or(0) >= 46,
+        "auto-pass count regressed below the previous 46 static/runtime checks: {report}"
+    );
+    assert_eq!(
+        report["strict_all_blocked"].as_bool(),
+        Some(summary["manual"].as_u64().unwrap_or(0) > 0),
+        "strict-all blocks exactly on manual when existence/unknown/auto-fail are zero"
+    );
+    let _ = std::fs::remove_file(&out);
 }
 
 /// IT-5 负例自测：门禁不是恒真——空树（没有 README/docs/manifest/语料）必须报问题或非零退出。
@@ -49,6 +82,11 @@ fn gates_fail_on_an_empty_tree() {
         acceptance::run(&empty, &["--strict".to_string()]),
         0,
         "acceptance gate must fail on an empty tree"
+    );
+    assert_ne!(
+        acceptance::run(&empty, &["--strict-all".to_string()]),
+        0,
+        "acceptance --strict-all must fail on an empty tree"
     );
     let _ = std::fs::remove_dir_all(&empty);
 }

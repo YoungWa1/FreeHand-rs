@@ -33,12 +33,19 @@ pub(super) fn m6_anchor_gaps(text: &str, name: &str) -> (Vec<String>, String) {
     }
 }
 
-pub(super) fn m6_verdict(gaps: Vec<String>, evidence: String) -> Outcome {
+pub(super) fn m6_verdict(cid: &str, repo: &mut Repo, name: &str, gaps: Vec<String>, evidence: String) -> Outcome {
     if !gaps.is_empty() {
-        bad(gaps.join("；"), "existence")
-    } else {
-        ok(evidence, "existence")
+        return bad(gaps.join("；"), "static");
     }
+    let names = [name];
+    let run = repo
+        .runner
+        .cargo("freehand-server", CargoTarget::Test("sse_timing"), &names);
+    combine_runs(
+        cid,
+        &format!("{evidence}；sse_timing 真实 SSE 运行时测试"),
+        vec![RunPart { run, names: &names }],
+    )
 }
 
 pub(super) fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
@@ -84,7 +91,7 @@ pub(super) fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
                     ],
                 ));
             }
-            m6_verdict(gaps, format!("hello 帧结构由 sse.rs 的 `json!` 字面量给出（state/resumed/seq 四键）；`tests/sse_timing.rs::{name}` 断言键集合恰好四键、首帧先于任何 `: ping`，并用 10 秒心跳 + 2 秒上界证明首帧来自 `stream::iter` 首元素而非定时器"))
+            m6_verdict(&format!("A-M6-{which}"), repo, name, gaps, format!("hello 帧结构由 sse.rs 的 `json!` 字面量给出（state/resumed/seq 四键）；`tests/sse_timing.rs::{name}` 断言键集合恰好四键、首帧先于任何 `: ping`，并用 10 秒心跳 + 2 秒上界证明首帧来自 `stream::iter` 首元素而非定时器"))
         }
         "03" => {
             let name = "heartbeat_comments_do_not_replace_or_reorder_events";
@@ -113,7 +120,7 @@ pub(super) fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
                     ],
                 ));
             }
-            m6_verdict(gaps, format!("sse.rs 用 `KeepAlive::new().interval(ping).text(\"ping\")`，默认 `ping = 15s`；`tests/sse_timing.rs::{name}` 注入 50ms 心跳，400ms 窗口内断言 `: ping` 注释至少 4 次、心跳块无 `data:` 行，且其后 emit 的事件完整按 seq 到达"))
+            m6_verdict(&format!("A-M6-{which}"), repo, name, gaps, format!("sse.rs 用 `KeepAlive::new().interval(ping).text(\"ping\")`，默认 `ping = 15s`；`tests/sse_timing.rs::{name}` 注入 50ms 心跳，400ms 窗口内断言 `: ping` 注释至少 4 次、心跳块无 `data:` 行，且其后 emit 的事件完整按 seq 到达"))
         }
         "04" => {
             let name = "reconnect_after_a_drop_replays_everything_without_gap_or_repeat";
@@ -150,7 +157,7 @@ pub(super) fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
                     ],
                 ));
             }
-            m6_verdict(gaps, format!("sse.rs 的 `replay_after` 覆盖 `>seq` / `==seq` / 窗口缺口三个边界，且 `subscribe` 在同一把锁内先取 `missed` 再登记 listener；路由的 `after_from` 让 `Last-Event-ID` 优先于 `?after=`；`tests/sse_timing.rs::{name}` 用事件序号断言补发恰为 4..=7、随后 live 的 8 接上"))
+            m6_verdict(&format!("A-M6-{which}"), repo, name, gaps, format!("sse.rs 的 `replay_after` 覆盖 `>seq` / `==seq` / 窗口缺口三个边界，且 `subscribe` 在同一把锁内先取 `missed` 再登记 listener；路由的 `after_from` 让 `Last-Event-ID` 优先于 `?after=`；`tests/sse_timing.rs::{name}` 用事件序号断言补发恰为 4..=7、随后 live 的 8 接上"))
         }
         "05" => {
             let name = "eight_clients_reconnecting_see_one_gapless_sequence";
@@ -175,8 +182,8 @@ pub(super) fn check_m6_sse(repo: &mut Repo, which: &str) -> Outcome {
                     ],
                 ));
             }
-            m6_verdict(gaps, format!("`ConnectionGuard` 在流 drop 时 `unsubscribe`；`tests/sse_timing.rs::{name}` 在 multi_thread 运行时上开 8 个客户端各重连 5 轮，每轮断言补发恰为 `last+1..=hello.seq`，最后从 0 全量重放断言序列恰为 1..=60，并断言 listener 数回到基线"))
+            m6_verdict(&format!("A-M6-{which}"), repo, name, gaps, format!("`ConnectionGuard` 在流 drop 时 `unsubscribe`；`tests/sse_timing.rs::{name}` 在 multi_thread 运行时上开 8 个客户端各重连 5 轮，每轮断言补发恰为 `last+1..=hello.seq`，最后从 0 全量重放断言序列恰为 1..=60，并断言 listener 数回到基线"))
         }
-        other => bad(format!("未知的 M6 SSE 判据：{other}"), "existence"),
+        other => bad(format!("未知的 M6 SSE 判据：{other}"), "static"),
     }
 }

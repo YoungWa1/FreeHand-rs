@@ -159,7 +159,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 2026-12-24 迭代实跑（Windows，Medium 工具链，清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH`）：`cargo test --workspace --no-fail-fast` **2,047 passed / 0 failed / 0 ignored（142 个测试结果集）**；gates 4/4；桌面壳 `npm test --prefix desktop` **45/45**；前端 **25/25**；静态 `#[test]` 计数 2,030。
 2026-12-27 上游 0.2.0 同步（`docs/18` L-124、台账 `docs/07` 333）后全量 `cargo test --workspace --no-fail-fast`（`-j 4`）实跑 **2,277 passed / 0 failed / 0 ignored（150 个测试结果集）**；静态 `#[test]` 2,149（不含 `freehand-gates` 的 11 个开发者工具测试；下列分 crate 含 gates 合计 2,160；2026-12-29 清理 104 项）；`freehand-agent` 279、`freehand-cli` 312、`freehand-core` 177、`freehand-extras` 46、`freehand-gates` 11、`freehand-providers` 324、`freehand-routing` 17、`freehand-server` 390、`freehand-session` 93、`freehand-tui` 257、`freehand-workbench` 254。
 静态 `#[test]` 计数沿革：**2,019**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）→ 2,030；2026-12-25 F1–F5 回归 +17 → 2,047；2026-12-27 审查修复 +28 + `restrict_once` 回归 1 → 2,076；2026-12-27 上游 0.2.0 同步 +177 → **2,253**；2026-12-29 清理 104 项 → **2,149**（口径同 README：不含 `freehand-gates` 的 11 个开发者工具测试；含 gates 全树 2,160）。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
-2026-12-30 上游 0.2.1 同步（`docs/18` L-129、台账 `docs/07` 346）后静态 `#[test]` 计数以 README 当前状态为准（不含 `freehand-gates` 的 7 个开发者工具测试、含 gates 全树 2,317；分 crate 明细由 `cargo run -p freehand-gates -- check` 输出）；2026-12-30 已用 0.2.1 源码重建并发布 v0.2.1（无签名清单）。独立复测（第四轮审查，2026-12-30）：全量 `cargo test --workspace --no-fail-fast` **2,335 passed / 0 failed / 0 ignored（145 个结果集）**、桌面 **49/49**、前端 **25/25**、fmt/clippy 与三门禁通过；静态 `#[test]` 中 gates 自身 7 个（`crates/freehand-gates/src/check.rs` 3 + `tests/gates.rs` 4），含 gates 2,317。
+2026-12-30 上游 0.2.1 同步（`docs/18` L-129、台账 `docs/07` 346）后静态 `#[test]` 计数以 README 当前状态为准（不含 `freehand-gates` 的 18 个开发者工具测试、含 gates 全树 2,328；分 crate 明细由 `cargo run -p freehand-gates -- check` 输出）；2026-12-30 已用 0.2.1 源码重建并发布 v0.2.1（无签名清单）。2026-12-30 全量修复后：验收机械化（90 auto-pass static 19/runtime 71 + 29 manual + 0 existence + `--strict-all`）、macOS 全量测试/Windows 平台验收/Linux musl 冒烟/性能工作流、发布脚本可选 Authenticode 签名与 commit 后源码包、`release-tests` mock 13/13；全量 `cargo test --workspace --no-fail-fast` **2,349 passed / 0 failed / 0 ignored（145 个结果集）**、桌面 49/49、前端 25/25、fmt/clippy 与三门禁通过；静态 `#[test]` 中 gates 自身 18 个（lib 14 + tests/gates.rs 4），含 gates 2,328。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
@@ -222,7 +222,7 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 > 判定、汇总与退出码一致；`A-M0-02` 在 freehand-gates 里做 `UPSTREAM.lock` 与上游指纹比对（static，一致即 auto-pass），
 > 夹具生成器 `gen_fixtures.py` 已归档（`docs/18` L-87）；`cargo test -p freehand-gates --test gates repository_static_checks_pass` 覆盖原 `selfcheck.py` 的全部 16 项检查。
 
-119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-30 上游 0.2.1 同步及 parity 重录后实跑：**46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（2026-12-27 把 21 条 existence 升级为真实进程实判：`checks_exec.rs` 起真实 `freehand` 跑 CLI / headless / web 并断言字节与计数，清单见 `docs/11` §8.1；`A-M9-06` 已由 0.2.1 parity 报告 `parity-0.2.1-2026-12-30.json` 实判 auto-pass）；2026-12-24 IT-5 起 existence 档只核对测试/夹具存在，**不再计入 auto-pass**，真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
+119 条验收矩阵（auto / manual / unknown）：`A-M*` 里程碑判据。2026-12-30 全量修复后实跑：**90 auto-pass（实判：static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（`A-M9-06` 由 `parity-0.2.1-2026-12-30.json` 实判 auto-pass）；`--strict-all` 对 29 条需交互式桌面/安装器的 manual 返回失败。门禁运行时调用真实 `cargo test`/`node --test` 子进程并校验 7 组 122 个 golden 哈希；`existence` 不再作为通过档。任何 auto-fail 都会 `strict: FAIL`。
 
 **可选依赖跳过（allow-list，2026-12-24；2026-12-27 增补）**：`skip_without_dependency` 只允许以下环境缺失项：桌面壳未打包产物（`four_entry_smoke` 的窗口/桌面项）、**自动化/CI 会话里 Electron 启动即中止 `0x80000003`（无可用 window station，`four_entry_smoke::electron_cannot_open_a_window` 只认这一个退出码，其它退出码仍是失败；`FREEHAND_REQUIRE_DEPS=1` 时照常失败）**、剪贴板/取图、Copilot 真机运行时（`FREEHAND_COPILOT_PYTHON`/官方 CLI 缺失）、上游 checkout 相关项（`A-M9-06` 的 parity 报告由已录报告承担）。2026-12-27 起全量 workspace 测试在本机为 **0 failed**（该桌面冒烟打印 `SKIP ...` 后通过）。CI 的 `test` 步骤输出 `SKIP count` 并写入 step summary；新增跳过项必须在台账说明。
 是否**存在**，不等于跑过；真正的回归仍以 `cargo test` 为准。任何 auto-fail 都会 `strict: FAIL`。
@@ -302,18 +302,22 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15 -SkipBuild -
 | `-ProductVersion x.y.z[.w]` | 产品版本（三段或四段），写入 `freehandProductVersion` 与 `APP_VERSION` |
 | `-Bump` | 递增三段 semver（默认保持） |
 | `-UpdatePubkey <hex>` | 写入 `RELEASE_UPDATE_PUBKEY_HEX`（发布用 ed25519 公钥） |
+| `-SignPfx <file>` / `-SignPfxPassword <pwd>`（或 `FREEHAND_SIGN_PFX_PASSWORD`） | 用 PFX 做 Authenticode 签名（`signtool /fd sha256 /tr <TimestampUrl> /td sha256 /f <pfx>`）；密码不写入文件 |
+| `-SignCertThumbprint <hex>` | 用当前用户证书存储中的证书指纹签名（`signtool /sha1`）；与 `-SignPfx` 二选一 |
+| `-TimestampUrl <url>` | RFC3161 时间戳（默认 `http://timestamp.digicert.com`） |
+| `-RequireSigning` | 无证书/找不到 signtool 时失败（不再输出无签名包） |
 | `-SkipBackendBuild` | 不重新 `cargo build --release -p freehand-extras`，用 `%CARGO_TARGET_DIR%\release` |
 | `-SkipBuild` | 不重新编译 Electron 解包应用（复用 `desktop\dist-app\win-unpacked`） |
 | `-SkipGates` | 跳过发布门禁（fmt / clippy / workspace 测试 / 前端测试 / 桌面测试）；`tools/release.ps1` 已先跑门禁，打包时传它 |
 | `-SkipNpmInstall` | `desktop\node_modules` 已存在时不自动 `npm ci` |
-| `-DryRun` | 只算版本，不写文件不打包 |
+| `-DryRun` | 只算版本，不写文件不打包（同时输出签名/无签名状态） |
 | `-OutputDir` | 归档目录，默认 `dist\installer` |
 
 脚本步骤：读版本 → 编译统一运行时 `freehand-rs.exe`（cargo workspace，含 `freehand-copilot-bridge.exe`）→
 `npm run build`（`tsc`）→ `electron-builder --win dir --x64` 产出 `desktop\dist-app\win-unpacked\` →
 把 `freehand-rs.exe`、`freehand-copilot-bridge.exe`、`crates\freehand-server\web\` 复制进 `win-unpacked` 并同步一份到
 `%CARGO_TARGET_DIR%\electron-app\win-unpacked`（Medium 目录，Low 树里 Electron 不能直接启动）→
-暂存 `desktop\dist-app\stage\electron\` → `makensis` 编译 `desktop\installer.nsi` → 归档 + 写 `version.json`。
+暂存 `desktop\dist-app\stage\electron\` →（可选 Authenticode：先签 stage 内 `freehand-rs.exe`/`freehand-copilot-bridge.exe`/`freehand-desktop.exe`）→ `makensis` 编译 `desktop\installer.nsi` →（可选签最终安装包）→ 签后计算 SHA256/bytes 写 `version.json`。`tools/release.ps1` 透传 `-SignPfx/-SignPfxPassword/-SignCertThumbprint/-TimestampUrl/-RequireSigning`；未提供证书时保持无签名并打印警告，`-RequireSigning` 则失败。
 
 ### 6.3 `makensis` 路径与 NSIS 脚本
 
@@ -325,9 +329,9 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15 -SkipBuild -
   （`version / code_version / product / bundle / file / bytes / sha256 / built_at / source`）。
 - 安装器升级：静默安装与“直接覆盖安装”都会先 `KillProcessesUnder $INSTDIR`（结束该安装目录下的 Electron/运行时进程），
   再覆盖文件；旧品牌（`FreeHand`）与旧的每用户安装（`%LOCALAPPDATA%\FreeHand`）先清理/卸载。
-- 二进制目前**没有代码签名证书**（electron-builder 输出 `no code signing certificate configured, signing is skipped`）：
-  安装包与其中的 `.exe` **未做 Authenticode 签名**，发布脚本里也**没有**签名步骤（按用户要求不做代码签名、不买证书）。
-  首次运行 Windows 会弹 SmartScreen（「Windows 已保护你的电脑」），点「更多信息 → 仍要运行」才能继续。
+- 二进制目前默认**没有代码签名证书**（electron-builder 输出 `no code signing certificate configured, signing is skipped`）：
+  未提供 `-SignPfx`/`-SignCertThumbprint` 时安装包与 `.exe` **未做 Authenticode 签名**，首次运行 Windows 会弹 SmartScreen。
+  提供证书参数后 `package-exe.ps1` 用 `signtool` 签 stage 内三个 exe 与最终 NSIS 包（签后才算 `version.json` 的 SHA/bytes）；`-RequireSigning` 保证不会静默产出未签名包。
   **安装前请核对 SHA256**：`Get-FileHash -Algorithm SHA256 dist\installer\FreeHand_<产品版本>_x64-setup.exe`（或 `certutil -hashfile <文件> SHA256`）
   的结果必须等于 Release 页与 `dist\installer\version.json` 的 `sha256` 字段；不一致就不要安装。
 
@@ -421,8 +425,11 @@ pwsh -File desktop\scripts\build-desktop.ps1 -SkipBackendBuild
 | `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --no-fail-fast` |
 | `gates` | ubuntu-latest | `cargo test -p freehand-gates --test gates repository_static_checks_pass`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo test -p freehand-gates --test gates acceptance_gate_passes`；`cargo test -p freehand-gates --test gates parity_guard_passes` |
 | `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`（前端 i18n 与状态回归测试） |
-| `windows` | windows-latest | `cargo test --workspace --no-fail-fast`（Windows 专属路径/进程树测试） |
-| `desktop` | windows-latest | Node 24：`npm ci --no-audit --no-fund`；`npm test`（tsc 严格类型检查 + Node 测试 45 项）；`npx electron-builder --win dir --x64` |
+| `windows` | windows-latest | `cargo test --workspace --no-fail-fast`（Windows 专属路径/进程树测试）；新增 Windows 平台验收 job（CLI/运行时、`acceptance_gate_passes`、`unified_runtime`、`FREEHAND_REQUIRE_DEPS=1` 的 `windows_process_tree`、安装器 `-DryRun`） |
+| `desktop` | windows-latest | Node 24：`npm ci --no-audit --no-fund`；`npm test`（tsc 严格类型检查 + Node 测试 49 项）；`npx electron-builder --win dir --x64`；完整 Electron+NSIS 打包为 `workflow_dispatch` 手动 job |
+| `macos` | macos-latest | 从仅 `cargo check` 升级为 `cargo test --workspace --no-fail-fast`（输出 SKIP 计数） |
+| `perf`（`.github/workflows/perf.yml`） | ubuntu-latest 定时/手动 | `tools/perf/perf-suite.mjs` 基准（CLI 冷/暖、web 启动、2,000 条长会话读写/导出、RSS；p50/p95，基线回归阈值为退出码 3），上传 90 天 artifact |
+| `linux-release.yml` | ubuntu | musl 发布前增加解包 `--version`、包内容、真实 `web --background`、Bearer `/api/ping` 与关闭冒烟 |
 
 注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；
 CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）。

@@ -49,6 +49,32 @@ jobs:
           tar -C dist -czf "dist/$name.tar.gz" "$name"
           (cd dist && sha256sum "$name.tar.gz" > "$name.tar.gz.sha256")
           ls -l dist
+      - name: package smoke
+        run: |
+          set -euo pipefail
+          stage=dist/freehand-rs-linux-x86_64
+          smoke_root=$(mktemp -d)
+          cleanup() {
+            if [ -f "$smoke_root/home/web.json" ]; then
+              pid=$(sed -n 's/.*"pid"[[:space:]]*:[[:space:]]*\([0-9][0-9]*\).*/\1/p' "$smoke_root/home/web.json" | head -n 1)
+              if [ -n "$pid" ]; then kill "$pid" 2>/dev/null || true; fi
+            fi
+            rm -rf "$smoke_root"
+          }
+          trap cleanup EXIT INT TERM
+          "$stage/freehand-rs" --version
+          test -x "$stage/freehand-copilot-bridge"
+          test -s "$stage/web/index.html"
+          test -x "$stage/scripts/install.sh"
+          tar -tzf dist/freehand-rs-linux-x86_64.tar.gz | grep -q 'freehand-rs-linux-x86_64/freehand-rs$'
+          output=$(cd "$stage" && FREEHAND_HOME="$smoke_root/home" ./freehand-rs web --background --json)
+          port=$(printf '%s' "$output" | sed -n 's/.*127\.0\.0\.1:\([0-9][0-9]*\).*/\1/p')
+          token=$(printf '%s' "$output" | sed -n 's/.*token=\([^"&]*\).*/\1/p')
+          test -n "$port"
+          test -n "$token"
+          curl -fsS -H "Authorization: Bearer $token" "http://127.0.0.1:$port/api/ping" >/dev/null
+          curl -fsS -X POST -H "Authorization: Bearer $token" -H "Origin: http://127.0.0.1:$port" \
+            -H "Content-Type: application/json" -d '{}' "http://127.0.0.1:$port/api/shutdown" >/dev/null
       - name: upload artifact
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:

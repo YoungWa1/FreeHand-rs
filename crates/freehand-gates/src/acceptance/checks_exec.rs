@@ -11,7 +11,8 @@
 //! * `exec_web`：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实 SSE 端点读 `hello` 首帧。
 //!
 //! 边界（不硬凑）：找不到 `freehand` 二进制、或起不了回环端口时记 `manual` 并写明理由，不谎报 auto-pass；
-//! 需要 GUI / 真实窗口 / 安装器 / 真实模型 API 的判据仍然留在 `existence` 档（清单见 `docs/11` §8.1）。
+//! 其余原先的 `existence` 档判据已改为在 `verified.rs`/`verified_ui.rs`/`m2.rs`/`m3.rs`/`m6.rs`/`m9.rs`
+//! 里实跑仓库测试或真实库函数；需要 GUI 窗口/系统对话框/安装包的条目明确记 `manual` 并写清所需环境。
 
 use super::*;
 

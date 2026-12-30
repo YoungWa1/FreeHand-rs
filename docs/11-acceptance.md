@@ -334,9 +334,9 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-30 上游 0.2.1 同步及 parity 重录后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **46 auto-pass（实判）/ 73 existence 待人工 / 0 auto-fail / 0 manual / 0 unknown**（合计 **119 条判据**，这是唯一有效的验收总数口径），`strict: PASS`。`parity/reports/parity-0.2.1-2026-12-30.json` 用 0.2.1 上游重录 124 条（0 fail / 0 drift），`A-M9-06` 恢复 auto-pass（见 `docs/17`、`parity/reports/README.md`）。2026-12-24 IT-5 起 `existence` 档（只核对测试/夹具存在与关键断言）单独列出，**不再计入 auto-pass**；46 条实判的构成见下方 §8.1。2026-12-22 起原先 43 条 manual 判据全部机械化：P0-SH / P0-IPC / P0-DR / P0-PK / P0-FE（桌面壳、IPC、拖拽、打包与更新、前端）、`A-M5-01..05` / `A-M5-07`、`A-M7-01..05` 在 `crates/freehand-gates/src/acceptance.rs` 中逐一有检查器，锚定仓库内真实测试与脚本（`desktop/src/*.ts`、`desktop/test/*.test.mjs`、`desktop/scripts/package-exe.ps1`、`four_entry_smoke.rs`、`web_command.rs`、`freehand-tui/tests/*`、`terminal_routes.rs`、`tools/web-tests` 等）；原先 3 条不可机械判定的判据（`P0-DR-03`、`P0-FE-02`、`A-M4-07`）已重写为可观测期望。**证据强度**：auto-pass 中 `existence` 档只核对测试/夹具存在与关键断言，**不等于 `cargo test` 通过**；全量测试结果另见 README 与 `docs/10`。
-M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；2026-12-22 起 119 条判据全部自动判定，没有 manual/unknown 项（桌面/GUI/拖拽/打包更新等原先依赖真实窗口或安装器的条目，改由仓库内真实测试、Phase 0 验证脚本与打包脚本的 `existence` 档锚点判定）。
-其中 `A-M4-03/04/06/09/10` 已由 manual 转为 auto（`crates/freehand-gates/src/acceptance.rs` 锚定三个集成测试文件）。**注意**：`auto-pass` 只表示脚本能机械判定的部分成立，`existence` 档不代替 `cargo test`；全套验收结论始终与同一次提交后的全量 `cargo test` 结果并列报告。
+**自动化进展（2026-12-30 全量修复后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **90 auto-pass（实判：static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（合计 **119 条判据**），`strict: PASS`。**`existence` 档已取消，永不计入 auto-pass**；默认 `--strict` 只对 auto-fail 失败，新增 `--strict-all` 要求 0 existence / 0 manual / 0 unknown / 0 auto-fail（本机因 29 条交互式 GUI/安装器环境项返回 1，并明示实际 90/0/29/0）。
+runtime 判定方式：门禁 `runner` 在运行时调用真实的 `cargo test -p <crate> --test <target> -- --exact ...` / `node --test`（TAP/libtest 解析、超时与进程树清理、依赖缺失诚实降为 manual），并对 7 组 122 个 golden/fixture 做 sha256 校验（`golden_hashes.json`）；`A-M0-01` 为夹具内容哈希静态实判，`A-M3-12` 直接调用 `freehand_core::pricing` 对照 `harbor_cost.json` 位相等，`A-M2/A-M3/A-M5/A-M6/A-M7/A-M8/A-M9` 的 43 条由真实测试执行。`parity/reports/parity-0.2.1-2026-12-30.json` 仍由 `A-M9-06` 实判（124/124，0 fail / 0 drift）。
+29 条 manual 均写明原因/所需环境，且有可执行入口：`P0-SH-01/02/03/04/06`、`A-M7-01/04`、`A-M9-01`（交互式 Windows 桌面；`tools/acceptance/desktop-runtime.ps1 -Scenario single-instance|watchdog` 可执行）、`P0-IPC-01..14`（14 条，真实 Electron IPC/对话框 UI 自动化）、`P0-DR-01..05`（5 条，真实拖拽/剪贴板图片）、`P0-PK-01`（打包+一次性安装/卸载环境）、`P0-FE-01`（打包产物内 web/ 比对，需先 package-exe）。既有 46 条实判全部保留无回归；门禁依赖 `cargo`/`node` 与已构建 desktop/web 测试依赖，缺失时按 manual 而非伪通过。
 
 ### 8.1 实判升级（2026-12-27）
 
@@ -348,19 +348,18 @@ M3、M4、M9 的进程级判据与 P0-* 的静态/端口级判据已机械化；
 * **真实 web 服务**（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实
   SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
 
-汇总口径（0.2.1 同步与 parity 重录后，2026-12-30 实跑）：**46 auto-pass（实判）/ 73 existence / 0 auto-fail / 0 manual**（119）。46 = 原有 25 条（18 static + 7 runtime）+ 新增 21 条 runtime（含 `A-M9-06` 由 0.2.1 parity 报告实判）；`acceptance_gate_passes` 用例耗时约 10 s。
+汇总口径（2026-12-30 全量修复后实跑）：**90 auto-pass（static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail**（119）。46 条原有实判 + 44 条由 existence 升级（1 static + 43 runtime）；29 条 manual 为真实交互式 Electron/安装器环境项，清单与理由见上。
 
-**仍然留在 `existence` 档的 73 条，以及为什么**（不硬凑）：
+**原 existence 73 条处理结果**（已无 existence 档）：
 
-| 类别 | 条目 | 为什么不能在本门禁实判 |
+| 类别 | 条目 | 处理 |
 |---|---|---|
-| 需要 GUI / 真实窗口 | `P0-SH-01..04/06`、`P0-IPC-01..14`、`P0-DR-01..05`、`A-M7-01/02/04`（部分） | 要 Electron 窗口、拖拽、系统通知；无头会话起不来（`four_entry_smoke` 的桌面冒烟在无 GUI 自动化会话下会失败） |
-| 需要打包/安装/更新通道 | `P0-PK-01..04`、`P0-FE-01/02` | 要 `makensis` + 安装/卸载/真实更新 feed；`P0-FE-01/02` 还要浏览器 |
-| 需要逐条回放上游 golden（模型/传输层） | `A-M2-01..12`、`A-M3-07..12`、`A-M8-01..07` | 要么需要上游 Python 侧逐字节样本（`UPSTREAM.lock` 的 vendor 树没有解释器），要么需要假模型发出多轮工具调用；本门禁只跑了单轮假 Reply（`A-M3-01..06` 已覆盖单轮的字节与计数） |
-| 需要 TUI/终端 | `A-M5-01..04/06/07` | 要真实 TTY/conpty 渲染；`A-M5-05` 的管道降级已实判 |
-| 需要实时时序 | `A-M6-03/05` | 心跳要等 15 s、并发压测要 8 客户端反复重连；属运行时序，由 `sse_timing.rs` 覆盖 |
-| 需要 Windows 实机语义 | `A-M9-01..06`（`A-M9-06` 已由 0.2.1 parity 报告实判） | 进程树/剪贴板/会话锁/上游对照要实机或上游侧；`A-M9-02/03/05` 在 CI 的 Linux 上也不成立 |
-| 只核对夹具清单 | `A-M0-01` | 夹具的**内容契约**由 `A-M1-01..10` 逐条判（52 项定价、15 组 base_model、sha256 `c8edec…` 等），这一条只回答"文件齐不齐" |
+| 夹具/静态 | `A-M0-01` | 14 个 fixture 逐一 sha256 + `generators` 清单一致性 static 实判 |
+| 更新/前端 | `P0-PK-02/03/04`、`P0-FE-02` | 真实执行 desktop/web Node 测试（`updates`/`background-updates`、`dom/i18n/turn-fold/frontend-state`） |
+| 上游 golden 回放 | `A-M2-01..12`、`A-M3-07..12`、`A-M8-01..07` | 校验提交的 golden/fixture 哈希（122 文件）；运行时执行对应 `replay`/`m3_*`/`workbench_get|post`/`tools_gate`/`mcp`/`meter`/`export`/`gitflow` 测试；`A-M3-12` 直接算 `pricing` 对 `harbor_cost.json` |
+| TUI/终端 | `A-M5-01..04/06/07`、`A-M9-02/03/05` | 校验 TUI golden 哈希；真实运行 `keys/commands/app/golden`、`bash_lc_semantics`、`windows_process_tree`、Win32 剪贴板/PNG/DIB 与 ConPTY 冒烟（非 Windows manual） |
+| 时序/锁 | `A-M6-03/05`、`A-M9-04` | 真实运行 `sse_timing` 心跳与 8 客户端重连、`session_lock` 双进程互斥 + `LockFileEx` 静态检查 |
+| 桌面/打包 | `P0-SH-01/02/03/04/06`、`P0-IPC-01..14`、`P0-DR-01..05`、`P0-PK-01`、`P0-FE-01`、`A-M7-01/04`、`A-M9-01` | 29 条明确 manual（交互式桌面/真实 IPC/拖拽/NSIS 安装环境）；提供 `desktop-runtime.ps1` 与打包后实跑入口 |
 
 | 编号 | 判据 | 方式 |
 |---|---|---|

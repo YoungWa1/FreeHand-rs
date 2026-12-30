@@ -775,4 +775,4 @@ reehand.exe`）→ `/api/ping` 200；`A-M7-04` 崩溃恢复：默认 60s 间隔 
 
 - `vendor/freehand-0.2.1` 入库、`UPSTREAM.lock` 重钉 0.2.1 / 62 文件 / 29,195 行 / tree `39d18259…`；`VERSION`/`PRODUCT_VERSION`/`APP_VERSION` 与 workspace/desktop 版本升到 0.2.1；`tests/fixtures/version.json` 与 `docs/27` 按 0.2.1 更新。
 - 本文件 §12 表格中的分 crate 测试数已同步为当前树内实测（agent 301、cli 330、session 116、control 35、extras 52、tui 264、server 387、workbench 279）。
-- 门禁：静态/验收/parity guard 与 fmt 通过；parity 0.2.1 重录 124/124（0 fail / 0 drift，`parity-0.2.1-2026-12-30.json`），验收 46 auto-pass / 73 existence / 0 manual（`A-M9-06` 恢复 auto-pass）；未重建安装包、未发布。详见 `docs/16` §7.51、`docs/18` L-129/L-130/L-131、台账 347。
+- 门禁：静态/验收/parity guard 与 fmt 通过；parity 0.2.1 重录 124/124（0 fail / 0 drift，`parity-0.2.1-2026-12-30.json`），验收 90 auto-pass（static 19 / runtime 71）/ 29 manual / 0 existence（29 条均为需交互式 GUI/安装器/真实 Electron 环境，且有可执行检查脚本；`A-M9-06` auto-pass）；详见 `docs/16` §7.51、`docs/18` L-129/L-130/L-131、台账 347/351。

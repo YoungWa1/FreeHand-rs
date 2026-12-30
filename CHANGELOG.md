@@ -2,6 +2,13 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 未发布（v0.2.1 之后，2026-12-30 全量修复）
+
+- 验收机械化：去掉 `existence` 档，73 条 → 44 条真实 auto-pass（1 static + 43 runtime）+ 29 条明确 manual；总计 **90 auto-pass（static 19 / runtime 71）+ 29 manual + 0 existence + 0 auto-fail**；新增 `--strict-all` 与门禁运行时真实执行 `cargo test`/`node --test`、7 组 122 个 golden 哈希校验。
+- CI/性能：macOS CI 升级全量测试；新增 Windows 平台验收/安装器 DryRun job、Linux musl 发布冒烟；新增 `tools/perf/perf-suite.mjs` 离线基准套件（p50/p95、RSS、基线阈值退出码 3）与 `.github/workflows/perf.yml` 定时性能工作流。
+- 发布/签名：`package-exe.ps1` 支持可选 Authenticode 签名（`-SignPfx`/`-SignCertThumbprint`/`-TimestampUrl`/`-RequireSigning`，签后才写 version.json）；`package-source.ps1 -Commit` 从已提交树打包，`release.ps1` 改为 commit/push 后生成源码包；`release.ps1` 增加 `-ApiBase` 可测覆盖与本地 mock 发布流测试（13/13）。
+- 全量测试 2,349 passed / 0 failed / 0 ignored（145 个结果集）；静态 `#[test]` 2,310（不含 `freehand-gates` 的 18 个开发者工具测试，含 gates 2,328）；验收 90 auto-pass / 29 manual；parity guard 216 文件。
+
 ## 0.2.1（2026-12-30，上游同步，无签名发布）
 
 - 上游 `microsoft/FreeHand` 0.2.0 → **0.2.1** 同步并完成提交前审查修复：`vendor/freehand-0.2.1` 入库，`UPSTREAM.lock` 重钉 **0.2.1 / 62 文件 / 29,195 行 / tree `39d18259fe87ff09709896dd7956582f207587b9f816290824504f334206720e`**；`docs/27` 符号表按 0.2.1 重生成。

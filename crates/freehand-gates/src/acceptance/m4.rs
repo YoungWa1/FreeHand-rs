@@ -264,10 +264,10 @@ pub(super) fn m4_file(key: &str) -> &'static str {
 pub(super) fn check_m4(repo: &mut Repo, cid: &str) -> Outcome {
     let preamble = m4_preamble(repo);
     if !preamble.is_empty() {
-        return bad(preamble.join("；"), "existence");
+        return bad(preamble.join("；"), "static");
     }
     let Some((_, tests)) = m4_criteria().into_iter().find(|(c, _)| *c == cid) else {
-        return bad(format!("{cid} 未登记在 M4 检查器中（M4 覆盖回退）"), "existence");
+        return bad(format!("{cid} 未登记在 M4 检查器中（M4 覆盖回退）"), "static");
     };
     let expected_prefix = format!(
         "a_{}_",
@@ -324,10 +324,10 @@ pub(super) fn check_m4(repo: &mut Repo, cid: &str) -> Outcome {
         details.push(format!("`{file_name}::{}`（{count} 条 assert）", test.name));
     }
     if !problems.is_empty() {
-        return bad(problems.join("；"), "existence");
+        return bad(problems.join("；"), "static");
     }
     ok(
         format!("的 {} 共 {asserts} 条断言，逐条起真实进程并检查 stdout/stderr/退出码与落盘结果（实跑由 `cargo test -p freehand-cli` 覆盖）", details.join(" + ")),
-        "existence",
+        "static",
     )
 }

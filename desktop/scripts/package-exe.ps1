@@ -15,6 +15,8 @@
 
 .EXAMPLE
     pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.12
+    pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.12 -SignPfx C:\certs\release.pfx -TimestampUrl http://timestamp.digicert.com
+    pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.12 -SignCertThumbprint <40位sha1> -RequireSigning
 #>
 [CmdletBinding()]
 param(
@@ -27,6 +29,14 @@ param(
     [string]$OutputDir = '',
     # 发布用更新验签公钥（ed25519，32 字节 hex）：写入 desktop\src\updates.ts 的 RELEASE_UPDATE_PUBKEY_HEX。
     [string]$UpdatePubkey = '',
+    # 可选 Authenticode 代码签名：-SignPfx <pfx 路径> 或 -SignCertThumbprint <证书 SHA1 指纹> 二选一。
+    # PFX 密码可用 -SignPfxPassword 或 $env:FREEHAND_SIGN_PFX_PASSWORD；未提供证书时保持无签名打包并打印警告；
+    # -RequireSigning 时无证书/无 signtool 直接失败。
+    [string]$SignPfx = '',
+    [string]$SignPfxPassword = '',
+    [string]$SignCertThumbprint = '',
+    [string]$TimestampUrl = 'http://timestamp.digicert.com',
+    [switch]$RequireSigning,
     [switch]$SkipGates,
     [switch]$SkipBackendBuild,
     [switch]$SkipBuild,
@@ -60,6 +70,48 @@ function Invoke-Checked([string]$What, [scriptblock]$Block) {
     Write-Host "  > $What" -ForegroundColor DarkGray
     & $Block
     if ($LASTEXITCODE -ne 0) { Stop-Package "$What 失败（exit $LASTEXITCODE）" 3 }
+}
+
+function Resolve-SignTool {
+    # 优先 $env:SIGNTOOL（signtool.exe 文件或其所在目录），其次 PATH，最后 Windows SDK 10（取最高版本 x64）。
+    if ($env:SIGNTOOL) {
+        $override = $env:SIGNTOOL
+        if (Test-Path -LiteralPath $override -PathType Leaf) { return (Resolve-Path -LiteralPath $override).Path }
+        $fromDir = Join-Path $override 'signtool.exe'
+        if (Test-Path -LiteralPath $fromDir -PathType Leaf) { return $fromDir }
+        return $null
+    }
+    $onPath = Get-Command signtool.exe -ErrorAction SilentlyContinue
+    if ($onPath) { return $onPath.Source }
+    $sdkRoots = @(
+        $(if (${env:ProgramFiles(x86)}) { Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\bin' }),
+        $(if ($env:ProgramFiles) { Join-Path $env:ProgramFiles 'Windows Kits\10\bin' })
+    ) | Where-Object { $_ -and (Test-Path -LiteralPath $_) }
+    foreach ($sdkRoot in $sdkRoots) {
+        $candidate = Get-ChildItem -LiteralPath $sdkRoot -Directory -ErrorAction SilentlyContinue |
+            Sort-Object Name -Descending |
+            ForEach-Object { Join-Path $_.FullName 'x64\signtool.exe' } |
+            Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } |
+            Select-Object -First 1
+        if ($candidate) { return $candidate }
+    }
+    return $null
+}
+
+function Invoke-AuthenticodeSign([string]$Path) {
+    if (-not $script:SigningRequested) { return }
+    if (-not (Test-Path -LiteralPath $Path -PathType Leaf)) { Stop-Package "签名目标不存在：$Path" 6 }
+    $signArgs = @('sign', '/fd', 'sha256', '/tr', $script:TimestampUrl, '/td', 'sha256')
+    if ($script:SignPfxPath) {
+        $signArgs += @('/f', $script:SignPfxPath)
+        if ($script:SignPfxSecret) { $signArgs += @('/p', $script:SignPfxSecret) }
+    } else {
+        $signArgs += @('/sha1', $script:SignThumbprint)
+    }
+    $signArgs += $Path
+    Write-Host "  签名：$(Split-Path $Path -Leaf)（SHA256 + RFC3161 $($script:TimestampUrl)）" -ForegroundColor DarkGray
+    & $script:SignTool @signArgs
+    if ($LASTEXITCODE -ne 0) { Stop-Package "signtool 签名失败：$Path（exit $LASTEXITCODE）" 7 }
 }
 
 if (-not (Test-Path -LiteralPath $PackageJson)) { Stop-Package "缺少 $PackageJson" 2 }
@@ -118,6 +170,44 @@ if ($devKey -and $releaseKey -eq $devKey) {
     Stop-Package '打包态更新公钥不能等于开发占位公钥 DEVELOPMENT_PUBKEY_HEX：请使用独立的发布更新签名密钥对' 4
 }
 Write-Host '  更新验签公钥：已配置独立发布公钥（≠ 开发占位公钥）' -ForegroundColor Green
+
+# ---- 1c. 可选 Authenticode 代码签名配置（未提供证书时保持无签名，-RequireSigning 强制要求）-------------- //
+$script:SigningRequested = $false
+$script:SignPfxPath = ''
+$script:SignPfxSecret = ''
+$script:SignThumbprint = ''
+$script:SignTool = ''
+$script:TimestampUrl = if ($TimestampUrl) { $TimestampUrl } else { 'http://timestamp.digicert.com' }
+if ($SignPfx -and $SignCertThumbprint) {
+    Stop-Package '-SignPfx 与 -SignCertThumbprint 只能二选一' 4
+}
+if ($SignPfx) {
+    if (-not (Test-Path -LiteralPath $SignPfx -PathType Leaf)) { Stop-Package "签名证书文件不存在：$SignPfx" 4 }
+    $script:SignPfxPath = (Resolve-Path -LiteralPath $SignPfx).Path
+    $script:SignPfxSecret = if ($SignPfxPassword) { $SignPfxPassword } elseif ($env:FREEHAND_SIGN_PFX_PASSWORD) { $env:FREEHAND_SIGN_PFX_PASSWORD } else { '' }
+    $script:SigningRequested = $true
+}
+if ($SignCertThumbprint) {
+    $normalizedThumb = ($SignCertThumbprint -replace '\s', '').ToUpperInvariant()
+    if ($normalizedThumb -notmatch '^[0-9A-F]{40}$') { Stop-Package '-SignCertThumbprint 必须是 40 位十六进制 SHA1 证书指纹' 4 }
+    $script:SignThumbprint = $normalizedThumb
+    $script:SigningRequested = $true
+}
+if ($RequireSigning -and -not $script:SigningRequested) {
+    Stop-Package '-RequireSigning 需要提供 -SignPfx 或 -SignCertThumbprint 代码签名证书' 4
+}
+if ($script:SigningRequested) {
+    if ($script:TimestampUrl -notmatch '^https?://') { Stop-Package "-TimestampUrl 必须是 http(s) URL：$($script:TimestampUrl)" 4 }
+    $script:SignTool = Resolve-SignTool
+    if (-not $script:SignTool) {
+        $hint = if ($env:SIGNTOOL) { "环境变量 SIGNTOOL=$($env:SIGNTOOL) 无效" } else { 'PATH / Windows SDK 10 中未找到 signtool.exe' }
+        Stop-Package "已请求 Authenticode 签名但找不到 signtool.exe：$hint（可设置 SIGNTOOL 指向 signtool.exe）" 4
+    }
+    $target = if ($script:SignPfxPath) { "PFX=$($script:SignPfxPath)" } else { "证书指纹=$($script:SignThumbprint)" }
+    Write-Host "  Authenticode 签名：启用（$target，RFC3161 时间戳 $($script:TimestampUrl)，signtool=$($script:SignTool)）" -ForegroundColor Green
+} else {
+    Write-Host '  [警告] 未提供 Authenticode 代码签名证书（-SignPfx / -SignCertThumbprint）：freehand-rs.exe、freehand-copilot-bridge.exe、freehand-desktop.exe 与安装包保持未签名（SmartScreen 会提示）；启用签名请传入证书，强制签名用 -RequireSigning' -ForegroundColor Yellow
+}
 
 if ($DryRun) { exit 0 }
 
@@ -239,6 +329,14 @@ $webTarget = Join-Path $electronStage 'web'
 if (-not (Test-Path -LiteralPath (Join-Path $webSource 'index.html'))) { Stop-Package "缺少页面目录：$webSource" 6 }
 Copy-Item -LiteralPath $webSource -Destination $webTarget -Recurse -Force
 
+# ---- 5b. 可选 Authenticode 签名（暂存的可执行文件，必须在 NSIS 打包前）-------------------------------- //
+if ($script:SigningRequested) {
+    Write-Step 'Authenticode 签名暂存的可执行文件'
+    foreach ($signedName in @('freehand-rs.exe', 'freehand-copilot-bridge.exe', 'freehand-desktop.exe')) {
+        Invoke-AuthenticodeSign (Join-Path $electronStage $signedName)
+    }
+}
+
 # ---- 6. NSIS 编译 ---------------------------------------------------------------------------------------- //
 Write-Step "打包（makensis，$Bundle）"
 function Resolve-Makensis {
@@ -267,6 +365,11 @@ if ($LASTEXITCODE -ne 0) { Stop-Package "makensis 失败（exit $LASTEXITCODE）
 if (-not (Test-Path -LiteralPath $outFile)) { Stop-Package "makensis 报成功但没有产物：$outFile" 5 }
 if ((Get-Item -LiteralPath $outFile).Length -gt 200MB) {
     Write-Host ("  [警告] 安装包 {0:N1} MB 超过 200 MB 体积预算（docs/28 §1.1.1）；请在发布说明写明原因" -f ((Get-Item -LiteralPath $outFile).Length / 1MB)) -ForegroundColor Yellow
+}
+# 安装包签名必须在计算 SHA256 / 写 version.json 之前，version.json 记录的是签名后产物的摘要。
+if ($script:SigningRequested) {
+    Write-Step 'Authenticode 签名 NSIS 安装包'
+    Invoke-AuthenticodeSign $outFile
 }
 
 # ---- 7. 记录 version.json -------------------------------------------------------------------------------- //

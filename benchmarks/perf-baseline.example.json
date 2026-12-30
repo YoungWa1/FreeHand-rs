@@ -1,0 +1,197 @@
+{
+  "schema_version": 1,
+  "label": "example-debug-windows-2000",
+  "generated_at": "2026-12-30T08:54:34.589Z",
+  "commit": "065a96c9b212988894836ab6f1ac81dcd265616d",
+  "binary": {
+    "path": "C:\\Users\\Admin\\AppData\\Local\\fh-target\\debug\\freehand-rs.exe",
+    "size_bytes": 41463296,
+    "sha256": "c8a047430160343f1bbb6fccdff6a9059bb812e4ecbc31b6dacc6fdf5efd4e24"
+  },
+  "environment": {
+    "platform": "win32",
+    "os_release": "10.0.19044",
+    "arch": "x64",
+    "os_version": "Windows 10 Enterprise LTSC 2021",
+    "cpu_model": "11th Gen Intel(R) Core(TM) i7-11700F @ 2.50GHz",
+    "cpu_count": 16,
+    "total_memory_bytes": 68582359040,
+    "node": "v24.19.0"
+  },
+  "parameters": {
+    "samples": 3,
+    "warmup": 1,
+    "messages": 2000,
+    "cold_definition": "first invocation of each CLI shape before warmup; warm cases use N discarded warmups then N samples"
+  },
+  "results": {
+    "cli_version_cold": {
+      "n": 1,
+      "unit": "ms",
+      "samples": [
+        31.34
+      ],
+      "p50": 31.34,
+      "p95": 31.34,
+      "min": 31.34,
+      "max": 31.34,
+      "mean": 31.34
+    },
+    "cli_version_warm": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        24.654,
+        25.768,
+        26.513
+      ],
+      "p50": 25.768,
+      "p95": 26.513,
+      "min": 24.654,
+      "max": 26.513,
+      "mean": 25.645
+    },
+    "cli_help_cold": {
+      "n": 1,
+      "unit": "ms",
+      "samples": [
+        26.748
+      ],
+      "p50": 26.748,
+      "p95": 26.748,
+      "min": 26.748,
+      "max": 26.748,
+      "mean": 26.748
+    },
+    "cli_help_warm": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        23.866,
+        24.147,
+        25.04
+      ],
+      "p50": 24.147,
+      "p95": 25.04,
+      "min": 23.866,
+      "max": 25.04,
+      "mean": 24.351
+    },
+    "web_background_to_ping": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        1045.765,
+        1065.185,
+        1066.588
+      ],
+      "p50": 1065.185,
+      "p95": 1066.588,
+      "min": 1045.765,
+      "max": 1066.588,
+      "mean": 1059.179,
+      "response_bytes": 72
+    },
+    "web_daemon_peak_rss": {
+      "n": 3,
+      "unit": "bytes",
+      "samples": [
+        19652608,
+        19673088,
+        19681280
+      ],
+      "p50": 19673088,
+      "p95": 19681280,
+      "min": 19652608,
+      "max": 19681280,
+      "mean": 19668992
+    },
+    "long_session_read_cold": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        164.941,
+        172.114,
+        178.658
+      ],
+      "p50": 172.114,
+      "p95": 178.658,
+      "min": 164.941,
+      "max": 178.658,
+      "mean": 171.905,
+      "response_bytes": 475123
+    },
+    "long_session_read_warm": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        45.283,
+        46.957,
+        48.13
+      ],
+      "p50": 46.957,
+      "p95": 48.13,
+      "min": 45.283,
+      "max": 48.13,
+      "mean": 46.79,
+      "response_bytes": 475123
+    },
+    "long_session_export_md": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        58.177,
+        58.42,
+        58.528
+      ],
+      "p50": 58.42,
+      "p95": 58.528,
+      "min": 58.177,
+      "max": 58.528,
+      "mean": 58.375,
+      "response_bytes": 347272
+    },
+    "sessions_list_long": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        81.416,
+        85.047,
+        85.569
+      ],
+      "p50": 85.047,
+      "p95": 85.569,
+      "min": 81.416,
+      "max": 85.569,
+      "mean": 84.011,
+      "output_bytes": 1060
+    },
+    "sessions_export_cli_long": {
+      "n": 3,
+      "unit": "ms",
+      "samples": [
+        53.031,
+        54.33,
+        56.807
+      ],
+      "p50": 54.33,
+      "p95": 56.807,
+      "min": 53.031,
+      "max": 56.807,
+      "mean": 54.723,
+      "output_bytes": 347273
+    }
+  },
+  "details": {
+    "web": {
+      "response_bytes": 72
+    },
+    "long_session": {
+      "messages": 2000,
+      "sessions": 5,
+      "transcript_bytes": 419908,
+      "journal_bytes": 413890,
+      "daemon_peak_rss_bytes": 57970688
+    }
+  }
+}

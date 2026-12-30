@@ -143,158 +143,35 @@ pub(super) fn squash(text: &str) -> String {
     text.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub(super) fn fixture_ok(repo: &mut Repo, rel: &str) -> Option<String> {
-    let joined = format!("crates/freehand-providers/tests/replay/{rel}");
-    let parts: Vec<&str> = joined.split('/').filter(|p| !p.is_empty() && *p != ".").collect();
-    let mut stack: Vec<&str> = Vec::new();
-    for part in parts {
-        match part {
-            ".." => {
-                stack.pop();
-            }
-            other => stack.push(other),
-        }
-    }
-    let path = stack.join("/");
-    if !repo.exists(&path) {
-        return Some(format!("夹具缺失：{path}"));
-    }
-    let text = repo.text(&path);
-    if path.ends_with(".json") {
-        if serde_json::from_str::<Value>(&text).is_err() {
-            return Some(format!("夹具不是合法 JSON：{path}"));
-        }
-    } else if path.ends_with(".jsonl") {
-        let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
-        if lines.is_empty() {
-            return Some(format!("夹具为空：{path}"));
-        }
-        for (i, line) in lines.iter().enumerate() {
-            if serde_json::from_str::<Value>(line).is_err() {
-                return Some(format!("夹具第 {} 行不是合法 JSON：{path}", i + 1));
-            }
-        }
-    }
-    None
-}
-
-pub(super) fn m2_preamble(repo: &mut Repo) -> Option<String> {
-    let manifest_rel = "crates/freehand-providers/tests/replay/manifest.json";
-    let replay_rel = "crates/freehand-providers/tests/replay.rs";
-    for rel in [manifest_rel, replay_rel] {
-        if !repo.exists(rel) {
-            return Some(format!("回放台文件缺失：{rel}"));
-        }
-    }
-    let Ok(manifest) = serde_json::from_str::<Value>(&repo.text(manifest_rel)) else {
-        return Some("manifest 不是合法 JSON".to_string());
-    };
-    if manifest.get("replay_test").and_then(|v| v.as_str()) != Some(replay_rel) {
-        return Some("manifest.replay_test 与实际的 replay.rs 路径不一致".to_string());
-    }
-    let replay = repo.text(replay_rel);
-    if !replay.trim_start().starts_with("//!") {
-        return Some("replay.rs 缺少说明重放机制的模块文档（`//!`）".to_string());
-    }
-    if !replay.contains("#[path = \"fake_server.rs\"]") || !replay.contains("mod fake_server;") {
-        return Some("replay.rs 没有复用 tests/fake_server.rs 的本地假服务器".to_string());
-    }
-    let Ok(streams) = serde_json::from_str::<Value>(&repo.text("crates/freehand-providers/tests/replay/streams.json"))
-    else {
-        return Some("streams.json 不是合法 JSON".to_string());
-    };
-    if let Some(scenes) = streams.get("scenes").and_then(|v| v.as_object()) {
-        for (name, scene) in scenes {
-            if !scene.get("source").map(py_truthy).unwrap_or(false) {
-                return Some(format!(
-                    "streams.json 的场景 {name} 没有 `source`（期望值来源不可追溯）"
-                ));
-            }
-        }
-    }
-    None
-}
-
+/// A-M2-01..12：先校验 replay 夹具清单/sha256，再真正运行 `freehand-providers --test replay` 里登记给该判据的测试。
 pub(super) fn check_m2(repo: &mut Repo, cid: &str) -> Outcome {
-    if let Some(reason) = m2_preamble(repo) {
-        return bad(reason, "existence");
-    }
+    let root = repo.root.clone();
+    let summary = match check_group(&root, cid, "providers_replay") {
+        Ok(text) => text,
+        Err(outcome) => return outcome,
+    };
     let manifest: Value =
         serde_json::from_str(&repo.text("crates/freehand-providers/tests/replay/manifest.json")).unwrap_or(Value::Null);
-    let Some(entry) = manifest.get("criteria").and_then(|c| c.get(cid)) else {
-        return bad(
-            format!("{cid} 未登记在 replay 台 manifest 中（M2 覆盖回退）"),
-            "existence",
-        );
+    let Some(entry) = manifest.get("criteria").and_then(|criteria| criteria.get(cid)) else {
+        return bad(format!("{cid} 未登记在 replay 台 manifest 中（M2 覆盖回退）"), "static");
     };
-    let replay = repo.text("crates/freehand-providers/tests/replay.rs");
-    let tests = entry
+    let tests: Vec<String> = entry
         .get("tests")
-        .and_then(|t| t.as_array())
-        .cloned()
+        .and_then(|value| value.as_array())
+        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
     if tests.is_empty() {
-        return bad(format!("{cid} 在 manifest 中没有测试"), "existence");
-    }
-    let expected_prefix = format!(
-        "a_{}_",
-        cid.split_once('-')
-            .map(|(_, r)| r)
-            .unwrap_or("")
-            .to_lowercase()
-            .replace('-', "_")
-    );
-    let mut problems: Vec<String> = Vec::new();
-    let mut details: Vec<String> = Vec::new();
-    let mut asserts = 0usize;
-    let min_asserts = entry.get("min_asserts").and_then(|v| v.as_u64()).unwrap_or(1) as usize;
-    let must_contain: Vec<String> = entry
-        .get("must_contain")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
-        .unwrap_or_default();
-    for name in tests.iter().filter_map(|v| v.as_str()) {
-        if !name.starts_with(&expected_prefix) {
-            problems.push(format!("测试 {name} 的名字不以 {expected_prefix} 开头（编号错配）"));
-        }
-        let Some(body) = function_body(&replay, name) else {
-            problems.push(format!("replay.rs 没有测试 {name}"));
-            continue;
-        };
-        let count = assert_count(&body);
-        asserts += count;
-        if count < min_asserts {
-            problems.push(format!("{name} 只有 {count} 条 assert，判据要求 ≥ {min_asserts}"));
-        }
-        let squashed = squash(&body);
-        let missing: Vec<&String> = must_contain.iter().filter(|f| !squashed.contains(&squash(f))).collect();
-        if !missing.is_empty() {
-            problems.push(format!(
-                "{name} 缺少断言片段：{}",
-                missing.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("、")
-            ));
-        }
-        details.push(format!("`{name}`（{count} 条 assert）"));
+        return bad(format!("{cid} 在 manifest 中没有登记测试"), "static");
     }
     let fixtures: Vec<String> = entry
         .get("fixtures")
-        .and_then(|v| v.as_array())
-        .map(|a| a.iter().filter_map(|v| v.as_str().map(str::to_string)).collect())
+        .and_then(|value| value.as_array())
+        .map(|rows| rows.iter().filter_map(|row| row.as_str().map(str::to_string)).collect())
         .unwrap_or_default();
-    for rel in &fixtures {
-        if let Some(reason) = fixture_ok(repo, rel) {
-            problems.push(reason);
-        }
-    }
-    if !problems.is_empty() {
-        return bad(problems.join("；"), "existence");
-    }
-    ok(
-        format!(
-            "replay.rs 的 {} 共 {asserts} 条断言；夹具 {}；请求体与 SSE 响应均按夹具回放（实跑由 `cargo test --test replay` 覆盖）",
-            details.join(" + "),
-            fixtures.join("、")
-        ),
-        "existence",
-    )
+    let names: Vec<&str> = tests.iter().map(String::as_str).collect();
+    let run = repo
+        .runner
+        .cargo("freehand-providers", CargoTarget::Test("replay"), &names);
+    let detail = format!("replay 台夹具 {}（{summary}）", fixtures.join("、"));
+    combine_runs(cid, &detail, vec![RunPart { run, names: &names }])
 }

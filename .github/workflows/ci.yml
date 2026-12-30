@@ -3,6 +3,12 @@ on:
   push:
   pull_request:
   workflow_dispatch:
+    inputs:
+      run_full_windows_package:
+        description: "Run the optional Electron + NSIS installer package job (requires NSIS and the configured release key)"
+        required: false
+        default: false
+        type: boolean
 jobs:
   check:
     # Everything here is platform-neutral; the Electron + TypeScript desktop shell is built and tested by the
@@ -95,9 +101,35 @@ jobs:
           skips=$(grep -c "SKIP" cargo-test-windows.log || true)
           echo "SKIP count (windows): $skips"
           echo "### SKIP count (windows): $skips" >> "$GITHUB_STEP_SUMMARY"
+  windows-platform:
+    # Platform contract checks that the ordinary workspace test matrix can mask: the unified runtime must work without
+    # a sibling freehand.exe, the real web boot/acceptance gate must pass on Windows, and the process-tree test runs
+    # with optional-dependency skipping disabled. The installer preflight validates version/key wiring without NSIS.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - name: build CLI and unified runtime
+        run: |
+          cargo build -p freehand-cli
+          cargo build -p freehand-extras --bin freehand-rs
+      - name: acceptance gate on Windows
+        run: cargo test -p freehand-gates --test gates acceptance_gate_passes
+      - name: unified runtime smoke
+        run: cargo test -p freehand-extras --test unified_runtime
+      - name: required Windows process-tree test
+        env:
+          FREEHAND_REQUIRE_DEPS: "1"
+        run: cargo test -p freehand-agent --test windows_process_tree -- --test-threads=1
+      - name: installer preflight (no NSIS required)
+        shell: pwsh
+        run: pwsh -NoProfile -File desktop\scripts\package-exe.ps1 -DryRun
   macos:
-    # macOS compile check (docs/30 IT-12): no desktop/installer release on macOS yet, but the Rust workspace must keep
-    # building there so platform-gated code does not rot.
+    # macOS has no desktop/installer release yet, but the same workspace tests must run there so platform-gated code
+    # and tests do not rot. Optional-dependency skips stay loud under the allow-list in docs/25 §5.2.
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
@@ -105,8 +137,14 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
-      - name: workspace check
-        run: cargo check --workspace
+      - name: workspace tests
+        shell: bash
+        run: |
+          set -o pipefail
+          cargo test --workspace --no-fail-fast 2>&1 | tee cargo-test-macos.log
+          skips=$(grep -c "SKIP" cargo-test-macos.log || true)
+          echo "SKIP count (macOS): $skips (optional-dependency skips; allow-list in docs/25 §5.2)"
+          echo "### SKIP count (macOS): $skips" >> "$GITHUB_STEP_SUMMARY"
 
   coverage:
     # Coverage ratchet: the pure logic crates carry the port's contract, so a line-coverage floor keeps new branches
@@ -170,6 +208,44 @@ jobs:
         run: npm test
       - name: build unpacked Electron app
         run: npx electron-builder --win dir --x64
+
+  windows-package:
+    # Full Electron + NSIS packaging is intentionally opt-in: it needs NSIS on the runner and exercises the configured
+    # release-signing public key. Ordinary PRs use the lightweight `windows-platform` preflight instead.
+    if: ${{ github.event_name == 'workflow_dispatch' && inputs.run_full_windows_package == true }}
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: locate NSIS
+        shell: pwsh
+        run: |
+          $candidates = @(
+            (Join-Path ${env:ProgramFiles(x86)} 'NSIS\makensis.exe'),
+            (Join-Path $env:ProgramFiles 'NSIS\makensis.exe')
+          )
+          $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+          if ($command) { $candidates += $command.Source }
+          $found = $candidates | Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+          if (-not $found) { throw 'makensis.exe not found; install NSIS on the optional packaging runner or set NSIS_PATH' }
+          "NSIS_PATH=$([System.IO.Path]::GetDirectoryName($found))" >> $env:GITHUB_ENV
+      - name: build installer
+        run: pwsh -NoProfile -File desktop\scripts\package-exe.ps1
+      - name: upload installer
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-installer
+          path: |
+            dist/installer/FreeHand_*.exe
+            dist/installer/version.json
 
   # The upstream differential bench (`tools/parity.py`, `parity_modelcalls.py`, `parity_guard.py` and the fixture
   # generators) runs the upstream Python checkout; on 2026-12-18 those tools were archived outside this repository

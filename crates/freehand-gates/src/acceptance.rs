@@ -1,9 +1,14 @@
 //! Repository acceptance gates (docs/11-acceptance.md criteria), the Rust port of the archived `tools/acceptance.py`
 //! (docs/18 L-87). Every criterion runs here; ones without a mechanical check stay `manual` with a clear reason.
 //!
+//! Strength口径：只有 `static`（对仓库内容的直接静态断言，如 golden 哈希/清单）与 `runtime`（真正执行测试、
+//! 库函数或真实进程）能 auto-pass；`existence` 只核对“测试/字符串存在”，不再算通过，凑数检查已全部换成
+//! 实跑或明确 `manual`。判据无法在当前环境实跑（缺可选依赖/平台/GUI）时记 `manual` 并写清所需环境，不谎报通过。
+//!
 //! Run: `cargo test -p freehand-gates --test gates acceptance_gate_passes`; report form:
-//! `cargo run -p freehand-gates -- acceptance [--strict] [--json] [--out FILE]`
-//! Exit codes: 0 no auto-fail, 1 `--strict` with auto-fail, 2 modelling does not match the document.
+//! `cargo run -p freehand-gates -- acceptance [--strict] [--strict-all] [--json] [--out FILE]`
+//! Exit codes: 0 no auto-fail（`--strict` 只拒绝 auto-fail）, 1 `--strict` 有 auto-fail 或 `--strict-all` 要求
+//! 0 auto-fail / 0 existence / 0 manual / 0 unknown, 2 modelling does not match the document.
 
 use crate::util::{read_text, sha256_hex, walk};
 use std::collections::{BTreeMap, BTreeSet};
@@ -58,6 +63,7 @@ struct Repo {
     root: PathBuf,
     texts: BTreeMap<String, String>,
     json: BTreeMap<String, Value>,
+    runner: Runner,
 }
 
 impl Repo {
@@ -66,6 +72,7 @@ impl Repo {
             root: root.to_path_buf(),
             texts: BTreeMap::new(),
             json: BTreeMap::new(),
+            runner: Runner::new(root),
         }
     }
 
@@ -114,10 +121,15 @@ impl Repo {
 
 fn parse_criteria(repo: &mut Repo) -> Vec<(String, String)> {
     let text = repo.text("docs/11-acceptance.md");
+    parse_criteria_text(&text)
+}
+
+/// 从 `docs/11-acceptance.md` 的 Markdown 表格解析（编号, 标题），按首次出现去重。纯函数，便于单测。
+fn parse_criteria_text(text: &str) -> Vec<(String, String)> {
     let re = Regex::new(r"(?m)^\|\s*`?((?:P0|A)-[A-Z0-9]+-\d{2})`?\s*\|\s*(.*?)\s*\|").unwrap();
     let mut rows = Vec::new();
     let mut seen = BTreeSet::new();
-    for cap in re.captures_iter(&text) {
+    for cap in re.captures_iter(text) {
         let cid = cap[1].to_string();
         if seen.contains(&cid) {
             continue;
@@ -141,10 +153,18 @@ mod exec_cli;
 mod exec_headless;
 mod exec_session;
 mod exec_web;
+mod hashes;
+mod runner;
+mod verified;
+mod verified_ui;
 use checks_contract::*;
 use checks_exec::*;
 use checks_runtime::*;
 use exec_web::check_exec_web;
+use hashes::*;
+use runner::*;
+use verified::*;
+use verified_ui::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
 // 建模：判据 → 检查 / 人工理由 / 无法机械化理由
@@ -186,10 +206,14 @@ fn auto_entry(cid: &str) -> Option<(&'static str, Option<&str>)> {
         c if c.starts_with("A-M2-") => ("m2", Some(c)),
         c if c.starts_with("A-M3-") && c != "A-M3-12" => ("m3", Some(c)),
         "A-M3-12" => ("harbor_golden", None),
-        "A-M4-07" => ("m4_help", None),
         c if c.starts_with("A-M4-") && c != "A-M4-07" => ("m4", Some(c)),
-        "A-M5-06" => ("tui_golden", None),
-        c if matches!(c, "A-M5-01" | "A-M5-02" | "A-M5-03" | "A-M5-04" | "A-M5-05" | "A-M5-07") => ("m5", Some(c)),
+        c if matches!(
+            c,
+            "A-M5-01" | "A-M5-02" | "A-M5-03" | "A-M5-04" | "A-M5-05" | "A-M5-06" | "A-M5-07"
+        ) =>
+        {
+            ("m5", Some(c))
+        }
         c if c.starts_with("A-M7-") => ("m7", Some(c)),
         "A-M6-01" => ("route_contract", None),
         "A-M6-02" => ("m6_sse", Some("02")),
@@ -272,7 +296,6 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
                 "doc_test_counts" => check_doc_test_counts(repo),
                 "fixture_contract" => check_fixture_contract(repo, param.unwrap_or("")),
                 "harbor_golden" => check_harbor_golden(repo),
-                "tui_golden" => check_tui_golden(repo),
                 "route_contract" => check_route_contract(repo),
                 "static_assets" => check_static_assets(root, repo),
                 "auth_contract" => check_auth_contract(repo),
@@ -280,7 +303,6 @@ fn evaluate(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
                 "web_parity" => check_web_parity(root, repo),
                 "m8" => check_m8(repo, param.unwrap_or("")),
                 "p0_ui" => check_p0_ui(root, repo, param.unwrap_or("")),
-                "m4_help" => check_m4_help(repo),
                 "m5" => check_m5(repo, param.unwrap_or("")),
                 "m7" => check_m7(repo, param.unwrap_or("")),
                 "m2" => check_m2(repo, param.unwrap_or("")),
@@ -373,19 +395,64 @@ fn render_table(rows: &[Row]) -> String {
     lines.join("\n")
 }
 
-/// `cargo run -p freehand-gates -- acceptance [--strict] [--json] [--out FILE]`; returns the process exit code.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+struct Summary {
+    pass: usize,
+    existence: usize,
+    fail: usize,
+    manual: usize,
+    unknown: usize,
+}
+
+impl Summary {
+    fn auto_total(&self) -> usize {
+        self.pass + self.fail
+    }
+
+    fn strict_all_blocked(&self) -> bool {
+        self.fail > 0 || self.existence > 0 || self.manual > 0 || self.unknown > 0
+    }
+}
+
+/// 只有 `static`/`runtime` 的 auto-pass 计入 pass；`existence` 单列且不算通过。
+fn summarise(rows: &[Row]) -> Summary {
+    let mut summary = Summary::default();
+    for row in rows {
+        match row.status {
+            PASS if row.strength == "existence" => summary.existence += 1,
+            PASS => summary.pass += 1,
+            FAIL => summary.fail += 1,
+            MANUAL => summary.manual += 1,
+            _ => summary.unknown += 1,
+        }
+    }
+    summary
+}
+
+/// `--strict` 只在有 auto-fail 时退出 1；`--strict-all` 额外要求 existence/manual/unknown 全为 0。
+fn exit_code(strict: bool, strict_all: bool, summary: &Summary) -> i32 {
+    if ((strict || strict_all) && summary.fail > 0) || (strict_all && summary.strict_all_blocked()) {
+        1
+    } else {
+        0
+    }
+}
+
+/// `cargo run -p freehand-gates -- acceptance [--strict] [--strict-all] [--json] [--out FILE]`; returns the process exit code.
 pub fn run(root: &Path, args: &[String]) -> i32 {
     let mut json_mode = false;
     let mut strict = false;
+    let mut strict_all = false;
     let mut out_file: Option<String> = None;
     let mut it = args.iter();
     while let Some(arg) = it.next() {
         match arg.as_str() {
             "--json" => json_mode = true,
             "--strict" => strict = true,
+            "--strict-all" => strict_all = true,
             "--out" => out_file = it.next().cloned(),
             other => {
-                eprintln!("未知参数：{other}\n用法: cargo run -p freehand-gates -- acceptance [--strict] [--json] [--out FILE]");
+                eprintln!("未知参数：{other}\n用法: cargo run -p freehand-gates -- acceptance [--strict] [--strict-all] [--json] [--out FILE]");
                 return 2;
             }
         }
@@ -419,18 +486,17 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             reason: outcome.reason,
         });
     }
-    let count = |status: &str| rows.iter().filter(|r| r.status == status).count();
-    // IT-5（2026-12-24）：existence 档只证明“测试/夹具存在”，不再计入 auto-pass；实判只统计 static/runtime。
-    let existence_n = rows
-        .iter()
-        .filter(|r| r.status == PASS && r.strength == "existence")
-        .count();
-    let pass = rows
-        .iter()
-        .filter(|r| r.status == PASS && r.strength != "existence")
-        .count();
-    let (fail, manual_n, unknown_n) = (count(FAIL), count(MANUAL), count(UNKNOWN));
-    let auto_total = pass + fail;
+    let summary = summarise(&rows);
+    let Summary {
+        pass,
+        existence: existence_n,
+        fail,
+        manual: manual_n,
+        unknown: unknown_n,
+    } = summary;
+    let auto_total = summary.auto_total();
+    let strength_count = |name: &str| rows.iter().filter(|r| r.status == PASS && r.strength == name).count();
+    let (static_n, runtime_n) = (strength_count("static"), strength_count("runtime"));
     let mut warnings = Vec::new();
     if unknown_n > 0 {
         warnings.push(format!(
@@ -440,6 +506,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
     if auto_total < 25 {
         warnings.push(format!("自动判据只有 {auto_total} 条，低于要求的 25 条"));
     }
+    let blocked = summary.strict_all_blocked();
     let text = if json_mode {
         let criteria_json: Vec<Value> = rows
             .iter()
@@ -461,6 +528,8 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             "summary": { PASS: pass, "existence": existence_n, FAIL: fail, MANUAL: manual_n, UNKNOWN: unknown_n },
             "auto_total": auto_total,
             "existence_total": existence_n,
+            "strength": { "static": static_n, "runtime": runtime_n, "existence": existence_n, "none": manual_n + unknown_n },
+            "strict_all_blocked": blocked,
             "warnings": warnings,
             "criteria": criteria_json,
         });
@@ -475,8 +544,8 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
                 "汇总：auto-pass（实判）{pass} · existence 待人工 {existence_n} · auto-fail {fail} · manual {manual_n} · unknown {unknown_n}（合计 {}）",
                 rows.len()
             ),
-            format!("实判自动判据 {auto_total} 条（static / runtime 两档，详见 --json 的 strength）；existence 档 {existence_n} 条单独列出，不计入 auto-pass。"),
-            "auto-pass 只表示本脚本能机械判定的部分成立（static/runtime）；existence 档只核对测试/夹具存在与关键断言，不计入通过，也不代替 cargo test；manual 的理由逐条写在上面。".to_string(),
+            format!("实判自动判据 {auto_total} 条（static {static_n} / runtime {runtime_n}，详见 --json 的 strength）；existence 档 {existence_n} 条单独列出，不计入 auto-pass。"),
+            "auto-pass 只接受 static / runtime 两档真实证据（静态内容断言或实跑测试/库函数/真实进程）；existence 不再作为通过档，manual 的理由与所需环境逐条写在上面。".to_string(),
         ];
         for warning in &warnings {
             lines.push(format!("warning: {warning}"));
@@ -488,14 +557,42 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
                 lines.push(format!("  {}  {}", row.id, row.evidence));
             }
         }
+        if manual_n > 0 || existence_n > 0 || unknown_n > 0 {
+            lines.push(String::new());
+            lines.push(format!(
+                "需人工/平台（strict-all 阻断）：manual {manual_n} · existence {existence_n} · unknown {unknown_n}"
+            ));
+            for row in rows
+                .iter()
+                .filter(|r| r.status == MANUAL || (r.status == PASS && r.strength == "existence"))
+            {
+                let detail = if !row.reason.is_empty() {
+                    &row.reason
+                } else {
+                    &row.evidence
+                };
+                lines.push(format!("  {}  {}", row.id, truncate(detail, 118)));
+            }
+        }
         lines.push(String::new());
-        if strict {
+        if strict_all {
+            lines.push(format!(
+                "strict-all: {}",
+                if blocked {
+                    format!(
+                        "FAIL（要求 0 auto-fail / 0 existence / 0 manual / 0 unknown；实际 {fail}/{existence_n}/{manual_n}/{unknown_n}）"
+                    )
+                } else {
+                    "PASS（0 auto-fail / 0 existence / 0 manual / 0 unknown）".to_string()
+                }
+            ));
+        } else if strict {
             lines.push(format!(
                 "strict: {}",
                 if fail > 0 { "FAIL（存在 auto-fail）" } else { "PASS" }
             ));
         } else {
-            lines.push("（未加 --strict；加 --strict 时 auto-fail 会退出 1）".to_string());
+            lines.push("（未加 --strict；加 --strict 时 auto-fail 会退出 1，加 --strict-all 时 existence/manual/unknown 也退出 1）".to_string());
         }
         lines.join("\n")
     };
@@ -507,11 +604,7 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
             eprintln!("已写入 {path}（UTF-8）");
         }
     }
-    if strict && fail > 0 {
-        1
-    } else {
-        0
-    }
+    exit_code(strict, strict_all, &summary)
 }
 
 mod m2;
@@ -524,3 +617,149 @@ use m3::*;
 use m4::*;
 use m6::*;
 use m9::*;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|age| age.as_nanos())
+            .unwrap_or(0);
+        let dir = std::env::temp_dir().join(format!("fh-acceptance-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn parse_criteria_text_reads_table_rows_and_dedupes() {
+        let text = "\
+| 编号 | 标题 |
+|---|---|
+| `A-M1-01` | 定价表全量比对 |
+| P0-BE-01 | 后端原生运行 |
+| `A-M1-01` | 重复行只取首次 |
+| 不是判据 | skip |
+";
+        let rows = parse_criteria_text(text);
+        assert_eq!(
+            rows,
+            vec![
+                ("A-M1-01".to_string(), "定价表全量比对".to_string()),
+                ("P0-BE-01".to_string(), "后端原生运行".to_string()),
+            ]
+        );
+        let real = std::fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/11-acceptance.md"))
+            .expect("docs/11 present");
+        let parsed = parse_criteria_text(&real);
+        assert_eq!(parsed.len(), 119, "docs/11 must still declare exactly 119 criteria");
+        let unique: BTreeSet<&str> = parsed.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(unique.len(), 119);
+    }
+
+    fn row(status: &'static str, strength: &'static str) -> Row {
+        Row {
+            id: "X".to_string(),
+            title: "t".to_string(),
+            status,
+            evidence: String::new(),
+            strength,
+            reason: String::new(),
+        }
+    }
+
+    #[test]
+    fn existence_is_never_counted_as_auto_pass_and_strict_all_blocks_manual_or_existence() {
+        let mixed = vec![
+            row(PASS, "static"),
+            row(PASS, "runtime"),
+            row(PASS, "existence"),
+            row(MANUAL, "none"),
+            row(UNKNOWN, "none"),
+        ];
+        let summary = summarise(&mixed);
+        assert_eq!(
+            summary,
+            Summary {
+                pass: 2,
+                existence: 1,
+                fail: 0,
+                manual: 1,
+                unknown: 1
+            }
+        );
+        assert_eq!(summary.auto_total(), 2, "existence must not count as auto-pass");
+        assert!(summary.strict_all_blocked());
+        assert_eq!(exit_code(true, false, &summary), 0, "--strict only rejects auto-fail");
+        assert_eq!(
+            exit_code(false, true, &summary),
+            1,
+            "--strict-all rejects manual/existence/unknown"
+        );
+
+        let existence_only = Summary {
+            pass: 118,
+            existence: 1,
+            ..Summary::default()
+        };
+        assert_eq!(exit_code(true, false, &existence_only), 0);
+        assert_eq!(exit_code(false, true, &existence_only), 1);
+
+        let auto_fail = Summary {
+            fail: 1,
+            ..Summary::default()
+        };
+        assert_eq!(exit_code(true, false, &auto_fail), 1);
+        assert_eq!(exit_code(false, true, &auto_fail), 1);
+
+        let clean = Summary {
+            pass: 119,
+            ..Summary::default()
+        };
+        assert!(!clean.strict_all_blocked());
+        assert_eq!(exit_code(false, true, &clean), 0);
+    }
+
+    #[test]
+    fn strict_all_exits_one_when_a_119_row_document_has_only_manual_items() {
+        let dir = temp_dir("strict-all");
+        std::fs::create_dir_all(dir.join("docs")).unwrap();
+        let mut doc = String::from("| 编号 | 判据 |\n|---|---|\n");
+        for index in 0..100 {
+            doc.push_str(&format!("| `A-MX-{index:02}` | 标题 {index} |\n"));
+        }
+        for index in 0..19 {
+            doc.push_str(&format!("| `A-MY-{index:02}` | 标题 {index} |\n"));
+        }
+        std::fs::write(dir.join("docs/11-acceptance.md"), doc).unwrap();
+        let out = dir.join("report.json");
+        let args = vec![
+            "--strict-all".to_string(),
+            "--json".to_string(),
+            "--out".to_string(),
+            out.display().to_string(),
+        ];
+        let code = run(&dir, &args);
+        assert_eq!(code, 1, "--strict-all must fail when criteria are manual");
+        let payload: Value = serde_json::from_str(&std::fs::read_to_string(&out).unwrap()).unwrap();
+        assert_eq!(payload["summary"]["auto-pass"], 0);
+        assert_eq!(payload["summary"]["manual"], 119);
+        assert_eq!(payload["summary"]["existence"], 0);
+        assert_eq!(payload["strict_all_blocked"], true);
+
+        let strict_code = run(&dir, &["--strict".to_string(), "--json".to_string()]);
+        assert_eq!(
+            strict_code, 0,
+            "--strict keeps the existing contract: no auto-fail exits 0"
+        );
+
+        let missing_model = temp_dir("wrong-count");
+        let wrong_code = run(&missing_model, &["--strict-all".to_string()]);
+        assert_eq!(wrong_code, 2, "a document that is not 119 rows fails closed");
+        let _ = std::fs::remove_dir_all(&dir);
+        let _ = std::fs::remove_dir_all(&missing_model);
+    }
+}
