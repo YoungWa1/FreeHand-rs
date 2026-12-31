@@ -487,7 +487,7 @@ fn disabled_reason(workdir: &Path, user_home: &Path) -> Option<String> {
 /// `<session>/snapshots.json`, an unreadable file counting as none (as `Snapshots.entries` does).
 fn read_entries(session: &Path) -> Vec<Checkpoint> {
     let path = freehand_session::paths::snapshots_json(session);
-    std::fs::read_to_string(path)
+    freehand_core::fsutil::read_text(path)
         .ok()
         .and_then(|text| serde_json::from_str::<Vec<Checkpoint>>(&text).ok())
         .unwrap_or_default()
@@ -496,7 +496,7 @@ fn read_entries(session: &Path) -> Vec<Checkpoint> {
 /// `<session>/messages.json`, an unreadable file counting as none (`control.Controller.messages`).
 fn read_records(session: &Path) -> Vec<Value> {
     let path = freehand_session::paths::messages_json(session);
-    std::fs::read_to_string(path)
+    freehand_core::fsutil::read_text(path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())

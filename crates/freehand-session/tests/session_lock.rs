@@ -22,7 +22,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use freehand_session::lock;
-use freehand_session::paths::session_lock;
+use freehand_session::paths::session_lock_in;
 
 /// The helper test name. `--exact` needs the full name; it is a top-level `#[test]`, so the name is the function.
 const HELD_HELPER: &str = "session_lock_helper_holds_the_lock";
@@ -42,11 +42,12 @@ fn self_exe() -> PathBuf {
 /// Start this binary as the named helper test, with the helper's variables in the child environment. The helper
 /// tests are ordinary tests that return at once unless their `FH_LOCK_*` variables are present, so a plain
 /// `cargo test` run does not need `--ignored` to skip them and the child is selected by `--exact` alone.
-fn helper(name: &str, session: &Path, files: &[(&str, &Path)]) -> Child {
+fn helper(name: &str, session: &Path, home: &Path, files: &[(&str, &Path)]) -> Child {
     let mut command = Command::new(self_exe());
     command
         .args(["--exact", name, "--nocapture"])
         .env("FH_LOCK_SESSION", session)
+        .env("FH_LOCK_HOME", home)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -103,18 +104,21 @@ fn stop_helper(mut child: Child, stop: &Path) {
 fn a_second_process_is_refused_while_the_first_holds_the_session_lock() {
     let dir = scratch("refused");
     let session = dir.join("session");
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).expect("create home");
     let ready = dir.join("ready.txt");
     let stop = dir.join("stop.txt");
 
     let child = helper(
         HELD_HELPER,
         &session,
+        &home,
         &[("FH_LOCK_READY", &ready), ("FH_LOCK_STOP", &stop)],
     );
     wait_for_file(&ready, Instant::now() + Duration::from_secs(60), "it holds the lock");
 
     // The lock file really exists where the session contract says it does.
-    let lock_file = session_lock(&session);
+    let lock_file = session_lock_in(&session, &home);
     assert!(
         lock_file.is_file(),
         "the lock file must be created: {}",
@@ -128,12 +132,12 @@ fn a_second_process_is_refused_while_the_first_holds_the_session_lock() {
     );
 
     // 2. Non-blocking acquire: refused, and the refusal names the right kind of failure.
-    let refused = lock::try_acquire(&session).expect_err("a second process must not acquire the session");
+    let refused = lock::try_acquire_in(&session, &home).expect_err("a second process must not acquire the session");
     assert_eq!(refused.kind(), io::ErrorKind::WouldBlock, "got {refused:?}");
 
     // 3. Bounded acquire: waits the whole deadline, then reports a timeout — never a spurious success.
     let started = Instant::now();
-    let timed_out = lock::acquire(&session, 200).expect_err("the waiting acquire must time out");
+    let timed_out = lock::acquire_in(&session, &home, 200).expect_err("the waiting acquire must time out");
     assert_eq!(timed_out.kind(), io::ErrorKind::TimedOut, "got {timed_out:?}");
     assert!(
         started.elapsed() >= Duration::from_millis(200),
@@ -145,7 +149,7 @@ fn a_second_process_is_refused_while_the_first_holds_the_session_lock() {
 
     // Hold ends with the process: once it exits, the same session is takeable.
     stop_helper(child, &stop);
-    let and_then = lock::acquire(&session, 1_000).expect("the lock must be free after its holder exits");
+    let and_then = lock::acquire_in(&session, &home, 1_000).expect("the lock must be free after its holder exits");
     assert!(
         lock::busy(&lock_file).expect("busy"),
         "the parent now holds it, so busy() must report held"
@@ -163,11 +167,13 @@ fn a_second_process_is_refused_while_the_first_holds_the_session_lock() {
 fn a_freshly_started_process_is_refused_while_the_parent_holds_the_lock() {
     let dir = scratch("mirror");
     let session = dir.join("session");
+    let home = dir.join("home");
+    std::fs::create_dir_all(&home).expect("create home");
     let result = dir.join("result.txt");
 
-    let held = lock::acquire(&session, 0).expect("the parent acquires the lock");
+    let held = lock::acquire_in(&session, &home, 0).expect("the parent acquires the lock");
 
-    let child = helper(PROBE_HELPER, &session, &[("FH_LOCK_RESULT", &result)]);
+    let child = helper(PROBE_HELPER, &session, &home, &[("FH_LOCK_RESULT", &result)]);
     wait_for_exit(child, Instant::now() + Duration::from_secs(60), "probe");
 
     let reported = std::fs::read_to_string(&result).expect("the probe must report its result");
@@ -178,7 +184,7 @@ fn a_freshly_started_process_is_refused_while_the_parent_holds_the_lock() {
     );
 
     // The parent's hold is untouched by the refused child.
-    assert!(lock::busy(&session_lock(&session)).expect("busy"));
+    assert!(lock::busy(&session_lock_in(&session, &home)).expect("busy"));
     drop(held);
 }
 
@@ -193,10 +199,11 @@ fn session_lock_helper_holds_the_lock() {
         return;
     };
     let session = PathBuf::from(session);
+    let home = PathBuf::from(std::env::var("FH_LOCK_HOME").expect("FH_LOCK_HOME"));
     let ready = PathBuf::from(std::env::var("FH_LOCK_READY").expect("FH_LOCK_READY"));
     let stop = PathBuf::from(std::env::var("FH_LOCK_STOP").expect("FH_LOCK_STOP"));
 
-    let guard = lock::acquire(&session, 0).expect("the first process must acquire the session lock");
+    let guard = lock::acquire_in(&session, &home, 0).expect("the first process must acquire the session lock");
     std::fs::write(&ready, std::process::id().to_string()).expect("write ready");
 
     let deadline = Instant::now() + Duration::from_secs(120);
@@ -214,9 +221,10 @@ fn session_lock_helper_tries_once() {
         return;
     };
     let session = PathBuf::from(session);
+    let home = PathBuf::from(std::env::var("FH_LOCK_HOME").expect("FH_LOCK_HOME"));
     let result = PathBuf::from(std::env::var("FH_LOCK_RESULT").expect("FH_LOCK_RESULT"));
 
-    let report = match lock::try_acquire(&session) {
+    let report = match lock::try_acquire_in(&session, &home) {
         Ok(guard) => {
             drop(guard);
             "acquired".to_string()

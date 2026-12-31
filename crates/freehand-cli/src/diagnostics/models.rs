@@ -109,7 +109,7 @@ pub fn models(provider: Option<String>, sync: bool, catalog_url: Option<String>)
     // context windows/efforts read from the cache afterwards instead of the old table.
     {
         let path = paths::models_json();
-        let mut data = std::fs::read_to_string(&path)
+        let mut data = freehand_core::fsutil::read_text(&path)
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .and_then(|value| value.as_object().cloned())

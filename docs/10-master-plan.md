@@ -472,7 +472,7 @@ Phase 1（Rust 重构）
 |---|---|---|
 | M0 骨架与夹具 | **过门** | `tools/gen_fixtures.py` 从 Python 原版生成 12 份夹具；`--check` 二次运行退出 0 |
 | M3 运行面 | **过门（A 清单 + R-M3 补齐）** | `A-M3-01..12` 逐条对上：端到端 `transcript.json` 与 Python 原版**逐字节相等**（01）、`transcript_sha` 对字节（02）、`result.md` 逐字节（03）、journal 键集合与值**差异 0**（04）、23 个计数字段（05）、状态行（06）、编辑采纳与 400 回滚（07/08）、bash 取消（09）、headless 取消走 crash（10）、三层预算（11）、harbor 定价（12）。`cargo test -p freehand-agent`：**316 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测；`A-M0-03` 以本数为准）。R-M3 的三处缺口已补齐（`runtime_features.rs` 8 条判据）：`compaction` 接入 `run_turn`（阈值/溢出两条路径、摘要请求、归档、失败不污染上下文计数）、`progress` 提醒（旧 `progress.py` 的计数/静默秒数/上限与 `[harness]` 原文）、inbox 在每轮 `turn += 1` 之前按顺序消费（含图片 part 与 `delivered` 事件），另含 observer 流事件与 `ContextFull` 摘要 |
-| M2 providers | **过门** | `A-M2-01..12` 逐条对上（详见台账第 90 条）。`cargo test -p freehand-providers`：**345 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测）。含 JSON 双拼写、SSE、三家请求体与流语义、格式转换、错误分类、传输与两层重试、`calltrace`、`send()` 与注册表、清理层与调用配对、Anthropic `cache_points`/`relay`、真实 WebSocket（含回退与 steer 状态机）。**已知差距**：代理 CONNECT、WS 帧字节级对账、steer 不自动插 user item |
+| M2 providers | **过门** | `A-M2-01..12` 逐条对上（详见台账第 90 条）。`cargo test -p freehand-providers`：**357 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测）。含 JSON 双拼写、SSE、三家请求体与流语义、格式转换、错误分类、传输与两层重试、`calltrace`、`send()` 与注册表、清理层与调用配对、Anthropic `cache_points`/`relay`、真实 WebSocket（含回退与 steer 状态机）。**已知差距**：代理 CONNECT、WS 帧字节级对账、steer 不自动插 user item |
 
 **Phase 0 收尾（2026-12-03）**
 
@@ -516,7 +516,7 @@ Phase 1（Rust 重构）
 | M1 core | `A-M1-01..10` | ✅ | 定价/配置/tool_specs/prompt/token 估算 |
 | M2 providers | `A-M2-01..12` | ✅ | 已知差距：代理 CONNECT、WS 帧字节级对账 |
 | M3 运行面 | `A-M3-01..12` | ✅ 含 R-M3 补全 | compaction/progress/inbox 已接入主循环（`runtime_features.rs`） |
-| M4 session + CLI | `A-M4-01..10` | **过门（已对齐上游 0.2.0）** | `cargo test -p freehand-session`：**130 测试**；`cargo test -p freehand-cli`：**332 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测）：`-p` headless、`--json`、`sessions`、`login/logout/status`、`models/trace/doctor/check/gc/stats`、`skills`/`mcp`、**`web` 子命令**、**`update`**（15 命令与上游同名同序）、**裸首词 opener**（`freehand "fix it"`）、**`-p` 的 SIGINT → 130**、**ChatGPT OAuth 浏览器登录**（PKCE S256、loopback 回调、code exchange、ID token 双检，`oauth_login.rs` 40 条）。`A-M4-03`（`new_config` 14 步）、`A-M4-04`（`<context>` 逐字节）、`A-M4-07`（判据本身不可机械化）、`A-M4-09`（中断 130）、`A-M4-10` 已机械化 |
+| M4 session + CLI | `A-M4-01..10` | **过门（已对齐上游 0.2.0）** | `cargo test -p freehand-session`：**129 测试**；`cargo test -p freehand-cli`：**332 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测）：`-p` headless、`--json`、`sessions`、`login/logout/status`、`models/trace/doctor/check/gc/stats`、`skills`/`mcp`、**`web` 子命令**、**`update`**（15 命令与上游同名同序）、**裸首词 opener**（`freehand "fix it"`）、**`-p` 的 SIGINT → 130**、**ChatGPT OAuth 浏览器登录**（PKCE S256、loopback 回调、code exchange、ID token 双检，`oauth_login.rs` 40 条）。`A-M4-03`（`new_config` 14 步）、`A-M4-04`（`<context>` 逐字节）、`A-M4-07`（判据本身不可机械化）、`A-M4-09`（中断 130）、`A-M4-10` 已机械化 |
 | M5 TUI | `A-M5-01..07` | **接线完成，余纹理** | `freehand-tui` **278 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测；含 history 落盘、调色板 SGR 与代码行语法着色）；键位 48 条、23 斜杠命令、布局/footer/help、12 layout + 7 log golden、ask 模态、剪贴板）；`freehand-cli/live.rs` 把 `Session`/`Turn` 接到真实 runtime：worker 线程跑 `Agent::run_interactive`、**流式 delta 实时上屏**、observer→mpsc→UI 线程 reduce、每轮 checkpoint gate、Esc→`interrupted()`、退出回放 5000 行 + goodbye。**已补**：resume/fork/new 的 `start_over` 重放（last 40 entries + `Resumed …` 行）、`/new`/`/resume` 清屏、picker 模态（ask.rs）、`/export`/`/fork`/`/login`（含 OAuth）/`/logout`/`/skills`、图片 `[Image #n]` 随消息进入 provider、退出码。**余偏差**：没有上下文压缩动画（`meter.Slam` 舞台）、trust/`--resume` 无 ID 仍走文本列表、Markdown 表格未复刻 |
 | M6 Web 后端 | `A-M6-01..09` | **主体完成，501 清零** | 已实现：管线/鉴权、静态 24 项、ping、SSE、会话生命周期、设置/模型/凭据、文件与图片、检索与列表、**turn 引擎**（message/interrupt 可用）、**undo/rewind/revert-files**（快照回滚、转录截断、`folder_busy`）、**branch/delete/config**（分支会话落盘、trash 与 controller 驱逐、configure 校验）、**suggestion**（独立模型调用、缓存与会话本身隔离）。`freehand-server` **394 测试**（2026-12-30 上游 0.2.2 同步后按树内 `#[test]` 实测）。**501 已清零**：shell、terminal start（ConPTY）、model-icons、`POST /api/mcp`、file-action 均有实现（台账第 155 条）。**未做**：`A-M6-01`（57 路由逐条对账）与 `A-M6-09`（前端功能回放）仍是 manual |
 | M7 桌面接新后端 | `A-M7-01..05` | **C 点达成** | 桌面跑 Rust 后端（`freehand web` 子命令 + 打包脚本改造），安装包 **0.1.9 / 5.9 MB 且不含 Python**。`A-M7-01` 复跑 5 通过；`A-M7-04` 崩溃恢复实测通过；`A-M7-05` 终端面板（ConPTY）随 M6 的 `terminal start` 落地。仍需真实窗口的项见 `12-manual-walkthrough.md` |
@@ -777,9 +777,20 @@ reehand.exe`）→ `/api/ping` 200；`A-M7-04` 崩溃恢复：默认 60s 间隔 
 - 本文件 §12 表格中的分 crate 测试数已同步为当前树内实测（agent 301、cli 330、session 116、control 35、extras 52、tui 264、server 387、workbench 279）。
 - 门禁：静态/验收/parity guard 与 fmt 通过；parity 0.2.1 重录 124/124（0 fail / 0 drift，`parity-0.2.1-2026-12-30.json`），验收 90 auto-pass（static 19 / runtime 71）/ 29 manual / 0 existence（29 条均为需交互式 GUI/安装器/真实 Electron 环境，且有可执行检查脚本；`A-M9-06` auto-pass）；详见 `docs/16` §7.51、`docs/18` L-129/L-130/L-131、台账 347/351。
 
-### 14.9 2026-12-30 上游 0.2.2 同步收尾（源码/元数据/文档/门禁；台账 352–353，未发布）
+### 14.9 2026-12-30 上游 0.2.2 同步与发布（台账 352–355）
 
-- `vendor/freehand-0.2.2` 入库（357 个文件），`UPSTREAM.lock` 重钉 **0.2.2 / 62 文件 / 29,785 行 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`**；`docs/27` 符号表按 0.2.2 重生成（268 节；新增 `test_mcp_persistent_folder.py`/`test_web_signin_notice.py`，移除 `test_custom_context.py`）。
-- 版本：`VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.2，workspace `Cargo.toml`/`Cargo.lock` = 0.2.2，`desktop/package.json` `version`/`freehandProductVersion` = 0.2.2（保留 `overrides`），`tests/fixtures/version.json` = 0.2.2；`golden_hashes.json` 与 `parity/guard/manifest.json` 同步。
-- 本文件 §10.1 表格中的分 crate 测试数已同步为当前树内实测：agent 316、cli 332、control 45、core 189、extras 52、gates 18、providers 345、routing 20、server 394、session 130、tui 278、workbench 286（不含 gates 2,387 / 含 gates 2,405）。
-- 门禁/文档：差异登记 `docs/18` L-133/L-134/L-135（含配置 schema `bash_timeout_s` 1..86400 说明）；`docs/16` §7.52；`docs/07` 352–353；`docs/11`/`docs/25`/`docs/26`/`docs/README.md`/`parity/reports/README.md` 同步；parity 0.2.2 待重录（现 0.2.1 报告与 0.2.2 锁不匹配，`A-M9-06` 暂 manual）；未发布安装包/源码包/标签。
+- `vendor/freehand-0.2.2` 入库（357 个文件），`UPSTREAM.lock` 重钉 **0.2.2 / 62 文件 / 29,785 行 / tree `1f4a9ef5…`**；`docs/27` 符号表按 0.2.2 重生成（268 节）；`VERSION`/`PRODUCT_VERSION`/`APP_VERSION`、workspace Cargo、`desktop/package.json` 与 `tests/fixtures/version.json` 均为 0.2.2。
+- 验收：**90 auto-pass（static 19 / runtime 71）/ 29 manual / 0 existence / 0 auto-fail**，`A-M9-06` auto-pass；parity 0.2.2 重录 124/124（0 fail / 0 drift），`parity/guard/manifest.json` 217 文件；全量 2,426 passed / 0 failed / 0 ignored（150 结果集），前端 25/25、桌面 59/59。
+- 差异登记 `docs/18` L-133/L-134/L-135（含配置 schema `bash_timeout_s` 1..86400 说明）；台账 `docs/07` 352–355、`docs/16` §7.52。
+
+### 14.10 2026-12-30 发布 v0.2.2
+
+- 标签 `v0.2.2` → `aab8bba`（文档提交 `9fefd3e`）；GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2。
+- 资产：`FreeHand_0.2.2_x64-setup.exe` 157,951,867 B SHA256 `f09b3837a0976220e27418cfac46e655d355d717217a965c49eab82520068978`；`freehand-rs-src-0.2.2.zip` 16,377,119 B SHA256 `e59b47edfb310ab0f94d4906ecf3cff86ce7f195b682033dfaf11882fc4825f3`；`update-manifest.json` 192 B SHA256 `14aecd54…e8b3`；`update-manifest.json.sig` 128 B SHA256 `38d62b72…2f36`（ed25519 验签通过，远端 4 资产 size/digest 一致）。
+- 风险接受：安装包/运行时未做 Authenticode（无证书），首次运行有 SmartScreen 提示，需核对 SHA256；后续发布按 `docs/25` §9 的发布闸门执行（不得无记录跳过测试/构建）。
+
+### 14.11 2026-12-31 第七轮源码审查全量修复（未发布，台账 356–357）
+
+- 按 `.chief-reports/r7-20261231/00-source-review-and-iteration-plan.md` 完成 R7-01～R7-20 的可落地修复：会话锁、私有原子写、providers 运行时 P2、启动/长会话优化、transcript 单实现、failover 异步事务、安全边缘；门禁/证据链/发布/CI/perf/桌面 mock 与文档台账同步（详见 `docs/07` 356–357、`docs/16` §7.53、`docs/18` L-136～L-138）。
+- 验收：本机实测 101 auto-pass / 18 manual / 0 auto-fail / 0 existence / 0 unknown（119；无交互式桌面时桌面 7 条按跳过记 manual，约 94/25）；静态门禁、验收门禁、parity guard（recorded 219/45、heldout 1/13）通过；静态 `#[test]` 2,402（不含 gates）/2,425（含 gates，gates 23）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 结果集）；前端 25/25、桌面 59/59、发布流 15/15、perf 自测 9/9。
+- 发布：保持未发布状态；下一次正式发布必须走 release 闸门（禁止无记录 `-SkipTests/-SkipBuild`），安装包仍无 Authenticode（风险接受）。

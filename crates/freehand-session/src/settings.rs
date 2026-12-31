@@ -5,9 +5,11 @@
 //! temporary file). `compaction` is shape-checked here (`validate_compaction`, X A9); the other keys pass through.
 
 use std::fmt;
-use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+
+#[cfg(test)]
+use std::fs;
 
 use serde_json::{Map, Value};
 
@@ -122,7 +124,7 @@ pub fn read_settings() -> Result<Map<String, Value>, SettingsError> {
 
 pub fn read_settings_under(home: &Path) -> Result<Map<String, Value>, SettingsError> {
     let path = paths::settings_path_under(home);
-    let text = match fs::read_to_string(&path) {
+    let text = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(error) => {
@@ -516,7 +518,7 @@ mod tests {
         data.insert("model".to_string(), json!("gpt-6.1-sol"));
         data.insert("service_tier".to_string(), json!("priority"));
         write_settings_under(&home, &data).unwrap();
-        let text = fs::read_to_string(home.join("config.json")).unwrap();
+        let text = freehand_core::fsutil::read_text(home.join("config.json")).unwrap();
         assert!(text.ends_with("}\n"), "{text:?}");
         assert_eq!(read_settings_under(&home).unwrap(), data);
         let leftovers: Vec<_> = fs::read_dir(&home)

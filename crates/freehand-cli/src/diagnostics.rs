@@ -210,7 +210,7 @@ fn fmt_bytes(bytes: u64) -> String {
 /// `config.json` as an object, or `{}` when it is missing or unusable — `session.load_settings`,
 /// which is the reader `doctor` uses (it must still report an environment that has a broken config).
 fn settings_map(home: &Path) -> Map<String, Value> {
-    fs::read_to_string(paths::settings_path_under(home))
+    freehand_core::fsutil::read_text(paths::settings_path_under(home))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())

@@ -1,3 +1,6 @@
+use std::io::Read;
+
+use super::read_request::read_request_with_timeout;
 use super::*;
 
 #[test]
@@ -180,4 +183,79 @@ fn the_callback_page_waits_for_the_credentials_to_be_saved() {
         result.text,
         "You can close this window. Return to Freehand to check your sign-in status."
     );
+}
+
+/// R7-19: a silent local connection must not delay the real callback. With the single-threaded accept loop the
+/// first silent socket held the server for its full 2 s read timeout; now each connection has its own bounded
+/// handler.
+#[test]
+fn a_silent_local_connection_does_not_block_the_callback() {
+    use std::io::Write;
+
+    let server = CallbackServer::bind(0, "expected".to_string()).expect("callback server binds");
+    let address = ("127.0.0.1", server.port());
+    let _silent = TcpStream::connect(address).expect("silent connection accepted");
+    // Give the accept loop a moment to take the silent connection first.
+    std::thread::sleep(Duration::from_millis(30));
+
+    let mut client = TcpStream::connect(address).expect("callback connection");
+    client
+        .write_all(
+            b"GET /auth/callback?code=ok&state=expected HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n",
+        )
+        .unwrap();
+    let mut response = String::new();
+    let _ = client.read_to_string(&mut response);
+    let result = server
+        .wait(Duration::from_millis(800))
+        .expect("the matching callback is not held behind the silent connection");
+    assert_eq!(result.get("code"), Some("ok"));
+    assert_eq!(result.status, 200);
+    assert!(response.contains("Return to Freehand to check your sign-in status."));
+}
+
+/// R7-19: reading a request head is bounded both per read and in total, including for a peer that trickles bytes.
+#[test]
+fn reading_a_request_head_has_an_idle_and_a_total_deadline() {
+    use std::io::Write;
+    use std::time::Instant;
+
+    // Silent peer: returns None at the per-read idle timeout instead of waiting forever.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let client = TcpStream::connect(address).unwrap();
+    let (mut server, _) = listener.accept().unwrap();
+    let started = Instant::now();
+    assert!(read_request_with_timeout(&mut server, Duration::from_millis(60), Duration::from_secs(2)).is_none());
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(40), "returned too early: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "idle timeout not applied: {elapsed:?}"
+    );
+    drop(client);
+
+    // Trickling peer: a byte every 20 ms would defeat an idle-only timeout; the total deadline still ends the read.
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let address = listener.local_addr().unwrap();
+    let mut client = TcpStream::connect(address).unwrap();
+    let trickle = std::thread::spawn(move || {
+        for _ in 0..50 {
+            if client.write_all(b"G").is_err() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+    });
+    let (mut server, _) = listener.accept().unwrap();
+    let started = Instant::now();
+    assert!(read_request_with_timeout(&mut server, Duration::from_millis(200), Duration::from_millis(180)).is_none());
+    let elapsed = started.elapsed();
+    assert!(elapsed >= Duration::from_millis(150), "returned too early: {elapsed:?}");
+    assert!(
+        elapsed < Duration::from_secs(1),
+        "total deadline not applied: {elapsed:?}"
+    );
+    drop(server);
+    let _ = trickle.join();
 }

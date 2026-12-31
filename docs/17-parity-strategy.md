@@ -2,11 +2,11 @@
 
 > 回答一个问题：全部里程碑做完之后，凭什么说这是**忠实重构**，而不是"看起来像"。
 
-## 当前状态（2026-12-28）
+## 当前状态（2026-12-31）
 
-- 最新差分报告：`parity/reports/parity-0.2.1-2026-12-30.json`（上游 0.2.1 / tree `39d18259…`；cli 39 / http 40 / session 5 / fuzz 40 = **124/124 pass，0 fail / 0 drift**；含 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest`，与 `UPSTREAM.lock` 一致）。
-- `parity/baselines` 124 条均已按 0.2.1 重录；重录环境（从 git 历史 `d7c65f9` 临时恢复台架 + `E:/Agent/FreeHand/.venv` Python 3.13.9 + 上游 `FreeHand-0.2.1` 原生 Windows 运行）与归一化（`FreeHand-rs` 产品名与本地页面脚本、忽略 `context_prompt`、CSP `frame-src` 顺序/精确预览端口、`opencode-go` 凭据条目、随机快照 commit id、可写子进程临时目录、crash seed 等 transcript 落盘）见 `parity/reports/README.md`。
-- 0.2.1 重录后 `A-M9-06` 恢复 auto-pass（acceptance 119 条 = **46 auto-pass（实判）/ 73 existence / 0 manual / 0 auto-fail**）。仓库内仍无 `.py`；复跑按 `parity/reports/README.md` 的步骤临时恢复台架。
+- 最新差分报告：`parity/reports/parity-0.2.2-2026-12-30.json`（上游 0.2.2 / tree `1f4a9ef5…`；cli 39 / http 40 / session 5 / fuzz 40 = **124/124 pass，0 fail / 0 drift**；含 `generated_at` / `upstream.version` / `upstream.tree_sha256` / `source_digest`，与 `UPSTREAM.lock` 一致）。
+- `parity/baselines` 124 条均已按 0.2.2 重录（`source.lock.version=0.2.2`）；重录环境（从 git 历史 `d7c65f9` 临时恢复台架 + `E:/Agent/FreeHand/.venv` Python 3.13.9 + 上游 `FreeHand-0.2.2` 原生 Windows 运行）与归一化（`FreeHand-rs` 产品名与本地页面脚本、忽略 `context_prompt`、CSP `frame-src` 顺序/精确预览端口、`opencode-go` 凭据条目、随机快照 commit id、可写子进程临时目录、crash seed 等 transcript 落盘）见 `parity/reports/README.md`。
+- 0.2.2 重录后 `A-M9-06` 为 auto-pass；R7 加固后 `check_m9_parity` 校验 totals/suites/provenance/基线锁与 guard 报告哈希（报告哈希 `274dae684da2f8abf4126d677fffdb91ba59494bacde62797166e300d8b0f18a`，guard recorded 219 文件/45 cases）。验收 119 条当前实测 101 auto-pass / 18 manual / 0 existence / 0 auto-fail（无交互式桌面时约 94/25；门禁阈值 Windows 85/34、非 Windows 78/41）。仓库内仍无 `.py`；台架已归档到仓库外，复跑需按 `parity/reports/README.md` 的步骤临时恢复（不能从干净 checkout 一键复跑，报告 `notes` 已记录归一化与限制）。
 
 ## 0. 先划清限度
 

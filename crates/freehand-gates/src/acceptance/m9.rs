@@ -147,7 +147,238 @@ pub(super) fn check_m9(repo: &mut Repo, cid: &str) -> Outcome {
     }
 }
 
-/// A-M9-06：Windows 原生 L1–L4 零回归——读取 `parity/reports/` 最新全量报告并核对来源与零差异。
+#[derive(Debug)]
+struct ParitySummary {
+    total: u64,
+    cli: u64,
+    http: u64,
+    session: u64,
+    fuzz: u64,
+    generated_at: String,
+    os: String,
+}
+
+fn required_str<'a>(value: &'a Value, field: &str) -> Result<&'a str, String> {
+    value
+        .get(field)
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| format!("缺少非空字符串字段 `{field}`"))
+}
+
+fn required_u64(value: &Value, field: &str) -> Result<u64, String> {
+    value
+        .get(field)
+        .and_then(Value::as_u64)
+        .ok_or_else(|| format!("缺少无符号整数字段 `{field}`"))
+}
+
+fn is_hex_digest(value: &str, len: usize) -> bool {
+    value.len() == len && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn validate_m9_parity_report(
+    latest: &str,
+    report: &Value,
+    lock: &Value,
+    manifest: Option<&Value>,
+    report_file_sha256: &str,
+) -> Result<ParitySummary, String> {
+    let lock_version = required_str(lock, "version")?;
+    let lock_tree = required_str(lock, "tree_sha256")?;
+    let generated_at = required_str(report, "generated_at")?.to_string();
+
+    let source = report
+        .get("source")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "缺少对象字段 `source`".to_string())?;
+    let binary = required_str(source, "binary")?;
+    let binary_sha256 = required_str(source, "binary_sha256")?;
+    let git_commit = required_str(source, "git_commit")?;
+    let source_digest = required_str(report, "source_digest")?;
+    if !is_hex_digest(binary_sha256, 64) || !is_hex_digest(source_digest, 64) {
+        return Err("`source.binary_sha256` / `source_digest` 必须是 64 位 SHA-256".to_string());
+    }
+    if source_digest != binary_sha256 {
+        return Err("`source_digest` 与 `source.binary_sha256` 不一致".to_string());
+    }
+    if !is_hex_digest(git_commit, 40) {
+        return Err("`source.git_commit` 必须是 40 位完整 Git commit".to_string());
+    }
+    if binary.trim().is_empty() {
+        return Err("`source.binary` 不能为空".to_string());
+    }
+    let os = source
+        .get("os")
+        .or_else(|| report.get("os"))
+        .and_then(Value::as_str)
+        .filter(|text| !text.trim().is_empty())
+        .ok_or_else(|| "缺少非空 provenance 字段 `source.os`（或顶层 `os`）".to_string())?;
+    let arch = source.get("arch").or_else(|| report.get("arch"));
+    if !arch.and_then(Value::as_str).is_some_and(|text| !text.trim().is_empty()) {
+        return Err("缺少非空 provenance 字段 `source.arch`（或顶层 `arch`）".to_string());
+    }
+    if source
+        .get("dirty")
+        .or_else(|| report.get("dirty"))
+        .and_then(Value::as_bool)
+        .is_none()
+    {
+        return Err("缺少布尔 provenance 字段 `source.dirty`（或顶层 `dirty`）".to_string());
+    }
+
+    let upstream = report
+        .get("upstream")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "缺少对象字段 `upstream`".to_string())?;
+    let report_version = required_str(upstream, "version")?;
+    let report_tree = required_str(upstream, "tree_sha256")?;
+    if report_version != lock_version || report_tree != lock_tree {
+        return Err(format!(
+            "`upstream.version/tree_sha256` 与 UPSTREAM.lock 不一致（报告 {report_version}/{report_tree}，锁 {lock_version}/{lock_tree}）"
+        ));
+    }
+
+    let totals = report
+        .get("totals")
+        .filter(|value| value.is_object())
+        .ok_or_else(|| "缺少对象字段 `totals`".to_string())?;
+    let pass = required_u64(totals, "pass")?;
+    let total = required_u64(totals, "total")?;
+    let fail = required_u64(totals, "fail")?;
+    let drift = required_u64(totals, "baseline_drift")?;
+    if total < 124 {
+        return Err(format!("`totals.total`={total} 低于 124"));
+    }
+    if pass != total || fail != 0 || drift != 0 {
+        return Err(format!(
+            "totals 非零差异或不完整（pass={pass}, total={total}, fail={fail}, baseline_drift={drift}）"
+        ));
+    }
+
+    let suites = report
+        .get("suites")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "缺少数组字段 `suites`".to_string())?;
+    const EXPECTED: [&str; 4] = ["cli", "http", "session", "fuzz"];
+    if suites.len() != EXPECTED.len() {
+        return Err(format!("`suites` 必须恰好有 4 套，实际 {}", suites.len()));
+    }
+    let mut seen: Vec<&str> = Vec::new();
+    let mut sum_total = 0u64;
+    let (mut cli, mut http, mut session, mut fuzz) = (0u64, 0u64, 0u64, 0u64);
+    for row in suites {
+        let name = required_str(row, "suite")?;
+        if !EXPECTED.contains(&name) {
+            return Err(format!("出现未知套件 `{name}`"));
+        }
+        if seen.contains(&name) {
+            return Err(format!("套件 `{name}` 重复"));
+        }
+        seen.push(name);
+        let suite_total = required_u64(row, "total")?;
+        let suite_pass = required_u64(row, "pass")?;
+        let suite_fail = required_u64(row, "fail")?;
+        let suite_drift = required_u64(row, "baseline_drift")?;
+        if suite_total == 0 || suite_pass != suite_total || suite_fail != 0 || suite_drift != 0 {
+            return Err(format!(
+                "套件 `{name}` 非零差异或数量无效（pass={suite_pass}, total={suite_total}, fail={suite_fail}, baseline_drift={suite_drift}）"
+            ));
+        }
+        let cases = row
+            .get("cases")
+            .and_then(Value::as_array)
+            .ok_or_else(|| format!("套件 `{name}` 缺少 `cases` 数组"))?;
+        if cases.len() as u64 != suite_total {
+            return Err(format!(
+                "套件 `{name}` cases 数量 {} 与 total={suite_total} 不一致",
+                cases.len()
+            ));
+        }
+        let mut case_names: Vec<&str> = Vec::new();
+        for case in cases {
+            let case_name = required_str(case, "name")?;
+            if case_names.contains(&case_name) {
+                return Err(format!("套件 `{name}` 用例 `{case_name}` 重复"));
+            }
+            case_names.push(case_name);
+            if required_str(case, "status")? != "pass" {
+                return Err(format!("套件 `{name}` 用例 `{case_name}` 状态不是 pass"));
+            }
+            for field in ["baseline_drift", "differences"] {
+                if let Some(value) = case.get(field) {
+                    if !value.as_array().is_some_and(Vec::is_empty) {
+                        return Err(format!("套件 `{name}` 用例 `{case_name}` 的 `{field}` 非空"));
+                    }
+                }
+            }
+        }
+        sum_total += suite_total;
+        match name {
+            "cli" => cli = suite_total,
+            "http" => http = suite_total,
+            "session" => session = suite_total,
+            "fuzz" => fuzz = suite_total,
+            _ => unreachable!(),
+        }
+    }
+    if EXPECTED.iter().any(|name| !seen.contains(name)) {
+        return Err("四套件不全（必须 cli/http/session/fuzz）".to_string());
+    }
+    if sum_total != total {
+        return Err(format!("sum(suites.total)={sum_total} 与 totals.total={total} 不一致"));
+    }
+
+    let recorded_sha = manifest
+        .and_then(|value| value.get("recorded"))
+        .and_then(|value| value.get("files"))
+        .and_then(|value| value.get(latest))
+        .and_then(|value| value.get("sha256"))
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("报告未登记在 parity/guard/manifest.json recorded.files 中：{latest}"))?;
+    if !is_hex_digest(recorded_sha, 64) || recorded_sha != report_file_sha256 {
+        return Err(format!(
+            "报告文件哈希与 parity/guard/manifest.json 不一致（manifest={recorded_sha}，实际={report_file_sha256}）"
+        ));
+    }
+
+    Ok(ParitySummary {
+        total,
+        cli,
+        http,
+        session,
+        fuzz,
+        generated_at,
+        os: os.to_string(),
+    })
+}
+
+fn validate_m9_baselines(lock: &Value, records: &[(String, Value)], expected_count: u64) -> Result<usize, String> {
+    let lock_version = required_str(lock, "version")?;
+    let lock_tree = required_str(lock, "tree_sha256")?;
+    if records.len() as u64 != expected_count {
+        return Err(format!(
+            "parity/baselines 应有 {expected_count} 个 record.json，实际 {}",
+            records.len()
+        ));
+    }
+    for (path, record) in records {
+        let baseline_lock = record
+            .pointer("/source/lock")
+            .filter(|value| value.is_object())
+            .ok_or_else(|| format!("{path} 缺少 `source.lock`"))?;
+        let version = required_str(baseline_lock, "version")?;
+        let tree = required_str(baseline_lock, "tree_sha256")?;
+        if version != lock_version || tree != lock_tree {
+            return Err(format!(
+                "{path} 的 source.lock 与 UPSTREAM.lock 不一致（基线 {version}/{tree}，锁 {lock_version}/{lock_tree}）"
+            ));
+        }
+    }
+    Ok(records.len())
+}
+
+/// A-M9-06：Windows 原生 L1–L4 零回归——读取 `parity/reports/` 最新全量报告并核对来源、套件明细、基线锁与 guard 清单。
 fn check_m9_parity(repo: &mut Repo) -> Outcome {
     let dir = repo.root.join("parity/reports");
     let mut reports: Vec<String> = std::fs::read_dir(&dir)
@@ -179,80 +410,211 @@ fn check_m9_parity(repo: &mut Repo) -> Outcome {
             "",
         );
     };
-    let Ok(report) = serde_json::from_str::<Value>(&repo.text(latest)) else {
+    let report_text = repo.text(latest);
+    let Ok(report) = serde_json::from_str::<Value>(&report_text) else {
         return bad(format!("{latest} 不是合法 JSON"), "runtime");
     };
-    let lock: Value = serde_json::from_str(&repo.text("UPSTREAM.lock")).unwrap_or(Value::Null);
-    let lock_tree = lock.get("tree_sha256").and_then(Value::as_str).unwrap_or_default();
-    let lock_version = lock.get("version").and_then(Value::as_str).unwrap_or_default();
-    // Provenance (F95): a report only proves anything if it names when it ran, which upstream baseline it ran
-    // against, and a digest of the tree that produced it.
-    let generated_at = report.get("generated_at").and_then(Value::as_str).unwrap_or_default();
-    let upstream = report.get("upstream").cloned().unwrap_or(Value::Null);
-    let report_tree = upstream.get("tree_sha256").and_then(Value::as_str).unwrap_or_default();
-    let report_version = upstream.get("version").and_then(Value::as_str).unwrap_or_default();
-    let source_digest = report.get("source_digest").and_then(Value::as_str).unwrap_or_default();
-    if generated_at.is_empty() || source_digest.is_empty() || report_tree != lock_tree || report_version != lock_version
-    {
-        return manual(
-            format!(
-                "{latest} 缺少可校验的来源信息（generated_at / upstream.version / upstream.tree_sha256 / \
-                 source_digest 必须与 UPSTREAM.lock 一致：锁为 {lock_version} / {lock_tree}）；需用真实 \
-                 {lock_version} 上游重录基线并重新生成报告后，A-M9-06 才能自动判定（F95，见 docs/17、docs/16 §6.3）"
-            ),
-            "",
-        );
-    }
-    let totals = report.get("totals").cloned().unwrap_or(Value::Null);
-    let suites = report
-        .get("suites")
-        .and_then(Value::as_array)
-        .cloned()
-        .unwrap_or_default();
-    let get_suite = |name: &str| {
-        suites
-            .iter()
-            .find(|row| row.get("suite").and_then(Value::as_str) == Some(name))
-            .cloned()
+    let lock_text = repo.text("UPSTREAM.lock");
+    let Ok(lock) = serde_json::from_str::<Value>(&lock_text) else {
+        return bad("UPSTREAM.lock 不是合法 JSON", "static");
     };
-    let missing: Vec<&str> = ["cli", "http", "session", "fuzz"]
-        .iter()
-        .filter(|suite| get_suite(suite).is_none())
-        .copied()
-        .collect();
-    if !missing.is_empty() {
-        return bad(
-            format!("{latest} 缺少套件 {missing:?}；A-M9-06 要求 L1–L4（cli/http/session/fuzz）全覆盖"),
-            "runtime",
-        );
-    }
-    let fail = totals.get("fail").and_then(Value::as_u64).unwrap_or(0);
-    let drift = totals.get("baseline_drift").and_then(Value::as_u64).unwrap_or(0);
-    let total = totals
-        .get("total")
-        .map(|value| value.to_string())
-        .unwrap_or_else(|| "?".into());
-    if fail != 0 || drift != 0 {
-        return bad(
-            format!(
-                "{latest}：fail={fail} / baseline_drift={drift}（共 {total} 条），Windows 上的 L1–L4 与上游并非零差异"
-            ),
-            "runtime",
-        );
-    }
-    let n = |suite: &str| {
-        get_suite(suite)
-            .and_then(|row| row.get("total").map(|value| value.to_string()))
-            .unwrap_or_else(|| "?".into())
+    let manifest = serde_json::from_str::<Value>(&repo.text("parity/guard/manifest.json")).ok();
+    let report_file_sha256 = crate::util::sha256_hex(report_text.as_bytes());
+    let summary = match validate_m9_parity_report(latest, &report, &lock, manifest.as_ref(), &report_file_sha256) {
+        Ok(summary) => summary,
+        Err(error) => return bad(format!("{latest}：A-M9-06 报告校验失败：{error}"), "runtime"),
     };
+
+    let mut files = Vec::new();
+    walk(&repo.root.join("parity/baselines"), "json", &mut files);
+    files.sort();
+    let mut records = Vec::with_capacity(files.len());
+    for path in files {
+        let relative = path
+            .strip_prefix(&repo.root)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let Ok(record) = serde_json::from_str::<Value>(&read_text(&path)) else {
+            return bad(format!("{relative} 不是合法 JSON"), "runtime");
+        };
+        records.push((relative, record));
+    }
+    if let Err(error) = validate_m9_baselines(&lock, &records, summary.total) {
+        return bad(format!("{latest}：A-M9-06 基线校验失败：{error}"), "runtime");
+    }
     ok(
         format!(
-            "{latest}（generated_at {generated_at}）：Windows 上 L1–L4 全量 {total} 条、0 fail / 0 drift（cli {} / http {} / session {} / fuzz {}）；上游为 UPSTREAM.lock 锁定的 {lock_version}（tree {lock_tree}）",
-            n("cli"),
-            n("http"),
-            n("session"),
-            n("fuzz")
+            "{latest}（generated_at {}，os={}）：L1–L4 全量 {} 条、0 fail / 0 drift（cli {} / http {} / session {} / fuzz {}）；{} 个基线 record.json 与 UPSTREAM.lock {}（tree {}）一致，报告文件哈希 {} 已登记于 guard",
+            summary.generated_at,
+            summary.os,
+            summary.total,
+            summary.cli,
+            summary.http,
+            summary.session,
+            summary.fuzz,
+            records.len(),
+            required_str(&lock, "version").unwrap_or("?"),
+            required_str(&lock, "tree_sha256").unwrap_or("?"),
+            report_file_sha256
         ),
         "runtime",
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const LATEST: &str = "parity/reports/parity-9.9.9-2026-12-31.json";
+    const REPORT_SHA: &str = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+
+    fn suite(name: &str, total: usize) -> Value {
+        let cases: Vec<Value> = (0..total)
+            .map(|index| {
+                serde_json::json!({
+                    "name": format!("{name}-{index}"),
+                    "status": "pass",
+                    "baseline_drift": [],
+                    "differences": []
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "suite": name,
+            "total": total,
+            "pass": total,
+            "fail": 0,
+            "baseline_drift": 0,
+            "cases": cases
+        })
+    }
+
+    fn fixture_lock() -> Value {
+        serde_json::json!({
+            "version": "0.2.2",
+            "files": 62,
+            "lines": 29785,
+            "tree_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+        })
+    }
+
+    fn fixture_report() -> Value {
+        serde_json::json!({
+            "generated_at": "2026-12-31T00:00:00+00:00",
+            "source_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+            "source": {
+                "binary": "E:\\target\\freehand.exe",
+                "binary_sha256": "2222222222222222222222222222222222222222222222222222222222222222",
+                "git_commit": "3333333333333333333333333333333333333333",
+                "arch": "x86_64",
+                "os": "windows",
+                "dirty": false
+            },
+            "upstream": {
+                "version": "0.2.2",
+                "tree_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+            },
+            "totals": {
+                "pass": 124,
+                "total": 124,
+                "fail": 0,
+                "baseline_drift": 0
+            },
+            "suites": [
+                suite("cli", 31),
+                suite("http", 31),
+                suite("session", 31),
+                suite("fuzz", 31)
+            ]
+        })
+    }
+
+    fn fixture_manifest() -> Value {
+        serde_json::json!({
+            "recorded": {
+                "files": {
+                    "parity/reports/parity-9.9.9-2026-12-31.json": { "sha256": REPORT_SHA }
+                }
+            }
+        })
+    }
+
+    fn validate(report: &Value, manifest: &Value) -> Result<ParitySummary, String> {
+        validate_m9_parity_report(LATEST, report, &fixture_lock(), Some(manifest), REPORT_SHA)
+    }
+
+    #[test]
+    fn parity_report_validation_accepts_complete_evidence() {
+        let summary = validate(&fixture_report(), &fixture_manifest()).expect("complete report");
+        assert_eq!(summary.total, 124);
+        assert_eq!(summary.cli + summary.http + summary.session + summary.fuzz, 124);
+    }
+
+    #[test]
+    fn parity_report_validation_rejects_minimal_forgery_and_tampered_totals() {
+        let minimal = serde_json::json!({
+            "generated_at": "2026-12-31T00:00:00+00:00",
+            "source_digest": "2222222222222222222222222222222222222222222222222222222222222222",
+            "upstream": {
+                "version": "0.2.2",
+                "tree_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+            }
+        });
+        let error = validate(&minimal, &fixture_manifest()).unwrap_err();
+        assert!(error.contains("source"), "unexpected error: {error}");
+
+        let mut no_arch = fixture_report();
+        no_arch["source"].as_object_mut().unwrap().remove("arch");
+        let error = validate(&no_arch, &fixture_manifest()).unwrap_err();
+        assert!(error.contains("arch"), "unexpected error: {error}");
+
+        let mut tampered = fixture_report();
+        tampered["totals"]["pass"] = serde_json::json!(123);
+        let error = validate(&tampered, &fixture_manifest()).unwrap_err();
+        assert!(error.contains("totals"), "unexpected error: {error}");
+
+        let mut missing_case = fixture_report();
+        missing_case["suites"][0]["cases"].as_array_mut().unwrap().pop();
+        let error = validate(&missing_case, &fixture_manifest()).unwrap_err();
+        assert!(error.contains("cases 数量"), "unexpected error: {error}");
+    }
+
+    #[test]
+    fn parity_report_validation_rejects_missing_suite_or_guard_record() {
+        let mut report = fixture_report();
+        report["suites"].as_array_mut().unwrap().pop();
+        let error = validate(&report, &fixture_manifest()).unwrap_err();
+        assert!(error.contains("恰好有 4 套"), "unexpected error: {error}");
+
+        let no_record = serde_json::json!({ "recorded": { "files": {} } });
+        let error = validate(&fixture_report(), &no_record).unwrap_err();
+        assert!(error.contains("未登记"), "unexpected error: {error}");
+
+        let wrong_hash = serde_json::json!({
+            "recorded": { "files": { "parity/reports/parity-9.9.9-2026-12-31.json": { "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb" } } }
+        });
+        let error = validate(&fixture_report(), &wrong_hash).unwrap_err();
+        assert!(error.contains("哈希"), "unexpected error: {error}");
+    }
+
+    #[test]
+    fn parity_report_validation_rejects_baseline_lock_mismatch() {
+        let lock = fixture_lock();
+        let mut record = serde_json::json!({
+            "source": {
+                "lock": {
+                    "version": "0.2.2",
+                    "tree_sha256": "1111111111111111111111111111111111111111111111111111111111111111"
+                }
+            }
+        });
+        assert_eq!(
+            validate_m9_baselines(&lock, &[("record.json".to_string(), record.clone())], 1).unwrap(),
+            1
+        );
+        record["source"]["lock"]["version"] = serde_json::json!("0.2.1");
+        let error = validate_m9_baselines(&lock, &[("record.json".to_string(), record)], 1).unwrap_err();
+        assert!(error.contains("不一致"), "unexpected error: {error}");
+    }
 }

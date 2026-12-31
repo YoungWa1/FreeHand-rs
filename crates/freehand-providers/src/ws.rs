@@ -719,7 +719,8 @@ pub async fn connect_through_proxy(proxy: &Url, host: &str, port: u16) -> Result
     if proxy.scheme() == "https" {
         let server_name = rustls::pki_types::ServerName::try_from(proxy_host.to_string())
             .map_err(|_| WsError::Protocol("the proxy host is not a valid TLS server name".to_string()))?;
-        let tls = tokio_rustls::TlsConnector::from(tls_config())
+        let config = tls_config().map_err(tls_config_error)?;
+        let tls = tokio_rustls::TlsConnector::from(config)
             .connect(server_name, tcp)
             .await
             .map_err(|error| WsError::Io(error.to_string()))?;
@@ -826,7 +827,7 @@ impl WsConn {
                     .map_err(|error| WsError::Io(error.to_string()))?,
             )),
         };
-        let connector = tokio_tungstenite::Connector::Rustls(tls_config());
+        let connector = tokio_tungstenite::Connector::Rustls(tls_config().map_err(tls_config_error)?);
         let (socket, _answer) = tokio_tungstenite::client_async_tls_with_config(request, stream, None, Some(connector))
             .await
             .map_err(socket_error)?;
@@ -1220,6 +1221,10 @@ enum DriveError {
     Ws(WsError),
     Failure(StreamFailure),
     Cancelled,
+}
+
+fn tls_config_error(err: crate::ws_tls::TlsError) -> WsError {
+    WsError::Io(format!("the TLS root certificates could not be loaded: {err}"))
 }
 
 /// What [`try_call_over_socket`] decided: the socket answered, or the caller should use HTTPS.

@@ -10,7 +10,7 @@
 //! the old file is still intact; the temporary file may be left behind.
 
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// `path` with `.tmp` appended, the spelling every caller already used.
 ///
@@ -44,14 +44,26 @@ pub fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
 /// into one file and then rename a mixture over the real one. Upstream names its temporaries the same way
 /// (`.{name}.{pid}.{hex}.tmp`) and so did each of this port's call sites.
 pub fn write_atomic_unique(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = unique_tmp_path(path);
+    write_through(&tmp, path, bytes)
+}
+
+/// Atomically write credentials or other private state: unique temporary file, mode 0600 from creation on Unix,
+/// `sync_all` before the renamed (with the Windows 40×25ms retry), parent directory fsync where supported, and the
+/// temporary removed on any failure.
+pub fn write_private_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let tmp = unique_tmp_path(path);
+    write_through(&tmp, path, bytes)
+}
+
+fn unique_tmp_path(path: &Path) -> std::path::PathBuf {
     static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
     let name = path
         .file_name()
         .map(|part| part.to_string_lossy().into_owned())
         .unwrap_or_else(|| "file".to_string());
     let sequence = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    let tmp = path.with_file_name(format!(".{name}.{}.{sequence}.tmp", std::process::id()));
-    write_through(&tmp, path, bytes)
+    path.with_file_name(format!(".{name}.{}.{sequence}.tmp", std::process::id()))
 }
 
 /// Write `bytes` to `tmp`, flush it to the device, and rename it over `path`; clean `tmp` up on failure.
@@ -115,13 +127,13 @@ fn rename_over(from: &Path, to: &Path) -> io::Result<()> {
 /// "missing" or "corrupt": it retries for up to a second (`40` attempts, `5 ms` then `20 ms`) before giving up. Only
 /// a `PermissionError` is retried — a missing file stays `NotFound` on the first attempt, because every caller
 /// distinguishes the two.
-pub fn read_bytes(path: &Path) -> io::Result<Vec<u8>> {
-    retry_read(path, |path| std::fs::read(path))
+pub fn read_bytes(path: impl AsRef<Path>) -> io::Result<Vec<u8>> {
+    retry_read(path.as_ref(), |path| std::fs::read(path))
 }
 
 /// `osutil.read_text`: [`read_bytes`] as UTF-8 text (upstream's `read_text(encoding="utf-8")`).
-pub fn read_text(path: &Path) -> io::Result<String> {
-    retry_read(path, |path| std::fs::read_to_string(path))
+pub fn read_text(path: impl AsRef<Path>) -> io::Result<String> {
+    retry_read(path.as_ref(), |path| std::fs::read_to_string(path))
 }
 
 fn retry_read<T>(path: &Path, read: impl Fn(&Path) -> io::Result<T>) -> io::Result<T> {
@@ -184,6 +196,25 @@ pub fn restrict_owner(path: &Path, directory: bool) {
 /// narrowed" must only remember a success, so a transient `icacls` or chmod failure is retried on the next
 /// call instead of being treated as done.
 pub fn try_restrict_owner(path: &Path, directory: bool) -> bool {
+    // A successful restriction is remembered for the lifetime of the process: repeated startup paths used to run
+    // icacls three times on the same home/web.json, and a failure is deliberately NOT cached so it is retried.
+    static DONE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashSet<(PathBuf, bool)>>> =
+        std::sync::OnceLock::new();
+    let cache = DONE.get_or_init(|| std::sync::Mutex::new(std::collections::HashSet::new()));
+    let key = (path.to_path_buf(), directory);
+    if cache.lock().map(|set| set.contains(&key)).unwrap_or(false) {
+        return true;
+    }
+    let ok = try_restrict_owner_uncached(path, directory);
+    if ok {
+        if let Ok(mut set) = cache.lock() {
+            set.insert(key);
+        }
+    }
+    ok
+}
+
+fn try_restrict_owner_uncached(path: &Path, directory: bool) -> bool {
     // A failure here leaves credentials or the bearer token readable by other accounts, so it must not be
     // swallowed: report it on stderr (the callers also keep their own behaviour when the ACLs stay inherited).
     #[cfg(unix)]
@@ -317,7 +348,7 @@ mod tests {
         std::fs::write(&path, "{\"a\": 1}").expect("the temp dir is writable");
         assert_eq!(read_text(&path).expect("the file exists"), "{\"a\": 1}");
         assert_eq!(read_bytes(&path).expect("the file exists"), b"{\"a\": 1}");
-        let missing = read_text(&dir.join("absent.json")).expect_err("the file is not there");
+        let missing = read_text(dir.join("absent.json")).expect_err("the file is not there");
         assert_eq!(missing.kind(), std::io::ErrorKind::NotFound);
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -348,6 +379,60 @@ mod tests {
             .expect("the writer thread finishes")
             .expect("the rename is retried until the handle closes");
         assert_eq!(std::fs::read(&path).expect("the file exists"), b"second");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// `write_private_atomic`: same retry on Windows, and no temporary left on success or failure.
+    #[cfg(windows)]
+    #[test]
+    fn a_private_replacement_waits_out_a_handle_on_the_destination() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let dir = temp_dir("private-locked");
+        let path = dir.join("auth.json");
+        write_private_atomic(&path, b"first").expect("the first write succeeds");
+        let held = std::fs::OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&path)
+            .expect("the file can be held exclusively");
+        let target = path.clone();
+        let writer = std::thread::spawn(move || write_private_atomic(&target, b"second"));
+        std::thread::sleep(std::time::Duration::from_millis(75));
+        drop(held);
+        writer
+            .join()
+            .expect("the writer thread finishes")
+            .expect("the rename is retried until the handle closes");
+        assert_eq!(std::fs::read(&path).expect("the file exists"), b"second");
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    /// On Unix the private writer creates the temporary file with mode 0600 from the start, independent of umask.
+    #[cfg(unix)]
+    #[test]
+    fn a_private_write_creates_a_0600_file_and_cleans_up_on_failure() {
+        use std::os::unix::fs::PermissionsExt as _;
+
+        let dir = temp_dir("private-mode");
+        let path = dir.join("auth.json");
+        write_private_atomic(&path, b"secret").expect("the write succeeds");
+        assert_eq!(std::fs::metadata(&path).unwrap().permissions().mode() & 0o777, 0o600);
+        let target = dir.join("dir-not-file");
+        std::fs::create_dir_all(&target).unwrap();
+        assert!(write_private_atomic(&target, b"x").is_err());
+        let leftovers: Vec<_> = std::fs::read_dir(&dir)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
         std::fs::remove_dir_all(&dir).ok();
     }
 }

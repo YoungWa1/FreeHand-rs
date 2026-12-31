@@ -252,7 +252,7 @@ pub fn cache_path(home: &Path) -> PathBuf {
 
 /// `session.models_cache()["models"]` as records (`{}` when the file is absent or unreadable).
 pub fn read_cache(home: &Path) -> BTreeMap<String, ModelEntry> {
-    let Ok(text) = fs::read_to_string(cache_path(home)) else {
+    let Ok(text) = freehand_core::fsutil::read_text(cache_path(home)) else {
         return BTreeMap::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {
@@ -269,7 +269,7 @@ pub fn read_cache(home: &Path) -> BTreeMap<String, ModelEntry> {
 
 /// The raw `models` object of `models.json` (`session.models_cache()["models"]`), for the metadata derivation.
 pub fn read_models(home: &Path) -> Map<String, Value> {
-    let Ok(text) = fs::read_to_string(cache_path(home)) else {
+    let Ok(text) = freehand_core::fsutil::read_text(cache_path(home)) else {
         return Map::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {
@@ -283,7 +283,7 @@ pub fn read_models(home: &Path) -> Map<String, Value> {
 
 /// The raw `efforts` object of `models.json` (`session.models_cache().get("efforts")`), or nothing when absent.
 fn read_efforts(home: &Path) -> Map<String, Value> {
-    let Ok(text) = fs::read_to_string(cache_path(home)) else {
+    let Ok(text) = freehand_core::fsutil::read_text(cache_path(home)) else {
         return Map::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {

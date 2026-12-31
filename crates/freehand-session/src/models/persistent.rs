@@ -133,6 +133,6 @@ fn has_login(auth_json: Option<&Path>) -> bool {
 }
 
 fn read_auth(auth_json: Option<&Path>) -> Option<Value> {
-    let text = std::fs::read_to_string(auth_json?).ok()?;
+    let text = freehand_core::fsutil::read_text(auth_json?).ok()?;
     serde_json::from_str::<Value>(&text).ok().filter(Value::is_object)
 }

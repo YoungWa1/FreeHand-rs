@@ -646,7 +646,7 @@ fn skills(hub: &Hub, location: Option<&Path>, project: bool) -> Value {
         };
         files.sort();
         for file in files {
-            let text = match fs::read_to_string(&file) {
+            let text = match freehand_core::fsutil::read_text(&file) {
                 Ok(text) => text.chars().take(8000).collect::<String>(),
                 Err(_) => continue,
             };
@@ -1159,7 +1159,7 @@ fn private_permissions(path: &Path) {
 impl freehand_providers::oauth::LoginStore for ServerAuthStore {
     fn host_id(&self) -> Result<String, freehand_providers::oauth::AuthError> {
         let path = self.host_id_path();
-        if let Ok(text) = std::fs::read_to_string(&path) {
+        if let Ok(text) = freehand_core::fsutil::read_text(&path) {
             let value = text.trim();
             if value.starts_with("urn:uuid:") {
                 return Ok(value.to_string());
@@ -1192,7 +1192,7 @@ impl freehand_providers::oauth::LoginStore for ServerAuthStore {
 
     fn load(&self) -> Result<Value, freehand_providers::oauth::AuthError> {
         let path = self.auth_path();
-        let mut data = match std::fs::read_to_string(&path) {
+        let mut data = match freehand_core::fsutil::read_text(&path) {
             Ok(text) => serde_json::from_str::<Value>(&text).map_err(|error| {
                 freehand_providers::oauth::AuthError::new(format!(
                     "{} is not valid JSON ({error}). Fix it, or move the file away.",

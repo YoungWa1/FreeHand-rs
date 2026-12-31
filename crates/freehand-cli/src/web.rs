@@ -22,7 +22,7 @@ use std::io::{Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Stdio};
-use std::sync::atomic::Ordering;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
@@ -256,7 +256,7 @@ fn background_server() -> Result<i32, String> {
     }
 
     rotate_log(&home);
-    let mut child = spawn_daemon(&home)?;
+    let mut child = spawn_daemon(&home, &build)?;
     let state = match wait_for_state(&home, &mut child, &build) {
         Ok(state) => state,
         Err(error) => {
@@ -286,12 +286,15 @@ fn open_daemon_log(home: &Path) -> Option<std::fs::File> {
 
 /// `daemon.ensure`: its own process (its own console group on Windows), its output into `web.log`
 /// (or, when that file cannot be opened, `web-fallback.log` / nowhere — `open_daemon_log`).
-fn spawn_daemon(home: &Path) -> Result<Child, String> {
+fn spawn_daemon(home: &Path, build: &str) -> Result<Child, String> {
     let exe = std::env::current_exe().map_err(|error| format!("could not find the freehand executable: {error}"))?;
     let mut command = freehand_core::win::command(exe);
     command
         .args(["web", "--serve"])
         .env("FREEHAND_HOME", home)
+        // Parent already hashed the executable for this start; hand the same build id to the child so it does not
+        // read and hash the entire binary a second time.
+        .env("FREEHAND_WEB_BUILD", build)
         .stdin(Stdio::null());
     match open_daemon_log(home) {
         Some(log) => {
@@ -341,7 +344,7 @@ fn wait_for_state(home: &Path, child: &mut Child, build: &str) -> Result<State, 
                 "the background server did not write web.json in time",
             ));
         }
-        std::thread::sleep(Duration::from_millis(20));
+        std::thread::sleep(Duration::from_millis(5));
     }
 }
 
@@ -350,7 +353,7 @@ fn start_failure(home: &Path, what: &str) -> String {
     let mut log_path = home.join("web.log");
     let mut detail = String::new();
     for candidate in [home.join("web.log"), home.join("web-fallback.log")] {
-        if let Ok(text) = std::fs::read_to_string(&candidate) {
+        if let Ok(text) = freehand_core::fsutil::read_text(&candidate) {
             log_path = candidate;
             let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
             let tail = &lines[lines.len().saturating_sub(5)..];
@@ -455,15 +458,24 @@ fn home_dir() -> PathBuf {
 }
 
 /// `daemon.ensure`: the home is made before anything is written into it, and on Unix it is 0700.
+static HOME_RESTRICTED: AtomicBool = AtomicBool::new(false);
+
 fn ensure_home() -> Result<PathBuf, String> {
     let home = home_dir();
     std::fs::create_dir_all(&home).map_err(|error| format!("could not create {}: {error}", home.display()))?;
-    restrict_dir(&home);
+    if !HOME_RESTRICTED.load(Ordering::Relaxed) {
+        // Cache only a success; a failed icacls is retried on the next call.
+        if freehand_core::fsutil::try_restrict_owner(&home, true) {
+            HOME_RESTRICTED.store(true, Ordering::Relaxed);
+        } else {
+            restrict_dir(&home);
+        }
+    }
     Ok(home)
 }
 
 fn read_state(home: &Path) -> Option<State> {
-    let text = std::fs::read_to_string(home.join("web.json")).ok()?;
+    let text = freehand_core::fsutil::read_text(home.join("web.json")).ok()?;
     let state: State = serde_json::from_str(&text).ok()?;
     // `daemon.read_state`: a state without an address and a token is no state at all.
     if state.url.is_empty() || state.token.is_empty() {
@@ -478,7 +490,11 @@ fn write_state(home: &Path, state: &State) -> std::io::Result<()> {
     // `web.json` carries the bearer token and is written by `web start`/`web stop`: unique temporary, then the
     // Windows ACL tightening (`write_atomic_unique` already fsyncs before the rename).
     freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())?;
-    restrict(&path);
+    // The atomic writer creates the file 0600 on Unix and Windows inherits the home directory's restricted ACL;
+    // only fall back to a per-file icacls when the directory restriction was not confirmed.
+    if !HOME_RESTRICTED.load(Ordering::Relaxed) {
+        restrict(&path);
+    }
     Ok(())
 }
 

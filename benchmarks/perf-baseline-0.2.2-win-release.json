@@ -1,0 +1,226 @@
+{
+  "schema_version": 1,
+  "environment_schema_version": 2,
+  "label": "0.2.2 win32 x64 release 2000-message baseline (local, 2026-12-31)",
+  "generated_at": "2026-12-31T00:56:29.700Z",
+  "commit": "9fefd3e2b6321295048d6d90d9698abe587f7304",
+  "binary": {
+    "path": "C:\\Users\\Admin\\AppData\\Local\\fh-target\\release\\freehand-rs.exe",
+    "size_bytes": 27589632,
+    "sha256": "fb695adab7b6c1ccd44e936242e4ed51290147e06d286c030aec4a7cf9bf0e77"
+  },
+  "environment": {
+    "schema_version": 2,
+    "platform": "win32",
+    "os_type": "Windows_NT",
+    "os_release": "10.0.19044",
+    "arch": "x64",
+    "os_version": "Windows 10 Enterprise LTSC 2021",
+    "cpu_model": "11th Gen Intel(R) Core(TM) i7-11700F @ 2.50GHz",
+    "cpu_count": 16,
+    "cpu_speed_mhz": 2496,
+    "total_memory_bytes": 68582359040,
+    "free_memory_bytes": 38390272000,
+    "node": "v24.19.0"
+  },
+  "parameters": {
+    "samples": 5,
+    "warmup": 2,
+    "messages": 2000,
+    "max_regression_pct": 15,
+    "cold_definition": "first invocation of each CLI shape before warmup; warm cases use N discarded warmups then N samples",
+    "cold_annotation": "cold case is a single first invocation (OS file cache cannot be reset in-process); warm cases are multi-sampled"
+  },
+  "results": {
+    "cli_version_cold": {
+      "n": 1,
+      "unit": "ms",
+      "samples": [
+        263.278
+      ],
+      "p50": 263.278,
+      "p95": 263.278,
+      "min": 263.278,
+      "max": 263.278,
+      "mean": 263.278,
+      "sampling": "single-first-invocation",
+      "annotation": "cold case is a single first invocation (OS file cache cannot be reset in-process); warm cases are multi-sampled"
+    },
+    "cli_version_warm": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        19.386,
+        19.472,
+        19.907,
+        20.037,
+        20.245
+      ],
+      "p50": 19.907,
+      "p95": 20.245,
+      "min": 19.386,
+      "max": 20.245,
+      "mean": 19.81
+    },
+    "cli_help_cold": {
+      "n": 1,
+      "unit": "ms",
+      "samples": [
+        23.94
+      ],
+      "p50": 23.94,
+      "p95": 23.94,
+      "min": 23.94,
+      "max": 23.94,
+      "mean": 23.94,
+      "sampling": "single-first-invocation",
+      "annotation": "cold case is a single first invocation (OS file cache cannot be reset in-process); warm cases are multi-sampled"
+    },
+    "cli_help_warm": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        19.234,
+        19.347,
+        19.433,
+        19.74,
+        20.148
+      ],
+      "p50": 19.433,
+      "p95": 20.148,
+      "min": 19.234,
+      "max": 20.148,
+      "mean": 19.58
+    },
+    "web_background_to_ping": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        129.322,
+        135.917,
+        138.217,
+        140.358,
+        151.563
+      ],
+      "p50": 138.217,
+      "p95": 151.563,
+      "min": 129.322,
+      "max": 151.563,
+      "mean": 139.076,
+      "response_bytes": 72
+    },
+    "web_daemon_peak_rss": {
+      "n": 5,
+      "unit": "bytes",
+      "samples": [
+        12242944,
+        12267520,
+        12283904,
+        12324864,
+        12349440
+      ],
+      "p50": 12283904,
+      "p95": 12349440,
+      "min": 12242944,
+      "max": 12349440,
+      "mean": 12293734.4
+    },
+    "long_session_read_cold": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        49.408,
+        51.48,
+        53.457,
+        54.787,
+        55.723
+      ],
+      "p50": 53.457,
+      "p95": 55.723,
+      "min": 49.408,
+      "max": 55.723,
+      "mean": 52.971,
+      "response_bytes": 475109
+    },
+    "long_session_read_warm": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        9.416,
+        9.61,
+        9.651,
+        9.943,
+        10.517
+      ],
+      "p50": 9.651,
+      "p95": 10.517,
+      "min": 9.416,
+      "max": 10.517,
+      "mean": 9.827,
+      "response_bytes": 475109
+    },
+    "long_session_export_md": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        10.469,
+        11.572,
+        11.71,
+        11.959,
+        13.794
+      ],
+      "p50": 11.71,
+      "p95": 13.794,
+      "min": 10.469,
+      "max": 13.794,
+      "mean": 11.901,
+      "response_bytes": 347264
+    },
+    "sessions_list_long": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        49.051,
+        49.431,
+        52.153,
+        52.785,
+        72.875
+      ],
+      "p50": 52.153,
+      "p95": 72.875,
+      "min": 49.051,
+      "max": 72.875,
+      "mean": 55.259,
+      "output_bytes": 1428
+    },
+    "sessions_export_cli_long": {
+      "n": 5,
+      "unit": "ms",
+      "samples": [
+        31.844,
+        32.713,
+        33.597,
+        33.865,
+        36.45
+      ],
+      "p50": 33.597,
+      "p95": 36.45,
+      "min": 31.844,
+      "max": 36.45,
+      "mean": 33.694,
+      "output_bytes": 347265
+    }
+  },
+  "details": {
+    "web": {
+      "response_bytes": 72
+    },
+    "long_session": {
+      "messages": 2000,
+      "sessions": 7,
+      "transcript_bytes": 419908,
+      "journal_bytes": 413890,
+      "daemon_peak_rss_bytes": 56135680
+    }
+  }
+}

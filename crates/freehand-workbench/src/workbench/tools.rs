@@ -15,7 +15,7 @@ pub fn py_resolve(path: &Path) -> PathBuf {
 
 /// `workbench.require`: any failure reads as an empty object.
 pub fn read_json(path: &Path) -> Map<String, Value> {
-    let text = match std::fs::read_to_string(path) {
+    let text = match freehand_core::fsutil::read_text(path) {
         Ok(text) => text,
         Err(_) => return Map::new(),
     };
@@ -206,7 +206,7 @@ pub fn disk_free(_path: &Path) -> u64 {
 /// `session.read_settings`: `{}` when there is no file, an error when it cannot be used.
 pub fn read_settings(home: &Path) -> Result<Map<String, Value>, String> {
     let path = home.join("config.json");
-    let text = match std::fs::read_to_string(&path) {
+    let text = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(error) => return Err(format!("{} cannot be read ({error}).", path.display())),
@@ -463,7 +463,7 @@ pub fn write_settings(home: &Path, data: &Map<String, Value>) -> std::io::Result
 /// `session.lock` (`LockFileEx` on Windows / `flock` elsewhere), so unlike the Python source this answers on every
 /// platform what `freehand_core::lock::busy` observes (F39).
 pub fn locked_session(dir: &Path) -> bool {
-    freehand_core::lock::busy(&dir.join(".state").join("session.lock")).unwrap_or(false)
+    freehand_core::lock::busy(&freehand_session::paths::session_lock(dir)).unwrap_or(false)
 }
 
 /// `session.info`.
@@ -504,7 +504,7 @@ pub fn session_info(dir: &Path) -> Option<Value> {
 
 pub(super) fn messages_asked(dir: &Path) -> (f64, bool) {
     let path = dir.join("messages.json");
-    let text = match std::fs::read_to_string(path) {
+    let text = match freehand_core::fsutil::read_text(path) {
         Ok(text) => text,
         Err(_) => return (0.0, false),
     };
@@ -533,7 +533,7 @@ pub(super) fn mtime(path: &Path) -> f64 {
 
 pub(super) fn first_user_text(dir: &Path) -> String {
     let path = dir.join("transcript.json");
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = freehand_core::fsutil::read_text(path) else {
         return String::new();
     };
     let Ok(value) = serde_json::from_str::<Value>(&text) else {

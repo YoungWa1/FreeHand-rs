@@ -115,7 +115,7 @@
     空值/开发占位公钥）验签并要求清单版本更新；开发态可用 `FREEHAND_UPDATE_PUBKEY` 覆盖。
   - 没有签名清单时（例如用户要求“不要签名”的 0.1.6.12/0.1.6.13 发布），回退到 Release API 资产 `sha256`（必须是 64 位 hex）；
     自动检查与后台下载同样适用此回退；**签名清单和 Release 资产 SHA-256 两者都没有时拒绝自动下载/安装**。
-  - **安装包默认没有 Authenticode 代码签名**（仓库不携带证书）：Windows SmartScreen 首次运行会提示
+  - **安装包默认没有 Authenticode 代码签名**（仓库不携带证书，当前为明确的风险接受；发布记录中注明未签名，首次运行需核对 Release/version.json SHA256；若未来采购证书，使用 `package-exe.ps1 -SignPfx/-SignCertThumbprint -RequireSigning`，私钥不入库由 `Assert-NoPrivateKeyInRepo` 兜底）。Windows SmartScreen 首次运行会提示「Windows 已保护你的电脑」；请先核对 `sha256`（Release 页 / `dist\installer\version.json`）与下载的 `.exe` 一致再安装。
     「Windows 已保护你的电脑」；请先核对 `sha256`（Release 页 / `dist\installer\version.json`）与下载的 `.exe` 一致再安装。
   - 远端 URL 只允许本项目 Release 资产（`https://github.com/YoungWa1/FreeHand-rs/releases/download/…`，拒绝 `..`/空段/
     编码穿越）；其它远端 URL 与本地路径安装器必须设置 `FREEHAND_ALLOW_UNSIGNED_UPDATE=1`。本地安装器还必须是临时目录或

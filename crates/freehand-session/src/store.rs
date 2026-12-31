@@ -337,7 +337,7 @@ pub fn py_dumps_indent_ascii(value: &Value) -> String {
 }
 
 fn read_value(path: &Path) -> Option<Value> {
-    let text = fs::read_to_string(path).ok()?;
+    let text = freehand_core::fsutil::read_text(path).ok()?;
     serde_json::from_str::<Value>(&text).ok()
 }
 
@@ -880,7 +880,7 @@ pub fn update_info<F: FnOnce(&mut serde_json::Map<String, Value>)>(dir: &Path, c
         &lock_path,
         crate::lock::DEFAULT_TIMEOUTS,
     )?;
-    let text = fs::read_to_string(&path)?;
+    let text = freehand_core::fsutil::read_text(&path)?;
     let mut body = serde_json::from_str::<Value>(&text)
         .map_err(|err| io::Error::new(io::ErrorKind::InvalidData, format!("{}: {err}", path.display())))?;
     let map = body.as_object_mut().ok_or_else(|| {
@@ -932,7 +932,7 @@ pub fn clip_title_with_limit(line: &str, limit: usize) -> String {
 /// accepts, which makes such a file "malformed" here — the same one-line transcript that produced it would be
 /// unreadable to every other consumer of the file.
 pub fn transcript_items(dir: &Path) -> Vec<Value> {
-    let Ok(text) = fs::read_to_string(paths::transcript_json(dir)) else {
+    let Ok(text) = freehand_core::fsutil::read_text(paths::transcript_json(dir)) else {
         return Vec::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {
@@ -1115,7 +1115,10 @@ pub fn trash_under(home: &Path, session: &Path) -> io::Result<PathBuf> {
     // running in (`session.trash`) instead of waiting for that turn to end, so `acquire_ordered` — which blocks
     // up to a deadline — must not replace it. `try_acquire_ordered` keeps the same no-wait semantics while putting
     // the `Session` kind on the core debug order stack.
-    let guard = match crate::lock::try_acquire_ordered(crate::lock::LockKind::Session, &paths::session_lock(session)) {
+    let guard = match crate::lock::try_acquire_ordered(
+        crate::lock::LockKind::Session,
+        &paths::session_lock_in(session, home),
+    ) {
         Ok(guard) => guard,
         Err(err) if err.kind() == io::ErrorKind::WouldBlock => return Err(session_busy()),
         Err(err) => return Err(err),
@@ -1150,33 +1153,12 @@ fn touch(path: &Path) -> io::Result<()> {
 }
 
 /// [`move_path`] with the session lock held.
-#[cfg(not(windows))]
+///
+/// On POSIX the lock file lives inside the session; an open file does not stop its directory from being renamed.
+/// On Windows the lock lives under `<home>/locks/`, outside the session folder, so no park/restore dance is needed
+/// and moving the folder never touches the held carrier.
 fn move_while_locked(_home: &Path, session: &Path, target: &Path, _guard: &crate::lock::LockGuard) -> io::Result<()> {
-    // On Unix an open file does not stop its directory from being renamed, so the lock stays where upstream put it.
     move_path(session, target)
-}
-
-/// [`move_path`] with the session lock held, on Windows, where an open file *does* stop its directory from moving.
-#[cfg(windows)]
-fn move_while_locked(home: &Path, session: &Path, target: &Path, guard: &crate::lock::LockGuard) -> io::Result<()> {
-    let parked = home.join(format!(".trash-park-{}.{}.lock", std::process::id(), random_suffix()));
-    fs::rename(guard.path(), &parked)?;
-    match move_path(session, target) {
-        Ok(()) => {
-            // Put the lock file back where the runtime and `gc` expect it inside a session folder. If the second
-            // rename failed the session has still moved, so the move result is what is returned; the parked carrier
-            // is then removed rather than left in the home directory.
-            if fs::rename(&parked, paths::session_lock(target)).is_err() {
-                let _ = fs::remove_file(&parked);
-            }
-            Ok(())
-        }
-        Err(err) => {
-            // Restore the file the guard holds before reporting the refusal.
-            let _ = fs::rename(&parked, guard.path());
-            Err(err)
-        }
-    }
 }
 
 fn epoch_seconds() -> u64 {

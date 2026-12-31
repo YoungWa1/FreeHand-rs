@@ -193,7 +193,7 @@ impl Store {
     }
     /// The checkpoints this session recorded (`snapshots.Snapshots._check_restore.unreadable`): an unreadable index is an empty one.
     pub fn entries(&self) -> Result<Vec<Checkpoint>, ExtrasError> {
-        let text = match fs::read_to_string(&self.index) {
+        let text = match freehand_core::fsutil::read_text(&self.index) {
             Ok(text) => text,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(err) => return Err(err.into()),
@@ -1187,11 +1187,11 @@ impl Store {
         }
         candidates.sort();
         for index in candidates {
-            let others: Vec<Checkpoint> = fs::read_to_string(&index)
+            let others: Vec<Checkpoint> = freehand_core::fsutil::read_text(&index)
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or_default();
-            let cfg = fs::read_to_string(index.parent().unwrap_or(Path::new(".")).join("config.json"))
+            let cfg = freehand_core::fsutil::read_text(index.parent().unwrap_or(Path::new(".")).join("config.json"))
                 .ok()
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok())
                 .unwrap_or(Value::Null);
@@ -2178,7 +2178,10 @@ mod added_symlink_tests {
         std::os::unix::fs::symlink(&target, &link).unwrap();
         remove_added_path(&link).expect("unlink the directory symlink, not rmdir it");
         assert!(fs::symlink_metadata(&link).is_err(), "the link is gone");
-        assert_eq!(fs::read_to_string(target.join("keep.txt")).unwrap(), "important");
+        assert_eq!(
+            freehand_core::fsutil::read_text(target.join("keep.txt")).unwrap(),
+            "important"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 }

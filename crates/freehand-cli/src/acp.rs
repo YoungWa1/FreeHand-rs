@@ -373,7 +373,7 @@ impl Server {
             }
             // `acp.py` (0.2.0): `osutil.read_text`, which waits out the Windows window in which another process is
             // replacing the file instead of reading it as missing.
-            let config: Value = freehand_core::fsutil::read_text(&directory.join("config.json"))
+            let config: Value = freehand_core::fsutil::read_text(directory.join("config.json"))
                 .ok()
                 .and_then(|text| serde_json::from_str(&text).ok())
                 .unwrap_or(Value::Null);

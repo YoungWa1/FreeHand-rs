@@ -41,6 +41,11 @@ fn acceptance_gate_passes() {
         serde_json::from_str(&std::fs::read_to_string(&out).expect("acceptance report written"))
             .expect("valid JSON report");
     let summary = &report["summary"];
+    let criteria_count = report["criteria_count"].as_u64().unwrap_or(0);
+    assert_eq!(
+        criteria_count, 119,
+        "docs/11 defines 119 criteria; changing the matrix needs an explicit baseline update: {report}"
+    );
     assert_eq!(summary["auto-fail"], 0, "gate must not report auto-fail: {report}");
     assert_eq!(
         summary["existence"], 0,
@@ -50,9 +55,16 @@ fn acceptance_gate_passes() {
         summary["unknown"], 0,
         "no criterion may fall through to unknown: {report}"
     );
+    let auto_pass = summary["auto-pass"].as_u64().unwrap_or(0);
+    let manual = summary["manual"].as_u64().unwrap_or(0);
+    let (min_auto_pass, max_manual) = if cfg!(windows) { (85, 34) } else { (78, 41) };
     assert!(
-        summary["auto-pass"].as_u64().unwrap_or(0) >= 46,
-        "auto-pass count regressed below the previous 46 static/runtime checks: {report}"
+        auto_pass >= min_auto_pass,
+        "auto-pass count regressed below the platform baseline {min_auto_pass}: {report}"
+    );
+    assert!(
+        manual <= max_manual,
+        "manual count grew above the platform ceiling {max_manual}: {report}"
     );
     assert_eq!(
         report["strict_all_blocked"].as_bool(),

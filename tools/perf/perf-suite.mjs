@@ -9,7 +9,16 @@
 //
 // Example:
 //   node tools/perf/perf-suite.mjs --bin target/release/freehand-rs --samples 5 --warmup 2 \
-//     --json benchmarks/results/perf.json --baseline benchmarks/perf-baseline.example.json --max-regression-pct 25
+//     --json benchmarks/results/perf.json --baseline benchmarks/perf-baseline-0.2.2-win-release.json --max-regression-pct 15
+//
+// R7-10 gate policy (fail-closed):
+//   - a missing or unreadable --baseline fails (exit 2) unless --bootstrap is passed explicitly; a bootstrap run is
+//     marked in the JSON record (`bootstrap: true`, `comparison.bootstrap: true`).
+//   - a regression is a p50 that grows more than --max-regression-pct (default 15%) AND more than the case's
+//     absolute allowance (--max-regression-pct alone on a 20ms baseline can be pure noise).
+//   - environment compatibility is checked before comparing: platform/arch/OS type/CPU count/memory must match
+//     (blocks comparing numbers from different machines); CPU model/OS release differences are reported as warnings.
+//   - cold CLI cases are a single first invocation; that is annotated in the record instead of being implied noisy.
 //
 // Exit codes: 0 success, 2 usage/runtime error, 3 regression over the requested threshold.
 import { execFileSync, spawn } from 'node:child_process';
@@ -24,6 +33,8 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 const SCRIPT_DIR = path.dirname(fileURLToPath(import.meta.url));
 const REPO_ROOT = path.resolve(SCRIPT_DIR, '..', '..');
 const VERSION = 1;
+export const ENVIRONMENT_SCHEMA_VERSION = 2;
+export const DEFAULT_MAX_REGRESSION_PCT = 15;
 const DEFAULT_OPTIONS = {
   bin: '',
   samples: 5,
@@ -32,10 +43,32 @@ const DEFAULT_OPTIONS = {
   json: '',
   label: '',
   baseline: '',
-  maxRegressionPct: 25,
+  maxRegressionPct: DEFAULT_MAX_REGRESSION_PCT,
+  bootstrap: false,
+  allowEnvMismatch: false,
   tempDir: '',
   timeoutMs: 60_000,
 };
+
+// Absolute allowances (same unit as the case) that must ALSO be exceeded before a relative overrun is a regression.
+// Without them a 15% threshold on a 20 ms CLI startup is 3 ms, indistinguishable from scheduler noise.
+const ABS_LIMIT_MS_BY_CASE = [
+  [/^cli_(version|help)_(cold|warm)$/, 5],
+  [/^web_background_to_ping$/, 200],
+  [/^web_daemon_peak_rss$/, 8 * 1024 * 1024],
+  [/^long_session_read_cold$/, 30],
+  [/^long_session_read_warm$/, 10],
+  [/^long_session_export_md$/, 20],
+  [/^sessions_list_long$/, 50],
+  [/^sessions_export_cli_long$/, 50],
+];
+
+export function absLimitFor(name, unit) {
+  for (const [pattern, limit] of ABS_LIMIT_MS_BY_CASE) {
+    if (pattern.test(name)) return unit === 's' ? limit / 1000 : limit;
+  }
+  return 0;
+}
 
 export function percentile(sorted, p) {
   if (!sorted.length) return null;
@@ -71,8 +104,10 @@ options:
   --messages N                synthetic long-session message count (default 2000)
   --json FILE                 write the complete JSON record
   --label TEXT                human label stored in the record
-  --baseline FILE             compare this result's p50 values with a baseline JSON
-  --max-regression-pct N      fail when a p50 grows more than N percent (default 25)
+  --baseline FILE             compare this result's p50 values with a baseline JSON (fail-closed if missing)
+  --bootstrap                 explicitly allow a missing/unusable --baseline and mark this run as bootstrapping
+  --max-regression-pct N      fail when a p50 grows more than N percent AND the absolute allowance (default 15)
+  --allow-env-mismatch        downgrade incompatible OS/CPU/memory environment to a warning (platform/arch still fail)
   --temp-dir DIR              create isolated fixtures below DIR (default os.tmpdir())
   --timeout-ms MS             per-process timeout (default 60000)
   --help                      show this help`;
@@ -95,6 +130,8 @@ export function parseArgs(argv) {
     else if (key === '--label') options.label = value();
     else if (key === '--baseline') options.baseline = value();
     else if (key === '--max-regression-pct') options.maxRegressionPct = Number(value());
+    else if (key === '--bootstrap') options.bootstrap = true;
+    else if (key === '--allow-env-mismatch') options.allowEnvMismatch = true;
     else if (key === '--temp-dir') options.tempDir = value();
     else if (key === '--timeout-ms') options.timeoutMs = Number(value());
     else throw new Error(`unknown argument: ${key}`);
@@ -166,13 +203,17 @@ function metadata(binary) {
       sha256: sha256File(binary),
     },
     environment: {
+      schema_version: ENVIRONMENT_SCHEMA_VERSION,
       platform: process.platform,
+      os_type: os.type(),
       os_release: os.release(),
       arch: process.arch,
       os_version: os.version(),
       cpu_model: os.cpus()[0]?.model || '',
       cpu_count: os.cpus().length,
+      cpu_speed_mhz: os.cpus()[0]?.speed || 0,
       total_memory_bytes: os.totalmem(),
+      free_memory_bytes: os.freemem(),
       node: process.version,
     },
   };
@@ -694,7 +735,7 @@ function legacyCases(record) {
   return cases;
 }
 
-export function compareRecords(baseline, candidate, maxRegressionPct) {
+export function compareRecords(baseline, candidate, maxRegressionPct, options = {}) {
   const before = legacyCases(baseline);
   const after = legacyCases(candidate);
   const names = [...new Set([...before.keys(), ...after.keys()])].sort();
@@ -710,13 +751,19 @@ export function compareRecords(baseline, candidate, maxRegressionPct) {
     const leftValue = left.unit === 's' ? left.value * 1000 : left.value;
     const rightValue = right.unit === 's' ? right.value * 1000 : right.value;
     const delta = leftValue === 0 ? 0 : ((rightValue - leftValue) / leftValue) * 100;
-    const failed = delta > maxRegressionPct;
+    const absDelta = rightValue - leftValue;
+    const absLimit = options.absLimits?.[name] ?? absLimitFor(name, left.unit);
+    // Both the relative threshold AND the absolute allowance must be exceeded; this keeps a 15% gate meaningful
+    // on noisy millisecond workloads while still catching a real multi-millisecond/megabyte growth.
+    const failed = delta > maxRegressionPct && absDelta > absLimit;
     const row = {
       name,
       baseline: left.value,
       candidate: right.value,
       unit: left.unit,
       delta_pct: Math.round(delta * 100) / 100,
+      abs_delta: Math.round(absDelta * 1000) / 1000,
+      abs_limit: absLimit,
       status: failed ? 'REGRESSION' : 'ok',
     };
     rows.push(row);
@@ -726,19 +773,73 @@ export function compareRecords(baseline, candidate, maxRegressionPct) {
   return { rows, regressions, overlap };
 }
 
+// Environment compatibility. platform/arch always block; the "hard" fields describe machine capacity and
+// must match as well; the "advisory" fields are reported but do not block (GitHub hosted runners vary in CPU model
+// and patch level without changing performance class). Older baselines lacking a field are compatible on that field.
+const HARD_ENV_FIELDS = ['platform', 'arch', 'os_type', 'cpu_count', 'total_memory_bytes'];
+const ADVISORY_ENV_FIELDS = ['os_release', 'os_version', 'cpu_model', 'cpu_speed_mhz'];
+export function compareEnvironment(baselineEnv, candidateEnv) {
+  const base = baselineEnv || {};
+  const cand = candidateEnv || {};
+  const mismatches = [];
+  const warnings = [];
+  for (const key of HARD_ENV_FIELDS) {
+    if (base[key] === undefined || cand[key] === undefined) continue;
+    if (base[key] !== cand[key]) {
+      mismatches.push({ field: key, baseline: base[key], candidate: cand[key] });
+    }
+  }
+  for (const key of ADVISORY_ENV_FIELDS) {
+    if (base[key] === undefined || cand[key] === undefined) continue;
+    if (base[key] !== cand[key]) {
+      warnings.push({ field: key, baseline: base[key], candidate: cand[key] });
+    }
+  }
+  const platformOk = !mismatches.some((m) => m.field === 'platform' || m.field === 'arch');
+  return { compatible: mismatches.length === 0, platform_ok: platformOk, mismatches, warnings };
+}
+
+// Fail-closed baseline loading (R7-10). Missing or unreadable baseline is an error unless --bootstrap was passed
+// explicitly; a bootstrap run is always marked in the record so it can never be mistaken for a gated run.
+export function loadBaseline(baselinePath, { bootstrap = false } = {}) {
+  const resolved = path.resolve(baselinePath);
+  if (!fs.existsSync(resolved)) {
+    if (bootstrap) return { baseline: null, bootstrap: true, reason: 'baseline-missing', resolved };
+    throw new Error(`baseline not found: ${resolved} (fail-closed; pass --bootstrap to record a new baseline explicitly)`);
+  }
+  let baseline = null;
+  let reason = '';
+  try {
+    baseline = JSON.parse(fs.readFileSync(resolved, 'utf8'));
+    if (!baseline || typeof baseline !== 'object' || Array.isArray(baseline)) {
+      baseline = null;
+      reason = 'baseline-not-object';
+    }
+  } catch (error) {
+    reason = `baseline-invalid-json: ${error.message}`;
+  }
+  if (!baseline) {
+    if (bootstrap) return { baseline: null, bootstrap: true, reason, resolved };
+    throw new Error(`baseline unusable ${resolved}: ${reason} (fail-closed; pass --bootstrap to record a new baseline explicitly)`);
+  }
+  return { baseline, bootstrap: false, reason: '', resolved };
+}
+
 function printComparison(comparison, baseline, candidate, maxPct) {
   const labelA = baseline.label || baseline.metadata?.binary?.sha256?.slice(0, 12) || baseline.binary?.sha256?.slice(0, 12) || 'baseline';
   const labelB = candidate.label || candidate.metadata?.binary?.sha256?.slice(0, 12) || candidate.binary?.sha256?.slice(0, 12) || 'candidate';
-  console.log(`comparison (${labelA} -> ${labelB}, max regression ${maxPct}%):`);
+  console.log(`comparison (${labelA} -> ${labelB}, max regression ${maxPct}% + absolute allowance):`);
   const width = Math.max(24, ...comparison.rows.map((row) => row.name.length)) + 2;
-  console.log(`${'case'.padEnd(width)}${'baseline'.padStart(14)}${'candidate'.padStart(14)}${'delta'.padStart(12)}  status`);
+  console.log(`${'case'.padEnd(width)}${'baseline'.padStart(14)}${'candidate'.padStart(14)}${'delta'.padStart(10)}${'abs+'.padStart(12)}  status`);
   for (const row of comparison.rows) {
     const base = row.baseline === null ? '-' : row.baseline.toFixed(2);
     const candidateValue = row.candidate === null ? '-' : row.candidate.toFixed(2);
     const delta = row.delta_pct === null ? '-' : `${row.delta_pct >= 0 ? '+' : ''}${row.delta_pct.toFixed(1)}%`;
-    console.log(`${row.name.padEnd(width)}${base.padStart(14)}${candidateValue.padStart(14)}${delta.padStart(12)}  ${row.status} ${row.unit}`);
+    const absDelta = row.abs_delta === undefined ? '-' : row.abs_delta.toFixed(2);
+    console.log(`${row.name.padEnd(width)}${base.padStart(14)}${candidateValue.padStart(14)}${delta.padStart(10)}${absDelta.padStart(12)}  ${row.status} ${row.unit}`);
   }
 }
+
 
 export async function runSuite(options) {
   const bin = findBinary(options.bin);
@@ -769,10 +870,11 @@ export async function runSuite(options) {
     console.log(`measuring ${options.messages}-message session read/list/export...`);
     const long = await benchLongSession(bin, tempRoot, options);
 
+    const COLD_NOTE = 'cold case is a single first invocation (OS file cache cannot be reset in-process); warm cases are multi-sampled';
     const results = {
-      cli_version_cold: summarize([version.cold], 'ms'),
+      cli_version_cold: summarize([version.cold], 'ms', { sampling: 'single-first-invocation', annotation: COLD_NOTE }),
       cli_version_warm: summarize(version.warm, 'ms'),
-      cli_help_cold: summarize([help.cold], 'ms'),
+      cli_help_cold: summarize([help.cold], 'ms', { sampling: 'single-first-invocation', annotation: COLD_NOTE }),
       cli_help_warm: summarize(help.warm, 'ms'),
       web_background_to_ping: web.startup,
     };
@@ -782,6 +884,7 @@ export async function runSuite(options) {
     const base = metadata(bin);
     const record = {
       schema_version: VERSION,
+      environment_schema_version: ENVIRONMENT_SCHEMA_VERSION,
       label: options.label || `${process.platform}/${process.arch} ${path.basename(bin)}`,
       generated_at: base.generated_at,
       commit: base.commit,
@@ -791,7 +894,9 @@ export async function runSuite(options) {
         samples: options.samples,
         warmup: options.warmup,
         messages: options.messages,
+        max_regression_pct: options.maxRegressionPct,
         cold_definition: 'first invocation of each CLI shape before warmup; warm cases use N discarded warmups then N samples',
+        cold_annotation: COLD_NOTE,
       },
       results,
       details: {
@@ -806,30 +911,56 @@ export async function runSuite(options) {
 
     let exitCode = 0;
     if (options.baseline) {
-      const baselinePath = path.resolve(options.baseline);
-      const baseline = JSON.parse(fs.readFileSync(baselinePath, 'utf8'));
-      const baselineEnvironment = baseline.environment || baseline.metadata?.environment;
-      if (
-        baselineEnvironment &&
-        (baselineEnvironment.platform !== record.environment.platform ||
-          baselineEnvironment.arch !== record.environment.arch)
-      ) {
-        throw new Error(
-          `baseline platform/arch mismatch: baseline=${baselineEnvironment.platform}/${baselineEnvironment.arch}, ` +
-            `candidate=${record.environment.platform}/${record.environment.arch}`,
-        );
-      }
-      const comparison = compareRecords(baseline, record, options.maxRegressionPct);
-      if (!comparison.overlap) throw new Error(`baseline ${baselinePath} has no comparable performance cases`);
-      printComparison(comparison, baseline, record, options.maxRegressionPct);
-      record.comparison = {
-        baseline: baselinePath,
-        max_regression_pct: options.maxRegressionPct,
-        rows: comparison.rows,
-      };
-      if (comparison.regressions.length) {
-        exitCode = 3;
-        console.error(`performance regression: ${comparison.regressions.map((row) => row.name).join(', ')}`);
+      const loaded = loadBaseline(options.baseline, { bootstrap: options.bootstrap });
+      const baselinePath = loaded.resolved;
+      if (loaded.bootstrap) {
+        record.bootstrap = true;
+        record.comparison = {
+          baseline: baselinePath,
+          bootstrap: true,
+          bootstrap_reason: loaded.reason,
+          max_regression_pct: options.maxRegressionPct,
+          rows: [],
+        };
+        console.warn(`perf-suite: --bootstrap set; no usable baseline at ${baselinePath} (${loaded.reason}); recording a bootstrap run`);
+      } else {
+        const baseline = loaded.baseline;
+        const baselineEnv = baseline.environment || baseline.metadata?.environment;
+        if (baselineEnv) {
+          const envCheck = compareEnvironment(baselineEnv, record.environment);
+          record.comparison = { ...(record.comparison || {}), environment: envCheck };
+          if (!envCheck.platform_ok) {
+            throw new Error(
+              `baseline platform/arch mismatch: baseline=${baselineEnv.platform}/${baselineEnv.arch}, ` +
+                `candidate=${record.environment.platform}/${record.environment.arch}`,
+            );
+          }
+          if (envCheck.mismatches.length) {
+            const detail = envCheck.mismatches.map((m) => `${m.field} ${m.baseline} != ${m.candidate}`).join('; ');
+            if (!options.allowEnvMismatch) {
+              throw new Error(`baseline environment mismatch (fail-closed; pass --allow-env-mismatch to override): ${detail}`);
+            }
+            console.warn(`perf-suite: environment mismatch allowed by --allow-env-mismatch: ${detail}`);
+          }
+          for (const warning of envCheck.warnings) {
+            console.warn(`perf-suite: environment differs (advisory): ${warning.field} ${warning.baseline} != ${warning.candidate}`);
+          }
+          if (envCheck.warnings.length) record.environment_warnings = envCheck.warnings;
+        }
+        const comparison = compareRecords(baseline, record, options.maxRegressionPct);
+        if (!comparison.overlap) throw new Error(`baseline ${baselinePath} has no comparable performance cases`);
+        printComparison(comparison, baseline, record, options.maxRegressionPct);
+        record.comparison = {
+          ...(record.comparison || {}),
+          baseline: baselinePath,
+          bootstrap: false,
+          max_regression_pct: options.maxRegressionPct,
+          rows: comparison.rows,
+        };
+        if (comparison.regressions.length) {
+          exitCode = 3;
+          console.error(`performance regression: ${comparison.regressions.map((row) => row.name).join(', ')}`);
+        }
       }
     }
 

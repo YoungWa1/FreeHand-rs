@@ -294,7 +294,7 @@ pub(crate) struct SessionInfo {
 }
 
 pub(crate) fn read_json_object(path: &Path) -> Map<String, Value> {
-    let Ok(body) = std::fs::read_to_string(path) else {
+    let Ok(body) = freehand_core::fsutil::read_text(path) else {
         return Map::new();
     };
     match serde_json::from_str::<Value>(&body) {
@@ -321,7 +321,7 @@ pub(crate) fn session_info(dir: &Path) -> SessionInfo {
 
 /// `session.sync_catalog`: the person's first words, without the context block.
 pub(crate) fn first_user_text(dir: &Path) -> String {
-    let Ok(body) = std::fs::read_to_string(dir.join("transcript.json")) else {
+    let Ok(body) = freehand_core::fsutil::read_text(dir.join("transcript.json")) else {
         return String::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&body) else {

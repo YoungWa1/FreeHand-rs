@@ -317,7 +317,7 @@ impl SessionView for LiveSession {
         let status = command
             .status()
             .map_err(|error| format!("Could not start the editor: {error}"))?;
-        let edited = std::fs::read_to_string(&path).ok();
+        let edited = freehand_core::fsutil::read_text(&path).ok();
         let _ = std::fs::remove_file(&path);
         if !status.success() {
             return Err("The editor exited with an error".to_string());

@@ -22,8 +22,10 @@ use freehand_core::keys as k;
 mod persistent;
 use persistent::supports_persistent;
 
-use std::collections::BTreeMap;
+#[cfg(test)]
 use std::fs;
+
+use std::collections::BTreeMap;
 use std::io;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -142,7 +144,7 @@ pub fn read_models() -> Map<String, Value> {
 }
 
 fn read_models_at(path: &Path) -> Map<String, Value> {
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = freehand_core::fsutil::read_text(path) else {
         return Map::new();
     };
     match serde_json::from_str::<Value>(&text) {

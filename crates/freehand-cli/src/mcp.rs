@@ -172,7 +172,7 @@ fn daemon(home: &Path, known: &Map<String, Value>, name: &str) -> Result<i32, St
         }
     }
     client.close();
-    if std::fs::read_to_string(&state)
+    if freehand_core::fsutil::read_text(&state)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.get("pid").and_then(Value::as_u64))
@@ -577,7 +577,7 @@ fn session_servers() -> Map<String, Value> {
         return Map::new();
     };
     let path = Path::new(&dir).join(".state").join("acp-mcp.json");
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = freehand_core::fsutil::read_text(path) else {
         return Map::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {
@@ -863,7 +863,7 @@ fn persistent_request(home: &Path, name: &str, spec: &Value, request: Value, tim
     use std::io::{BufRead, BufReader, Write};
     let state = persistent_state(home, name, spec);
     let read_state = |path: &Path| -> Result<(u16, String), String> {
-        let text = std::fs::read_to_string(path).map_err(|error| error.to_string())?;
+        let text = freehand_core::fsutil::read_text(path).map_err(|error| error.to_string())?;
         let value: Value = serde_json::from_str(&text).map_err(|error| error.to_string())?;
         let port = value.get("port").and_then(Value::as_u64).ok_or("no port")? as u16;
         let token = value

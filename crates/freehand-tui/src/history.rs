@@ -20,7 +20,7 @@ fn folder_of(comment: &str) -> String {
 /// `load_history_strings` (`inputs.ProjectHistory.load_history_strings`): this folder's entries newest first, then the others, newest first.
 pub fn load(path: &Path, cwd: &Path) -> Vec<String> {
     let here = cwd.to_string_lossy().into_owned();
-    let Ok(text) = fs::read_to_string(path) else {
+    let Ok(text) = freehand_core::fsutil::read_text(path) else {
         return Vec::new();
     };
     let mut mine: Vec<String> = Vec::new();
@@ -89,7 +89,7 @@ pub fn store(path: &Path, cwd: &Path, text: &str) {
         .map(|meta| meta.len() > MAX_HISTORY_BYTES)
         .unwrap_or(false)
     {
-        if let Ok(content) = fs::read_to_string(path) {
+        if let Ok(content) = freehand_core::fsutil::read_text(path) {
             let mut start = content.len().saturating_sub(MAX_HISTORY_BYTES as usize);
             while start < content.len() && !content.is_char_boundary(start) {
                 start += 1;

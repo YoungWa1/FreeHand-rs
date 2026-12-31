@@ -36,7 +36,12 @@ node --test "tools\release-tests\*.test.mjs"
   7. `-DryRun` 准确报告更新清单签名与 Authenticode 签名状态且不发网络请求；
   8. 正常流程（临时 bare remote）：`package-exe`（签名参数透传）→ 提交/推送 → 基于 HEAD 生成源码 zip → 上传；
   9. `package-exe.ps1` 的 Authenticode 参数校验 / `SIGNTOOL` 解析；并用假 `signtool`（+ 本机存在 `makensis` 时）实测
-     依次签名暂存 `freehand-rs.exe`/`freehand-copilot-bridge.exe`/`freehand-desktop.exe`、再签安装包，且 `version.json` 记录签名后的 SHA256/大小。
+     依次签名暂存 `freehand-rs.exe`/`freehand-copilot-bridge.exe`/`freehand-desktop.exe`、再签安装包，且 `version.json` 记录签名后的 SHA256/大小；
+  10. **R7-06 质量闸门**：正式模式（非 `-DryRun`）传 `-SkipTests`/`-SkipBuild` 而未加 `-AllowSkipGate` 时在构建/网络前拒绝；
+      `-AllowSkipGate` 缺少非空 `-Reason` 同样拒绝；显式豁免时把原因写入控制台日志、`GITHUB_STEP_SUMMARY`、Release body
+      与 `dist/release-gate.json`；`-DryRun` 保持无副作用并提示正式发布会被拒绝。
+
+> 本测试已接入 `.github/workflows/ci.yml` 的 `tools`（windows-latest）与 `release-preflight` job。
 
 ## 非本地可验证项
 

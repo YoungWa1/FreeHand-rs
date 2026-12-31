@@ -105,9 +105,58 @@ fn normalized_absolute(path: &Path) -> String {
     out.to_string_lossy().into_owned()
 }
 
-/// Take the session's lock, waiting at most `timeout_ms`.
+/// The FreeHand home used by the bare [`acquire`]/[`try_acquire`] helpers when the caller has no explicit home.
+///
+/// Mirrors `freehand_session::paths::{home, user_home}`: `FREEHAND_HOME` when set and non-empty, else `~/.freehand`.
+/// Production callers that already know the home use [`acquire_in`]/[`try_acquire_in`] or pass the path directly.
+pub fn default_home() -> PathBuf {
+    if let Some(value) = std::env::var_os("FREEHAND_HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(value);
+    }
+    let nonempty = |name: &str| std::env::var_os(name).filter(|value| !value.is_empty());
+    #[cfg(windows)]
+    let user_home = {
+        if let Some(value) = nonempty("USERPROFILE") {
+            PathBuf::from(value)
+        } else if nonempty("HOMEPATH").is_some() {
+            if let Some(home) = nonempty("HOME") {
+                PathBuf::from(home)
+            } else {
+                let mut joined = nonempty("HOMEDRIVE").unwrap_or_default();
+                joined.push(nonempty("HOMEPATH").unwrap_or_default());
+                PathBuf::from(joined)
+            }
+        } else {
+            nonempty("HOME")
+                .map(PathBuf::from)
+                .unwrap_or_else(|| PathBuf::from("."))
+        }
+    };
+    #[cfg(not(windows))]
+    let user_home = {
+        if let Some(value) = nonempty("HOME") {
+            PathBuf::from(value)
+        } else if let Some(value) = nonempty("USERPROFILE") {
+            PathBuf::from(value)
+        } else if let (Some(drive), Some(path)) = (nonempty("HOMEDRIVE"), nonempty("HOMEPATH")) {
+            let mut joined = drive;
+            joined.push(path);
+            PathBuf::from(joined)
+        } else {
+            PathBuf::from(".")
+        }
+    };
+    user_home.join(".freehand")
+}
+
+/// Take the session's lock under `home`, waiting at most `timeout_ms`.
+pub fn acquire_in(session: &Path, home: &Path, timeout_ms: u64) -> io::Result<Guard> {
+    acquire_path(&session_lock_path_in(session, home), timeout_ms)
+}
+
+/// Take the session's lock under the default FreeHand home, waiting at most `timeout_ms`.
 pub fn acquire(session: &Path, timeout_ms: u64) -> io::Result<Guard> {
-    acquire_path(&session_lock_path(session), timeout_ms)
+    acquire_in(session, &default_home(), timeout_ms)
 }
 
 /// Take an arbitrary lock file's exclusive lock, waiting at most `timeout_ms`.
@@ -142,9 +191,14 @@ pub fn acquire_path(path: &Path, timeout_ms: u64) -> io::Result<Guard> {
     }
 }
 
-/// Try to take the session's lock without waiting.
+/// Try to take the session's lock under `home` without waiting.
+pub fn try_acquire_in(session: &Path, home: &Path) -> io::Result<Guard> {
+    try_acquire_path(&session_lock_path_in(session, home))
+}
+
+/// Try to take the session's lock under the default FreeHand home without waiting.
 pub fn try_acquire(session: &Path) -> io::Result<Guard> {
-    try_acquire_path(&session_lock_path(session))
+    try_acquire_in(session, &default_home())
 }
 
 /// Try to take a lock file without waiting; `WouldBlock` means another process (or this one) holds it.

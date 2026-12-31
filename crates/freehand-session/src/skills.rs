@@ -5,6 +5,7 @@
 use freehand_core::keys as k;
 
 use std::collections::HashMap;
+use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
 use serde_json::{Map, Value};
@@ -59,10 +60,13 @@ pub fn skills(cwd: &Path, project: bool) -> Vec<Skill> {
             if !file.is_file() {
                 continue;
             }
-            let bytes = match std::fs::read(&file) {
-                Ok(bytes) => bytes,
-                Err(_) => continue,
-            };
+            // Upstream reads at most HEADER_BYTES (`readline(remaining)`); do not slurp a huge SKILL.md whole.
+            let mut bytes = Vec::new();
+            let read = std::fs::File::open(&file)
+                .and_then(|file| std::io::Read::take(file, HEADER_BYTES as u64).read_to_end(&mut bytes));
+            if read.is_err() {
+                continue;
+            }
             let lines = skill_lines(&bytes);
             let (meta, complete) = parse_header(lines.iter().map(String::as_str));
             let name = match meta.get("name").filter(|name| !name.is_empty()) {
@@ -322,32 +326,6 @@ pub fn first_chars(text: &str, limit: usize) -> String {
 /// `LISTED_CHARS` (`100`), exported for the CLI listing.
 pub const LISTED_CHARS_EXPORT: usize = LISTED_CHARS;
 
-/// `session.CUSTOM_CONTEXT_MAX` (0.2.1): characters kept of the `custom_context` setting (removed upstream in
-/// 0.2.2; kept for 0.2.1 callers).
-pub const CUSTOM_CONTEXT_MAX: usize = 20_000;
-
-/// `session.custom_context` (0.2.1): the person's `custom_context` setting, trimmed; empty when unset.
-pub fn custom_context(settings: &Map<String, Value>) -> String {
-    settings
-        .get("custom_context")
-        .and_then(Value::as_str)
-        .map(|text| text.trim().to_string())
-        .unwrap_or_default()
-}
-
-/// `session.custom_context_block` (0.2.1): the setting as the block put in front of a later message, or "".
-///
-/// Upstream 0.2.2 removed the `custom_context` setting and this block from `session.context_block`; the helper is
-/// kept so 0.2.1 callers in this workspace still build, and no longer feeds [`context_block`].
-pub fn custom_context_block(settings: &Map<String, Value>) -> String {
-    let text = custom_context(settings);
-    if text.is_empty() {
-        String::new()
-    } else {
-        format!("<custom_context>\n{text}\n</custom_context>\n\n")
-    }
-}
-
 /// `session.context_block` (0.2.2): environment, user/project instruction files, skills and the MCP server names.
 ///
 /// `mcp_names` is what the caller knows (the person's settings plus, for ACP, the session's private servers);
@@ -412,7 +390,7 @@ fn context_block_with_names(
     }
     for (path, tag) in files {
         let shown = path_text(&path);
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let text = freehand_core::fsutil::read_text(&path).unwrap_or_default();
         // `len(text)` is a Python character count, so the cut is by `char`, never by byte.
         let text = if text.chars().count() > max_chars {
             let kept: String = text.chars().take(max_chars).collect();

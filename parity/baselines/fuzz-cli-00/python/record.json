@@ -338,7 +338,7 @@
   },
   "upstream": {
    "spec": "docs/17-parity-strategy.md §2.5",
-   "upstream": "UPSTREAM.lock 0.1.3 (src/freehand, 40 files)"
+   "upstream": "UPSTREAM.lock 0.2.2 (src/freehand, 62 files)"
   }
  },
  "suite": "fuzz"

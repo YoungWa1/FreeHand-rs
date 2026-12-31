@@ -189,7 +189,7 @@ impl Store {
     /// is an error, because upstream raises there too and carrying on would overwrite credentials it could not read.
     pub fn load(&self) -> Result<Value, AuthError> {
         let path = self.path();
-        let mut data = match fs::read_to_string(&path) {
+        let mut data = match freehand_core::fsutil::read_text(&path) {
             Ok(text) => serde_json::from_str::<Value>(&text).map_err(|err| {
                 AuthError::new(format!(
                     "{} is not valid JSON ({err}). Fix it, or move the file away.",
@@ -321,7 +321,7 @@ impl Store {
     /// `host_id()`: the stable per-install `urn:uuid:...`, created once (`auth.Store.host_id`).
     pub fn host_id(&self) -> Result<String, AuthError> {
         let path = self.host_id_path();
-        if let Ok(text) = fs::read_to_string(&path) {
+        if let Ok(text) = freehand_core::fsutil::read_text(&path) {
             let value = text.trim();
             if value.starts_with("urn:uuid:") {
                 return Ok(value.to_string());
@@ -1711,7 +1711,7 @@ fn read_secret_line() -> Result<String, String> {
 
 /// `load_settings()`: `config.json`, or `{}` when it is missing or cannot be used (`session.load_settings`).
 fn load_settings(root: &Path) -> Value {
-    match fs::read_to_string(paths::settings_path_under(root)) {
+    match freehand_core::fsutil::read_text(paths::settings_path_under(root)) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(value @ Value::Object(_)) => value,
             _ => Value::Object(Map::new()),

@@ -945,7 +945,23 @@ impl Controller {
                 if let Value::Object(map) = &mut kept {
                     map.insert("seq".to_string(), json!(seq));
                 }
-                lock_or_recover(&self.pending_returns).push(kept);
+                // Keyed by `return_id` (a repeated Stop/return replaces its entry) and bounded so a long session
+                // cannot accumulate returned events forever.
+                let mut pending = lock_or_recover(&self.pending_returns);
+                let id = kept.get("return_id").and_then(Value::as_str).map(str::to_string);
+                if let Some(existing) = pending
+                    .iter_mut()
+                    .find(|item| id.is_some() && item.get("return_id").and_then(Value::as_str) == id.as_deref())
+                {
+                    *existing = kept;
+                } else {
+                    const MAX_PENDING_RETURNS: usize = 64;
+                    if pending.len() >= MAX_PENDING_RETURNS {
+                        let drop = pending.len() + 1 - MAX_PENDING_RETURNS;
+                        pending.drain(..drop);
+                    }
+                    pending.push(kept);
+                }
             }
         }
         // H-2（2026-12-24）：`text`/`reasoning`/`stream`/`tool_output` 是增量事件，不改变 state() 的会话汇总；
@@ -1395,7 +1411,7 @@ fn files_json(changes: &[Change]) -> Value {
 
 /// `<session>/messages.json`, an unreadable file counting as none (`control.Controller.messages`).
 fn read_messages(dir: &Path) -> Vec<Value> {
-    fs::read_to_string(freehand_session::paths::messages_json(dir))
+    freehand_core::fsutil::read_text(freehand_session::paths::messages_json(dir))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())

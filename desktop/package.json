@@ -2,7 +2,7 @@
   "name": "freehand-rs-desktop",
   "productName": "FreeHand-rs",
   "version": "0.2.2",
-  "freehandProductVersion": "0.2.2",
+  "freehandProductVersion": "0.2.2.1",
   "description": "FreeHand-rs desktop shell (Electron) around the local FreeHand-rs runtime.",
   "homepage": "https://github.com/YoungWa1/FreeHand-rs",
   "license": "MIT",
@@ -30,7 +30,10 @@
   "build": {
     "appId": "com.freehand.rs",
     "productName": "FreeHand-rs",
-    "electronLanguages": ["zh-CN", "en-US"],
+    "electronLanguages": [
+      "zh-CN",
+      "en-US"
+    ],
     "npmRebuild": false,
     "directories": {
       "output": "dist-app"
@@ -51,7 +54,9 @@
       "onlyLoadAppFromAsar": true
     },
     "win": {
-      "target": ["dir"],
+      "target": [
+        "dir"
+      ],
       "icon": "build/icon.ico",
       "executableName": "freehand-desktop"
     }

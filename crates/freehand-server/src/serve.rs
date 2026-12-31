@@ -10,7 +10,7 @@
 
 use std::io::Read;
 use std::net::SocketAddr;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 
 use sha2::{Digest, Sha256};
 use tokio::net::TcpListener;
@@ -108,25 +108,31 @@ pub fn build_id() -> String {
             return value;
         }
     }
-    let mut hasher = Sha256::new();
-    match std::fs::File::open(std::env::current_exe().unwrap_or_default()) {
-        Ok(mut file) => {
-            let mut block = vec![0_u8; 64 * 1024];
-            loop {
-                match file.read(&mut block) {
-                    Ok(0) => break,
-                    Ok(read) => hasher.update(&block[..read]),
-                    Err(_) => break,
+    // The executable is immutable for the process lifetime, so hash it once instead of once per Hub/build call.
+    static CACHED: OnceLock<String> = OnceLock::new();
+    CACHED
+        .get_or_init(|| {
+            let mut hasher = Sha256::new();
+            match std::fs::File::open(std::env::current_exe().unwrap_or_default()) {
+                Ok(mut file) => {
+                    let mut block = vec![0_u8; 64 * 1024];
+                    loop {
+                        match file.read(&mut block) {
+                            Ok(0) => break,
+                            Ok(read) => hasher.update(&block[..read]),
+                            Err(_) => break,
+                        }
+                    }
                 }
+                // An executable that cannot be read has no identity to hash; the version is the honest fallback.
+                Err(_) => hasher.update(env!("CARGO_PKG_VERSION").as_bytes()),
             }
-        }
-        // An executable that cannot be read has no identity to hash; the version is the honest fallback.
-        Err(_) => hasher.update(env!("CARGO_PKG_VERSION").as_bytes()),
-    }
-    hasher
-        .finalize()
-        .iter()
-        .take(8)
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+            hasher
+                .finalize()
+                .iter()
+                .take(8)
+                .map(|byte| format!("{byte:02x}"))
+                .collect()
+        })
+        .clone()
 }

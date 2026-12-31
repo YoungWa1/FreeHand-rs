@@ -523,9 +523,10 @@ async fn open(
                 retry_in(log, attempt, status_code, wait).await;
             }
             Err(err) => {
-                // A certificate verification failure is final immediately upstream: SSLCertVerificationError raises
-                // ModelError(0, ...) without retrying (F18).
-                if err.code() == Some("ssl_cert") {
+                // A certificate verification or TLS-client configuration failure is final immediately upstream:
+                // SSLCertVerificationError raises ModelError(0, ...) without retrying (F18). A local TLS setup
+                // error carries the same terminal code so a broken environment fails fast instead of retrying.
+                if err.code() == Some(SSL_CERT_CODE) {
                     return Err(err);
                 }
                 // `agent.Agent.start`: an address on this machine that refuses is tried three times, then
@@ -559,7 +560,7 @@ async fn send(
     body: Vec<u8>,
     timeout: Duration,
 ) -> Result<reqwest::Response, ModelError> {
-    client(timeout)
+    client(timeout)?
         .post(url)
         .headers(headers)
         .body(body)
@@ -569,7 +570,7 @@ async fn send(
             // Transport failures carry a code the retry layer can act on (F18/F7): TLS certificate failures are
             // terminal, timeouts use the bounded stream budget, and everything else is a lost connection.
             let code = if is_certificate_error(&err) {
-                Some("ssl_cert")
+                Some(SSL_CERT_CODE)
             } else if err.is_timeout() {
                 Some("timeout")
             } else {
@@ -578,6 +579,10 @@ async fn send(
             ModelError::transport(connection_message(&err)).with_code(code.map(str::to_string))
         })
 }
+
+/// The terminal code the call layer treats as a TLS failure (`agent.turn`: `ssl_cert` is not retried). Used both
+/// for a peer certificate that did not verify and for a local TLS client that could not be configured.
+const SSL_CERT_CODE: &str = "ssl_cert";
 
 /// Whether reqwest failed because the peer certificate did not verify.
 fn is_certificate_error(err: &reqwest::Error) -> bool {
@@ -637,7 +642,8 @@ async fn retry_in(log: Option<&RetryLog>, attempt: u32, status: u16, wait: f64) 
     }
     let wait = wait.clamp(0.0, retry::MAX_RETRY_AFTER_SECS);
     if wait > 0.0 {
-        let delay = Duration::try_from_secs_f64(wait).unwrap_or(Duration::from_secs(300));
+        let delay =
+            Duration::try_from_secs_f64(wait).unwrap_or(Duration::from_secs(retry::MAX_RETRY_AFTER_SECS as u64));
         tokio::time::sleep(delay).await;
     }
 }
@@ -650,6 +656,11 @@ async fn retry_in(log: Option<&RetryLog>, attempt: u32, status: u16, wait: f64) 
 ///
 /// A value Python's `float()` would reject (an object, a non-numeric string) is treated like the absent setting: a
 /// model call should not fail because a config file holds a wrong type where the runtime reads a timeout.
+///
+/// **Recorded deviation (R7-15, X B1):** upstream only applies `max(0.001, …)` and has no upper bound. This port
+/// additionally clamps to [`MAX_RESPONSE_TIMEOUT_SECS`] (3600 s) so a mistyped or hostile setting cannot create a
+/// practically unbounded connect/read timeout. The cap is intentional, registered for `docs/18`, and pinned by
+/// tests; re-check it when tracking a new upstream release.
 pub fn response_timeout(config: Option<&serde_json::Value>) -> f64 {
     let millis = config
         .and_then(|cfg| cfg.get(k::STREAM_IDLE_TIMEOUT_MS))
@@ -657,11 +668,15 @@ pub fn response_timeout(config: Option<&serde_json::Value>) -> f64 {
         .unwrap_or(Some(DEFAULT_TIMEOUT_MS as f64));
     let seconds = millis.unwrap_or(DEFAULT_TIMEOUT_MS as f64) / 1000.0;
     if seconds.is_finite() {
-        seconds.clamp(0.001, 3600.0)
+        seconds.clamp(0.001, MAX_RESPONSE_TIMEOUT_SECS)
     } else {
         DEFAULT_TIMEOUT_MS as f64 / 1000.0
     }
 }
+
+/// Upper bound on `stream_idle_timeout_ms` in seconds (3600 s), a deliberate local hardening that upstream does
+/// not have (R7-15); see [`response_timeout`].
+pub const MAX_RESPONSE_TIMEOUT_SECS: f64 = 3600.0;
 
 /// `float(x)`: numbers are themselves, strings parse, booleans are 1/0, anything else is `None`.
 ///
@@ -676,28 +691,37 @@ fn py_float(value: &serde_json::Value) -> Option<f64> {
     }
 }
 
-/// The client for one read timeout, cached per timeout value (X B9).
+/// The client for one read timeout, cached per (timeout, TLS-root environment) pair (X B9, R7-12).
 ///
 /// A `reqwest::Client` is a connection pool: rebuilding it for every call throws away keep-alive and repeats the
 /// TLS setup. Previously only the default timeout was cached, so any `stream_idle_timeout_ms` customisation paid
-/// that cost on every model call. The table is small and bounded (32 entries).
-fn client(timeout: Duration) -> reqwest::Client {
-    static CLIENTS: OnceLock<Mutex<std::collections::HashMap<u64, reqwest::Client>>> = OnceLock::new();
-    let key = timeout.as_millis() as u64;
+/// that cost on every model call. The `SSL_CERT_FILE`/`SSL_CERT_DIR` signature is part of the key so a changed
+/// root environment never reuses a client built against the old roots. The table is small and bounded (32 entries).
+///
+/// Building the client is fallible (R7-13): a TLS setup failure is returned to the caller as a terminal
+/// [`SSL_CERT_CODE`] error and never falls back to a default `reqwest::Client`.
+fn client(timeout: Duration) -> Result<reqwest::Client, ModelError> {
+    static CLIENTS: OnceLock<Mutex<std::collections::HashMap<(u64, String), reqwest::Client>>> = OnceLock::new();
+    let key = (timeout.as_millis() as u64, crate::ws_tls::env_signature());
     let cache = CLIENTS.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
-    let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-    if let Some(client) = guard.get(&key) {
-        return client.clone();
+    {
+        let guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        if let Some(client) = guard.get(&key) {
+            return Ok(client.clone());
+        }
     }
-    let client = build_client(timeout);
+    let client = build_client(timeout)?;
+    let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
     if guard.len() >= 32 {
         guard.clear();
     }
     guard.insert(key, client.clone());
-    client
+    Ok(client)
 }
 
-fn build_client(timeout: Duration) -> reqwest::Client {
+/// The builder invariants every transport client must keep: TLS 1.2+, the connect/read timeout and no redirects
+/// (`Policy::none()`; a 3xx is reported, never followed with the request's credentials).
+fn client_builder(timeout: Duration) -> reqwest::ClientBuilder {
     // **Known deviation (U-7):** `reqwest::ClientBuilder::new` seeds `Accept: */*` into its default headers
     // (`reqwest/src/async_impl/client.rs`: `headers.insert(ACCEPT, "*/*")`), and its public API only *merges*
     // default headers — there is no way to remove the seeded one. 0.1.3's urllib request carries no `Accept`
@@ -710,10 +734,36 @@ fn build_client(timeout: Duration) -> reqwest::Client {
         .read_timeout(timeout)
         // 0.1.6: only the configured endpoint may receive the API request and its headers; a 3xx is reported.
         .redirect(reqwest::redirect::Policy::none())
-        .build()
-        // A builder failure means the TLS backend could not be set up; the default client is still better
-        // than panicking inside a model call.
-        .unwrap_or_default()
+}
+
+fn build_client(timeout: Duration) -> Result<reqwest::Client, ModelError> {
+    let roots = crate::ws_tls::load_extra_roots().map_err(tls_config_error)?;
+    build_client_with_roots(timeout, &roots)
+}
+
+/// [`build_client`] with the extra roots passed in, so the negative test can exercise a build failure without
+/// touching the process environment.
+fn build_client_with_roots(
+    timeout: Duration,
+    roots: &[rustls::pki_types::CertificateDer<'static>],
+) -> Result<reqwest::Client, ModelError> {
+    let mut builder = client_builder(timeout);
+    for cert in roots {
+        let certificate = reqwest::Certificate::from_der(cert.as_ref()).map_err(|err| {
+            tls_config_error(crate::ws_tls::TlsError::new(format!(
+                "a root certificate could not be loaded: {err}"
+            )))
+        })?;
+        builder = builder.add_root_certificate(certificate);
+    }
+    // Fail closed (R7-13): no `unwrap_or_default()`. A default client would follow redirects and lose the TLS
+    // version/timeout invariants above, silently weakening the request's security posture.
+    builder.build().map_err(tls_config_error)
+}
+
+fn tls_config_error(err: impl std::fmt::Display) -> ModelError {
+    ModelError::transport(format!("the TLS client could not be configured: {err}"))
+        .with_code(Some(SSL_CERT_CODE.to_string()))
 }
 
 /// `LOCAL_REFUSED_TRIES` (`agent.LOCAL_REFUSED_TRIES`): attempts at an address on this machine that refuses, before the turn
@@ -818,153 +868,4 @@ fn jitter_factor() -> f64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_user_agent_is_freehand_slash_the_running_version() {
-        // `agent.user_agent = f"freehand/{VERSION}"` (`agent.VERSION`); VERSION is the workspace version, so the
-        // header follows the code, not the session metadata.
-        assert_eq!(USER_AGENT, concat!("freehand/", env!("CARGO_PKG_VERSION")));
-    }
-
-    #[test]
-    fn every_request_carries_two_headers_and_a_caller_can_override_one() {
-        let headers = build_headers(&[("Authorization".to_string(), "Bearer t".to_string())]).unwrap();
-        assert_eq!(headers.get(CONTENT_TYPE).unwrap(), "application/json");
-        assert_eq!(headers.get(USER_AGENT_NAME).unwrap(), USER_AGENT);
-        assert_eq!(headers.get("authorization").unwrap(), "Bearer t");
-        // 0.1.3 deleted `Accept` from the provider header lists, and `_post` never added one.
-        assert_eq!(headers.get("accept"), None);
-
-        // A caller's own User-Agent wins, which is how a provider route bends the default.
-        let overridden = build_headers(&[("User-Agent".to_string(), "other".to_string())]).unwrap();
-        assert_eq!(overridden.get(USER_AGENT_NAME).unwrap(), "other");
-    }
-
-    #[test]
-    fn an_illegal_header_is_an_error_not_a_panic() {
-        assert!(build_headers(&[("bad header".to_string(), "x".to_string())]).is_err());
-        assert!(build_headers(&[("x".to_string(), "bad\nvalue".to_string())]).is_err());
-    }
-
-    #[test]
-    fn the_policy_waits_the_skeleton_and_prefers_retry_after() {
-        let policy = RetryPolicy {
-            max_retries: 4,
-            scale: 1.0,
-            jitter: false,
-        };
-        assert_eq!(policy.wait(0, None), 0.2);
-        assert_eq!(policy.wait(1, None), 0.4);
-        assert_eq!(policy.wait(2, None), 0.8);
-        // The service's own wait wins over the skeleton.
-        assert_eq!(policy.wait(9, Some(0.0)), 0.0);
-        assert_eq!(policy.wait(9, Some(12.0)), 12.0);
-        // A jittered wait stays inside the [0.9, 1.1] band of the skeleton.
-        let jittered = RetryPolicy { jitter: true, ..policy };
-        for _ in 0..50 {
-            let wait = jittered.wait(0, None);
-            assert!((0.18..=0.22).contains(&wait), "got {wait}");
-        }
-    }
-
-    /// `providers.response_timeout`:
-    /// `max(0.001, float(300000 if value is None else value) / 1000)`, in seconds.
-    #[test]
-    fn the_read_timeout_is_the_sessions_stream_idle_timeout_with_a_millisecond_floor() {
-        use serde_json::json;
-
-        // No config at all, and no key in one: the 300 s constant.
-        assert_eq!(response_timeout(None), 300.0);
-        assert_eq!(response_timeout(Some(&json!({}))), 300.0);
-        // `null` is Python's `None`, so it is the default too, not zero.
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": null}))), 300.0);
-        // A number is milliseconds -> seconds.
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": 1_000}))), 1.0);
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": 2_500}))), 2.5);
-        // `max(0.001, …)`: zero and negatives clamp to one millisecond instead of failing every call instantly.
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": 0}))), 0.001);
-        assert_eq!(
-            response_timeout(Some(&json!({"stream_idle_timeout_ms": -5_000}))),
-            0.001
-        );
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": 0.5}))), 0.001);
-        // `float(x)`: a numeric string parses (Python would accept it), a boolean is 1/0.
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": "4000"}))), 4.0);
-        assert_eq!(response_timeout(Some(&json!({"stream_idle_timeout_ms": true}))), 0.001);
-        // A type `float()` rejects falls back to the default instead of failing the call.
-        assert_eq!(
-            response_timeout(Some(&json!({"stream_idle_timeout_ms": {"ms": 1}}))),
-            300.0
-        );
-        assert_eq!(
-            response_timeout(Some(&json!({"stream_idle_timeout_ms": "soon"}))),
-            300.0
-        );
-    }
-
-    /// A `Retry-After` on the reply is read before the body is consumed, and lands on the error the caller keeps.
-    #[test]
-    fn the_retry_after_of_a_reply_is_read_from_any_header_spelling() {
-        let mut headers = HeaderMap::new();
-        headers.insert("retry-after", HeaderValue::from_static("7"));
-        assert_eq!(retry_after_of(&headers), Some(7.0));
-
-        let mut none = HeaderMap::new();
-        none.insert(CONTENT_TYPE, HeaderValue::from_static("application/json"));
-        assert_eq!(retry_after_of(&none), None);
-    }
-
-    /// `agent.refused_here`: only an address on this machine gets the three-try sentence.
-    #[test]
-    fn only_an_address_on_this_machine_is_a_local_refusal() {
-        for url in [
-            "http://localhost:4000/v1",
-            "http://127.0.0.1:4000/v1",
-            "http://127.9.8.7/v1",
-            "http://[::1]:4000/v1",
-            "http://0.0.0.0:8080/v1",
-        ] {
-            assert!(local_refused_address(url), "{url}");
-        }
-        for url in [
-            "https://api.openai.com/v1",
-            "http://192.168.1.4:4000/v1",
-            "http://example.test/v1",
-        ] {
-            assert!(!local_refused_address(url), "{url}");
-        }
-        assert_eq!(
-            local_refused_message("http://127.0.0.1:4000/v1"),
-            "nothing is listening at 127.0.0.1:4000 (the connection was refused). That address is on this \
-             machine: start the server there (a gateway such as LiteLLM, or Ollama), or point api_base at the \
-             right port. Not retried for longer, because waiting does not start a server"
-        );
-    }
-
-    /// Regression: the production client passes `max_retries: 0`. The local-refused rule must still get its three
-    /// attempts and return the dedicated marker (otherwise the turn's connection layer retries forever).
-    #[tokio::test]
-    async fn production_reqwest_turns_a_refused_loopback_port_into_the_local_refused_marker() {
-        use crate::send::{HttpOnce, ReqwestHttp};
-
-        let url = "http://127.0.0.1:1/v1/chat/completions";
-        assert!(local_refused_address(url));
-        let http = ReqwestHttp::new(serde_json::json!({}));
-        let error = http
-            .post(url, vec![], b"{}".to_vec())
-            .await
-            .expect_err("nothing listens on the discard port");
-        assert_eq!(error.status(), 0);
-        assert_eq!(
-            error.code(),
-            Some(LOCAL_REFUSED_CODE),
-            "the real reqwest source chain must be recognised as a refusal, got body {:?}",
-            error.body()
-        );
-        let message = error.display_message();
-        assert!(message.contains("nothing is listening at 127.0.0.1:1"), "{message}");
-        assert!(message.contains("Not retried for longer"), "{message}");
-    }
-}
+mod tests;

@@ -17,7 +17,7 @@ use crate::store;
 
 /// `session._header`: the `session.json` object, or `{}` when it is missing, unreadable or not an object.
 pub fn header(dir: &Path) -> Map<String, Value> {
-    let Ok(text) = fs::read_to_string(paths::session_json(dir)) else {
+    let Ok(text) = freehand_core::fsutil::read_text(paths::session_json(dir)) else {
         return Map::new();
     };
     match serde_json::from_str::<Value>(&text) {
@@ -49,7 +49,7 @@ pub fn info(dir: &Path) -> Map<String, Value> {
 /// copy of the header.
 pub fn details(dir: &Path, mut data: Map<String, Value>) -> Map<String, Value> {
     let meta_path = paths::meta_json(dir);
-    let meta = match fs::read_to_string(&meta_path)
+    let meta = match freehand_core::fsutil::read_text(&meta_path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     {
@@ -70,7 +70,7 @@ pub fn details(dir: &Path, mut data: Map<String, Value>) -> Map<String, Value> {
             mtime(&session_path)
         }),
     );
-    let (asked, has_messages) = match fs::read_to_string(paths::messages_json(dir))
+    let (asked, has_messages) = match freehand_core::fsutil::read_text(paths::messages_json(dir))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
     {

@@ -9,7 +9,7 @@ use crate::workbench::which_path;
 
 pub(crate) fn approval_for<H: PostHost + ?Sized>(host: &H) -> Result<(bool, String, Vec<String>), ActionError> {
     let path = host.home().join("extras.json");
-    let text = match std::fs::read_to_string(&path) {
+    let text = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok((false, "deny".to_string(), Vec::new()))

@@ -5,7 +5,8 @@
 
 .DESCRIPTION
     对应 docs/28 §4 / §6 的“发布流程脚本化”。步骤：
-      1. 静态门禁与测试（-SkipTests 可跳过）
+      1. 静态门禁与测试（R7-06：正式发布默认必须执行；仅 -AllowSkipGate -Reason "..." 显式豁免，
+         跳过原因会写入控制台日志、GITHUB_STEP_SUMMARY、Release body 与 dist/release-gate.json）
       2. desktop\scripts\package-exe.ps1 -ProductVersion <Version>（构建 NSIS 安装包，同步 APP_VERSION；
          可选透传 -SignPfx / -SignCertThumbprint / -TimestampUrl / -RequireSigning 做 Authenticode 签名）
       3. Assert-VersionConsistency（版本号单源一致校验）
@@ -19,6 +20,9 @@
     update-manifest.json + .sig（内嵌公钥 RELEASE_UPDATE_PUBKEY_HEX 不在本脚本中修改）；
     未设置时默认拒绝发布，确需无签名发布需显式 -AllowUnsigned。
     -ApiBase / -RepoRoot 主要用于本地 mock 测试（默认 https://api.github.com 与脚本上级目录）。
+    Authenticode 决策（与 README/CHANGELOG 保持一致）：当前项目明确不做代码签名，未提供证书时
+    package-exe.ps1 仅警告并保持未签名；只有显式传入 -SignPfx/-SignCertThumbprint（通常配 -RequireSigning）
+    才做签名，私钥不入库（Assert-NoPrivateKeyInRepo 兜底）。
 
 .EXAMPLE
     pwsh -File tools\release.ps1 -Version 0.1.5.26 -NotesFile notes.md
@@ -44,7 +48,10 @@ param(
     [string]$SignPfxPassword = '',
     [string]$SignCertThumbprint = '',
     [string]$TimestampUrl = '',
-    [switch]$RequireSigning
+    [switch]$RequireSigning,
+    # R7-06：正式发布禁止静默跳过质量闸门；显式豁免必须同时给出非空原因。
+    [switch]$AllowSkipGate,
+    [string]$Reason = ''
 )
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [System.Text.Encoding]::UTF8
@@ -157,9 +164,30 @@ function Get-UpdateSigningState {
 
 Assert-NoPrivateKeyInRepo
 
+# R7-06：正式发布的质量闸门。默认禁止跳过 -SkipTests/-SkipBuild；确需跳过必须显式 -AllowSkipGate 并给出
+# 非空 -Reason，原因写入控制台日志、GITHUB_STEP_SUMMARY、Release body 与 dist/release-gate.json，保证可追溯。
+$gateSkipFlags = @()
+if ($SkipTests) { $gateSkipFlags += '-SkipTests' }
+if ($SkipBuild) { $gateSkipFlags += '-SkipBuild' }
+if ($AllowSkipGate -and -not $Reason.Trim()) {
+    throw '-AllowSkipGate 需要同时提供非空 -Reason 说明跳过质量闸门的原因'
+}
+if ($gateSkipFlags.Count -gt 0 -and -not $AllowSkipGate -and -not $DryRun) {
+    throw ("正式发布禁止跳过质量闸门（{0}）；请去掉跳过参数，或显式加 -AllowSkipGate -Reason `"...`"（原因会写入发布记录）。" -f ($gateSkipFlags -join ', '))
+}
+
 if ($DryRun) {
     Assert-VersionConsistency
     Write-Host '==> DRY RUN：不修改文件、不提交、不请求网络' -ForegroundColor Yellow
+    if ($gateSkipFlags.Count -gt 0) {
+        if ($AllowSkipGate) {
+            Write-Host ("  质量闸门：将跳过 {0}（-AllowSkipGate；原因：{1}）" -f ($gateSkipFlags -join ', '), $Reason.Trim()) -ForegroundColor Yellow
+        } else {
+            Write-Host ("  质量闸门：{0} 在正式发布中将被拒绝（需显式 -AllowSkipGate -Reason）" -f ($gateSkipFlags -join ', ')) -ForegroundColor Yellow
+        }
+    } else {
+        Write-Host '  质量闸门：正式发布将执行全部门禁（静态/验收/parity + fmt/clippy/workspace/desktop/web 测试）' -ForegroundColor Green
+    }
     Write-Host '  将改写（如版本不同）：crates/freehand-core/src/lib.rs (APP_VERSION)、desktop/package.json (freehandProductVersion)'
     Write-Host '  git 工作区当前改动：'
     git status --short
@@ -244,6 +272,35 @@ if ($SkipBuild) {
 }
 
 Assert-VersionConsistency
+
+if ($gateSkipFlags.Count -gt 0) {
+    # R7-06：显式豁免的质量闸门记录（控制台、Step Summary、dist/release-gate.json 与 Release body）。
+    $gateReason = $Reason.Trim()
+    Write-Host ("==> 质量闸门已按 -AllowSkipGate 跳过：{0}；原因：{1}" -f ($gateSkipFlags -join ', '), $gateReason) -ForegroundColor Yellow
+    $gateCommit = ''
+    $gateRev = & git -C $root rev-parse --short HEAD 2>$null
+    if ($LASTEXITCODE -eq 0 -and $gateRev) { $gateCommit = ([string]($gateRev | Select-Object -First 1)).Trim() }
+    $gateRecord = [ordered]@{
+        version       = $Version
+        skipped_flags = @($gateSkipFlags)
+        allowed       = $true
+        reason        = $gateReason
+        recorded_at   = (Get-Date).ToUniversalTime().ToString('o')
+        machine       = $env:COMPUTERNAME
+        user          = $env:USERNAME
+        commit        = $gateCommit
+    }
+    $gateDir = Join-Path $root 'dist'
+    New-Item -ItemType Directory -Force -Path $gateDir | Out-Null
+    $gatePath = Join-Path $gateDir 'release-gate.json'
+    $gateUtf8 = New-Object System.Text.UTF8Encoding $false
+    [System.IO.File]::WriteAllText($gatePath, (($gateRecord | ConvertTo-Json -Depth 4) + "`n"), $gateUtf8)
+    Write-Host "  质量闸门记录：$gatePath" -ForegroundColor DarkGray
+    if ($env:GITHUB_STEP_SUMMARY) {
+        $summaryText = "### 发布质量闸门跳过（v$Version）`n- 跳过：$($gateSkipFlags -join ', ')`n- 原因：$gateReason`n- 记录：dist/release-gate.json`n"
+        Add-Content -LiteralPath $env:GITHUB_STEP_SUMMARY -Value $summaryText -Encoding utf8
+    }
+}
 
 # 3. 提交与推送（-NoPush / -SkipPush 跳过）
 if (-not $NoPush) {
@@ -392,6 +449,7 @@ $notes
 - ``$zipName`` — SHA256 ``$zipSha``
 "@
     if ($signed) { $body += "`n- ``update-manifest.json`` + ``update-manifest.json.sig`` — ed25519-signed SHA-256 manifest`n" }
+    if ($gateSkipFlags.Count -gt 0) { $body += "`n### 质量闸门`n- 已按 -AllowSkipGate 跳过：$($gateSkipFlags -join ', ')；原因：$($Reason.Trim())`n" }
     $payload = [ordered]@{
         tag_name         = "v$Version"
         target_commitish = 'main'

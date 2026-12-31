@@ -248,10 +248,18 @@ fn paths_are_the_upstream_layout() {
         paths::transcript_last_good(&session),
         session.join(".state").join("transcript.last_good.json")
     );
-    assert_eq!(
-        paths::session_lock(&session),
-        session.join(".state").join("session.lock")
-    );
+    if cfg!(windows) {
+        assert_eq!(
+            paths::session_lock_in(&session, home),
+            home.join("locks")
+                .join(paths::session_lock_in(&session, home).file_name().unwrap())
+        );
+    } else {
+        assert_eq!(
+            paths::session_lock_in(&session, home),
+            session.join(".state").join("session.lock")
+        );
+    }
     assert_eq!(
         paths::compaction_archive(&session, 7, "deadbeef"),
         session
@@ -740,24 +748,25 @@ fn a_second_guard_is_blocked_and_times_out() {
     let temp = Temp::new("lock");
     let session = temp.join("session");
     fs::create_dir_all(&session).unwrap();
-    let path = paths::session_lock(&session);
+    let home = temp.join("home");
+    let path = paths::session_lock_in(&session, &home);
 
-    let first = lock::acquire(&session, 0).unwrap();
+    let first = lock::acquire_in(&session, &home, 0).unwrap();
     assert_eq!(first.path(), path.as_path());
     assert!(path.exists(), "the lock file is created");
     assert!(lock::busy(&path).unwrap());
 
-    let blocked = lock::try_acquire(&session).unwrap_err();
+    let blocked = lock::try_acquire_in(&session, &home).unwrap_err();
     assert_eq!(blocked.kind(), io::ErrorKind::WouldBlock);
 
     let started = Instant::now();
-    let timed_out = lock::acquire(&session, 120).unwrap_err();
+    let timed_out = lock::acquire_in(&session, &home, 120).unwrap_err();
     assert_eq!(timed_out.kind(), io::ErrorKind::TimedOut);
     assert!(started.elapsed() >= Duration::from_millis(100));
 
     drop(first);
     assert!(!lock::busy(&path).unwrap());
-    let second = lock::acquire(&session, 0).unwrap();
+    let second = lock::acquire_in(&session, &home, 0).unwrap();
     drop(second);
 }
 
@@ -766,14 +775,16 @@ fn a_blocked_guard_takes_the_lock_as_soon_as_it_is_released() {
     let temp = Temp::new("lock-wait");
     let session = temp.join("session");
     fs::create_dir_all(&session).unwrap();
-    let held = lock::acquire(&session, 0).unwrap();
+    let home = temp.join("home");
+    let held = lock::acquire_in(&session, &home, 0).unwrap();
 
     let (started_tx, started_rx) = mpsc::channel();
     let (done_tx, done_rx) = mpsc::channel();
     let session_for_thread = session.clone();
+    let home_for_thread = home.clone();
     let waiter = thread::spawn(move || {
         started_tx.send(()).unwrap();
-        let guard = lock::acquire(&session_for_thread, 3_000).expect("waits, then succeeds");
+        let guard = lock::acquire_in(&session_for_thread, &home_for_thread, 3_000).expect("waits, then succeeds");
         done_tx.send(guard.path().to_path_buf()).unwrap();
         // Keep the guard alive until the main thread has seen the message.
         drop(guard);
@@ -787,7 +798,7 @@ fn a_blocked_guard_takes_the_lock_as_soon_as_it_is_released() {
     );
     drop(held);
     let path = done_rx.recv_timeout(Duration::from_secs(3)).expect("lock released");
-    assert_eq!(path, paths::session_lock(&session));
+    assert_eq!(path, paths::session_lock_in(&session, &home));
     waiter.join().unwrap();
 }
 
@@ -944,11 +955,16 @@ fn trash_moves_the_session_and_keeps_every_file() {
         .unwrap_or_default();
     assert!(age < Duration::from_secs(60), "the stamp is fresh: {age:?}");
 
-    // The lock is taken even though this session never ran a turn, and the trashed folder keeps the file upstream
-    // leaves in it; the guard itself is released when `trash` returns.
-    let lock = paths::session_lock(&target);
+    // The lock is taken even though this session never ran a turn. On POSIX the carrier stays inside the trashed
+    // folder; on Windows it lives under `<home>/locks/` keyed by the path the session had while locked. The guard
+    // itself is released when `trash` returns.
+    let (lock, locked_session) = if cfg!(windows) {
+        (paths::session_lock_in(&made.dir, &home), made.dir.as_path())
+    } else {
+        (paths::session_lock_in(&target, &home), target.as_path())
+    };
     assert!(lock.is_file(), "{} must exist", lock.display());
-    let guard = lock::try_acquire(&target).expect("the trash lock is not held after the move");
+    let guard = lock::try_acquire_in(locked_session, &home).expect("the trash lock is not held after the move");
     drop(guard);
 
     // Nothing in the session tree lists it any more, and no parking file is left in the home directory.
@@ -987,7 +1003,7 @@ fn trash_refuses_while_a_turn_holds_the_session_lock() {
     let root = temp.sessions();
     let home = temp.join("home");
     let made = store::create_at(&root, options(r"C:\work\demo", "abcdef")).unwrap();
-    let held = lock::acquire(&made.dir, 0).unwrap();
+    let held = lock::acquire_in(&made.dir, &home, 0).unwrap();
     let err = store::trash_under(&home, &made.dir).unwrap_err();
     assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
     assert_eq!(

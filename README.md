@@ -65,7 +65,7 @@ cargo test --workspace --no-fail-fast
 node --test tools/web-tests/*.test.mjs                                                 # 前端测试（25 项）
 npm test --prefix desktop                                                              # 桌面 Electron+TS：严格类型检查 + 49 项 Node 测试
 cargo test -p freehand-gates --test gates repository_static_checks_pass                # 无 Python 静态门禁：结构/上游校验、NUL 字节、README 测试数、web 清单/补丁重放
-cargo test -p freehand-gates --test gates acceptance_gate_passes                       # 验收：docs/11 119 条（90 实判 + 29 manual；--strict-all 需无 manual）
+cargo test -p freehand-gates --test gates acceptance_gate_passes                       # 验收：docs/11 119 条（本机实测 101 实判 + 18 manual；无交互式桌面时桌面项按跳过记 manual；--strict-all 需无 manual）
 cargo test -p freehand-gates --test gates parity_guard_passes                          # 语料守卫：录制哈希、留出隔离、反作弊（无 Python）
 ```
 
@@ -79,7 +79,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.2.2
 ```
 
 > **安装包没有代码签名（Authenticode）**：本项目不做 Authenticode 签名（没有代码签名证书），安装包与其中的 `.exe` 签名均为空，
-> Windows 首次运行会弹 SmartScreen「Windows 已保护你的电脑」。**请先核对 SHA256 再安装**：`Get-FileHash -Algorithm SHA256 dist\installer\FreeHand_0.2.1_x64-setup.exe`
+> Windows 首次运行会弹 SmartScreen「Windows 已保护你的电脑」。**请先核对 SHA256 再安装**：`Get-FileHash -Algorithm SHA256 dist\installer\FreeHand_0.2.2_x64-setup.exe`
 > （或 `certutil -hashfile <文件> SHA256`）的 `Hash` 必须等于 Release 页与 `dist\installer\version.json` 里的 `sha256`，
 > 一致后在 SmartScreen 里点「更多信息 → 仍要运行」。
 
@@ -105,14 +105,18 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.2.2
 
 ## 当前状态
 
+- **2026-12-31 发布 v0.2.2.1**（第七轮源码审查修复，基于 `v0.2.2`）：会话锁按平台接线、`auth.json` 私有原子写、providers TLS/失败降级/OAuth 回调加固、启动与长会话优化、transcript 单实现、failover 异步事务；门禁/证据链加固（`A-M9-06` 结构化校验、runner 崩溃判定、验收阈值收紧、guard 219 文件）、发布闸门与性能 fail-closed/0.2.2 实测基线、桌面 IPC mock 10 项、文档台账同步。
+
+- **2026-12-31 第七轮源码审查全量修复**（未发布；台账 `docs/07` 356–357、`docs/16` §7.53、差异 `docs/18` L-136/L-137/L-138）：修复 R7-01 Windows 会话锁接线、R7-02 `auth.json` 私有原子写、providers TLS 根证书/失败降级/OAuth 回调加固、skills 有界读、transcript 编辑恢复单实现、failover 异步状态事务与 `context_prompt` 虚拟尾注；加固 `A-M9-06` 与 `exec_cargo` 崩溃判定、验收阈值（119/85-34/78-41）、parity guard 纳入模型数据文件（recorded 219/45）、更新 128 个源字段；发布闸门拒绝无记录跳测、`perf-suite` fail-closed/15%+绝对余量并新增 0.2.2 Windows 实测基线；桌面新增 10 项 IPC mock 测试（59/59），验收映射后本机实测 101 auto-pass / 18 manual / 0 auto-fail，静态 `#[test]` 2,402（不含 gates）/2,425（含 gates）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 个结果集）；文档/台账同步，发布/CI 闸门与 Authenticode 风险接受说明已落档。
+
 - 2026-12-30 上游 0.2.1 → 0.2.2 同步并发布 **v0.2.2**（更新清单已 ed25519 签名，安装包无 Authenticode 证书；Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2，标签 `v0.2.2` → `aab8bba`；台账 `docs/07` 352–355、`docs/16` §7.52、差异 `docs/18` L-133/L-134/L-135）：`vendor/freehand-0.2.2` 入库（357 个文件），`UPSTREAM.lock` 重钉 **0.2.2 / 62 文件 / 29,785 行 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`**；`VERSION`/`PRODUCT_VERSION`/`APP_VERSION`、workspace `Cargo.toml`/`Cargo.lock`、`desktop/package.json` `version`/`freehandProductVersion`、`tests/fixtures/version.json` 均升 0.2.2；`docs/27` 符号表按 0.2.2 重生成（268 节）；前端 `web/` 对齐 0.2.2 并由 `patches/web-ui.json`（`against` 0.2.2）登记重放；parity 已用上游 0.2.2 重录 124 条基线并生成 `parity/reports/parity-0.2.2-2026-12-30.json`（124/124，0 fail / 0 drift）；`A-M9-06` 恢复 auto-pass；安装包 `dist/installer/FreeHand_0.2.2_x64-setup.exe` 157,951,867 B（SHA256 `f09b3837a0976220e27418cfac46e655d355d717217a965c49eab82520068978`，built_at 2026-12-30T20:38:22+08:00），源码包 `dist/freehand-rs-src-0.2.2.zip` 16,377,119 B（SHA256 `e59b47edfb310ab0f94d4906ecf3cff86ce7f195b682033dfaf11882fc4825f3`）；`update-manifest.json` + `.sig` 已上传并回读校验；全量 2,426 passed / 150 结果集，验收 90 auto/29 manual/0 fail。
 - 2026-12-30 上游 0.2.1 同步并发布 **v0.2.1**（无签名清单，Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.1，标签 `v0.2.1` → `5a06d1d`）：`vendor/freehand-0.2.1` 入库，`UPSTREAM.lock` 重钉为 0.2.1 / 62 文件 / 29,195 行 / tree `39d18259…`；`VERSION`/`PRODUCT_VERSION`/`APP_VERSION`、workspace Cargo 版本与 `desktop/package.json` 版本为 `0.2.1`；前端 `web/` 对齐 0.2.1（含 14 个 locale 包）并重放 `patches/web-ui.patch`；差异登记见 `docs/18` L-129、台账 `docs/07` 346–348、`docs/16` §7.51；parity 已用 0.2.1 上游重录（124/124，0 fail / 0 drift，`parity/reports/parity-0.2.1-2026-12-30.json`），`A-M9-06` 恢复 auto-pass。安装包 `dist/installer/FreeHand_0.2.1_x64-setup.exe` 157,769,438 B（SHA256 `86fa79c61f9baac61e83f6e9f954d6a86e6a0176b29c421c62f2bc8d1ba66c99`，built_at 2026-12-30T15:31:29+08:00）；源码包 `dist/freehand-rs-src-0.2.1.zip` 13,639,660 B（SHA256 `82182dbef1a849898deead3a817d3f24fb327161370065d585b4e03dba99d334`）。
-- 测试：树内 `#[test]` 函数 2,387 个（不含 `freehand-gates` 的 18 个开发者工具测试，含 gates 全树 2,405；由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-30 上游 0.2.2 同步、验收机械化/CI 性能/发布签名后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,426 passed / 0 failed / 0 ignored**（150 个测试结果集）；此前 v0.2.1 发布时 2,335 passed；2026-12-29 清理后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,174 passed / 0 failed / 0 ignored**（138 个测试结果集；宿主 `FREEHAND_ENCRYPT_AUTH=1`）；
+- 测试：树内 `#[test]` 函数 2,402 个（不含 `freehand-gates` 的 23 个开发者工具测试，含 gates 全树 2,425；由 `cargo test -p freehand-gates --test gates repository_static_checks_pass` 校验）；2026-12-30 上游 0.2.2 同步、验收机械化/CI 性能/发布签名后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,426 passed / 0 failed / 0 ignored**（150 个测试结果集）；此前 v0.2.1 发布时 2,335 passed；2026-12-29 清理后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,174 passed / 0 failed / 0 ignored**（138 个测试结果集；宿主 `FREEHAND_ENCRYPT_AUTH=1`）；
   2026-12-27 上游 0.2.0 同步后全量 `cargo test --workspace --no-fail-fast` 实跑 **2,277 passed / 0 failed / 0 ignored**（150 个测试结果集；无可用 window station 时 Electron 桌面冒烟按 allow-list 打印 `SKIP` 后通过，一条 Unix-only 回归在 Windows 跳过）；此前 2026-12-25 源码级审查 F1–F5 修复新增 17 项回归（core +3、server +10 等），变更 crate 定向测试 **618 passed / 0 failed / 0 ignored**（47 个测试结果集），同日全量 `cargo test --workspace --no-fail-fast` 实跑 **2,074 passed / 1 failed / 0 ignored**（143 个测试结果集；唯一失败为无 GUI 自动化会话下 `freehand-cli` 桌面冒烟 `four_entry_smoke::entry_desktop_window_opens_and_the_backend_outlives_it` 的 Electron 启动环境限制 `0x80000003`，见 `docs/25`）；`fmt`/`clippy -D warnings`/静态门禁/验收门禁/parity guard 通过。2026-12-24 基线：`cargo test --workspace --no-fail-fast` 实跑 **2,058 passed / 0 failed / 0 ignored**（142 个测试结果集；清除桌面壳设置的 `FREEHAND_ENCRYPT_AUTH` 后实跑）；
   前端 `node --test tools/web-tests/*.test.mjs` **25/25**；桌面 Electron + TypeScript `npm test --prefix desktop`
-  **49/49**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
-  `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（0.2.2 同步并重录 parity 后实跑 119 条：**90 条实判 auto-pass（static 19 / runtime 71）+ 29 条 manual（29 条交互式 GUI/安装器环境项）+ 0 existence + 0 auto-fail**；`--strict-all` 对 29 条 manual 返回失败）与 parity guard 通过；全量 **2,426 passed / 0 failed / 0 ignored（150 结果集）**、前端 25/25、桌面 49/49。
-  （静态 `#[test]` 计数 2,387 = 2026-12-30 上游 0.2.2 同步后按树内实测；此口径不含 `freehand-gates` 的 18 个开发者工具测试，含 gates 全树 2,405。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
+  **59/59**（`desktop/src/*.ts` → `dist/*.js`，`npm run build` 为严格类型检查 + tsc 构建）；
+  `fmt` / `clippy -D warnings` / `freehand-gates` 静态门禁、验收门禁（0.2.2 同步并重录 parity 后实跑 119 条：**90 条实判 auto-pass（static 19 / runtime 71）+ 29 条 manual（29 条交互式 GUI/安装器环境项）+ 0 existence + 0 auto-fail**；`--strict-all` 对 29 条 manual 返回失败）与 parity guard 通过；全量 **2,426 passed / 0 failed / 0 ignored（150 结果集）**、前端 25/25、桌面 59/59。
+  （静态 `#[test]` 计数 2,402 = 2026-12-30 上游 0.2.2 同步后按树内实测；此口径不含 `freehand-gates` 的 23 个开发者工具测试，含 gates 全树 2,425。此前沿革：2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 两个 Rust 桌面 crate
   后由 1,970 减去其 33 个测试属性，并加上 `freehand-agent/tests/lifecycle_probe.rs` 的 4 个会话生命周期回归测试与
   `freehand-extras` 的 1 个 `FREEHAND_BIN` 自指向回归测试（→ 2,030）；2026-12-24 迭代新增 18 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI 上下文压缩 slam 3、`live` `transcript_edit` 转发 1、google_auth 2、bash 输出脱敏 1、审查修复回归 4）；2026-12-25 F1–F5 回归 +17（→ 2,047）。）
 - 等价性证据（2026-12-30 上游 0.2.2 重录）：`parity/reports/parity-0.2.2-2026-12-30.json` 记录了在 Windows 上用上游 0.2.2 重录的差分结果：

@@ -10,7 +10,7 @@ pub(crate) fn string_field(cfg: &Map<String, Value>, key: &str) -> String {
 }
 
 pub(crate) fn read_settings() -> Map<String, Value> {
-    std::fs::read_to_string(paths::settings_path())
+    freehand_core::fsutil::read_text(paths::settings_path())
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())
@@ -85,7 +85,7 @@ pub(crate) fn user_timeline(dir: &Path) -> Vec<(String, f64)> {
 }
 
 pub(crate) fn message_records(dir: &Path) -> Vec<Value> {
-    std::fs::read_to_string(paths::messages_json(dir))
+    freehand_core::fsutil::read_text(paths::messages_json(dir))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())
@@ -97,7 +97,7 @@ pub(crate) fn write_message_records(dir: &Path, records: &[Value]) {
 }
 
 pub(crate) fn read_meta(dir: &Path) -> Value {
-    std::fs::read_to_string(paths::meta_json(dir))
+    freehand_core::fsutil::read_text(paths::meta_json(dir))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())
         .unwrap_or(Value::Null)
@@ -121,7 +121,7 @@ pub(crate) fn ago(then: f64) -> String {
 }
 
 pub(crate) fn transcript_items(dir: &Path) -> Option<Vec<Value>> {
-    let text = std::fs::read_to_string(paths::transcript_json(dir)).ok()?;
+    let text = freehand_core::fsutil::read_text(paths::transcript_json(dir)).ok()?;
     let value: Value = serde_json::from_str(&text).ok()?;
     value.as_array().cloned()
 }

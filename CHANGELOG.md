@@ -2,6 +2,13 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.2.1（2026-12-31，第七轮源码审查修复）
+
+- 运行时修复：Windows 会话锁按平台接线（`session_lock_path_in`）；`auth.json`/ChatGPT 令牌私有原子写 `write_private_atomic`；统一 TLS 根证书 loader（webpki + Unix bundle + `SSL_CERT_FILE`/`SSL_CERT_DIR` fail-closed）、`build_client` 失败返回终态 `ssl_cert` 不降级、OAuth 回调并发/超时与 RNG 收紧、保留 Retry-After 300s / timeout 3600s 防护并登记；skills 头部有界读；transcript 编辑恢复单实现与 `step_len` 接线；failover 状态事务 `spawn_blocking`；`context_prompt` 虚拟尾注；审批门 NVMe/物理盘、casefold、状态读取重试、extras.json 保存锁；启动/长会话优化（预解析不建 Tokio、build_id 缓存、ACL 缓存/跳过、history LRU、pending_returns 去重限 64、Hub 空闲淘汰）。
+- 门禁/证据链：`A-M9-06` 结构化校验与负例、`exec_cargo` 非零/缺汇总即 error、验收阈值 119 / Windows auto≥85 manual≤34 / 非 Windows ≥78/≤41、`UPSTREAM.lock` lines 校验、guard 纳入模型数据文件（recorded 219/45）、128 个 parity 元数据源字段更正、报告 provenance 恢复（hash `274dae68…`）；P0-IPC 7 项映射桌面 mock（electron ipc-main 10 项，桌面 59/59）并修正 0.2.2 关窗到托盘语义。
+- 发布/CI/性能：`release.ps1` 正式模式拒绝无记录 `-SkipTests/-SkipBuild`（需 `-AllowSkipGate -Reason` 并落记录）；CI 新增 `tools`/`release-preflight` 并补齐 Node/jsdom/desktop 依赖；`perf-suite` fail-closed、阈值 15%+绝对余量、环境校验增强、冷启动标注；`perf.yml` Ubuntu+Windows 矩阵；新增 `benchmarks/perf-baseline-0.2.2-win-release.json` 实测基线。
+- 文档/台账：README、CHANGELOG、docs/07、docs/10、docs/11、docs/16、docs/17、docs/18（L-132/L-136/L-137/L-138）、docs/25、docs/26、docs/README、parity/reports/README 同步；`env.ps1` 临时目录优先 E 盘；测试数 2,402/2,425（gates 23）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 结果集）；验收本机 101 auto-pass / 18 manual / 0 auto-fail（无交互桌面约 94/25）。安装包仍未做 Authenticode（风险接受，下次发布前仍待决策）。
+
 ## 0.2.2（2026-12-30，上游同步，更新清单已签名 / 安装包无代码签名）
 
 - 上游 `microsoft/FreeHand` 0.2.1 → **0.2.2** 同步收尾：`vendor/freehand-0.2.2` 入库（357 个文件），`UPSTREAM.lock` 重钉 **0.2.2 / 62 文件 / 29,785 行 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`**；`docs/27` 符号表按 0.2.2 重生成（268 节）；`VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.2，workspace `Cargo.toml`/`Cargo.lock` = 0.2.2，`desktop/package.json` `version`/`freehandProductVersion` = 0.2.2，`tests/fixtures/version.json` = 0.2.2（`docs/18` L-133）。
@@ -10,7 +17,7 @@
 - 门禁/文档与验证：`tests/fixtures/version.json` 变更后更新 `golden_hashes.json` 与 `parity/guard/manifest.json`（`guard --record`，217 文件）；README/docs/10 测试计数更新为树内实测（静态 `#[test]` 2,387 不含 gates / 2,405 含 gates；分 crate：agent 316、cli 332、control 45、core 189、extras 52、providers 345、routing 20、server 394、session 130、tui 278、workbench 286、gates 18）；parity 用上游 0.2.2 重录 124 条基线并生成 `parity/reports/parity-0.2.2-2026-12-30.json`（124/124，0 fail / 0 drift），`A-M9-06` 恢复 auto-pass；验收 **90 auto-pass（static 19 / runtime 71）/ 29 manual / 0 existence / 0 auto-fail**；全量 `cargo test --workspace --no-fail-fast` **2,426 passed / 0 failed / 0 ignored（150 个结果集）**、前端 25/25、桌面 49/49、fmt/clippy/三门禁通过；`docs/07` 352–355、`docs/16` §7.52、`docs/18` L-133/L-134/L-135。
 - 发布：`dist/installer/FreeHand_0.2.2_x64-setup.exe` 157,951,867 B（SHA256 `f09b3837a0976220e27418cfac46e655d355d717217a965c49eab82520068978`，built_at 2026-12-30T20:38:22+08:00）；源码包 `dist/freehand-rs-src-0.2.2.zip` 16,377,119 B（SHA256 `e59b47edfb310ab0f94d4906ecf3cff86ce7f195b682033dfaf11882fc4825f3`）；`update-manifest.json`（192 B，SHA256 `14aecd54df88a152d42bde8f74844153094061fd030ed78edeb136a7a6eee8b3`）+ `update-manifest.json.sig`（128 B，SHA256 `38d62b727d0e38430905aa2111c4fd4ccaf9b85008f81c491c0ff70669562f36`）已 ed25519 签名并随 Release 上传校验；GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2，标签 `v0.2.2` → `aab8bba`；安装包/运行时未做 Authenticode（SmartScreen 首次运行会提示，请核对 SHA256）。
 
-## 未发布（v0.2.1 之后，2026-12-30 全量修复）
+## 历史归档：v0.2.1 之后的全量修复草稿（已并入 0.2.2，2026-12-30）
 
 - 验收机械化：去掉 `existence` 档，73 条 → 44 条真实 auto-pass（1 static + 43 runtime）+ 29 条明确 manual；总计 **90 auto-pass（static 19 / runtime 71）+ 29 manual + 0 existence + 0 auto-fail**；新增 `--strict-all` 与门禁运行时真实执行 `cargo test`/`node --test`、7 组 122 个 golden 哈希校验。
 - CI/性能：macOS CI 升级全量测试；新增 Windows 平台验收/安装器 DryRun job、Linux musl 发布冒烟；新增 `tools/perf/perf-suite.mjs` 离线基准套件（p50/p95、RSS、基线阈值退出码 3）与 `.github/workflows/perf.yml` 定时性能工作流。

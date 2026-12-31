@@ -33,7 +33,7 @@ impl AuthStore {
     /// `Store.load` (`auth.Store.load`): a missing file is an empty document; one that is not an object is an error,
     /// because carrying on would overwrite credentials it could not read.
     pub(crate) fn load(&self) -> Result<Map<String, Value>, RouteError> {
-        let text = match fs::read_to_string(&self.path) {
+        let text = match freehand_core::fsutil::read_text(&self.path) {
             Ok(text) => text,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Map::new()),
             Err(error) => {

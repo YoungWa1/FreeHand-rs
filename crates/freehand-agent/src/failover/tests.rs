@@ -467,14 +467,14 @@ async fn a_failure_whose_state_write_failed_still_cools_and_clears_the_active_ro
         vec![(a.clone(), fa), (b.clone(), fb)],
         RouterState::default(),
     );
-    fc.choose().unwrap();
+    fc.choose().await.unwrap();
     // Sabotage state persistence after the attempt was counted.
     let path = config::state_path(&home);
     let _ = std::fs::remove_file(&path);
     std::fs::create_dir_all(&path).unwrap();
 
     let failure = fail(401, Some("invalid_api_key"), "request");
-    let cooled = fc.note_failure(&a, &failure, FailureClass::Switch);
+    let cooled = fc.note_failure(&a, &failure, FailureClass::Switch).await;
     assert!(cooled, "a 401 still cools the route in memory when saving fails");
     let (state, active) = fc.state_snapshot();
     assert_eq!(active, None, "the bad route is no longer sticky");

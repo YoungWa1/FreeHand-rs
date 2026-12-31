@@ -108,13 +108,24 @@ $sharedTmp = Join-Path $agentRoot '.tmp-build'
 if ((Test-Path -LiteralPath $agentRoot) -and -not (Test-Path -LiteralPath $sharedTmp)) {
     New-Item -ItemType Directory -Force -Path $sharedTmp | Out-Null
 }
-$localTmp = Join-Path $env:LOCALAPPDATA 'fh-tmp'
-if (-not (Test-Path -LiteralPath $localTmp)) {
-    New-Item -ItemType Directory -Force -Path $localTmp | Out-Null
+# 优先 E 盘同级临时目录（本机 E:\tmp），避免把编译/测试临时文件写到 C 盘；
+# 只有 E 盘候选都不可用时才回落到 LOCALAPPDATA。
+$siblingTmp = Join-Path (Split-Path -Parent $agentRoot) 'tmp'
+if (-not (Test-Path -LiteralPath $siblingTmp)) {
+    try { New-Item -ItemType Directory -Force -Path $siblingTmp | Out-Null } catch {}
 }
-$tempChoice = @($sharedTmp, $localTmp) |
+$localTmp = Join-Path $env:LOCALAPPDATA 'fh-tmp'
+$tempChoice = @($sharedTmp, $siblingTmp, $localTmp) |
     Where-Object { (Test-Path -LiteralPath $_) -and (Test-DirWritable $_) -and -not (Test-InsideGit $_) } |
     Select-Object -First 1
+if (-not $tempChoice) {
+    if (-not (Test-Path -LiteralPath $localTmp)) {
+        New-Item -ItemType Directory -Force -Path $localTmp | Out-Null
+    }
+    $tempChoice = @($localTmp) |
+        Where-Object { (Test-Path -LiteralPath $_) -and (Test-DirWritable $_) -and -not (Test-InsideGit $_) } |
+        Select-Object -First 1
+}
 if (-not $tempChoice -and ($env:TMP -and (Test-DirWritable $env:TMP) -and -not (Test-InsideGit $env:TMP))) {
     $tempChoice = $env:TMP
 }

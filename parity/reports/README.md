@@ -1,12 +1,12 @@
 # parity 证据与复跑口径
 
-本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-30）如下**。
+本目录保存上游差分报告（`parity-<upstream>-<date>.json`）。**当前状态（2026-12-31）如下**。
 
-> **0.2.2 重录已完成（2026-12-30）**：`parity/reports/parity-0.2.2-2026-12-30.json` 为最新报告（上游 0.2.2 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 为工作树 0.2.2 debug `freehand.exe` 的 SHA-256）。`parity/baselines` 124 条均已按 0.2.2 重录（`source.lock.version=0.2.2`）。`parity/guard/manifest.json` 重录（recorded 217 文件）。`A-M9-06` 恢复 auto-pass，验收汇总 90 实判 / 29 manual / 0 auto-fail。
+> **0.2.2 重录与 R7 加固已完成**：`parity/reports/parity-0.2.2-2026-12-30.json` 为最新报告（上游 0.2.2 / tree `1f4a9ef5fc4210526f502439ad456066c124060ca3496047355df835e1032fdf`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；provenance 恢复生成时 commit `3565a247…`、补 os=windows/arch=x86_64/dirty=true，并保留发布提交曾改标为 `aab8bba…` 的历史说明；报告 SHA-256 `274dae684da2f8abf4126d677fffdb91ba59494bacde62797166e300d8b0f18a`）。`parity/baselines` 124 条与 4 个 cases 的 `source.upstream` 已统一更正为 `UPSTREAM.lock 0.2.2 (src/freehand, 62 files)`（未改 case 语义）。`parity/guard/manifest.json` 重录为 **recorded 219 文件 / 45 cases、heldout 1 文件 / 13 cases**（新增 `model-metadata.json`/`model-icons.json`）。`A-M9-06` auto-pass（结构化校验 totals/suites/provenance/基线锁/guard 哈希）。验收门禁当前实测 101 auto-pass / 18 manual / 0 auto-fail（无交互式桌面约 94/25）。
 
-> **0.2.1 重录已完成（2026-12-30，现为 0.2.2 锁之前的上一版报告）**：`parity/reports/parity-0.2.1-2026-12-30.json` 为最新报告（上游 0.2.1 / tree `39d18259fe87ff09…`，Windows 上 L1–L4 全量 124 条，0 fail / 0 baseline drift；`source_digest` 为工作树 0.2.1 debug `freehand.exe` 的 SHA-256）。`parity/baselines` 的 124 条均已按 0.2.1 重录（`source.lock.version=0.2.1`）。`A-M9-06` 恢复 auto-pass，验收汇总 46 实判 / 73 existence / 0 manual / 0 auto-fail。
+> **0.2.1 重录（2026-12-30，历史）**：`parity/reports/parity-0.2.1-2026-12-30.json` 为上一版报告；`parity/baselines` 的 0.2.1 状态已被 0.2.2 重录取代。
 >
-> **0.2.0 重录已完成（2026-12-28）**：`parity/reports/parity-0.2.0-2026-12-28.json`（上游 0.2.0 / tree `324c0af983edcd77…`，124/124）作为历史记录保留。重录环境与归一化见下方「0.2.0 重录环境与归一化（2026-12-28）」。
+> **0.2.0 重录（2026-12-28，历史）**：`parity/reports/parity-0.2.0-2026-12-28.json` 作为历史记录保留。
 
 ## 现有报告
 

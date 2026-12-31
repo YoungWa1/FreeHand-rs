@@ -4,6 +4,8 @@ use std::collections::VecDeque;
 use std::io::{Read, Seek, SeekFrom};
 
 use {super::*, freehand_core::keys as k};
+mod history_cache;
+pub use history_cache::history;
 pub fn round1(value: f64) -> f64 {
     (value * 10.0).round() / 10.0
 }
@@ -419,7 +421,7 @@ const RESPONSES_API_BASE: &str = "https://api.openai.com/v1";
 pub fn auth_object(auth_json: &Path) -> Map<String, Value> {
     // R3 (2026-12-18): the credential fields are unsealed for the caller (`freehand_core::secrets`; legacy plain
     // values pass through unchanged).
-    let mut value: Option<Value> = fs::read_to_string(auth_json)
+    let mut value: Option<Value> = freehand_core::fsutil::read_text(auth_json)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok());
     if let Some(doc) = value.as_mut() {
@@ -563,7 +565,7 @@ pub fn key_text(env: &str, auth_json: &Path) -> String {
     if std::env::var(env).ok().filter(|value| !value.is_empty()).is_some() {
         return format!("{env} in the environment");
     }
-    let saved = fs::read_to_string(auth_json)
+    let saved = freehand_core::fsutil::read_text(auth_json)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.get("api_keys")?.get(env)?.as_str().map(str::to_string));
@@ -1064,49 +1066,6 @@ impl HistoryIndex {
             "older": older,
         }))
     }
-}
-
-/// `control.history` (cached; see [`history`]).
-/// `history` with a small mtime+length cache: a page load or reconnect re-asks for the same session's history, and
-/// rebuilding every entry (and parsing the whole journal) each time is the dominant cost on a long session
-/// (`docs/28` §1.2). The cache key includes the journal's length and mtime and the `images/` directory's mtime, so an
-/// appended event or new picture invalidates it; callers get a clone, never shared mutable state, and the output is
-/// exactly what [`build_history`] produces.
-pub fn history(dir: &Path) -> Value {
-    type Entry = (u64, u64, u64, Value);
-    static CACHE: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<std::path::PathBuf, Entry>>> =
-        std::sync::OnceLock::new();
-    let journal = freehand_session::paths::journal_jsonl(dir);
-    let stamp = |path: &Path| {
-        std::fs::metadata(path)
-            .ok()
-            .and_then(|meta| meta.modified().ok())
-            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-            .map(|duration| duration.as_nanos() as u64)
-            .unwrap_or(0)
-    };
-    let length = std::fs::metadata(&journal).map(|meta| meta.len()).unwrap_or(0);
-    let journal_mtime = stamp(&journal);
-    let images_mtime = stamp(&dir.join("images"));
-    let cache = CACHE.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()));
-    {
-        let guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some((cached_length, cached_journal, cached_images, value)) = guard.get(dir) {
-            if *cached_length == length && *cached_journal == journal_mtime && *cached_images == images_mtime {
-                return value.clone();
-            }
-        }
-    }
-    let value = build_history(dir);
-    {
-        let mut guard = cache.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        // Bounded so a long-lived server does not keep every session's full history in memory (X D5).
-        if guard.len() >= 32 {
-            guard.clear();
-        }
-        guard.insert(dir.to_path_buf(), (length, journal_mtime, images_mtime, value.clone()));
-    }
-    value
 }
 
 /// `control.history`: the events an interface replays, rebuilt from `log/journal.jsonl`.

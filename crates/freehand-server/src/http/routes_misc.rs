@@ -692,7 +692,7 @@ pub fn icons_index() -> &'static ModelIcons {
     static INDEX: OnceLock<ModelIcons> = OnceLock::new();
     INDEX.get_or_init(|| {
         for path in candidate_paths() {
-            if let Ok(text) = std::fs::read_to_string(&path) {
+            if let Ok(text) = freehand_core::fsutil::read_text(&path) {
                 let index = ModelIcons::from_json(&text);
                 if !index.is_empty() {
                     return index;

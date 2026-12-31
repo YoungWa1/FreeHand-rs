@@ -4,8 +4,8 @@
 //! 并要求每个列出的测试在输出里明确 `ok`。三种结果分开处理：
 //! * 测试 `ok`（且没有被 `SKIP` 标记）→ 通过；
 //! * 测试失败 / 未被执行 / 被 `#[ignore]` / 编译或启动失败 → 失败（auto-fail）；
-//! * 测试因缺少可选依赖而跳过（`FREEHAND_REQUIRE_DEPS=1` 时 skip helper 会 panic，并带固定后缀）→ 记 `manual`
-//!   并把跳过原因原样写进证据，绝不把跳过算作通过。
+//! * 测试因缺少可选依赖而打印 `SKIP <name>: <reason>` 并正常退出 → 记 `manual` 并把跳过原因原样写进证据，
+//!   绝不把跳过算作通过。解析器仍兼容旧 skip helper 的固定 panic 后缀，但 runner 不设置会触发它的开关。
 //!
 //! 同一进程内按（包、目标、测试名集合）缓存结果，避免多条判据重复启动同一批测试。
 
@@ -216,6 +216,48 @@ pub(super) fn parse_libtest(output: &str) -> BTreeMap<String, Case> {
     cases
 }
 
+fn parse_summary_count(part: &str, label: &str) -> Option<usize> {
+    part.trim().strip_suffix(label)?.trim().parse().ok()
+}
+
+/// libtest 只有打印完整汇总行才算正常结束；测试全打印 `ok` 后在汇总行前 abort 时不能放行。
+fn complete_libtest_summary(output: &str) -> bool {
+    output.lines().any(|raw| {
+        let line = raw.trim();
+        let Some(rest) = line.strip_prefix("test result: ok. ") else {
+            return false;
+        };
+        let mut parts = rest.split(';').map(str::trim);
+        let Some(_passed) = parts.next().and_then(|part| parse_summary_count(part, "passed")) else {
+            return false;
+        };
+        let Some(failed) = parts.next().and_then(|part| parse_summary_count(part, "failed")) else {
+            return false;
+        };
+        let Some(_ignored) = parts.next().and_then(|part| parse_summary_count(part, "ignored")) else {
+            return false;
+        };
+        failed == 0
+    })
+}
+
+fn cargo_output_error(output: &ProcOutput, combined: &str, tail: &str) -> Option<String> {
+    if output.timed_out {
+        Some(format!("测试命令超时（{} s）", timeout().as_secs()))
+    } else if !output.success {
+        Some(format!(
+            "命令退出码 {:?}（非零退出、编译或启动失败）：{tail}",
+            output.code
+        ))
+    } else if !complete_libtest_summary(combined) {
+        Some(format!(
+            "命令退出 0 但缺少完整 `test result: ok. N passed; 0 failed; N ignored` 汇总行：{tail}"
+        ))
+    } else {
+        None
+    }
+}
+
 /// 解析 `node --test --test-reporter=tap` 的 TAP 行。
 pub(super) fn parse_node_tap(output: &str) -> BTreeMap<String, Case> {
     let mut cases = BTreeMap::new();
@@ -370,7 +412,7 @@ impl Runner {
             .current_dir(&self.root)
             .env("CARGO_TERM_COLOR", "never")
             .env("NO_COLOR", "1")
-            .env("FREEHAND_REQUIRE_DEPS", "1");
+            .env_remove("FREEHAND_REQUIRE_DEPS");
         let started = Instant::now();
         let run = match run_process(command, timeout()) {
             Ok(output) => {
@@ -381,13 +423,7 @@ impl Runner {
                 );
                 let cases = parse_libtest(&combined);
                 let tail = tail_of(&combined);
-                let error = if output.timed_out {
-                    Some(format!("测试命令超时（{} s）", timeout().as_secs()))
-                } else if !output.success && cases.is_empty() && !combined.contains("test result:") {
-                    Some(format!("命令退出码 {:?}（编译或启动失败）：{tail}", output.code))
-                } else {
-                    None
-                };
+                let error = cargo_output_error(&output, &combined, &tail);
                 TestRun {
                     command: command_text.clone(),
                     error,
@@ -533,6 +569,74 @@ delta: no interactive desktop (FREEHAND_REQUIRE_DEPS is set)
             cases.get("delta"),
             Some(&Case::Skipped("no interactive desktop".to_string()))
         );
+        let skipped = parse_libtest("test alpha ... ok\nSKIP alpha: no desktop\n");
+        assert_eq!(
+            skipped.get("alpha"),
+            Some(&Case::Skipped("no desktop".to_string())),
+            "a passing test explicitly marked SKIP must remain manual"
+        );
+    }
+
+    #[test]
+    fn cargo_abort_after_ok_without_complete_summary_is_error() {
+        let output = ProcOutput {
+            success: false,
+            code: Some(134),
+            stdout: b"running 1 test\ntest alpha ... ok\n".to_vec(),
+            stderr: b"fatal runtime error: abort\n".to_vec(),
+            timed_out: false,
+        };
+        let combined = format!(
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let cases = parse_libtest(&combined);
+        assert_eq!(cases.get("alpha"), Some(&Case::Passed));
+        let error = cargo_output_error(&output, &combined, "test alpha ... ok").expect("crash must error");
+        assert!(error.contains("非零退出"), "unexpected error: {error}");
+        let run = TestRun {
+            command: "cargo test -p demo --test demo".to_string(),
+            error: Some(error),
+            manual_error: false,
+            cases,
+            tail: "abort".to_string(),
+        };
+        assert!(matches!(verdict(&run, &["alpha"]), Verdict::Fail(_)));
+
+        let missing_summary = ProcOutput {
+            success: true,
+            code: Some(0),
+            stdout: b"running 1 test\ntest alpha ... ok\n".to_vec(),
+            stderr: Vec::new(),
+            timed_out: false,
+        };
+        let combined = String::from_utf8_lossy(&missing_summary.stdout).into_owned();
+        let error =
+            cargo_output_error(&missing_summary, &combined, "test alpha ... ok").expect("missing summary must error");
+        assert!(error.contains("缺少完整"), "unexpected error: {error}");
+
+        let complete = ProcOutput {
+            success: true,
+            code: Some(0),
+            stdout: b"running 1 test\ntest alpha ... ok\ntest result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s\n".to_vec(),
+            stderr: Vec::new(),
+            timed_out: false,
+        };
+        let combined = String::from_utf8_lossy(&complete.stdout).into_owned();
+        assert!(cargo_output_error(&complete, &combined, "ok").is_none());
+
+        let nonzero_with_summary = ProcOutput {
+            success: false,
+            code: Some(101),
+            stdout: complete.stdout,
+            stderr: Vec::new(),
+            timed_out: false,
+        };
+        let combined = String::from_utf8_lossy(&nonzero_with_summary.stdout).into_owned();
+        let error = cargo_output_error(&nonzero_with_summary, &combined, "ok")
+            .expect("nonzero exit must error even with a summary");
+        assert!(error.contains("非零退出"), "unexpected error: {error}");
     }
 
     #[test]

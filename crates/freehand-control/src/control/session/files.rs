@@ -10,7 +10,7 @@ pub fn dir_name(dir: &Path) -> String {
 }
 
 pub fn read_json(path: &Path) -> Option<Value> {
-    let text = fs::read_to_string(path).ok()?;
+    let text = freehand_core::fsutil::read_text(path).ok()?;
     serde_json::from_str(&text).ok()
 }
 

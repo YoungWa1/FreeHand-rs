@@ -10,6 +10,8 @@
 //       -SkipBuild re-validates version consistency and source zip against HEAD,
 //       normal flow: package-exe (with Authenticode params passed through) -> commit -> source zip from HEAD,
 //       -DryRun accurately reports signing state without network.
+//       R7-06 quality gate: formal releases refuse -SkipTests/-SkipBuild unless -AllowSkipGate -Reason is given;
+//       the reason is recorded in the log, step summary, release body and dist/release-gate.json.
 //   - desktop/scripts/package-exe.ps1 Authenticode configuration/calls (fake signtool + real makensis if present).
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -233,7 +235,7 @@ test('mock release: draft -> uploads -> readback size/digest -> publish after al
   const zip = buildCommittedSourceZip(repo);
   const mock = await withMock(t);
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.equal(r.status, 0, r.output);
   assert.match(r.output, /version consistency ok/);
   assert.match(r.output, /uploaded FreeHand_0\.2\.1_x64-setup\.exe/);
@@ -279,7 +281,7 @@ test('mock release: existing release is refused before creating anything', async
   buildCommittedSourceZip(repo);
   const mock = await withMock(t, { existingRelease: true });
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.notEqual(r.status, 0);
   assert.match(r.output, /已存在/);
   assert.equal(mock.state.releases.length, 0);
@@ -294,7 +296,7 @@ test('mock release: upload digest mismatch aborts and leaves the release as draf
   buildCommittedSourceZip(repo);
   const mock = await withMock(t, { corruptAsset: path.basename(exe), corruptMode: 'digest' });
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.notEqual(r.status, 0);
   assert.match(r.output, /SHA256 不一致/);
   assert.equal(mock.state.releases.length, 1);
@@ -309,7 +311,7 @@ test('mock release: upload size mismatch aborts and leaves the release as draft'
   const zip = buildCommittedSourceZip(repo);
   const mock = await withMock(t, { corruptAsset: path.basename(zip), corruptMode: 'size' });
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.notEqual(r.status, 0);
   assert.match(r.output, /大小不一致/);
   assert.equal(mock.state.releases.length, 1);
@@ -331,7 +333,7 @@ test('mock release: FREEHAND_UPDATE_SIGN_KEY signs update manifest and uploads .
   const keyPath = path.join(keyDir, 'update-signing.pem');
   fs.writeFileSync(keyPath, privateKey.export({ type: 'pkcs8', format: 'pem' }));
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush'], {
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer'], {
     FREEHAND_UPDATE_SIGN_KEY: keyPath,
   });
   assert.equal(r.status, 0, r.output);
@@ -363,7 +365,7 @@ test('mock release: unsigned manifest without -AllowUnsigned is refused before a
   buildCommittedSourceZip(repo);
   const mock = await withMock(t);
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.notEqual(r.status, 0);
   assert.match(r.output, /未设置 FREEHAND_UPDATE_SIGN_KEY/);
   assert.equal(mock.state.requests.length, 0);
@@ -379,7 +381,7 @@ test('-SkipBuild validates reused source zip against HEAD before any API call', 
   git(repo, ['commit', '-q', '-m', 'later change']);
   const mock = await withMock(t);
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.notEqual(r.status, 0, r.output);
   assert.match(r.output, /源码包与提交 .* 的文件清单不一致/);
   assert.match(r.output, /docs\/added-later\.md/);
@@ -397,10 +399,79 @@ test('-SkipBuild still enforces Assert-VersionConsistency', async (t) => {
   );
   const mock = await withMock(t);
 
-  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned']);
+  const r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', 'mock test fixture: prebuilt fake installer']);
   assert.notEqual(r.status, 0, r.output);
   assert.match(r.output, /APP_VERSION=0\.2\.0/);
   assert.equal(mock.state.requests.length, 0);
+});
+
+test('R7-06: formal release refuses -SkipTests / -SkipBuild without -AllowSkipGate', async (t) => {
+  const repo = makeFixtureRepo(t);
+  writeFakeInstaller(repo);
+  buildCommittedSourceZip(repo);
+  const mock = await withMock(t);
+
+  let r = await runRelease(repo, mock.url, ['-SkipTests', '-NoPush', '-AllowUnsigned']);
+  assert.notEqual(r.status, 0, r.output);
+  assert.match(r.output, /禁止跳过质量闸门/);
+  assert.match(r.output, /-SkipTests/);
+  assert.equal(mock.state.requests.length, 0);
+  assert.equal(fs.existsSync(path.join(repo, 'dist', 'release-gate.json')), false);
+
+  r = await runRelease(repo, mock.url, ['-SkipBuild', '-NoPush', '-AllowUnsigned']);
+  assert.notEqual(r.status, 0, r.output);
+  assert.match(r.output, /禁止跳过质量闸门/);
+  assert.match(r.output, /-SkipBuild/);
+  assert.equal(mock.state.requests.length, 0);
+
+  // -AllowSkipGate without a non-empty -Reason is also refused before anything runs.
+  r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate']);
+  assert.notEqual(r.status, 0, r.output);
+  assert.match(r.output, /-AllowSkipGate 需要同时提供非空 -Reason/);
+  r = await runRelease(repo, mock.url, ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', '   ']);
+  assert.notEqual(r.status, 0, r.output);
+  assert.match(r.output, /-AllowSkipGate 需要同时提供非空 -Reason/);
+  assert.equal(mock.state.requests.length, 0);
+});
+
+test('R7-06: -AllowSkipGate -Reason records the skipped gate in log, release body and dist/release-gate.json', async (t) => {
+  const repo = makeFixtureRepo(t);
+  writeFakeInstaller(repo);
+  buildCommittedSourceZip(repo);
+  const mock = await withMock(t);
+  const reason = 'hotfix: only packaging metadata changed';
+  const summaryPath = path.join(repo, 'gate-summary.md');
+
+  const r = await runRelease(
+    repo,
+    mock.url,
+    ['-SkipBuild', '-SkipTests', '-NoPush', '-AllowUnsigned', '-AllowSkipGate', '-Reason', reason],
+    { GITHUB_STEP_SUMMARY: summaryPath },
+  );
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /质量闸门已按 -AllowSkipGate 跳过：-SkipTests, -SkipBuild/);
+  assert.ok(r.output.includes(reason));
+
+  assert.equal(mock.state.releases.length, 1);
+  assert.equal(mock.state.releases[0].draft, false);
+  const body = mock.state.createPayloads[0].body;
+  assert.match(body, /已按 -AllowSkipGate 跳过：-SkipTests, -SkipBuild/);
+  assert.ok(body.includes(reason));
+
+  const recordPath = path.join(repo, 'dist', 'release-gate.json');
+  assert.equal(fs.existsSync(recordPath), true, 'gate record must be written');
+  const record = JSON.parse(fs.readFileSync(recordPath, 'utf8').replace(/^\uFEFF/, ''));
+  assert.equal(record.version, VERSION);
+  assert.deepEqual(record.skipped_flags, ['-SkipTests', '-SkipBuild']);
+  assert.equal(record.allowed, true);
+  assert.equal(record.reason, reason);
+  assert.match(record.recorded_at, /^\d{4}-\d{2}-\d{2}T/);
+  assert.match(record.commit, /^[0-9a-f]{7,}$/);
+
+  assert.equal(fs.existsSync(summaryPath), true, 'step summary must be written');
+  const summary = fs.readFileSync(summaryPath, 'utf8');
+  assert.ok(summary.includes(reason));
+  assert.ok(summary.includes('-SkipTests'));
 });
 
 test('-DryRun reports update-manifest and Authenticode signing state without network', async (t) => {
@@ -408,6 +479,17 @@ test('-DryRun reports update-manifest and Authenticode signing state without net
   const mock = await withMock(t);
 
   let r = await runRelease(repo, mock.url, ['-DryRun']);
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /DRY RUN/);
+  assert.match(r.output, /更新清单签名：未设置 FREEHAND_UPDATE_SIGN_KEY；正式发布将拒绝/);
+  assert.match(r.output, /Authenticode 签名：未提供证书/);
+  assert.match(r.output, /质量闸门：正式发布将执行全部门禁/);
+  assert.equal(mock.state.requests.length, 0);
+
+  // DryRun stays non-destructive and explains that skip flags would be refused in a formal release.
+  r = await runRelease(repo, mock.url, ['-DryRun', '-SkipTests']);
+  assert.equal(r.status, 0, r.output);
+  assert.match(r.output, /质量闸门：-SkipTests 在正式发布中将被拒绝/);
   assert.equal(r.status, 0, r.output);
   assert.match(r.output, /DRY RUN/);
   assert.match(r.output, /更新清单签名：未设置 FREEHAND_UPDATE_SIGN_KEY；正式发布将拒绝/);
@@ -496,6 +578,9 @@ test('normal flow: package-exe signing args passed through, commit/push, source 
     '-ApiBase', mock.url,
     '-Repo', REPO_SLUG,
     '-SkipTests',
+    '-AllowSkipGate',
+    '-Reason',
+    'normal flow fixture: package-exe.ps1 is a fake script',
     '-AllowUnsigned',
     '-CommitMessage', 'release: v0.2.0.5 test',
     '-SignPfx', dummyPfx,

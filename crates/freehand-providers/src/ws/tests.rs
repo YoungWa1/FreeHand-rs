@@ -64,5 +64,5 @@ fn websocket_and_proxy_tls_start_at_tls_12() {
         versions,
         vec![rustls::ProtocolVersion::TLSv1_3, rustls::ProtocolVersion::TLSv1_2,]
     );
-    let _ = tls_config();
+    let _ = tls_config().expect("the shared TLS roots load");
 }

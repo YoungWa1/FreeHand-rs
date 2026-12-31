@@ -55,6 +55,9 @@ struct Inner {
 pub(crate) struct FailoverClient {
     clients: BTreeMap<String, (Route, Arc<dyn ModelClient>)>,
     inner: Mutex<Inner>,
+    /// Serializes routing-state transactions without holding a std mutex across an await; the cross-process file
+    /// lock and fsync itself run on the blocking pool (`spawn_blocking`).
+    state_gate: tokio::sync::Mutex<()>,
     route_calls: AtomicUsize,
 }
 
@@ -98,6 +101,7 @@ impl FailoverClient {
                 forced,
                 dirty: false,
             }),
+            state_gate: tokio::sync::Mutex::new(()),
             route_calls: AtomicUsize::new(0),
         }))
     }
@@ -116,65 +120,86 @@ impl FailoverClient {
     /// available one (`router::ordered_available`), else `None`. The check and `begin_attempt` happen in one locked
     /// state transaction (R-2), so two processes cannot both spend the last call of a daily budget. Errors from the
     /// state lock or write are returned instead of sending an uncounted request.
-    fn choose(&self) -> Result<Option<(Route, Arc<dyn ModelClient>)>, String> {
-        let mut inner = lock(&self.inner);
-        let now = now_secs();
-        let base = Self::state_base(&inner);
-        // `router::pick` lets an explicit `--route NAME` bypass cooldown and budget (F24); the failover client must
-        // do the same or the forced route silently turns into another one (or an error).
-        if let Some(forced) = inner.forced.clone() {
-            if let Some((route, client)) = self.clients.get(&forced) {
-                let route_for_state = route.clone();
-                let (state, _) = config::mutate_state_with(&inner.home, base, |state| {
-                    state.begin_attempt(&route_for_state, now);
-                })?;
-                inner.state = state;
-                inner.dirty = false;
-                inner.active = Some(forced.clone());
-                return Ok(Some((route.clone(), Arc::clone(client))));
-            }
-        }
-        let names: Vec<String> = self.clients.keys().cloned().collect();
-        let extras = inner.extras.clone();
-        let active = inner.active.clone();
-        let (state, chosen) = config::mutate_state_with(&inner.home, base, |state| {
-            let available = router::ordered_available(&extras, state, now, |route| {
-                names.iter().any(|name| name == &route.name)
-            });
-            if available.is_empty() {
-                return None;
-            }
-            let sticky = active
+    async fn choose(&self) -> Result<Option<(Route, Arc<dyn ModelClient>)>, String> {
+        let _gate = self.state_gate.lock().await;
+        let (home, base, extras, active, names, forced_route) = {
+            let inner = lock(&self.inner);
+            let names: Vec<String> = self.clients.keys().cloned().collect();
+            let forced_route = inner
+                .forced
                 .as_ref()
-                .and_then(|name| available.iter().find(|route| &route.name == name))
-                .cloned();
-            let chosen = sticky.unwrap_or_else(|| available[0].clone());
-            state.begin_attempt(&chosen, now);
-            Some(chosen)
-        })?;
+                .and_then(|name| self.clients.get(name))
+                .map(|(route, _)| route.clone());
+            (
+                inner.home.clone(),
+                Self::state_base(&inner),
+                inner.extras.clone(),
+                inner.active.clone(),
+                names,
+                forced_route,
+            )
+        };
+        let now = now_secs();
+        let (chosen, state) = tokio::task::spawn_blocking(move || -> Result<(Option<String>, RouterState), String> {
+            // `router::pick` lets an explicit `--route NAME` bypass cooldown and budget (F24); the failover client must
+            // do the same or the forced route silently turns into another one (or an error).
+            if let Some(route) = forced_route {
+                let name = route.name.clone();
+                let (state, _) = config::mutate_state_with(&home, base, |state| {
+                    state.begin_attempt(&route, now);
+                })?;
+                return Ok((Some(name), state));
+            }
+            let (state, chosen) = config::mutate_state_with(&home, base, |state| {
+                let available = router::ordered_available(&extras, state, now, |route| {
+                    names.iter().any(|name| name == &route.name)
+                });
+                if available.is_empty() {
+                    return None;
+                }
+                let sticky = active
+                    .as_ref()
+                    .and_then(|name| available.iter().find(|route| &route.name == name))
+                    .cloned();
+                let chosen = sticky.unwrap_or_else(|| available[0].clone());
+                state.begin_attempt(&chosen, now);
+                Some(chosen)
+            })?;
+            Ok((chosen.map(|route| route.name), state))
+        })
+        .await
+        .map_err(|error| format!("routing state task failed: {error}"))??;
+        let mut inner = lock(&self.inner);
         inner.state = state;
         inner.dirty = false;
+        inner.active = chosen.clone();
         match chosen {
-            None => {
-                inner.active = None;
-                Ok(None)
-            }
-            Some(route) => {
-                inner.active = Some(route.name.clone());
+            None => Ok(None),
+            Some(name) => {
                 let (stored, client) = self
                     .clients
-                    .get(&route.name)
-                    .ok_or_else(|| format!("route `{}` is not available", route.name))?;
+                    .get(&name)
+                    .ok_or_else(|| format!("route `{name}` is not available"))?;
                 Ok(Some((stored.clone(), Arc::clone(client))))
             }
         }
     }
 
-    fn note_success(&self, route: &Route) {
-        let mut inner = lock(&self.inner);
+    async fn note_success(&self, route: &Route) {
+        let _gate = self.state_gate.lock().await;
+        let (home, base) = {
+            let inner = lock(&self.inner);
+            (inner.home.clone(), Self::state_base(&inner))
+        };
+        let route_for_state = route.clone();
         let now = now_secs();
-        let base = Self::state_base(&inner);
-        match config::mutate_state_with(&inner.home, base, |state| state.note_success(route, now)) {
+        let result = tokio::task::spawn_blocking(move || {
+            config::mutate_state_with(&home, base, |state| state.note_success(&route_for_state, now))
+        })
+        .await
+        .unwrap_or_else(|error| Err(format!("routing state task failed: {error}")));
+        let mut inner = lock(&self.inner);
+        match result {
             Ok((state, ())) => {
                 inner.state = state;
                 inner.dirty = false;
@@ -191,13 +216,24 @@ impl FailoverClient {
     }
 
     /// Record a provider failure; returns whether the route was put into cooldown.
-    fn note_failure(&self, route: &Route, failure: &ModelFailure, class: FailureClass) -> bool {
-        let mut inner = lock(&self.inner);
+    async fn note_failure(&self, route: &Route, failure: &ModelFailure, class: FailureClass) -> bool {
+        let _gate = self.state_gate.lock().await;
+        let (home, base) = {
+            let inner = lock(&self.inner);
+            (inner.home.clone(), Self::state_base(&inner))
+        };
+        let route_for_state = route.clone();
+        let status = failure.status;
+        let code = failure.code.clone();
         let now = now_secs();
-        let base = Self::state_base(&inner);
-        let result = config::mutate_state_with(&inner.home, base, |state| {
-            state.note_failure(route, now, class, failure.status, failure.code.as_deref())
-        });
+        let result = tokio::task::spawn_blocking(move || {
+            config::mutate_state_with(&home, base, |state| {
+                state.note_failure(&route_for_state, now, class, status, code.as_deref())
+            })
+        })
+        .await
+        .unwrap_or_else(|error| Err(format!("routing state task failed: {error}")));
+        let mut inner = lock(&self.inner);
         let cooled = match result {
             Ok((state, cooled)) => {
                 inner.state = state;
@@ -256,7 +292,7 @@ impl FailoverClient {
             let hop_limit = self.clients.len().saturating_mul(2).max(2);
             let mut last: Option<ModelFailure> = None;
             for _ in 0..hop_limit {
-                let chosen = match self.choose() {
+                let chosen = match self.choose().await {
                     Ok(chosen) => chosen,
                     Err(error) => {
                         return Err(ModelFailure::new(format!(
@@ -282,7 +318,7 @@ impl FailoverClient {
                 };
                 match result {
                     Ok(reply) => {
-                        self.note_success(&route);
+                        self.note_success(&route).await;
                         return Ok(reply);
                     }
                     Err(failure) => {
@@ -291,14 +327,14 @@ impl FailoverClient {
                         match class {
                             FailureClass::Fatal => return Err(failure),
                             FailureClass::Switch => {
-                                self.note_failure(&route, &failure, class);
+                                self.note_failure(&route, &failure, class).await;
                                 last = Some(failure);
                                 continue;
                             }
                             FailureClass::Retry => {
                                 // Hand the failure back so the turn loop's retry budget and Retry-After wait apply.
                                 // Once the route cooled, the next attempt picks the next available route.
-                                self.note_failure(&route, &failure, class);
+                                self.note_failure(&route, &failure, class).await;
                                 return Err(failure);
                             }
                         }

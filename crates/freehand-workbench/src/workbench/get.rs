@@ -726,7 +726,7 @@ fn skills<H: GetHost + ?Sized>(host: &H) -> Result<Value, ActionError> {
             continue;
         }
         // One unreadable or non-UTF-8 SKILL.md is skipped instead of failing the whole list (X E15).
-        let Ok(text) = std::fs::read_to_string(&path) else {
+        let Ok(text) = freehand_core::fsutil::read_text(&path) else {
             continue;
         };
         items.push(json!({

@@ -91,7 +91,7 @@ pub fn state_path(home: &Path) -> PathBuf {
 /// Read `extras.json`; a missing file is the empty default, a broken file is an error (never silently overwrite it).
 pub fn load(home: &Path) -> Result<Extras, String> {
     let path = config_path(home);
-    let text = match std::fs::read_to_string(&path) {
+    let text = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Extras::default()),
         Err(error) => return Err(format!("{} cannot be read ({error})", path.display())),
@@ -109,8 +109,19 @@ pub fn load(home: &Path) -> Result<Extras, String> {
 /// Uses the workspace-wide atomic writer (Y-F2): the previous hand-rolled `extras.json.tmp-<pid>` had no fsync and
 /// one temporary name per process, so two threads saving at once (or a crash mid-write) could leave or rename a
 /// half-written plan.
+/// `$FREEHAND_HOME/extras.json.lock`: serialises concurrent writers of the optional-layer plan.
+pub fn config_lock_path(home: &Path) -> PathBuf {
+    home.join("extras.json.lock")
+}
+
 pub fn save(home: &Path, extras: &Extras) -> Result<(), String> {
     std::fs::create_dir_all(home).map_err(|error| format!("cannot create {}: {error}", home.display()))?;
+    let _guard = freehand_core::lock::acquire_ordered(
+        freehand_core::lock::LockKind::Custom("extras.json.lock"),
+        &config_lock_path(home),
+        freehand_core::lock::DEFAULT_TIMEOUTS,
+    )
+    .map_err(|error| format!("cannot lock {}: {error}", config_lock_path(home).display()))?;
     let text = serde_json::to_string_pretty(extras).map_err(|error| error.to_string())? + "\n";
     let path = config_path(home);
     freehand_core::fsutil::write_atomic_unique(&path, text.as_bytes())
@@ -151,7 +162,7 @@ pub fn today(now_unix: u64) -> u64 {
 
 pub fn load_state(home: &Path) -> RouterState {
     let path = state_path(home);
-    let Ok(text) = std::fs::read_to_string(&path) else {
+    let Ok(text) = freehand_core::fsutil::read_text(&path) else {
         return RouterState::default();
     };
     match serde_json::from_str::<RouterState>(&text) {
@@ -384,15 +395,16 @@ mod tests {
             approval: Approval::default(),
         };
         save(&dir, &extras).unwrap();
-        let names: Vec<String> = std::fs::read_dir(&dir)
+        let mut names: Vec<String> = std::fs::read_dir(&dir)
             .unwrap()
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
             .collect();
+        names.sort();
         assert_eq!(
             names,
-            vec!["extras.json".to_string()],
-            "no temporary left behind: {names:?}"
+            vec!["extras.json".to_string(), "extras.json.lock".to_string()],
+            "no temporary left behind (only the lock carrier): {names:?}"
         );
         assert_eq!(load(&dir).unwrap(), extras);
         let threads: Vec<_> = (0..8)
@@ -418,7 +430,7 @@ mod tests {
             .unwrap()
             .flatten()
             .map(|entry| entry.file_name().to_string_lossy().into_owned())
-            .filter(|name| name != "extras.json")
+            .filter(|name| name != "extras.json" && name != "extras.json.lock")
             .collect();
         assert!(leftovers.is_empty(), "temporary files cleaned up: {leftovers:?}");
         let _ = std::fs::remove_dir_all(&dir);

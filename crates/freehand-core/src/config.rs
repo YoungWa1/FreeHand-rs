@@ -237,7 +237,7 @@ impl Config {
     ///   `OPENAI_API_KEY`, so a custom `api_base` does not receive that key (F0).
     pub fn load(root: impl AsRef<Path>) -> (Self, Option<String>) {
         let path = root.as_ref().join("config.json");
-        let raw = match std::fs::read_to_string(&path) {
+        let raw = match crate::fsutil::read_text(&path) {
             Ok(raw) => raw,
             Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
                 // `write_json(p, DEFAULT_CONFIG)`: indent=1, UTF-8, trailing newline; best effort.

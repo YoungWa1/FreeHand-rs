@@ -124,12 +124,12 @@ pub(crate) fn collect_freehand(since: f64, home: &Path, by: &mut Vec<(String, To
         }
         // `stats.py` (0.2.0): `osutil.read_text` for `config.json`, so a file another process is replacing is waited
         // for rather than counted as a session with no model.
-        let config = freehand_core::fsutil::read_text(&paths::config_json(&session.dir))
+        let config = freehand_core::fsutil::read_text(paths::config_json(&session.dir))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);
         let model = config.get(k::MODEL).and_then(Value::as_str).map(str::to_string);
-        let meta = fs::read_to_string(paths::meta_json(&session.dir))
+        let meta = freehand_core::fsutil::read_text(paths::meta_json(&session.dir))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok())
             .unwrap_or(Value::Null);
@@ -190,7 +190,7 @@ pub(crate) fn collect_codex(since: f64, user_home: &Path, by: &mut Vec<(String, 
         let mut model: Option<String> = None;
         let mut total: Option<Value> = None;
         let mut calls = 0u64;
-        for line in fs::read_to_string(&path).unwrap_or_default().lines() {
+        for line in freehand_core::fsutil::read_text(&path).unwrap_or_default().lines() {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
             };
@@ -268,7 +268,7 @@ pub(crate) fn collect_claude_code(since: f64, user_home: &Path, by: &mut Vec<(St
             .file_stem()
             .map(|name| name.to_string_lossy().into_owned())
             .unwrap_or_default();
-        for line in fs::read_to_string(&path).unwrap_or_default().lines() {
+        for line in freehand_core::fsutil::read_text(&path).unwrap_or_default().lines() {
             let Ok(event) = serde_json::from_str::<Value>(line) else {
                 continue;
             };

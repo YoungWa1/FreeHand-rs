@@ -139,10 +139,36 @@ pub fn compare_key(text: &str) -> String {
 pub fn compare_key_for(text: &str, windows: bool) -> String {
     let normalized = normalize_path_for(text, windows);
     if windows {
-        normalized.to_lowercase()
+        python_casefold(&normalized)
     } else {
         normalized
     }
+}
+
+/// Approximation of Python `str.casefold()` for path spellings.
+///
+/// Rust's `to_lowercase` already maps `İ` to `i` + combining dot and handles most scripts, but it keeps `ß`/`ẞ`
+/// and ligatures such as `ﬀ` as single characters; Python's `casefold()` expands them. The full Unicode CaseFolding
+/// table is many pages, so the expansions that can realistically show up in Windows paths are covered explicitly.
+pub fn python_casefold(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            'ß' | 'ẞ' => out.push_str("ss"),
+            'ﬀ' => out.push_str("ff"),
+            'ﬁ' => out.push_str("fi"),
+            'ﬂ' => out.push_str("fl"),
+            'ﬃ' => out.push_str("ffi"),
+            'ﬄ' => out.push_str("ffl"),
+            'ﬅ' | 'ﬆ' => out.push_str("st"),
+            'µ' => out.push('μ'),
+            'ς' => out.push('σ'),
+            'ſ' => out.push('s'),
+            ':' => out.push(':'),
+            other => out.extend(other.to_lowercase()),
+        }
+    }
+    out
 }
 
 /// Are two spellings the same path? Separator spelling, repeated separators and (on Windows) case are ignored.
@@ -330,6 +356,13 @@ mod tests {
         );
         // `C:` alone is that drive's directory.
         assert_eq!(absolute_from_drive_relative("C:", Some(on_e)), PathBuf::from(r"C:\"));
+    }
+
+    #[test]
+    fn casefold_expands_sharp_s_and_ligatures_like_python() {
+        assert_eq!(compare_key_for(r"C:\Straße", true), r"c:\strasse");
+        assert_eq!(compare_key_for("C:\\\u{fb01}le", true), r"c:\file");
+        assert_eq!(compare_key_for(r"C:\NIİ", true), python_casefold(r"C:\NIİ"));
     }
 
     #[test]

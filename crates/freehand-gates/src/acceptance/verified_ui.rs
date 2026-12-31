@@ -103,11 +103,19 @@ pub(super) fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
             "P0-SH-05 应由 exec_web 真实服务检查处理（建模错误：走到了 p0_ui 分派）".to_string(),
             "static",
         ),
-        "P0-IPC-01" => p0_manual(
+        "P0-IPC-01" => desktop_node_check(
+            root,
+            repo,
             cid,
-            "页面经 window.freehandDesktop.platform 调 preload IPC 并核对返回 darwin/win32/linux",
-            "Windows 交互式桌面 + Electron 壳页面（desktop/dist）",
-            "在 CI desktop/platform job 用 Electron 驱动页面执行 `await window.freehandDesktop.platform`",
+            "preload 暴露 platform/quitFreehand 与主进程通道注册（electron mock）",
+            &[NodeFile {
+                dir: "desktop",
+                file: "test/ipc-main.test.mjs",
+                names: &[
+                    "P0-IPC-01: preload exposes platform per OS and quitFreehand only on Windows",
+                    "P0-IPC-01/platform: main registers every preload channel and only Windows registers quit-freehand",
+                ],
+            }],
         ),
         "P0-IPC-02" => p0_manual(
             cid,
@@ -133,35 +141,38 @@ pub(super) fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
             "交互式桌面 + 已构建 Electron 壳与 freehand 运行时（重启链路服务侧已由 web_command::restart_changes_port_and_token 覆盖，Electron IPC 路径需真实壳）",
             "",
         ),
-        "P0-IPC-06" => p0_manual(
+        "P0-IPC-06" => desktop_node_check(
+            root,
+            repo,
             cid,
-            "页面调用 checkUpdates() 并核对返回结构与上游一致",
-            "交互式桌面 + Electron 壳（更新映射函数已由 desktop/test/updates.test.mjs 实跑覆盖，IPC 返回体需真实壳）",
-            "",
+            "checkUpdates 返回结构并忽略页面传入的安装 URL（electron mock）",
+            &[NodeFile {
+                dir: "desktop",
+                file: "test/ipc-main.test.mjs",
+                names: &["P0-IPC-06: checkUpdates returns the upstream-shaped status and installUpdate ignores page-supplied URLs"],
+            }],
         ),
-        "P0-IPC-07" => p0_manual(
+        "P0-IPC-07" | "P0-IPC-08" => desktop_node_check(
+            root,
+            repo,
             cid,
-            "页面调用 saveUIState(changes) 落盘并在重启壳后恢复页面状态",
-            "交互式桌面 + Electron 壳（recovery.save/ack 模块由 desktop/test/recovery.test.mjs 实跑覆盖，重启恢复需真实壳）",
-            "",
+            "saveUIState/ackUIState 落盘与确认（electron mock）",
+            &[NodeFile {
+                dir: "desktop",
+                file: "test/ipc-main.test.mjs",
+                names: &["P0-IPC-07/08: saveUIState writes draft recovery (+ mirrors auto-check) and ackUIState acknowledges it"],
+            }],
         ),
-        "P0-IPC-08" => p0_manual(
+        "P0-IPC-09" | "P0-IPC-10" => desktop_node_check(
+            root,
+            repo,
             cid,
-            "页面调用 ackUIState(changes) 返回成功且不重复落盘",
-            "交互式桌面 + Electron 壳（recovery.ack 模块语义由 desktop/test/recovery.test.mjs 实跑覆盖，IPC 路径需真实壳）",
-            "",
-        ),
-        "P0-IPC-09" => p0_manual(
-            cid,
-            "页面调用 lastFolder() 核对首次为 null、之后为上次目录",
-            "交互式桌面 + Electron 壳壳状态文件",
-            "",
-        ),
-        "P0-IPC-10" => p0_manual(
-            cid,
-            "页面调用 rememberFolder(folder) 后再调 lastFolder() 得同一值、传 null 后为 null",
-            "交互式桌面 + Electron 壳壳状态文件",
-            "",
+            "lastFolder/rememberFolder 仅保留存在目录、null 清除（electron mock）",
+            &[NodeFile {
+                dir: "desktop",
+                file: "test/ipc-main.test.mjs",
+                names: &["P0-IPC-09/10: rememberFolder/lastFolder persist only existing directories and null clears the choice"],
+            }],
         ),
         "P0-IPC-11" => p0_manual(
             cid,
@@ -181,11 +192,16 @@ pub(super) fn check_p0_ui(root: &Path, repo: &mut Repo, cid: &str) -> Outcome {
             "交互式桌面 + 真实文件拖拽/菜单命令事件",
             "",
         ),
-        "P0-IPC-14" => p0_manual(
+        "P0-IPC-14" => desktop_node_check(
+            root,
+            repo,
             cid,
-            "页面切换中文/英文语言后核对壳状态文件 lang 为 zh/en 且菜单标签同步重标",
-            "交互式桌面 + Electron 壳菜单与状态文件",
-            "",
+            "语言设置持久化 zh/en 并重建菜单标签（electron mock）",
+            &[NodeFile {
+                dir: "desktop",
+                file: "test/ipc-main.test.mjs",
+                names: &["P0-IPC-14: language messages persist zh/en and rebuild the menu labels"],
+            }],
         ),
         "P0-DR-01" => p0_manual(
             cid,

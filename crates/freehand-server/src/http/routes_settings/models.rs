@@ -287,7 +287,7 @@ pub(crate) fn plan_access_token(auth_json: &Path) -> Result<String, DiscoveryFai
     }
     let _guard = freehand_core::lock::acquire_path(&lock_path, 10_000)
         .map_err(|_| DiscoveryFailure::credentials("the credential file is busy; try again".to_string()))?;
-    let text = std::fs::read_to_string(auth_json).map_err(|_| signed_out())?;
+    let text = freehand_core::fsutil::read_text(auth_json).map_err(|_| signed_out())?;
     let mut data: Value = serde_json::from_str(&text).map_err(|_| signed_out())?;
     freehand_core::secrets::reveal_document(&mut data);
     if freehand_core::secrets::has_unrevealed_secrets(&data) {

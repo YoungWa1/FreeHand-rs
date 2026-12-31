@@ -41,7 +41,7 @@ use sha2::Digest as _;
 use tokio_util::sync::CancellationToken;
 
 use crate::agent::PendingMessage;
-use crate::transcript::{self, TranscriptStore};
+use crate::transcript::{self, Edited, TranscriptEdit, TranscriptStore};
 use crate::{
     bash, compaction,
     item::{key as ik, ItemKind},
@@ -408,6 +408,30 @@ pub trait ModelClient: Send + Sync {
         self.call_streaming(items, cfg, observer)
     }
 
+    /// Like [`Self::call_streaming_cancellable`], with an optional trailing note that must be visible to the model
+    /// without being persisted into the transcript (the live context prompt). The default materialises the note
+    /// on a borrowed copy; clients that own the request buffer override this to avoid the extra transcript clone.
+    fn call_streaming_cancellable_with_note<'a>(
+        &'a self,
+        items: &'a [Value],
+        note: Option<Value>,
+        cfg: &'a Value,
+        observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+        cancel: Option<CancellationToken>,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        Box::pin(async move {
+            match note {
+                None => self.call_streaming_cancellable(items, cfg, observer, cancel).await,
+                Some(note) => {
+                    let mut list = Vec::with_capacity(items.len() + 1);
+                    list.extend_from_slice(items);
+                    list.push(note);
+                    self.call_streaming_cancellable(&list, cfg, observer, cancel).await
+                }
+            }
+        })
+    }
+
     /// A message typed while the call is in flight (`agent.queue_message` into a live socket). The default drops it:
     /// a scripted double has no mid-turn transport, so the turn loop's inbox keeps the message for the next call.
     /// `agent.Agent.fallback_http` (F11): after a WebSocket call exhausted its retry budget, switch this session to
@@ -632,9 +656,6 @@ pub struct TurnState<'a> {
     pub last_request: Option<u64>,
     /// `resp["_latency_s"]` of the last successful call (`agent.Agent.run_turn`), for `latency_s` and `model_latency_s`.
     pub last_latency_s: f64,
-    /// `self.step_len` (`agent.Agent.__init__`, 0.2.2): `saved_len` when this model call began; a mid-turn edit's
-    /// tail starts here so the call's own items and tool results survive a rejected edit.
-    pub step_len: Option<usize>,
     /// `self._compacting`: true while a summary request runs. It suppresses stream events (`agent.Agent.run_turn`) and
     /// marks the `model_call` journal line with `purpose: "compaction"` (`agent.Agent.run_turn`).
     pub compacting: bool,
@@ -698,7 +719,6 @@ impl<'a> TurnCtx<'a> {
                 request_seq: 0,
                 last_request: None,
                 last_latency_s: 0.0,
-                step_len: None,
                 compacting: false,
                 context_est: None,
                 request_started: None,
@@ -866,7 +886,7 @@ pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
         }
 
         observe(ctx, "model_call", json!({"turn": meta_u64(ctx.state.meta, meta::TURN)}));
-        ctx.state.step_len = Some(ctx.state.store.saved_len); // 0.2.2: a mid-turn edit keeps the items added from here on
+        ctx.state.store.step_len = Some(ctx.state.store.saved_len); // 0.2.2: a mid-turn edit keeps the items added from here on
         ctx.state.request_started = Some(now(ctx));
         // `agent.Agent.run_turn`: with compaction enabled, remember what this request is made of. After the call the
         // service's reported `input_tokens` become the anchor `context_tokens` reuses.
@@ -1414,18 +1434,14 @@ async fn call_model_with(
     // Settings → Context prompt (`docs/07` 253): free text injected with every turn's request as a trailing
     // note (developer message on Responses, user message on Chat), built on the side so the transcript on disk
     // never grows with it. Compaction summary requests are left alone.
-    let context_prompt = cfg
-        .get("context_prompt")
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|text| !text.is_empty());
-    let turn_items_with_prompt: Option<Vec<Value>> = match (&items, context_prompt) {
-        (CallItems::Turn, Some(text)) => {
-            let mut list = ctx.state.store.items.clone();
-            list.push(ctx.env.client.note(text));
-            Some(list)
-        }
-        _ => None,
+    let context_note: Option<Value> = match &items {
+        CallItems::Turn => cfg
+            .get("context_prompt")
+            .and_then(Value::as_str)
+            .map(str::trim)
+            .filter(|text| !text.is_empty())
+            .map(|text| ctx.env.client.note(text)),
+        CallItems::External(_) => None,
     };
     // `compaction.Context` keeps its own `request_ends = []`: the summary request carries no explicit prompt-cache
     // breakpoints and does not advance the session's history. Built beside the retry loop so the borrow outlives the
@@ -1465,19 +1481,13 @@ async fn call_model_with(
                     .client
                     .call_streaming_cancellable(items, guarded, observer.clone(), ctx.io.cancel.clone())
             }
-            CallItems::Turn => match &turn_items_with_prompt {
-                Some(list) => {
-                    ctx.env
-                        .client
-                        .call_streaming_cancellable(list, cfg, observer.clone(), ctx.io.cancel.clone())
-                }
-                None => ctx.env.client.call_streaming_cancellable(
-                    &ctx.state.store.items,
-                    cfg,
-                    observer.clone(),
-                    ctx.io.cancel.clone(),
-                ),
-            },
+            CallItems::Turn => ctx.env.client.call_streaming_cancellable_with_note(
+                &ctx.state.store.items,
+                context_note.clone(),
+                cfg,
+                observer.clone(),
+                ctx.io.cancel.clone(),
+            ),
         };
         let result = match &ctx.io.cancel {
             Some(token) => tokio::select! {
@@ -2729,7 +2739,7 @@ fn usage_cost(cfg: &Value, model: &str, usage: &ReportedUsage, usage_map: Option
 /// `agent.cached_pricing`: per-token pricing from `$FREEHAND_HOME/models.json`, looked up by the exact model, its
 /// base name, then the lower-cased base name.
 fn cached_pricing(model: &str) -> Option<Map<String, Value>> {
-    let text = std::fs::read_to_string(freehand_session::paths::models_json()).ok()?;
+    let text = freehand_core::fsutil::read_text(freehand_session::paths::models_json()).ok()?;
     let data: Value = serde_json::from_str(&text).ok()?;
     let models = data.get("models")?.as_object()?;
     let base = base_model(model);
@@ -2762,70 +2772,6 @@ fn rates_from(map: &Map<String, Value>) -> Rates {
         },
         output: number("output"),
     }
-}
-
-/// `_image_message(item)` (`agent._image_message`, 0.2.0): a user message holding images and nothing but images and
-/// text — the shape the prompt tells the model to use when it views a file, and the only shape an append-only edit
-/// may add (`agent.Agent.load_transcript_if_edited`).
-///
-/// The walk is upstream's `_edit_tokens` narrowed to the two token kinds that matter: an image part, a text part, or
-/// anything else (which disqualifies the message). `freehand_core::tokens`' own walk is private, and the predicate is
-/// about the *kinds* only, not about image data.
-fn image_message(item: &Value) -> bool {
-    if item.get(ik::ROLE).and_then(Value::as_str) != Some("user") {
-        return false;
-    }
-    // `item.get("type") not in (None, "message")`: a non-string type is neither.
-    let kind = item.get("type");
-    if !matches!(kind, None | Some(Value::Null) | Some(Value::String(_)))
-        || matches!(kind.and_then(Value::as_str), Some(kind) if kind != "message")
-    {
-        return false;
-    }
-    let mut images = false;
-    fn walk(value: &Value, images: &mut bool) -> bool {
-        match value {
-            Value::String(_) | Value::Null => true,
-            // A bare number or boolean in a message's content is not a text part and not an image part.
-            Value::Bool(_) | Value::Number(_) => false,
-            Value::Array(items) => items.iter().all(|item| walk(item, images)),
-            Value::Object(map) => {
-                let kind = map.get("type").and_then(Value::as_str);
-                if kind.is_some_and(|kind| freehand_core::tokens::IMAGE_TYPES.contains(&kind)) {
-                    *images = true;
-                    return true;
-                }
-                // A text part: `value.get("type") in TEXT_TYPES and isinstance(value.get(ik::TEXT), str)`. A part
-                // with no `type` is text only when it carries no `content` of its own (it would be a message).
-                let is_text = match kind {
-                    None => true,
-                    Some(kind) => matches!(kind, "text" | "input_text" | "output_text"),
-                };
-                is_text && map.get(ik::TEXT).is_some_and(Value::is_string) && !map.contains_key("content")
-            }
-        }
-    }
-    let content = item.get(ik::CONTENT).unwrap_or(&Value::Null);
-    walk(content, &mut images) && images
-}
-
-/// `data["items"] if isinstance(data, dict) else data`, plus the "list of dicts" check of
-/// `agent.Agent._transcript_items`.
-fn transcript_items_from(raw: &[u8]) -> Result<Vec<Value>, String> {
-    let data: Value = serde_json::from_slice(raw).map_err(|error| error.to_string())?;
-    let candidate = match data {
-        Value::Object(mut map) => map
-            .remove("items")
-            .ok_or_else(|| "expected {\"items\": [ {...}, ... ]}".to_string())?,
-        other => other,
-    };
-    let Value::Array(items) = candidate else {
-        return Err("expected {\"items\": [ {...}, ... ]}".to_string());
-    };
-    if !items.iter().all(Value::is_object) {
-        return Err("expected {\"items\": [ {...}, ... ]}".to_string());
-    }
-    Ok(items)
 }
 
 /// `self._edit_tail` (0.2.0): the current turn's items that are not part of the provisional (edited) transcript.
@@ -2861,119 +2807,19 @@ pub(crate) fn sync_edit_tail(meta: &mut Value, edited_pending: bool) {
     set_edit_tail(meta, (edited_pending && !tail.is_empty()).then_some(tail.as_slice()));
 }
 
-/// An adopted edit, as `agent.Agent.load_transcript_if_edited` reports it to the journal and the observer.
-struct Adopted {
-    when: String,
-    old: Vec<Value>,
-    edited: Vec<Value>,
-    items_before: usize,
-    items_after: usize,
-    tail: usize,
-    bytes_before: usize,
-    bytes_after: usize,
-}
-
-/// `load_transcript_if_edited(when)` (`agent.Agent.load_transcript_if_edited`, 0.2.0): adopt an edited
-/// `transcript.json` and keep the current turn's unsaved output.
-///
-/// 0.2.0 changed two things here, and both are about not losing work:
-///
-/// * an **append-only image edit** (`append_view`) follows the current turn's output instead of preceding it, so the
-///   prefix reasoning was already generated for stays intact (`#470`/`#966`…);
-/// * the tail is remembered in `meta["transcript_edit_tail"]` while `edited_pending`, so a rejected edit still has
-///   what the turn produced.
-///
-/// Unlike 0.1.6 this *does* move `saved_len`/`saved_bytes` — to what the file now holds — so a second edit before the
-/// next save takes only the items added after it. `save_transcript` is still the only other writer of those fields.
-///
-/// 0.2.2 changed two details: a mid-turn edit's tail starts at `step_len` (when the model call began), not at the
-/// current `saved_len` the mid-turn saves have advanced; and the live view drops tail items the edited file already
-/// contains, while the rejection tail keeps the whole list.
-fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option<Adopted>, ModelFailure> {
-    let path = ctx.env.dir.join(crate::TRANSCRIPT);
-    let raw = match std::fs::read(&path) {
-        Ok(raw) => raw,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-        Err(error) => return Err(io_failure("read transcript.json", error)),
-    };
-    let disk_sha = freehand_core::hash::sha256_hex(&raw);
-    if disk_sha == ctx.state.store.transcript_sha {
-        return Ok(None);
-    }
-    let items = match transcript_items_from(&raw) {
-        Ok(items) => items,
-        Err(error) => {
-            ctx.state.notes.push(format!(
-                "[harness] transcript.json was edited but could not be loaded ({error}); the previous transcript is used."
-            ));
-            // Adopt the hash anyway: the same broken file must not warn on every turn.
-            ctx.state.store.transcript_sha = disk_sha;
-            return Ok(None);
-        }
-    };
-
-    let before = ctx.state.store.saved_len;
-    let bytes_before = ctx.state.store.saved_bytes;
-    // `start = self.step_len if when == "mid-turn" and self.step_len is not None else self.saved_len`
-    let start = if when == "mid-turn" {
-        ctx.state.step_len.unwrap_or(before)
-    } else {
-        before
-    };
-    let raw_tail: Vec<Value> = ctx.state.store.items[start.min(ctx.state.store.items.len())..].to_vec();
-    let old: Vec<Value> = ctx.state.store.items[..before.min(ctx.state.store.items.len())].to_vec();
-    let head = &items[..before.min(items.len())];
-    let extra: Vec<Value> = items[before.min(items.len())..].to_vec();
-    // `self.items = self.items + extra if append_view else items + tail`
-    let append_view =
-        when == "mid-turn" && !extra.is_empty() && head == old.as_slice() && extra.iter().all(image_message);
-    if !ctx.state.store.edited_pending {
-        // Rejection discards the entire edit, including calls the editor kept. Only deduplicate the live view.
-        set_edit_tail(ctx.state.meta, Some(&raw_tail));
-    }
-    let tail: Vec<Value> = raw_tail.into_iter().filter(|item| !items.contains(item)).collect();
-    ctx.state.store.items = if append_view {
-        let mut merged = ctx.state.store.items.clone();
-        merged.extend(extra);
-        merged
-    } else {
-        let mut merged = items.clone();
-        merged.extend(tail.clone());
-        merged
-    };
-    ctx.state.store.transcript_sha = disk_sha;
-    if !append_view {
-        // What the file now holds, so that a second edit before the next save takes only the items added after it.
-        ctx.state.store.saved_len = items.len();
-        ctx.state.store.saved_bytes = raw.len();
-    }
-    ctx.state.store.edited_pending = true;
-    if let Some(map) = ctx.state.meta.as_object_mut() {
-        let next = map.get("transcript_edits").and_then(Value::as_i64).unwrap_or(0) + 1;
-        map.insert("transcript_edits".to_string(), Value::from(next));
-    }
-    let kept = if !tail.is_empty() && !append_view {
-        format!(
-            "; the {} items of the current turn were appended after them",
-            tail.len()
-        )
-    } else {
-        String::new()
-    };
-    ctx.state.notes.push(format!(
-        "[harness] loaded your edited transcript.json ({before} -> {} items{kept}).",
-        items.len()
-    ));
-    Ok(Some(Adopted {
-        when: when.to_string(),
-        old,
-        edited: items.clone(),
-        items_before: before,
-        items_after: items.len(),
-        tail: tail.len(),
-        bytes_before,
-        bytes_after: raw.len(),
-    }))
+/// `load_transcript_if_edited(when)`: delegate to the single implementation in
+/// `freehand_session::transcript`, which `Agent::switch_api` also uses, and turn the adopted edit into the
+/// journal/observe input. Non-adoptions (missing, unchanged, unloadable) need no event here.
+fn load_transcript_if_edited(ctx: &mut TurnCtx<'_>, when: &str) -> Result<Option<TranscriptEdit>, ModelFailure> {
+    let edited = ctx
+        .state
+        .store
+        .load_transcript_if_edited(ctx.env.dir, &mut *ctx.state.meta, &mut *ctx.state.notes, when)
+        .map_err(|error| io_failure("read transcript.json", error))?;
+    Ok(match edited {
+        Edited::Adopted(edit) => Some(edit),
+        Edited::Missing | Edited::Unchanged | Edited::Unloadable { .. } => None,
+    })
 }
 
 /// `load_transcript_if_edited(when)` plus the journal/observe around it (`agent.Agent.load_transcript_if_edited`).

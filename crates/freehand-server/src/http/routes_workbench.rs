@@ -68,7 +68,7 @@ impl GetHost for HubHost<'_> {
         let controller = self.hub.controller(sid).ok()?;
         let dir = controller.dir().to_path_buf();
         let info = control::read_session(&dir).unwrap_or(Value::Null);
-        let meta = std::fs::read_to_string(freehand_session::paths::meta_json(&dir))
+        let meta = freehand_core::fsutil::read_text(freehand_session::paths::meta_json(&dir))
             .ok()
             .and_then(|text| serde_json::from_str::<Value>(&text).ok());
         Some(SessionCtx {

@@ -21,12 +21,14 @@ tokio = { version = "1", features = ["time", "macros", "net"] }
 # depends on this exact version, so it is not a new download.
 futures-util = { version = "0.3", default-features = false, features = ["std", "sink"] }
 # The real socket behind `ws::WsConn`. TLS is rustls, the same stack reqwest was built with, so no OpenSSL
-# appears in the graph. `connect` provides `client_async`; the root store comes from webpki-roots.
+# appears in the graph. `connect` provides `client_async`; the root store is webpki-roots plus the system/enterprise
+# roots loaded by `ws_tls` (`SSL_CERT_FILE`/`SSL_CERT_DIR` and Unix system bundles).
 tokio-tungstenite = { version = "0.24", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
 # `CancellationToken` is how a `next_event` is woken without the upstream's `_send_lock` deadlock.
 tokio-util = { version = "0.7", features = ["rt"] }
 # The TLS-over-HTTPS-proxy leg of the WebSocket client (F13): rustls/tokio-rustls/webpki-roots are already in
-# the graph through reqwest and tokio-tungstenite, so no new package is downloaded.
+# the graph through reqwest and tokio-tungstenite, so no new package is downloaded. The unified root loader lives
+# in src/ws_tls.rs and is shared by the async/blocking HTTP clients and the WebSocket client.
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring"] }
 webpki-roots = "0.26"

@@ -441,7 +441,7 @@ fn user_text(text: &str) -> String {
 
 /// `export._known_calls`: replies still in `transcript.json`, keyed by the 4000-character journal cut.
 fn known_calls(dir: &Path) -> HashMap<String, String> {
-    let Ok(text) = fs::read_to_string(paths::transcript_json(dir)) else {
+    let Ok(text) = freehand_core::fsutil::read_text(paths::transcript_json(dir)) else {
         return HashMap::new();
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {

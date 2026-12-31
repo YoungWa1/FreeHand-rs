@@ -75,7 +75,7 @@ pub fn store_path(home: &Path) -> PathBuf {
 
 /// `mcp_oauth._load`: the saved sign-ins, or `{}` when the file is missing or unreadable.
 fn load(home: &Path) -> Map<String, Value> {
-    std::fs::read_to_string(store_path(home))
+    freehand_core::fsutil::read_text(store_path(home))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())

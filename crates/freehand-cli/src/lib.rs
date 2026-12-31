@@ -22,6 +22,7 @@ mod entry;
 mod headless;
 #[cfg(feature = "tui")]
 mod live;
+mod pre_runtime;
 #[cfg(feature = "tui")]
 mod tui;
 mod update;
@@ -622,6 +623,10 @@ pub fn main_entry_with(args: Vec<OsString>) -> u8 {
     }
     // `freehand.__main__` (0.2.1): hold the shared installation lock while this session is alive.
     let _installation = update::pip_updates::using_installation();
+    // Version/help/usage errors never touch the network or files: answer them before building the multi-thread runtime.
+    if let Some(code) = pre_runtime::pre_runtime(&args) {
+        return code;
+    }
     tokio::runtime::Builder::new_multi_thread()
         .enable_all()
         .build()
@@ -1098,7 +1103,7 @@ async fn run(cli: Cli) -> Result<i32, String> {
 /// the command stops with `2` rather than going on with the defaults (and writing over the file).
 fn read_settings_problem() -> Result<(), String> {
     let path = freehand_session::paths::settings_path();
-    let text = match std::fs::read_to_string(&path) {
+    let text = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
         Err(error) => return Err(format!("{} cannot be read ({error}).", path.display())),

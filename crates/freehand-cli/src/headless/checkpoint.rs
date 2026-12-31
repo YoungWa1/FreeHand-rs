@@ -57,7 +57,7 @@ fn label_for(text: &str) -> String {
 /// `ui._headless_message`: append the message record `rewind` reads. Only for a turn that started.
 fn write_message(dir: &Path, text: &str, at: usize, commit: Option<&str>) {
     let path = freehand_session::paths::messages_json(dir);
-    let mut records: Vec<Value> = std::fs::read_to_string(&path)
+    let mut records: Vec<Value> = freehand_core::fsutil::read_text(&path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())
@@ -130,7 +130,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         write_message(&dir, "<context>x</context>\n\nDo it", 3, Some("abc"));
         write_message(&dir, "Again", 5, None);
-        let text = std::fs::read_to_string(freehand_session::paths::messages_json(&dir)).unwrap();
+        let text = freehand_core::fsutil::read_text(freehand_session::paths::messages_json(&dir)).unwrap();
         let records: Vec<Value> = serde_json::from_str(&text).unwrap();
         assert_eq!(records.len(), 2);
         assert_eq!(records[0]["items"], 3);

@@ -401,7 +401,9 @@ impl Hub {
         // delete's tombstone / the now-missing folder makes the stale candidate answer 404.
         let controller = {
             let mut controllers = self.controllers.lock().unwrap_or_else(PoisonError::into_inner);
-            Self::install_loaded(&mut controllers, sid, &dir, candidate)?
+            let installed = Self::install_loaded(&mut controllers, sid, &dir, candidate)?;
+            crate::hub_evict::evict_idle_controllers(&mut controllers, sid);
+            installed
         };
         // First open in this process: a session whose title is missing (or came from the old build's failed naming
         // call, which left no mark) is named now, without waiting for another turn. The probe reads session.json and

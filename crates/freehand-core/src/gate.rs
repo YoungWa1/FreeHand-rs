@@ -16,6 +16,17 @@ pub const RULES: &[(&str, &str)] = &[
     ("> /dev/sd", "raw block device write"),
     (">/dev/sd", "raw block device write"),
     ("of=/dev/sd", "raw disk write"),
+    ("> /dev/nvme", "raw block device write"),
+    (">/dev/nvme", "raw block device write"),
+    ("of=/dev/nvme", "raw disk write"),
+    ("> /dev/disk", "raw block device write"),
+    (">/dev/disk", "raw block device write"),
+    ("of=/dev/disk", "raw disk write"),
+    ("> /dev/mmcblk", "raw block device write"),
+    (">/dev/mmcblk", "raw block device write"),
+    ("of=/dev/mmcblk", "raw disk write"),
+    ("\\\\.\\physicaldrive", "raw physical drive access"),
+    (">\\\\.\\physicaldrive", "raw physical drive write"),
     ("$freehand_bash", "internal gate variable cannot be used as a shell"),
     ("${freehand_bash", "internal gate variable cannot be used as a shell"),
     (
@@ -696,6 +707,16 @@ pub fn first_line(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn raw_nvme_and_windows_physical_drive_writes_are_refused() {
+        assert!(danger("echo x > /dev/nvme0n1", &[]).is_some());
+        assert!(danger("dd of=/dev/nvme0n1 if=image", &[]).is_some());
+        assert!(danger("echo x > /dev/mmcblk0", &[]).is_some());
+        assert!(danger("echo x > \\\\.\\PhysicalDrive0", &[]).is_some());
+        assert!(danger("type file > \\\\.\\PhysicalDrive1", &[]).is_some());
+        assert!(danger("echo /dev/nvme is a keyword", &[]).is_none());
+    }
 
     /// A deterministic xorshift so property checks need no new dependency and repeat exactly.
     fn next(state: &mut u64) -> u64 {

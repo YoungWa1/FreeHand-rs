@@ -89,8 +89,15 @@ fn discover(root: &Path) -> BTreeMap<String, Vec<u8>> {
         "tests/fixtures",
         "crates/freehand-workbench/tests/fixtures",
         "crates/freehand-tui/tests/fixtures/layout",
+        "crates/freehand-core/data/model-metadata.json",
+        "crates/freehand-server/data/model-icons.json",
     ] {
-        add_tree(root, &root.join(rel), &mut files);
+        let path = root.join(rel);
+        if path.is_file() {
+            files.insert(rel.to_string(), std::fs::read(&path).unwrap_or_default());
+        } else {
+            add_tree(root, &path, &mut files);
+        }
     }
     files
 }

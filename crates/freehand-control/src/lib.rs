@@ -13,6 +13,7 @@ pub mod http {
     pub mod reply;
 }
 pub mod hub;
+mod hub_evict;
 pub mod runtime;
 pub mod shells;
 pub mod sse;

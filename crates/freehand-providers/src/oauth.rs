@@ -26,9 +26,10 @@
 // code, the same reason `auth.rs` allows this.
 #![allow(dead_code)]
 
-use std::io::Read;
+mod read_request;
+use read_request::read_request;
 use std::net::{TcpListener, TcpStream};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError};
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -531,20 +532,14 @@ pub struct SystemRng;
 impl Rng for SystemRng {
     fn bytes(&self, count: usize) -> Vec<u8> {
         let mut bytes = vec![0u8; count];
-        if !fill_random(&mut bytes) {
-            // No system source: mix the clock and the process so the values stay unique to this run. A repeated
-            // verifier would still be unusable to an attacker only through a collision across processes, and a
-            // failed sign-in says so, so this is a fallback rather than an abort.
-            let mixed = SystemClock.now().to_bits() ^ ((std::process::id() as u64) << 32) ^ 0xD1B5_4A32_D192_ED03;
-            let mut state = mixed | 1;
-            for byte in bytes.iter_mut() {
-                state ^= state << 13;
-                state ^= state >> 7;
-                state ^= state << 17;
-                *byte = (state & 0xFF) as u8;
+        for _ in 0..3 {
+            if fill_random(&mut bytes) {
+                return bytes;
             }
         }
-        bytes
+        // Upstream `secrets.token_urlsafe` raises when the OS entropy source fails; a time/pid-seeded fallback
+        // would silently weaken the PKCE verifier, state and nonce. Fail loudly instead (R7-19).
+        panic!("the operating system's random source is unavailable; cannot generate a sign-in secret");
     }
 }
 
@@ -660,16 +655,46 @@ impl Drop for CallbackServer {
     }
 }
 
+/// Maximum number of loopback connections handled at once. A browser preconnect or a local process that opens a
+/// socket and sends nothing must not stall the accept loop; excess connections are dropped immediately (R7-19).
+const MAX_CALLBACK_CONNECTIONS: usize = 16;
+
+/// Read timeout for a single read while waiting for the request head.
+const CALLBACK_READ_TIMEOUT: Duration = Duration::from_millis(500);
+
+/// Total time allowed to read one request head, even if bytes trickle in.
+const CALLBACK_HEAD_TIMEOUT: Duration = Duration::from_secs(2);
+
 /// Answer loopback connections until the server is stopped. Only a callback whose `state` matches produces a
 /// result; every other request is answered and the loop keeps going, which is what lets `/favicon.ico` arrive
 /// before the callback without swallowing it (`auth._apply_token_response`).
+///
+/// Each connection is handled on its own short thread (bounded by [`MAX_CALLBACK_CONNECTIONS`]) so a silent local
+/// connection cannot block the accept loop for its read timeout (R7-19).
 fn serve(listener: TcpListener, state: String, stop: Arc<AtomicBool>, sender: mpsc::Sender<CallbackResult>) {
     let _ = listener.set_nonblocking(true);
+    let active = Arc::new(AtomicUsize::new(0));
     while !stop.load(Ordering::SeqCst) {
         match listener.accept() {
             Ok((stream, _)) => {
-                if let Some(result) = handle_connection(stream, &state) {
-                    let _ = sender.send(result);
+                if active.load(Ordering::SeqCst) >= MAX_CALLBACK_CONNECTIONS {
+                    drop(stream);
+                    continue;
+                }
+                active.fetch_add(1, Ordering::SeqCst);
+                let thread_state = state.clone();
+                let thread_sender = sender.clone();
+                let thread_active = Arc::clone(&active);
+                let spawned = std::thread::Builder::new()
+                    .name("freehand-oauth-callback".to_string())
+                    .spawn(move || {
+                        if let Some(result) = handle_connection(stream, &thread_state) {
+                            let _ = thread_sender.send(result);
+                        }
+                        thread_active.fetch_sub(1, Ordering::SeqCst);
+                    });
+                if spawned.is_err() {
+                    active.fetch_sub(1, Ordering::SeqCst);
                 }
             }
             Err(err) if err.kind() == std::io::ErrorKind::WouldBlock => {
@@ -754,43 +779,6 @@ fn page(status: u16, reason: &str, text: &str) -> Vec<u8> {
     response
 }
 
-/// Read up to the end of the request's headers. A browser may keep the connection open, so the head is what
-/// decides when the request is complete.
-///
-/// A connection that opens but never sends a complete head (a browser preconnect, or a client descheduled under load)
-/// is dropped without a response. Answering it with `404 Not found.` used to leave that 404 queued on the socket, so
-/// the real callback sent on the same connection read `404` instead of its `200` page — the intermittent
-/// `oauth_login` failure under parallel test load.
-fn read_request(stream: &mut TcpStream) -> Option<String> {
-    let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-    let mut data = Vec::new();
-    let mut buffer = [0u8; 1024];
-    loop {
-        match stream.read(&mut buffer) {
-            Ok(0) => break,
-            Ok(count) => {
-                data.extend_from_slice(&buffer[..count]);
-                if data.windows(4).any(|window| window == b"\r\n\r\n") || data.len() > 16 * 1024 {
-                    break;
-                }
-            }
-            Err(err)
-                if matches!(
-                    err.kind(),
-                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
-                ) =>
-            {
-                return None;
-            }
-            Err(_) => return None,
-        }
-    }
-    if data.is_empty() {
-        return None;
-    }
-    String::from_utf8(data).ok()
-}
-
 // ----------------------------------------------------------------------------------------------------------------- //
 // Real HTTP and browser
 // ----------------------------------------------------------------------------------------------------------------- //
@@ -845,8 +833,14 @@ impl HttpClient for ReqwestAuthHttp {
 }
 
 fn blocking_client() -> Result<reqwest::blocking::Client, HttpError> {
-    reqwest::blocking::Client::builder()
+    // Same TLS 1.2+ policy and root store as the model transport (R7-12): the built-in webpki roots plus
+    // system/`SSL_CERT_FILE`/`SSL_CERT_DIR` extras from `ws_tls`.
+    let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(60))
+        .min_tls_version(reqwest::tls::Version::TLS_1_2);
+    let builder = crate::ws_tls::with_blocking_reqwest_roots(builder)
+        .map_err(|err| HttpError::transport("URLError", err.to_string()))?;
+    builder
         .build()
         .map_err(|err| HttpError::transport("URLError", err.to_string()))
 }

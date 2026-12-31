@@ -694,7 +694,7 @@ impl Agent {
     /// The probe is the ordered non-blocking one: `session.lock` is `LockKind::Session`, so the debug order stack
     /// sees the same nesting the blocking acquisitions do, and a held session is refused at once (`WouldBlock`).
     pub fn lock_session(&self) -> io::Result<SessionLock> {
-        let path = freehand_core::lock::session_lock_path(&self.dir);
+        let path = freehand_session::paths::session_lock(&self.dir);
         let guard = freehand_core::lock::try_acquire_ordered(freehand_core::lock::LockKind::Session, &path).map_err(
             |error| {
                 if error.kind() == io::ErrorKind::WouldBlock {
@@ -728,7 +728,7 @@ impl Agent {
         if self.lock_held.load(Ordering::SeqCst) {
             return false;
         }
-        let path = freehand_core::lock::session_lock_path(&self.dir);
+        let path = freehand_session::paths::session_lock(&self.dir);
         freehand_core::lock::busy(&path).unwrap_or(false)
     }
 
@@ -822,8 +822,8 @@ impl Agent {
         } else if !self.resumed {
             // `agent.Agent.run_turn`: the first message of a headless run is `task.md`, and saving it gives the
             // 401/400 rollback a `transcript.last_good.json` baseline.
-            let task =
-                std::fs::read_to_string(self.dir.join("task.md")).unwrap_or_else(|_| "No task given.".to_string());
+            let task = freehand_core::fsutil::read_text(self.dir.join("task.md"))
+                .unwrap_or_else(|_| "No task given.".to_string());
             self.store.items = vec![client.user(&task)];
             // 0.2.1 (`agent.Agent`): the task is journaled like any other user message.
             let turn = self.meta_u64(meta::TURN);
@@ -1534,7 +1534,7 @@ fn read_json(path: &Path) -> Option<Value> {
 /// the runtime itself, or by a future trace-enabled port — continues where it left off instead of restarting at `1`.
 fn resumed_requests(dir: &Path) -> u64 {
     let path = calltrace::trace_dir(dir).join(calltrace::REQUESTS_FILE);
-    let Ok(text) = std::fs::read_to_string(path) else {
+    let Ok(text) = freehand_core::fsutil::read_text(path) else {
         return 0;
     };
     let mut last = 0;
@@ -1763,7 +1763,7 @@ pub fn load_prompt(dir: &std::path::Path, cfg: &mut Value) {
         _ => "an input_image part",
     };
     let transcript = dir.join(crate::TRANSCRIPT);
-    let text = std::fs::read_to_string(dir.join("prompt.md"))
+    let text = freehand_core::fsutil::read_text(dir.join("prompt.md"))
         .unwrap_or_else(|_| "You are a coding agent.\n".to_string())
         .replace(freehand_core::prompt::TRANSCRIPT_PATH, &transcript.to_string_lossy())
         .replace(freehand_core::prompt::IMAGE_PART, image_part);
@@ -1863,10 +1863,10 @@ mod tests {
         assert_eq!(cfg["provider"], "anthropic");
         assert_eq!(cfg["model"], "claude-opus-5-5");
         let saved: Value =
-            serde_json::from_str(&std::fs::read_to_string(dir.join(crate::TRANSCRIPT)).unwrap()).unwrap();
+            serde_json::from_str(&freehand_core::fsutil::read_text(dir.join(crate::TRANSCRIPT)).unwrap()).unwrap();
         assert_eq!(saved["items"][0]["role"], "user");
         assert_eq!(saved["items"][0]["content"][0]["type"], "text");
-        let journal = std::fs::read_to_string(dir.join("log").join("journal.jsonl")).unwrap();
+        let journal = freehand_core::fsutil::read_text(dir.join("log").join("journal.jsonl")).unwrap();
         assert!(journal.contains("\"kind\": \"api_switch\""), "{journal}");
         assert!(journal.contains("\"items_before\": 1"), "{journal}");
         let _ = std::fs::remove_dir_all(dir);

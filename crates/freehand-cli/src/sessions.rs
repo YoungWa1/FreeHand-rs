@@ -198,7 +198,7 @@ fn export_markdown(dir: &Path) -> String {
         String::new(),
     ];
     let mut fence = freehand_session::console::ConsoleFence::new();
-    for raw in std::fs::read_to_string(dir.join("log").join("journal.jsonl"))
+    for raw in freehand_core::fsutil::read_text(dir.join("log").join("journal.jsonl"))
         .unwrap_or_default()
         .lines()
     {
@@ -289,7 +289,7 @@ fn export_markdown(dir: &Path) -> String {
                     _ => false,
                 };
                 let text = if inside {
-                    std::fs::read_to_string(&resolved)
+                    freehand_core::fsutil::read_text(&resolved)
                 } else {
                     Ok(String::new())
                 }
@@ -487,7 +487,7 @@ fn read_meta(dir: &Path) -> Value {
 }
 
 fn read_json(path: &Path) -> Value {
-    std::fs::read_to_string(path)
+    freehand_core::fsutil::read_text(path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .unwrap_or_else(|| Value::Object(Default::default()))

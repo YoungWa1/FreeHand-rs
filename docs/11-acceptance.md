@@ -334,7 +334,7 @@
 | M8 | 19+18 action（0.1.3 口径）+ 快照拒绝语义 | 把 MCP 变成模型工具 |
 | M9 | 四入口 + 五项测试 + 零回归 | 共有语义被改变 |
 
-**自动化进展（2026-12-30 上游 0.2.2 同步及 parity 重录后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **90 auto-pass（实判：static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail / 0 unknown**（合计 **119 条判据**），`strict: PASS`。29 条 manual 均为需交互式 Windows 桌面/真实 Electron IPC/拖拽/NSIS 安装环境项并有可执行入口；`existence` 档已取消，永不计入 auto-pass；`--strict-all` 对 29 条 manual 返回失败。
+**自动化进展（2026-12-31 R7 第七轮修复后实跑，freehand-gates）**：`cargo test -p freehand-gates --test gates acceptance_gate_passes` 为 **101 auto-pass / 0 existence / 18 manual / 0 auto-fail / 0 unknown**（合计 **119 条判据**，本机交互式桌面可运行时；无交互式桌面/已有桌面实例时 `P0-SH-01/02/03`、`A-M5-07`、`A-M7-01/02`、`A-M9-01` 按跳过记 manual，约 94 auto / 25 manual，门禁阈值 Windows auto≥85/manual≤34、非 Windows auto≥78/manual≤41），`strict: PASS`。18 条 manual 均为需真实交互式 UI/系统对话框/拖拽/安装环境项并有可执行入口；`P0-IPC-01/06/07/08/09/10/14` 已由 `desktop/test/ipc-main.test.mjs`（electron mock）实跑自动化；`existence` 档已取消，永不计入 auto-pass；`--strict-all` 对仍存在的 manual 返回失败。
 runtime 判定方式：门禁 `runner` 在运行时调用真实的 `cargo test -p <crate> --test <target> -- --exact ...` / `node --test`（TAP/libtest 解析、超时与进程树清理、依赖缺失诚实降为 manual），并对 7 组 122 个 golden/fixture 做 sha256 校验（`golden_hashes.json`）；`A-M0-01` 为夹具内容哈希静态实判，`A-M3-12` 直接调用 `freehand_core::pricing` 对照 `harbor_cost.json` 位相等，`A-M2/A-M3/A-M5/A-M6/A-M7/A-M8/A-M9` 的 43 条由真实测试执行。`parity-0.2.2-2026-12-30.json` 为 0.2.2 锁的 124/124 报告，`A-M9-06` 实判 auto-pass。
 29 条 manual 均写明原因/所需环境，且有可执行入口：`P0-SH-01/02/03/04/06`、`A-M7-01/04`、`A-M9-01`（交互式 Windows 桌面；`tools/acceptance/desktop-runtime.ps1 -Scenario single-instance|watchdog` 可执行）、`P0-IPC-01..14`（14 条，真实 Electron IPC/对话框 UI 自动化）、`P0-DR-01..05`（5 条，真实拖拽/剪贴板图片）、`P0-PK-01`（打包+一次性安装/卸载环境）、`P0-FE-01`（打包产物内 web/ 比对，需先 package-exe）。既有 46 条实判全部保留无回归；门禁依赖 `cargo`/`node` 与已构建 desktop/web 测试依赖，缺失时按 manual 而非伪通过。
 
@@ -348,7 +348,7 @@ runtime 判定方式：门禁 `runner` 在运行时调用真实的 `cargo test -
 * **真实 web 服务**（`A-M6-02`、`A-M6-04`、`A-M7-03`、`P0-SH-05`）：起 `freehand web --background`，实测 `web.json` 的复用/替换，并连真实
   SSE 端点读 `hello` 首帧与 `Last-Event-ID` 续传判定。
 
-汇总口径（2026-12-30 上游 0.2.2 同步与 parity 重录后实跑）：**90 auto-pass（static 19 / runtime 71）/ 0 existence / 29 manual / 0 auto-fail**（119）。29 条 manual 为真实交互式 Electron/安装器环境项，清单与理由见上。
+汇总口径（2026-12-31 R7 修复后实跑）：**101 auto-pass / 0 existence / 18 manual / 0 auto-fail**（119）；无交互式桌面时桌面相关 7 条按跳过记 manual（约 94/25）。manual 为真实交互式 Electron/系统对话框/拖拽/安装器环境项，清单与理由见上；阈值断言为 Windows auto≥85/manual≤34、非 Windows auto≥78/manual≤41。
 
 **原 existence 73 条处理结果**（已无 existence 档）：
 

@@ -273,7 +273,7 @@ fn status_code(value: Option<&Value>) -> u16 {
 /// Through [`crate::fsutil::read_text`] (`copilot.cached_status` → `osutil.read_text`, 0.2.0): a read that a Windows
 /// replacement window refuses for a moment is retried rather than read as "no saved sign-in".
 pub fn cached_status(home: &Path) -> Map<String, Value> {
-    let Ok(text) = crate::fsutil::read_text(&home.join(STATUS_FILE)) else {
+    let Ok(text) = crate::fsutil::read_text(home.join(STATUS_FILE)) else {
         return Map::new();
     };
     match serde_json::from_str::<Value>(&text) {

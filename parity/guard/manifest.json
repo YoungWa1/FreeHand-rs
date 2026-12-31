@@ -19,6 +19,10 @@
         "bytes": 482,
         "sha256": "a86c453b17f1ad2df5eebcb8d3bb2f8fdd3af493db6585d01db8d9b63da4babf"
       },
+      "crates/freehand-core/data/model-metadata.json": {
+        "bytes": 1387897,
+        "sha256": "02e561086ec153e52418205bd05ddfa25b7774a8c009475abad6058eb8afa868"
+      },
       "crates/freehand-providers/tests/replay/manifest.json": {
         "bytes": 4222,
         "sha256": "8f619ae18efd5e6d95e062b64834e7763b150525fa2a014968df22b7518339ce"
@@ -26,6 +30,10 @@
       "crates/freehand-providers/tests/replay/streams.json": {
         "bytes": 16154,
         "sha256": "48da62774a5da91352c6bacccb53a00967d99e5f1d01e85aa69434e242a51227"
+      },
+      "crates/freehand-server/data/model-icons.json": {
+        "bytes": 451217,
+        "sha256": "3da79a49744e1c1406f8ffa47d780761988d05563cc15cea6fa37a05fc555c33"
       },
       "crates/freehand-tui/tests/fixtures/layout/footer_120.txt": {
         "bytes": 205,
@@ -269,523 +277,523 @@
       },
       "parity/baselines/cli-check-fake/python/record.json": {
         "bytes": 11241,
-        "sha256": "72b4163cc632d2d80f25e6c007e07356e63ed9e0919d37501661077ce35ebaa8"
+        "sha256": "75827b9d63e85e5eaeb94f0f30f4ee5bbc65f95dea6ca5593088e72fed7156ab"
       },
       "parity/baselines/cli-doctor/python/record.json": {
         "bytes": 11030,
-        "sha256": "262631726d64751db96ae86706f6d65be941d4e952c9451e4f10c73c4d2de77c"
+        "sha256": "b9942b6b6120a85c092d639dea121f252feabcb2b357803aed35777db2d69b51"
       },
       "parity/baselines/cli-effort-invalid/python/record.json": {
         "bytes": 11059,
-        "sha256": "928d1e2e3bd5af0d3a126c4f1dfb584fe9b3809a1a98bdf1906d0ebca348bfd6"
+        "sha256": "0c99270eb2f38bc97cd821f9f003a3936b2fb4e28f90188889862713b4faf8b6"
       },
       "parity/baselines/cli-gc-days/python/record.json": {
         "bytes": 10584,
-        "sha256": "e64350f0e7bd6f4877ad9cfcf19d1451574bb51f66bf75bbcaa633be7441173a"
+        "sha256": "7679a996a588ba1c4952ec5138debecf268b3d814097b5bbb572b6ed61468e78"
       },
       "parity/baselines/cli-gc-dry-run/python/record.json": {
         "bytes": 10561,
-        "sha256": "73ce4c165c616078535a131e4d60cff63564fd3c63620f44ce38357f2a8fc162"
+        "sha256": "1f4acc155983db24eb1ab8f6e58509624c60bb0e7338a92300217a7405388f4a"
       },
       "parity/baselines/cli-gc-fresh-snapshot/python/record.json": {
         "bytes": 10710,
-        "sha256": "33403fd7b0abfacfe69f4c6dcdf3b628ef4dfdaaedd25ce178f2888c21db5e80"
+        "sha256": "a5c8c6327d4137dc78c55c1e6ea6661fe405085fd698ed0006be54870497c0ca"
       },
       "parity/baselines/cli-gc-trashed-at/python/record.json": {
         "bytes": 10709,
-        "sha256": "bb1992a0cf95d3e56265d728a6b2436956fcaf58bb9788fe488083c9cf630e4a"
+        "sha256": "b760c014f071c98b8680c0e04b5491f59fa5fb71d3d3007192e00b2bc085eaf8"
       },
       "parity/baselines/cli-headless-basic/python/record.json": {
         "bytes": 17072,
-        "sha256": "6c4ca8abfba6cba1ed01468e5b435ce8f457925a1d9081df134f36d27982fdb7"
+        "sha256": "aa5fb397ee35ca9b72fe83a6264aa02b5db89551ee5bd3a5e9a56893b1e183b0"
       },
       "parity/baselines/cli-headless-cjk/python/record.json": {
         "bytes": 17075,
-        "sha256": "7656f80d51bcd8daef2a031347fb4f6d2b250bfd7c1ec62573acc6226be73494"
+        "sha256": "3a9fd6b845989c04801d2bfea815ebba7f47aa1b8fd4afb93b36866fb80de834"
       },
       "parity/baselines/cli-help-check/python/record.json": {
         "bytes": 10583,
-        "sha256": "7721ea237afde4b6a6c5cc6801ece030fc167633d6d5e27299a9905cc67034a9"
+        "sha256": "ecf21723bd8473fba5c4c11aba33fe82ab06c04146a6aef8dacc9a5619b4b4a9"
       },
       "parity/baselines/cli-help-doctor/python/record.json": {
         "bytes": 10497,
-        "sha256": "35c7029c650467705c849e88cf004e325f0343fececa0007712b9c290bdfd27a"
+        "sha256": "27646d893051994bfc7303a353e0f7a6bca294c2f89fa70dc4dc4564aca7e8a5"
       },
       "parity/baselines/cli-help-gc/python/record.json": {
         "bytes": 10520,
-        "sha256": "973f70f2c0070b9f4223a9d6a36913e178d4e0cc1df4da1432762ac0390c9cc2"
+        "sha256": "1054fe9da0b8e2073527d222a7d3ca86dd4a92c8114693c29191ef116cebcc6f"
       },
       "parity/baselines/cli-help-login/python/record.json": {
         "bytes": 10680,
-        "sha256": "4bde3235041666f4aa8edff5b082840e4e12c48e00f6cdf0b34a57d105ea80a1"
+        "sha256": "7343851aca74069e4dceb30039aac12284907e6808e973c4d13234572c26015a"
       },
       "parity/baselines/cli-help-logout/python/record.json": {
         "bytes": 10514,
-        "sha256": "3861ed8c24e708df4860f6473946c945726b88582db00a72637c4b3b3860327a"
+        "sha256": "50bb94a4136b21062f77fd6108ec95ae2c92b1d0f07e59fe3688e358cef1db37"
       },
       "parity/baselines/cli-help-mcp/python/record.json": {
         "bytes": 10611,
-        "sha256": "0e70f9343355941b8300118ec36efe0cb037443dfeebdd9c26ed53119f19d05b"
+        "sha256": "f5aa60c0ff1851b022d4f3d4c5f943c60a59c4171cd2eaa19c69923f289cc30e"
       },
       "parity/baselines/cli-help-models/python/record.json": {
         "bytes": 10550,
-        "sha256": "b6e3595cdda23efc0115c6c91163c9bcabc0fc4fb431aba6d72e66d0a7f21519"
+        "sha256": "cc0751defe6adce1f3db1c34c0c196585c22551fa8cc34ee71394bffadfafd87"
       },
       "parity/baselines/cli-help-sessions/python/record.json": {
         "bytes": 10631,
-        "sha256": "5b8678a4ed3d6b7e0ef0091c5ba3c5a10b191b6ea28b1671f3d55e19257b3183"
+        "sha256": "afa1115c9c39ec52f984b5381f887794ae09e98f5e052f1e353ee0aba39937f2"
       },
       "parity/baselines/cli-help-skills/python/record.json": {
         "bytes": 10497,
-        "sha256": "9cb2606aecb12750c026291a088d001f4ee5908e69294951bb37eb89b837f700"
+        "sha256": "0f3a2690f1cd6ab58e95d6eac5f8020d46b1013219979959135142cebe998e78"
       },
       "parity/baselines/cli-help-stats/python/record.json": {
         "bytes": 10527,
-        "sha256": "833b67b8d40a4a7a1ca18939e679b29dc09c6471fea8939ebd91d3c3cf18ae71"
+        "sha256": "dc89847a2c4fd8ea5115ba5e390139dd575c3625c9f2f42ed3e1bf42eec492d9"
       },
       "parity/baselines/cli-help-status/python/record.json": {
         "bytes": 10497,
-        "sha256": "da6f132159f077faa65613048b0808d43b132339ec0f27d5d6da31471a0999e0"
+        "sha256": "3c639708bb26a15d3e982df00ffba15f1709447bbb557a77e647e4046ec44838"
       },
       "parity/baselines/cli-help-trace/python/record.json": {
         "bytes": 10554,
-        "sha256": "acd86763b086b22644908ccb98d3fde85d3fbb17eb6a353716822b39bcd1206c"
+        "sha256": "67ca18571f4b37e56c8c1769d0b584d9a8ae4fc7c3a3d79b73cdc6eef73efe59"
       },
       "parity/baselines/cli-help-update/python/record.json": {
         "bytes": 10515,
-        "sha256": "d6003f8e0513c33179d97f82f90a79424ddf81e7e4754c58b27bcfb0fa60d6e5"
+        "sha256": "97687f7866a81b6eda3481601bb6f96f48faa9837f4689ca7a3b52bfc7c3dfad"
       },
       "parity/baselines/cli-help-web/python/record.json": {
         "bytes": 10556,
-        "sha256": "8301809de180d355094a9a10d8b7ab05e00e19148bdd2ff83787117a4f32360f"
+        "sha256": "96d8b6f2d8dbcf17b66c94ffd55ca49257cb7b3e900266e6306ae8908f1df608"
       },
       "parity/baselines/cli-help/python/record.json": {
         "bytes": 10898,
-        "sha256": "3eac3f32ed2a46b7cb5ec36bfbabfc2339909bd7960f1253b011f7123687e8ac"
+        "sha256": "fdbc8408588397d6b04a910a286e2c8533ee77b0044eb57a8e95bbed55ce91b0"
       },
       "parity/baselines/cli-mcp-list/python/record.json": {
         "bytes": 10519,
-        "sha256": "78305be9dbdb4aa7c68ab00cb5d2642595464a8f6d04dc12e09489966f2eb45b"
+        "sha256": "8d7a616e7e5ecbc215661b46f669f5c31191a8192d8ef7b000f6a994587c716a"
       },
       "parity/baselines/cli-mcp-tools-fake/python/record.json": {
         "bytes": 10502,
-        "sha256": "c8a2123004be87cb320aed1e26166e08d1339fbf0c01b18518544c6c5de4511d"
+        "sha256": "89599a695940faa618fb7f738031835f7f474bd6ea2296427b5e4620ebf0a6f7"
       },
       "parity/baselines/cli-missing-command/python/record.json": {
         "bytes": 14287,
-        "sha256": "368342f72c0c8250810457ff9d7a7b486310dfb05bb9e93df9de9d429118e213"
+        "sha256": "11526aeae27a1d8a285f6e208f1b98c8833b7ed71cd8123d0bdc7d7eea8f805f"
       },
       "parity/baselines/cli-provider-invalid/python/record.json": {
         "bytes": 11067,
-        "sha256": "86213638cf0c1532fbb825ea67cc09d4bf6524c043317a6823922fcaa8c204bf"
+        "sha256": "51f0e87e7f084d431df87945a35d81461087eb0183379840f569ec1454a5aa5b"
       },
       "parity/baselines/cli-sessions-export-html/python/record.json": {
         "bytes": 17413,
-        "sha256": "e2416566d38ebe7515c934769ad158b916c0548a1347def11b7a6875f5434c8f"
+        "sha256": "8a2d13906cf602ee9e53b47f2dd48d78facc3ccc2b8009bdeec01fd62c44a7b4"
       },
       "parity/baselines/cli-sessions-list-all/python/record.json": {
         "bytes": 10851,
-        "sha256": "d09a612512f3abd76a71fc6ad6038e7a4671568ee9c2c1a617762a8d52f53f40"
+        "sha256": "1ea464be81d455e829a2bb3036738511a120a5c3c18ebee189f7e193bc6f80d0"
       },
       "parity/baselines/cli-sessions-list-bare/python/record.json": {
         "bytes": 10634,
-        "sha256": "d768b105d4b6e05c48916ee9e6f3d35ded04fdfec4989c4a57d286f1ed2c27ae"
+        "sha256": "8a4179153c74c142407ecde4e35268b381dda929debb1b55a1614f735aac7e62"
       },
       "parity/baselines/cli-sessions-list-limit/python/record.json": {
         "bytes": 10624,
-        "sha256": "fce5a3bc0236e999e250929c6ec7a010c993fd88beb3ea39bc49fa92ae700a32"
+        "sha256": "4735f79f5cf05c5cf1291a3acb0daa03d4aab05bf62378180c96eae3d32446a1"
       },
       "parity/baselines/cli-sessions-list/python/record.json": {
         "bytes": 10515,
-        "sha256": "27df9c53d99c0948b719b7c8d4cb2bd5e5ccae36d95489d03694acc5ecc20734"
+        "sha256": "90fc0b8e047b832408c1395ae2c8d421a30700813da1041c343e600705c3ebfe"
       },
       "parity/baselines/cli-sessions-rm-missing/python/record.json": {
         "bytes": 10552,
-        "sha256": "c64845c3144d3b7123895441fed17f10524db7f014bd4d5c4aa20e03f920e8d5"
+        "sha256": "0d560fcc5e0de67fcc9c605cc3e236e17a0773e81595cedf37868ed23bbb4b41"
       },
       "parity/baselines/cli-sessions-rm-yes/python/record.json": {
         "bytes": 10583,
-        "sha256": "289f971a9f60f11b72d0823370288ff3c819bb7fcb1591fd4abfb9e79ac69118"
+        "sha256": "b5b5b010bca7157b5433d35dce70ce6c345abbf8023f0742b14016a1939e4d8b"
       },
       "parity/baselines/cli-skills-list/python/record.json": {
         "bytes": 10614,
-        "sha256": "1852674c22aa1a51b2d2df693c9c76110d8621d1044a694b6ea8cf8093715908"
+        "sha256": "a99e9f59569c73b244892d6a1475e9a197934284c71e8368a3d1d52cccdc54fa"
       },
       "parity/baselines/cli-status/python/record.json": {
         "bytes": 10586,
-        "sha256": "5aceeca74d5108503283b00a64871aec16edbf18b3bd423c6a99a4d9b23cff18"
+        "sha256": "394f5e3a85cc8e730596538ce66f5b46b57cf0db9528679a8137f16d9d863571"
       },
       "parity/baselines/cli-version/python/record.json": {
         "bytes": 10451,
-        "sha256": "37ae544eaf58146d491affedeca234d8f3987064071f57778c33890799aeebc5"
+        "sha256": "024a583ede641694b9be75a72ac22fc0b0db553d8dd00c32164394ca6c24802e"
       },
       "parity/baselines/cli-web-json/python/record.json": {
         "bytes": 10657,
-        "sha256": "77491af9091c705620e5f33a65eafa81bc9ff0d69e36a001c8b08206b3a07e02"
+        "sha256": "86f005b8501dbc9776eb3a897f98ec87d373ade2af66c003a817605aa84b34c6"
       },
       "parity/baselines/fuzz-cli-00/python/record.json": {
         "bytes": 10168,
-        "sha256": "840e2cf7473a91abed796a8688ea4d4f5198e5db382f2ceb187b77704c26f9a0"
+        "sha256": "e38ec9aac631a887f2c1d0f1e4d2137da69b319c6e6f2c01314788504bbda47d"
       },
       "parity/baselines/fuzz-cli-01/python/record.json": {
         "bytes": 10189,
-        "sha256": "d25a437fcb011ec2c5ee1e35108caecb1e7da30f5f3bfe307e51740873ca0562"
+        "sha256": "c1d0fda8ccfa601f5d93e130a5fc4b45d0752682d0f04fb841829109b76af8ec"
       },
       "parity/baselines/fuzz-cli-02/python/record.json": {
         "bytes": 10186,
-        "sha256": "04e3fa13cc12f93b2ae59464727c31924c892d96f05d3c4023c3d58f6a60b86a"
+        "sha256": "413eef6286e3950dcbe35a869ef0bf240cd51c59c78abb41d0e71496b62612ee"
       },
       "parity/baselines/fuzz-cli-03/python/record.json": {
         "bytes": 10156,
-        "sha256": "e61d87dce1bef5cbf755d89773ca5cb4235a49ca25459517aea44f795f7497e2"
+        "sha256": "81669e8001120345fc890f8683f4140523bbd95c160781fa44b9b77e89fa11ed"
       },
       "parity/baselines/fuzz-cli-04/python/record.json": {
         "bytes": 10159,
-        "sha256": "33116303d4ede24706ce15f51f9423d546c21b8344b8ab5eb310899ed22358b6"
+        "sha256": "694eb16c06494ea3a745e479516eff0de6eddce68800bb5706bfb349e6f30e35"
       },
       "parity/baselines/fuzz-cli-05/python/record.json": {
         "bytes": 10195,
-        "sha256": "ae06b21ff5f33b488d50c3c7866e37eafdf63df66c5abf3cb179c3638ad422fc"
+        "sha256": "419ad774236c4ed4884ff0113a9fae84d68535ce980af7a1a87463c1e3fe364b"
       },
       "parity/baselines/fuzz-cli-06/python/record.json": {
         "bytes": 10164,
-        "sha256": "474ccf8269fa98e73fc25042432099ff38d30629801f3e7c0311ef162db986df"
+        "sha256": "dab3459b82e3501b6329bb4bda9ee4195da70aebdab6a8e0ab2b3fda0fd63d44"
       },
       "parity/baselines/fuzz-cli-07/python/record.json": {
         "bytes": 10139,
-        "sha256": "0feae5b5afa72ac83b4dbc7a86cf638b57b580262452fa9be8f0f0729d8a99f9"
+        "sha256": "6d2ff0f451b6015d13d0fe367e1979a4f33227d990d52a1323bccfa3ce44fd30"
       },
       "parity/baselines/fuzz-cli-08/python/record.json": {
         "bytes": 10197,
-        "sha256": "2417b9331c9835634abed87aa27065ce95b0966542f251f635c5070cfaca444e"
+        "sha256": "195fe9ce18c62b5331d35377345e7ae82247d12d0d95a6879cc9e5e388ad38f6"
       },
       "parity/baselines/fuzz-cli-09/python/record.json": {
         "bytes": 10140,
-        "sha256": "2c1c1c398870488d4c8e9cfda21ddfb5ed1e5e7e6a5cc8eca0045e547dd8a4fc"
+        "sha256": "5c38c9b63c152cde28e256476dbd8b04106dcf6a0582257dd1cb5b748c075c2e"
       },
       "parity/baselines/fuzz-cli-10/python/record.json": {
         "bytes": 10141,
-        "sha256": "c11e995e34ed196a01e73f89a136fd5d6b905b5300ac4518bf8bea109a78411f"
+        "sha256": "3f79b02614bdb7a7146fd8d04a0e8a423296661e2ac87527deefccea9b50e702"
       },
       "parity/baselines/fuzz-cli-11/python/record.json": {
         "bytes": 10138,
-        "sha256": "16f2838689a1457d256cdaefd5812c57dfdcf22b3022b0cf8571adb95c5040e2"
+        "sha256": "029fe821011ea835eba9e80d4cd2d000be79d2e7d6bec0b34eb9fdbed831a5a4"
       },
       "parity/baselines/fuzz-cli-12/python/record.json": {
         "bytes": 10169,
-        "sha256": "b2a8cd8171ceb29a36a8185f671d33936e06b4871264a9fb4cf09df48093cd85"
+        "sha256": "f26c1961bae4c05c3550f50b28a2e4ad58522c5846dc45f5a7ae64559396f95b"
       },
       "parity/baselines/fuzz-cli-13/python/record.json": {
         "bytes": 10196,
-        "sha256": "d611a0af27e389813f5a27bac8ccdb0b8e0600521ba41264f21956fd94a96f2f"
+        "sha256": "c67a0f58cd466b6980b1d33affa39df9f3673c55cb47305433d8c8edc989dcb3"
       },
       "parity/baselines/fuzz-cli-14/python/record.json": {
         "bytes": 10141,
-        "sha256": "c11e995e34ed196a01e73f89a136fd5d6b905b5300ac4518bf8bea109a78411f"
+        "sha256": "3f79b02614bdb7a7146fd8d04a0e8a423296661e2ac87527deefccea9b50e702"
       },
       "parity/baselines/fuzz-cli-15/python/record.json": {
         "bytes": 10136,
-        "sha256": "7bcb37aaaa803f522eda95f34924b7cb8f5001aebc54af0f384260c3b93ffadb"
+        "sha256": "78173c4c8df7492c3a574a9016506fc391ef9a888051e16d8cb7342537f06753"
       },
       "parity/baselines/fuzz-cli-16/python/record.json": {
         "bytes": 10143,
-        "sha256": "4b0b708862a136032609101d816b3395788a286fc71aa6f597e5731010570830"
+        "sha256": "b513241a518e21b56044b0f1aed60b609ecac5e62703fbeb132e1e837d7f77fe"
       },
       "parity/baselines/fuzz-cli-17/python/record.json": {
         "bytes": 10208,
-        "sha256": "f400ab69a3cc8ac2f34d6be27212b5841871e72aa61259aa090907bdc7d2cf9f"
+        "sha256": "8c3c3f63965a01d0d6d9b9e070f55b5e7aa32efc51094bd4b195813742a7e712"
       },
       "parity/baselines/fuzz-cli-18/python/record.json": {
         "bytes": 10172,
-        "sha256": "4ffd56be1a7a954a3771cda0cc4776eea31e55b94d6bec3f671d96882c55ae66"
+        "sha256": "bddf3bd6ab51c13a8c9fc76bda0904441ea96c990f090e2bcec747e441f28728"
       },
       "parity/baselines/fuzz-cli-19/python/record.json": {
         "bytes": 10172,
-        "sha256": "d8bdf5a673959bd2d19e440472b9b67722517fd848d00114714af590dde80d86"
+        "sha256": "f07fcc55953c440cf63bb0288cd979d1e97636b72ffdefa4d8c831754644c0f8"
       },
       "parity/baselines/fuzz-http-00/python/record.json": {
         "bytes": 10235,
-        "sha256": "4a14ef3ff69606c2945d430317b9b9aba1552f546a7a5bb116918ec4129781cb"
+        "sha256": "bad2a466905a91bc974c9a142f23188b500cefac87a70eec1050a285a1d9f223"
       },
       "parity/baselines/fuzz-http-01/python/record.json": {
         "bytes": 10151,
-        "sha256": "b455b5fb3fe56a98c77541cd742cc8de9ac98f4996490252f66e2c8fff79d4ef"
+        "sha256": "930877709f88d386f803e9b6a5dc3e4dc7f6ac4f56957682e34d7e787128bd4d"
       },
       "parity/baselines/fuzz-http-02/python/record.json": {
         "bytes": 10152,
-        "sha256": "277b2be369761182e953e10d35bc404baff27676d1e21015b5410f45682c017a"
+        "sha256": "b3187256de787adc51d94c68f891b25bffd84414d2b7651e723cd71c2446f9e1"
       },
       "parity/baselines/fuzz-http-03/python/record.json": {
         "bytes": 10133,
-        "sha256": "93a66134ada01224134dd3144ef8a5ec787683e3102bc755ddbfb730c8f9d878"
+        "sha256": "a391b72102a6092e03957c7b413f8e8e723f936a363209591f7dea82fed2922f"
       },
       "parity/baselines/fuzz-http-04/python/record.json": {
         "bytes": 10241,
-        "sha256": "84c3d06d38975a31e1b1709453bcff75afa8586d4933c78d74a07a18a02a9e9a"
+        "sha256": "e728778bdb177507fc13f997ea21dac3e5be9bf3d09816e01a77c1e0401f7bd0"
       },
       "parity/baselines/fuzz-http-05/python/record.json": {
         "bytes": 10148,
-        "sha256": "a18216fc14b3ffe6d6995d91f39c30af315b23fefed1996bf0b4d8283775d40c"
+        "sha256": "b676e7bf77529e970bee27f637ffcdb53b13cc81041ef696ff63e1d972bff405"
       },
       "parity/baselines/fuzz-http-06/python/record.json": {
         "bytes": 10151,
-        "sha256": "5ee980627bde17cee9ab8f7b51c1c97f5385b3201790f9e5eee6ee75dc27223c"
+        "sha256": "cd457ed70c41dcc59a94d0941da05f1bbfd2e38c7d45eac895f98c2bb924fcb5"
       },
       "parity/baselines/fuzz-http-07/python/record.json": {
         "bytes": 10143,
-        "sha256": "1d00a132e3b43a6e379e6ba76b9d7c2877c81a674343eb62585f79c057c49d57"
+        "sha256": "e672d1ed7858f09fd71c1350e8bf84e15f8cab287ad8f17bee7135d03ce54eca"
       },
       "parity/baselines/fuzz-http-08/python/record.json": {
         "bytes": 10230,
-        "sha256": "ab0b47620c9a371991dc8d2bc9587d74307c08f1458375ebf5321741bc1274c5"
+        "sha256": "bbe74b5ebaa73c0375a48ea2894cc97f0ec0b20e9d6d3dd4bf71c229560346b4"
       },
       "parity/baselines/fuzz-http-09/python/record.json": {
         "bytes": 10146,
-        "sha256": "e59a332baace0a030ec87e5dd44cb470743407d9489d03a94dca116f4bd592bc"
+        "sha256": "19c9c50ace12e0ed8f5a53b0ff34ec253a8422b73fb8f15d4d3de2ebaabe7c54"
       },
       "parity/baselines/fuzz-http-10/python/record.json": {
         "bytes": 10149,
-        "sha256": "9f72da72abdf705467f37c1f2d27ba539eca5403966d12126df3abc7a2ae9599"
+        "sha256": "4dc8af957867ca4762c2f186a86ae5072137d92793bb8a693a1b54b51c296d1f"
       },
       "parity/baselines/fuzz-http-11/python/record.json": {
         "bytes": 10139,
-        "sha256": "8a36bcccf202cb4fc0d53ce3a06ffe6088e423cb3343a4e1043db82ebce77780"
+        "sha256": "edcd23fc5fa48eac9b1e1821b7f9a682a391d5fcabe06d77942c615b35ccbe26"
       },
       "parity/baselines/fuzz-http-12/python/record.json": {
         "bytes": 10255,
-        "sha256": "fff05e873cfdd57900ac79b9fed1ec11fe0729c7567dc1b585c3b945a259c733"
+        "sha256": "436cdb674b6fb64571c65b69afaea456146cf8636aac25eb8fbf6ddd460188c6"
       },
       "parity/baselines/fuzz-http-13/python/record.json": {
         "bytes": 10151,
-        "sha256": "f7272e97ee6732947f43b411f613cab98d2fe3ae9fad6fa9c1bf5322ac5ed89f"
+        "sha256": "e370cfc983e91e7fd523ecd4c881f89647f8dce95b05083e5c6187c038cb8f55"
       },
       "parity/baselines/fuzz-http-14/python/record.json": {
         "bytes": 10143,
-        "sha256": "c921559a2f7d089491f1a53660f87754ddc47fc286d35d2028999d6867a8a30d"
+        "sha256": "68ff1ea2968da3ef9dbdd6fec0fe2fa44f909c1e07225df35e52d613d35a2746"
       },
       "parity/baselines/fuzz-http-15/python/record.json": {
         "bytes": 10141,
-        "sha256": "ca1b563ac70d84de30adf5a21d3e1aaf179836279569fd5fde6ca7f029393ddd"
+        "sha256": "a69f88a761fc0ed2bc23b9a42bbe1c7779ec5b56a5800843f84b042276333ae2"
       },
       "parity/baselines/fuzz-http-16/python/record.json": {
         "bytes": 10230,
-        "sha256": "c2e6802c0efa5484a856a78e9cb62a88433d67b72f90742d7a14e9b10e93a210"
+        "sha256": "ce6d4d05a1aa6e4cc0cc4dc43c87b30ca8dbf47938c02a15a535ff3b8795b814"
       },
       "parity/baselines/fuzz-http-17/python/record.json": {
         "bytes": 10162,
-        "sha256": "01f286a1347477d9a8149c719f81dd274c3bb42116023dc39608619d1fb101f3"
+        "sha256": "55b5378b1b4f9cf955913fb98272bea02c0247c0889d4482912f221529b33472"
       },
       "parity/baselines/fuzz-http-18/python/record.json": {
         "bytes": 10143,
-        "sha256": "57fb726bad555a2a06ed4e43806ea321b920828e347b2a8c6b004f2a1027ddfd"
+        "sha256": "b9f3242fad820d59b91e0de526e65f0b916340ddbf5aad35c6adba59cf946e4f"
       },
       "parity/baselines/fuzz-http-19/python/record.json": {
         "bytes": 10149,
-        "sha256": "734400b394003c5416ea14c5b0bc62a84eae1e7924c5bbe6509aa9d1178258b0"
+        "sha256": "84154299f37f46016d5211482bbe94511363af6a4166a9c31618a80e3b29de2b"
       },
       "parity/baselines/http-agent-message/python/record.json": {
         "bytes": 11740,
-        "sha256": "a39d14d6535bc09152622323969d5a9b01308ef6248034f589a8aa33873c5f6c"
+        "sha256": "b60c05d79ed0b50d1761d8a5b938b5373a6a1445dbc3df31f3cd1e12f8ad36c2"
       },
       "parity/baselines/http-get-archived/python/record.json": {
         "bytes": 10719,
-        "sha256": "6ca389fcfb273166ad7ac4f3c1f740b7200dfb77ddff4b7843096243368d7f4f"
+        "sha256": "2256c53220eabc96a56899df3da1a4e0c6d6a42bb1f699047e29f6a702e838a8"
       },
       "parity/baselines/http-get-commands/python/record.json": {
         "bytes": 10981,
-        "sha256": "e1aa0e0f811c5eddaef60f294a0ad100bf1ce781c0340dff75703916b7bba322"
+        "sha256": "cd27e2314bd4aa097f8e9fbd73df77456aeb92792d177b8e5c8ed7bdbead1d8b"
       },
       "parity/baselines/http-get-files/python/record.json": {
         "bytes": 10723,
-        "sha256": "77d76edefdbe23d1484a7bb78ec4c9152f54024343bd21b9986f03d0a785a5c0"
+        "sha256": "43eb8ad2b7ee29a43a908fdbdef272e4651a536394b5bce5cd27ab29c29d7396"
       },
       "parity/baselines/http-get-index/python/record.json": {
         "bytes": 10976,
-        "sha256": "90b873f7154e0fe6c808bf929cdce7ca45b0941c6c6bb24fb7427047d5932c6b"
+        "sha256": "e3a685e6a2b4c5a16ec8f6de9841b602dd4dc3161e069cc2b5ad56c0e357509c"
       },
       "parity/baselines/http-get-mcp-tools/python/record.json": {
         "bytes": 10875,
-        "sha256": "0811bf4c909cdb5e9a713da700eec4711256be863a738fc8cd63a9e406bc3232"
+        "sha256": "593b94073def9cbc9236714f76e86edb589261baf01eb3ad479f7825e3d7fcea"
       },
       "parity/baselines/http-get-model-icon/python/record.json": {
         "bytes": 10896,
-        "sha256": "e74acd46463e7f83695602340027294b59d544c253d3b0e3b46dc87278e02370"
+        "sha256": "71a956a26b74df1e2abfb1a146e41bfeab01a61ea796f10946150f9b8ed35a26"
       },
       "parity/baselines/http-get-models/python/record.json": {
         "bytes": 11099,
-        "sha256": "9b24e58ca9df9f97684bb27f737c248d5b23ff36a232da36d9a40f02cb32b7c2"
+        "sha256": "31001c83fbf54979d5acb9d30f999c06500779aad37aef8d87ebbd778f42eb76"
       },
       "parity/baselines/http-get-ping-no-auth/python/record.json": {
         "bytes": 10770,
-        "sha256": "27d5537bea078650beec01b4c726ddfd99501d1753e56985fc89da7a900f5569"
+        "sha256": "d823a6390642dcde9dcd7da04e0c94641ce787974140331b014754736e5a1d99"
       },
       "parity/baselines/http-get-ping/python/record.json": {
         "bytes": 10772,
-        "sha256": "8b59e7a79c6cc4d902829c41718ce4dcfd673f04ad9ef6806f0fbe70321a7a2f"
+        "sha256": "410005ed678b867d7303600e8db7ec8031a6125e3659975a0503d31bb179f743"
       },
       "parity/baselines/http-get-search/python/record.json": {
         "bytes": 10745,
-        "sha256": "5b6d01f3f24ad0e9f8b982d0da2d697e49c0e87c14a202976294ae274d8670d8"
+        "sha256": "23f9f20480988bccc45317b3ea13c7d49597402eb88ddcef70ecc379c53060c6"
       },
       "parity/baselines/http-get-session-changes/python/record.json": {
         "bytes": 10848,
-        "sha256": "6e9d712187eb617a293dbeb20c5cf26b0fcab6a48971a9c30570277a1214c4cb"
+        "sha256": "3b2597e33fdad564da3e518c115ce977895b63f5fad12a8c114db666c363fd2c"
       },
       "parity/baselines/http-get-session-context/python/record.json": {
         "bytes": 11449,
-        "sha256": "f6c047d5172406dfdcd650a236cc64042153c532bb2345ab33262ab3526db61a"
+        "sha256": "d1284c3ffa7c2210597c812d40e333f824804735864e4e7116742c2ebdc5936f"
       },
       "parity/baselines/http-get-session-file-info-html/python/record.json": {
         "bytes": 10973,
-        "sha256": "f7039c7540b7f09c61ea0b93b8c63ef9e9af8534ed8a712793d3eff8ad8fbc93"
+        "sha256": "c9d9c9a5d3ac5667f6c679b67ee6bdb6e922971c517ab2a2aa92371b738ab34a"
       },
       "parity/baselines/http-get-session-file-info/python/record.json": {
         "bytes": 10981,
-        "sha256": "6dcf646a46848f7b8871a2c1688c94514fd4db32f3212aa33bdcda736d59079d"
+        "sha256": "3d2a9663d0c2fa2c08d1eb7f0e37044ca7ed57cef1c8b42bfbf0fe179cbf2b27"
       },
       "parity/baselines/http-get-session-file-preview-html/python/record.json": {
         "bytes": 11260,
-        "sha256": "3279d5aa166403bc363735cb11363d15c10a906554f34e46a4416e7a64219b9c"
+        "sha256": "6fcac1b0d53540e2dcd550646747325c518a89bd96fd270f0aa03397785e5e13"
       },
       "parity/baselines/http-get-session-image/python/record.json": {
         "bytes": 10805,
-        "sha256": "2590ebf604270e263d9b4afa522c804e1f4d29de3071ee26d895c54550fdc63d"
+        "sha256": "71f27cb1118a43c91722c7f39fd288059d12066be9038bf78b86a5ea93018a63"
       },
       "parity/baselines/http-get-session-models/python/record.json": {
         "bytes": 10838,
-        "sha256": "8da49fecb0d741e61e21bba239197edb8d1241f7b84962ecd4ab2c34972603e5"
+        "sha256": "8977f25438517aa6b63e697e610911deb302741d8a350146ce65e7b3de82fcf9"
       },
       "parity/baselines/http-get-session-rewind-preview/python/record.json": {
         "bytes": 10828,
-        "sha256": "50f2bcb40464de2158f7418693898af24a4d9a31a01baf6a493c703646caf893"
+        "sha256": "15ab1619b20523d9c6f64c0de21514354cc52ef5aabce90fcb75f8b785f97d59"
       },
       "parity/baselines/http-get-session/python/record.json": {
         "bytes": 12526,
-        "sha256": "e606933b2c7ef2995345f36a26f0755b5d7e7121bd4a44dbd5f628f5ebd13f03"
+        "sha256": "d4592cc4ba04ce907c0695c98a76b59fc1b8d4c3c2a9802f2dc49d3db1b16900"
       },
       "parity/baselines/http-get-settings/python/record.json": {
         "bytes": 18075,
-        "sha256": "d84c21d3cbce2fca27ac0f6368e5ae2d6e3720486eb3bdb05af3d31232957afb"
+        "sha256": "93c0aacc1428d6370e908fc66e93f9922941004d29339ec6f069a388d1ec3ec2"
       },
       "parity/baselines/http-get-state/python/record.json": {
         "bytes": 11740,
-        "sha256": "ed8017ab6333d39becb91bee82d5d75431bb959e4611fc8daad64435042321f3"
+        "sha256": "95bd9e2065303897bdcc3bb6e4d2282c1e73e7571fc0c0386fbc9a2e365ffb91"
       },
       "parity/baselines/http-get-workbench-bootstrap/python/record.json": {
         "bytes": 10738,
-        "sha256": "26cea893be8ec226e8a13d48f69f583b4c619bd5bab26b22f108b83124e4465d"
+        "sha256": "2095c57c6d36ced8351d33b6a6130e8917967c6ea375319009417fd77919bc3b"
       },
       "parity/baselines/http-get-workbench-health/python/record.json": {
         "bytes": 10997,
-        "sha256": "417dd616c8fb33ad3601d6aec845ef1c8ab6f0274db479a0440839432a8d5cab"
+        "sha256": "918ffbf29052c47e28d833ca0c66e2ae2e00059c1b6be19b77b8770add2d793b"
       },
       "parity/baselines/http-get-workbench-limits/python/record.json": {
         "bytes": 10790,
-        "sha256": "837151199f879bd24e9ded71d86c8fbe375d9647addeec8b4bb0d4d0047cdf18"
+        "sha256": "9594d361a0997cd5dd0714cf17b6734be51354f89c57caa1787a536133cc63d8"
       },
       "parity/baselines/http-get-workbench-model-metadata/python/record.json": {
         "bytes": 10938,
-        "sha256": "845008a4aee0e5f0fc1ce2199a8b9916b1d361d8d6af7368b0d714b303b6278c"
+        "sha256": "5d7490db5dc0f4dcfd5c60fc9e271b57243e257f6ba70e02cfd739a844956d02"
       },
       "parity/baselines/http-get-workbench-state/python/record.json": {
         "bytes": 10698,
-        "sha256": "796557f4adf3da75d104aeae97d4b1879ba738614420c52e5101f075312c6634"
+        "sha256": "89f5aebcc8c9b9f99ea983257d07e5d1f6b9482a46756c76e7e3ddd526cfaf84"
       },
       "parity/baselines/http-post-login/python/record.json": {
         "bytes": 18062,
-        "sha256": "2bfe8de3262f4d9824f89193f6f9182cb49d2c55e34237abccc49ccb8d9ed454"
+        "sha256": "2a54807a5e85953c7baef0646d840d5f7dd1227f78c66f11380ee0fb1d78a008"
       },
       "parity/baselines/http-post-logout/python/record.json": {
         "bytes": 18057,
-        "sha256": "f3e0f7ee96c9c9e42fa70086389263c5de2a50b19bff5a9f14eaca35b5f4ccbb"
+        "sha256": "740ce2c7221bc50486181f22e7e3dcbdee70ab6715eb18750089ed358030cf2c"
       },
       "parity/baselines/http-post-model-icons/python/record.json": {
         "bytes": 10746,
-        "sha256": "0a98b0f65f9c5501dcf7937b454dd5d4f20cb9acc3842afad1672f35397980ce"
+        "sha256": "4fe6f80294e8aa9c97a61a673f47705238d2b4411b0977cff0080a5b2eeee331"
       },
       "parity/baselines/http-post-provider/python/record.json": {
         "bytes": 18068,
-        "sha256": "aac9a0affec5d1f0aa9277298b7c9886653d51c14812b77eb4374042343fb311"
+        "sha256": "1b87e2fff236c4e792b650f25becb2693ee31fcea9c0b9b0ebe215a9c223853b"
       },
       "parity/baselines/http-post-session-config/python/record.json": {
         "bytes": 12069,
-        "sha256": "6448c8e3a9300e5e236d7edbe5431bef68b90d4b7a4089a90e22ae3b77a20615"
+        "sha256": "8fbcaef75a7145fd9e3c738589e93ee3181e7da481e4373c62c8a391ee9759e5"
       },
       "parity/baselines/http-post-session-flag/python/record.json": {
         "bytes": 12067,
-        "sha256": "2653620c26679e28a3ed8be3f4a8ee9a4fc2a25813a4c607cb0a59b648f4bcd4"
+        "sha256": "0f5e63e304f75706ff38cf9c5496d1168168400e3a9e5f1a3105a0add787a8dd"
       },
       "parity/baselines/http-post-session-interrupt/python/record.json": {
         "bytes": 10733,
-        "sha256": "c5899a6a3fd10b15eebacae974b74adebc703c52212afcecee30b7d388f1a44d"
+        "sha256": "1bb66d34dc53fdad23425fe99f520acb6e5ef0d6d7e700d778f06187a3ea24cd"
       },
       "parity/baselines/http-post-session-title/python/record.json": {
         "bytes": 12067,
-        "sha256": "1390d018df39e42bcc871cb2a257ec585c09d0effc032e98122897b5d7ce1b53"
+        "sha256": "906a12b4c4679009c45c4630a1929f665752df76f624fe75ef258bb174bc178c"
       },
       "parity/baselines/http-post-session-unknown/python/record.json": {
         "bytes": 10776,
-        "sha256": "959a63f187914555fe2effaaa3b7083968cfba80086dfabc73d8314ebaa7995d"
+        "sha256": "28c2df1e59d6067c633916d019ed1b841f4fb894bb8afce3d9427ec8bb19cb14"
       },
       "parity/baselines/http-post-settings/python/record.json": {
         "bytes": 10804,
-        "sha256": "28362c480a1da9a24b2cc2b995c8a9eac2eb16f25eff373fd47b7f787ff685ec"
+        "sha256": "0acef23d79a4f21a8520d41dedf85b202ee86ac5ee38cdeec5689a886b1ef17a"
       },
       "parity/baselines/http-sse-heartbeat/python/record.json": {
         "bytes": 10299,
-        "sha256": "2969191303ca38fc4d11a2ea26fc70708bfd3dd1c189c675b94e139e9cd072f9"
+        "sha256": "d73b145c5075aafdeb70524b5f29416071717ab147683b3b3a5e89adb71133f0"
       },
       "parity/baselines/http-sse-hello/python/record.json": {
         "bytes": 10267,
-        "sha256": "12279542d8fad665c0e7207c882581abd1bb611d61f168a6a346d74e551e4eda"
+        "sha256": "5dbea187ed55b277794a93b68d9febc5deee90ad78fd29aaa002d705a481fac4"
       },
       "parity/baselines/http-sse-last-event-id/python/record.json": {
         "bytes": 10275,
-        "sha256": "d3e91e479ca7fa0b75152f014c8738ee4ff165d9de52337c925978c54f560362"
+        "sha256": "3399f14d068831990f8fcf1d58813757d59930e71fa34a6921f177f3e940b367"
       },
       "parity/baselines/session-py2rs-basic/python/record.json": {
         "bytes": 13551,
-        "sha256": "df7c10fdd9924714dd30fcdc3632a21d4ca42e1aba9bfce416699445fc3ffb53"
+        "sha256": "fa0756beb1e446f8f9fa1309c23e367b5aed38b87971482d062fec93b2c4815d"
       },
       "parity/baselines/session-py2rs-cjk/python/record.json": {
         "bytes": 13564,
-        "sha256": "013b0b5f1a879ba3ac700c171d5a4a3d1176f9632860e3659bd8491e0aaea4e7"
+        "sha256": "575f0e99078bf340912909bd6d135310e590df065259392d488ee4d817b5c22d"
       },
       "parity/baselines/session-py2rs-crash/python/record.json": {
         "bytes": 14052,
-        "sha256": "98db1d322b2d53b7726bf909faf7559af01a37b9d6b70c37942c87dac92f8b0b"
+        "sha256": "91a220335d12ba313924ea590eb6070841351df93be5a0f0f81538ff521a7f3c"
       },
       "parity/baselines/session-py2rs-edit/python/record.json": {
         "bytes": 13630,
-        "sha256": "0d1046370962dc09d401177e918678bdd6072a4e05b7da1680ba0b69afa7a9f1"
+        "sha256": "5c7feba44b633ffff7f8ebf76194bd68c6565873a84a5a1147950cd256a74d36"
       },
       "parity/baselines/session-rs2py-basic/rust/record.json": {
         "bytes": 13533,
-        "sha256": "bfb76d764cc3203d89c23542bfb3918f7e8b983d2d99550b0bc33e99e9db7f7d"
+        "sha256": "92b299ad3014d27867734cb6057e2e63a0a1d910dfbb28967b3b4fd95d0df1f8"
       },
       "parity/cases/cli.json": {
         "bytes": 6927,
-        "sha256": "f2bafb223123a5ff4dd2685c508af96c1b5e5741fcae9e25408d7047e618d20e"
+        "sha256": "f71f0ba41e27d1b9cdeaed2d808989e6cf6f3d1cbb6b7a99b2dc7db062c5873e"
       },
       "parity/cases/fuzz.json": {
         "bytes": 193,
-        "sha256": "6945ad9d18e3eb5ceaffd8eeb59bdafccfcd62cacb1a63c1866ac80cf9e0446f"
+        "sha256": "df9fe7db45184121e7989415a7f57a30cd95a4d195340a91ac0eef4590f2e496"
       },
       "parity/cases/http.json": {
         "bytes": 7068,
-        "sha256": "224a4190438b0cb5872932601ec5dd8d3bcc659661994deaa0a1ee6130994bb5"
+        "sha256": "0575377468595ab4526b2664dbf40d93e40b6b7d3e0815fa062bc33fde66d8bf"
       },
       "parity/cases/session.json": {
         "bytes": 1495,
-        "sha256": "6a2142fcf754460b188aa5afbc5da866448a8966e5208ccf55736c202bd252ed"
+        "sha256": "661e96629a199d00e8d3afef50b934830335a6b32491d65b57e04a8b2f5ad230"
       },
       "parity/guard/corpus_cases.json": {
         "bytes": 12650,
         "sha256": "5bd6c901e55061d8e09c1a4aa9d78343c46f4174ac69f74a50e9fade269f164f"
       },
       "parity/reports/README.md": {
-        "bytes": 10682,
-        "sha256": "0c7c760f7f67c45b9a93cc8bfffea892260bffe729f3159fde7702df2f134a3b"
+        "bytes": 10632,
+        "sha256": "44e40b62a785c70e201a5e382cc65f30e8a36c561e0daa5fdd50cf5a14fe422f"
       },
       "parity/reports/parity-0.1.3-2026-12-08.json": {
         "bytes": 34422,
@@ -820,8 +828,8 @@
         "sha256": "a45b9087da8c81decac5f4e25acc0079140a16553cab201a9deff3aa3f7e29fa"
       },
       "parity/reports/parity-0.2.2-2026-12-30.json": {
-        "bytes": 35637,
-        "sha256": "2f7bd881266e4e874175c3092b38365433a80a3c8004ec25f8ff09b2ade6663c"
+        "bytes": 36143,
+        "sha256": "274dae684da2f8abf4126d677fffdb91ba59494bacde62797166e300d8b0f18a"
       },
       "tests/fixtures/GENERATORS.json": {
         "bytes": 489,

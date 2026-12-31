@@ -6,15 +6,20 @@ on:
   workflow_dispatch:
     inputs:
       max_regression_pct:
-        description: "Fail when a measured p50 grows more than this percentage"
+        description: "Fail when a measured p50 grows more than this percentage AND the case's absolute allowance"
         required: false
-        default: "25"
+        default: "15"
         type: string
       baseline_run_id:
         description: "Optional successful perf run ID to download as the baseline (default: latest on this branch)"
         required: false
         default: ""
         type: string
+      bootstrap:
+        description: "Explicitly accept a missing/unusable baseline and record this run as a marked bootstrap"
+        required: false
+        default: false
+        type: boolean
 
 permissions:
   contents: read
@@ -22,10 +27,22 @@ permissions:
 
 jobs:
   perf:
-    # Scheduled/manual only: release profiling is evidence, not a pull-request blocker. The first green run on a branch
-    # bootstraps the baseline; later runs download the newest successful `perf-result` artifact and compare p50 values.
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
+    # Scheduled/manual only: release profiling is evidence, not a pull-request blocker. The gate is fail-closed
+    # (R7-10): a missing or undownloadable baseline fails the run unless `bootstrap` was dispatched explicitly; a
+    # bootstrap run is marked in the JSON record (`bootstrap: true`) and in the step summary. The ubuntu and
+    # windows jobs each compare only against a baseline artifact from the same runner class (same artifact name).
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            artifact: perf-result-ubuntu
+            bin: target/release/freehand-rs
+          - os: windows-latest
+            artifact: perf-result-windows
+            bin: target/release/freehand-rs.exe
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
@@ -36,32 +53,44 @@ jobs:
           node-version: "24"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
-      - name: download previous baseline
+      - name: download previous baseline (fail-closed)
         id: baseline
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
           REQUESTED_RUN_ID: ${{ inputs.baseline_run_id }}
+          BOOTSTRAP: ${{ inputs.bootstrap || 'false' }}
+          ARTIFACT_NAME: ${{ matrix.artifact }}
         run: |
           set -euo pipefail
           mkdir -p benchmarks/baseline
+          path=""
           run_id="${REQUESTED_RUN_ID:-}"
           if [ -z "$run_id" ]; then
             run_id=$(gh run list --workflow perf.yml --status success --branch "$GITHUB_REF_NAME" \
               --limit 20 --json databaseId --jq '.[0].databaseId // empty' 2>/dev/null || true)
           fi
-          path=""
           if [ -n "$run_id" ] && [ "$run_id" != "$GITHUB_RUN_ID" ]; then
-            if gh run download "$run_id" --name perf-result --dir benchmarks/baseline; then
+            if gh run download "$run_id" --name "$ARTIFACT_NAME" --dir benchmarks/baseline; then
               path=$(find benchmarks/baseline -type f -name '*.json' -print -quit)
+              if [ -z "$path" ]; then
+                echo "::error::artifact $ARTIFACT_NAME from run $run_id contained no JSON record"
+                rm -rf benchmarks/baseline && mkdir -p benchmarks/baseline
+              fi
+            elif [ "$BOOTSTRAP" = "true" ]; then
+              echo "::warning::baseline artifact $ARTIFACT_NAME from run $run_id was not downloadable; --bootstrap was requested"
+              rm -rf benchmarks/baseline && mkdir -p benchmarks/baseline
             else
-              echo "::warning::baseline artifact from run $run_id was not downloadable; bootstrapping a new baseline"
-              rm -rf benchmarks/baseline
-              mkdir -p benchmarks/baseline
+              echo "::error::baseline artifact $ARTIFACT_NAME from run $run_id was not downloadable; re-dispatch with bootstrap=true to record a new baseline"
+              exit 1
             fi
           fi
+          if [ -z "$path" ] && [ "$BOOTSTRAP" != "true" ]; then
+            echo "::error::no usable baseline artifact ($ARTIFACT_NAME) on branch $GITHUB_REF_NAME; re-dispatch with bootstrap=true to record a new baseline explicitly"
+            exit 1
+          fi
           echo "path=$path" >> "$GITHUB_OUTPUT"
-          if [ -n "$path" ]; then echo "baseline: run $run_id -> $path"; else echo "baseline: none (this run bootstraps it)"; fi
+          if [ -n "$path" ]; then echo "baseline: run $run_id -> $path"; else echo "baseline: none (explicit bootstrap)"; fi
 
       - name: build release runtime
         run: cargo build --release --locked -p freehand-extras --bin freehand-rs
@@ -69,28 +98,37 @@ jobs:
       - name: run offline performance suite
         shell: bash
         env:
-          MAX_REGRESSION_PCT: ${{ inputs.max_regression_pct || '25' }}
-          BASELINE_PATH: ${{ steps.baseline.outputs.path }}
+          MAX_REGRESSION_PCT: ${{ inputs.max_regression_pct || '15' }}
+          BOOTSTRAP: ${{ inputs.bootstrap || 'false' }}
         run: |
           set -euo pipefail
+          baseline_path="${{ steps.baseline.outputs.path }}"
           args=(
-            --bin target/release/freehand-rs
+            --bin "${{ matrix.bin }}"
             --samples 5
             --warmup 2
             --messages 2000
             --label "GitHub Actions ${RUNNER_OS}/${RUNNER_ARCH} ${GITHUB_SHA:0:12}"
+            --max-regression-pct "$MAX_REGRESSION_PCT"
             --json benchmarks/results/perf.json
           )
-          if [ -n "$BASELINE_PATH" ]; then
-            args+=(--baseline "$BASELINE_PATH" --max-regression-pct "$MAX_REGRESSION_PCT")
+          if [ -n "$baseline_path" ]; then
+            args+=(--baseline "$baseline_path")
+          else
+            args+=(--baseline benchmarks/baseline/perf.json --bootstrap)
           fi
           node tools/perf/perf-suite.mjs "${args[@]}"
+          {
+            echo "### Performance (${RUNNER_OS}/${RUNNER_ARCH})"
+            echo "- max regression: ${MAX_REGRESSION_PCT}% + absolute allowance"
+            echo "- baseline: ${baseline_path:-none (bootstrap)}"
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: upload performance record
         if: always()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
-          name: perf-result
+          name: ${{ matrix.artifact }}
           path: benchmarks/results/perf.json
           if-no-files-found: ignore
           retention-days: 90

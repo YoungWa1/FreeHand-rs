@@ -52,6 +52,12 @@ jobs:
       - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.100.1"
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+      - name: gate runtime dependencies (Node + jsdom)
+        # R7-04: P0-FE-02 front-end checks inside the acceptance gate run against tools/web-tests/node_modules/jsdom.
+        run: npm ci --prefix tools/web-tests
       - name: repository static checks
         run: cargo test -p freehand-gates --test gates repository_static_checks_pass
       - name: build the CLI
@@ -83,6 +89,24 @@ jobs:
       - name: front-end logic tests
         # Every front-end test file (F67), not only i18n.
         run: node --test tools/web-tests/*.test.mjs
+      - name: perf gate self tests
+        # R7-10: the fail-closed baseline/threshold/environment logic of tools/perf/perf-suite.mjs.
+        run: node --test tools/perf/perf-suite.test.mjs
+  tools:
+    # R7-06: the release script's mock GitHub flow (tools/release-tests) and the perf gate self tests need pwsh,
+    # which the Windows runner ships. No real GitHub, no real code-signing certificate and no external network.
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: tools/web-tests/package-lock.json
+      - name: perf gate self tests
+        run: node --test tools/perf/perf-suite.test.mjs
+      - name: release script tests (mock GitHub + fake signtool)
+        run: node --test "tools/release-tests/*.test.mjs"
   windows:
     # The product is a Windows app, and the Windows-only paths (paths::normalize_cwd, process trees, taskkill) can
     # regress while Linux stays green (F67).
@@ -112,12 +136,37 @@ jobs:
         with:
           toolchain: "1.100.1"
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            tools/web-tests/package-lock.json
       - name: build CLI and unified runtime
         run: |
           cargo build -p freehand-cli
           cargo build -p freehand-extras --bin freehand-rs
+      - name: acceptance gate dependencies (Node + jsdom + desktop/dist)
+        # R7-04: P0-FE-02 needs tools/web-tests/node_modules/jsdom, and P0-PK-02/03/04 need the compiled
+        # desktop/dist/*.js shell scripts. Both stay environment-gated in the acceptance runner.
+        run: |
+          npm ci --prefix tools/web-tests
+          npm ci --prefix desktop
+          npm run build --prefix desktop
       - name: acceptance gate on Windows
-        run: cargo test -p freehand-gates --test gates acceptance_gate_passes
+        shell: bash
+        env:
+          FREEHAND_REQUIRE_DEPS: "1"
+        run: |
+          set -o pipefail
+          cargo test -p freehand-gates --test gates acceptance_gate_passes -- --nocapture 2>&1 | tee acceptance-windows.log
+          {
+            echo "### Acceptance gate (Windows)"
+            echo '```'
+            grep -E "criteria_count|auto-pass|auto_pass|manual|static|runtime|verdict|acceptance" acceptance-windows.log | tail -n 30 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
       - name: unified runtime smoke
         run: cargo test -p freehand-extras --test unified_runtime
       - name: required Windows process-tree test
@@ -208,6 +257,45 @@ jobs:
         run: npm test
       - name: build unpacked Electron app
         run: npx electron-builder --win dir --x64
+
+  release-preflight:
+    # R7-06: Windows pre-release gate on tags/dispatch. A release is still cut manually with tools/release.ps1 (which
+    # enforces the same quality gate and refuses -SkipTests/-SkipBuild without -AllowSkipGate -Reason), but this job
+    # gives it green evidence on a Windows runner before the tag is released.
+    if: ${{ github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
+        with:
+          toolchain: "1.100.1"
+          components: rustfmt, clippy
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: "24"
+          cache: npm
+          cache-dependency-path: |
+            desktop/package-lock.json
+            tools/web-tests/package-lock.json
+      - name: format + clippy
+        run: |
+          cargo fmt --all --check
+          cargo clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks
+      - name: gates (static + acceptance + parity)
+        run: |
+          cargo test -p freehand-gates --test gates repository_static_checks_pass
+          cargo test -p freehand-gates --test gates acceptance_gate_passes
+          cargo test -p freehand-gates --test gates parity_guard_passes
+      - name: release.ps1 dry run (version consistency + signing plan)
+        shell: pwsh
+        run: |
+          $version = (Get-Content -LiteralPath desktop\package.json -Raw | ConvertFrom-Json).freehandProductVersion
+          if (-not $version) { throw 'desktop/package.json has no freehandProductVersion' }
+          pwsh -NoProfile -File tools\release.ps1 -Version $version -DryRun
+      - name: release script tests (mock GitHub + fake signtool)
+        run: node --test "tools/release-tests/*.test.mjs"
 
   windows-package:
     # Full Electron + NSIS packaging is intentionally opt-in: it needs NSIS on the runner and exercises the configured

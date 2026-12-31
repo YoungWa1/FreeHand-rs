@@ -125,7 +125,7 @@ pub fn has_unrevealed_secrets(document: &Value) -> bool {
 /// envelope even if this later process was not started with `FREEHAND_ENCRYPT_AUTH=1`; otherwise a refresh/unrelated
 /// save would silently downgrade the file to plaintext.
 pub fn file_has_sealed_values(path: &std::path::Path) -> bool {
-    std::fs::read_to_string(path)
+    crate::fsutil::read_text(path)
         .map(|text| text.contains(DPAPI_PREFIX))
         .unwrap_or(false)
 }
@@ -137,7 +137,7 @@ pub fn protect_for_save(document: &mut Value, existing: Option<&std::path::Path>
     // F1: only a missing file counts as "not sealed". Any other read error (permissions, transient IO) must
     // refuse the save rather than risk rewriting an already sealed file as plaintext.
     let already_sealed = match existing {
-        Some(path) => match std::fs::read_to_string(path) {
+        Some(path) => match crate::fsutil::read_text(path) {
             Ok(text) => text.contains(DPAPI_PREFIX),
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
             Err(error) => {

@@ -136,21 +136,7 @@ pub fn read_document(auth_json: &Path) -> Result<Value, Error> {
     Ok(data)
 }
 
-/// The temporary name for one writer (`auth.Store._write_private`, 0.2.1): pid plus a thread-specific tag.
-fn save_temporary_path(auth_json: &Path) -> PathBuf {
-    static NEXT_THREAD: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-    thread_local! {
-        static THREAD_TAG: u64 = NEXT_THREAD.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-    }
-    let name = auth_json
-        .file_name()
-        .map(|name| name.to_string_lossy().into_owned())
-        .unwrap_or_else(|| "auth.json".to_string());
-    let thread = THREAD_TAG.with(|tag| *tag);
-    auth_json.with_file_name(format!(".{name}.{}.{thread}.tmp", std::process::id()))
-}
-
-/// `Store.save`: Python's `indent=1` bytes through a sibling temporary file.
+/// `Store.save`: Python's `indent=1` bytes through the shared private atomic writer.
 fn save_document(auth_json: &Path, data: &Value) -> Result<(), Error> {
     if let Some(parent) = auth_json.parent() {
         std::fs::create_dir_all(parent)
@@ -162,29 +148,13 @@ fn save_document(auth_json: &Path, data: &Value) -> Result<(), Error> {
             let _ = std::fs::set_permissions(parent, std::fs::Permissions::from_mode(0o700));
         }
     }
-    // R3: seal the credential fields on save only when `FREEHAND_ENCRYPT_AUTH=1`; the default keeps the
-    // upstream plain byte contract (`docs/18` L-79). Reading always accepts sealed values.
+    // Credential fields are sealed by `secrets::protect_for_save` according to the platform/protection rules;
+    // the JSON byte contract stays `indent=1`, ASCII-escaped. Reading always accepts sealed values.
     let mut stored = data.clone();
     freehand_core::secrets::protect_for_save(&mut stored, Some(auth_json)).map_err(Error::Auth)?;
     let text = freehand_core::jsonpy::dumps_indent_ascii(&stored);
-    let temp = save_temporary_path(auth_json);
-    let mut file = std::fs::File::create(&temp)
-        .map_err(|error| Error::Auth(format!("{} cannot be written ({error}).", temp.display())))?;
-    use std::io::Write;
-    file.write_all(text.as_bytes())
-        .map_err(|error| Error::Auth(format!("{} cannot be written ({error}).", temp.display())))?;
-    // `os.fsync` after the write: a token that is reported as saved must survive a power cut.
-    let _ = file.sync_all();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = file.set_permissions(std::fs::Permissions::from_mode(0o600));
-    }
-    drop(file);
-    std::fs::rename(&temp, auth_json).map_err(|error| {
-        let _ = std::fs::remove_file(&temp);
-        Error::Auth(format!("{} cannot be replaced ({error}).", auth_json.display()))
-    })?;
+    freehand_core::fsutil::write_private_atomic(auth_json, text.as_bytes())
+        .map_err(|error| Error::Auth(format!("{} cannot be replaced ({error}).", auth_json.display())))?;
     Ok(())
 }
 
@@ -456,19 +426,28 @@ mod tests {
     }
 
     #[test]
-    fn concurrent_writers_get_thread_specific_temporary_names() {
-        let path = std::path::PathBuf::from("home").join("auth.json");
-        let main = save_temporary_path(&path);
-        let child_path = path.clone();
-        let child = std::thread::spawn(move || save_temporary_path(&child_path))
-            .join()
-            .expect("worker finishes");
-        assert_ne!(main, child);
-        let prefix = format!(".auth.json.{}.", std::process::id());
-        assert!(main.file_name().unwrap().to_string_lossy().starts_with(&prefix));
-        assert!(child.file_name().unwrap().to_string_lossy().starts_with(&prefix));
-        assert!(main.file_name().unwrap().to_string_lossy().ends_with(".tmp"));
-        assert!(child.file_name().unwrap().to_string_lossy().ends_with(".tmp"));
+    fn concurrent_saves_leave_one_valid_document_and_no_temporary() {
+        let path = scratch("concurrent-save");
+        let first = serde_json::json!({"active": "a", "accounts": {}, "api_keys": {}});
+        let second = serde_json::json!({"active": "b", "accounts": {}, "api_keys": {}});
+        let mut threads = Vec::new();
+        for value in [first.clone(), second.clone(), first, second] {
+            let target = path.clone();
+            threads.push(std::thread::spawn(move || save_document(&target, &value)));
+        }
+        for thread in threads {
+            thread.join().expect("worker finishes").expect("save succeeds");
+        }
+        let text = std::fs::read_to_string(&path).unwrap();
+        let parsed: Value = serde_json::from_str(&text).expect("one complete JSON document");
+        assert!(matches!(parsed["active"].as_str(), Some("a" | "b")));
+        let leftovers: Vec<_> = std::fs::read_dir(path.parent().unwrap())
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().to_string_lossy().into_owned())
+            .filter(|name| name.ends_with(".tmp"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
     }
 
     fn write_login(path: &Path, expires_at: f64, plan: bool) {

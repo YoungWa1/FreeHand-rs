@@ -37,7 +37,7 @@ pub(crate) fn endpoint_key<H: PostHost + ?Sized>(host: &H, params: &Params) -> R
 
 pub(crate) fn auth_file(home: &Path) -> Result<Map<String, Value>, ActionError> {
     let path = home.join("auth.json");
-    let mut value = match std::fs::read_to_string(&path) {
+    let mut value = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => serde_json::from_str::<Value>(&text)
             .map_err(|error| ActionError::unexpected(format!("{}: {error}", path.display())))?,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => Value::Object(Map::new()),

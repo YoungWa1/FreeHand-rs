@@ -11,7 +11,7 @@ pub fn read_settings(path: Option<&Path>) -> Result<Map<String, Value>, RouteErr
     let Some(path) = path else {
         return Ok(Map::new());
     };
-    let text = match fs::read_to_string(path) {
+    let text = match freehand_core::fsutil::read_text(path) {
         Ok(text) => text,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Map::new()),
         Err(error) => {

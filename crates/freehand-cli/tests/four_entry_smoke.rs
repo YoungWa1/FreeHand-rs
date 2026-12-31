@@ -1018,20 +1018,32 @@ fn entry_desktop_window_opens_and_the_backend_outlives_it() {
             "P0-SH-02: the page loads this exact backend build"
         );
 
-        // P0-SH-03: closing the window does not kill the backend.
+        // P0-SH-03: closing the window does not kill the backend. Since 0.2.2 Windows closes to the tray
+        // (Ctrl+Q / tray menu quits completely), so the window disappears while the shell and backend stay alive.
         let closed = powershell(&format!(
             "(Get-Process -Id {pid} -ErrorAction SilentlyContinue).CloseMainWindow()"
         ))
         .map(|(_, text)| text.eq_ignore_ascii_case("true"))
         .unwrap_or(false);
         assert!(closed, "P0-SH-03: the shell's own window accepted the close request");
-        let gone_deadline = Instant::now() + Duration::from_secs(30);
-        while _guard.0.try_wait().map_or(true, |status| status.is_none()) && Instant::now() < gone_deadline {
+        let hidden_deadline = Instant::now() + Duration::from_secs(15);
+        let mut window_hidden = false;
+        while Instant::now() < hidden_deadline {
+            let title = powershell(&format!(
+                "(Get-Process -Id {pid} -ErrorAction SilentlyContinue).MainWindowTitle"
+            ))
+            .map(|(_, text)| text)
+            .unwrap_or_default();
+            if title.trim().is_empty() {
+                window_hidden = true;
+                break;
+            }
             std::thread::sleep(Duration::from_millis(200));
         }
+        assert!(window_hidden, "P0-SH-03: the window left the desktop after close");
         assert!(
-            _guard.0.try_wait().is_ok_and(|status| status.is_some()),
-            "P0-SH-03: the shell exited after its window closed"
+            _guard.0.try_wait().is_ok_and(|status| status.is_none()),
+            "P0-SH-03: the shell stays in the tray instead of exiting (0.2.2 close-to-tray)"
         );
         let after = wait_for_ping(&url);
         assert_eq!(

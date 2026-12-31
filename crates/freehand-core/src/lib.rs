@@ -50,7 +50,7 @@ pub const PRODUCT_VERSION: &str = "0.2.2";
 /// The release version of this build: `PRODUCT_VERSION` plus the port's own build number (currently the upstream
 /// release itself, `0.2.2`). It is what `freehand-rs --version`, the About panel and "Check for Updates" compare.
 /// `desktop/scripts/package-exe.ps1 -ProductVersion` rewrites this line for every package.
-pub const APP_VERSION: &str = "0.2.2";
+pub const APP_VERSION: &str = "0.2.2.1";
 
 /// Map a 32-bit status (an internal code or a relayed child-process code such as `freehand update`'s installer)
 /// onto the 8-bit process exit code without letting an out-of-range value truncate to zero and look like success:

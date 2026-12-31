@@ -262,7 +262,7 @@ pub(crate) fn ts_f64(value: &Value) -> Option<f64> {
 /// same fields the footer's `footer_parts`/`context_share` read. `None` for a session with no conversation yet, which
 /// is what `start_over` on a fresh session shows (the welcome alone).
 pub(crate) fn resumed_notice(dir: &Path) -> Option<String> {
-    let meta: Value = std::fs::read_to_string(paths::meta_json(dir))
+    let meta: Value = freehand_core::fsutil::read_text(paths::meta_json(dir))
         .ok()
         .and_then(|text| serde_json::from_str(&text).ok())?;
     let cfg = freehand_core::config::Config::load(dir).0.to_value();
@@ -496,7 +496,7 @@ pub(crate) fn snapshot_gate(
 /// from there. Atomic, Python `indent=1`, the same document the web `Controller` writes.
 pub(crate) fn append_message(dir: &Path, items: usize, commit: Option<&str>, text: &str, sent: f64) {
     let path = paths::messages_json(dir);
-    let mut records: Vec<Value> = std::fs::read_to_string(&path)
+    let mut records: Vec<Value> = freehand_core::fsutil::read_text(&path)
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_array().cloned())

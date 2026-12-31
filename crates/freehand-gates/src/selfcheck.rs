@@ -475,6 +475,7 @@ fn check_upstream_lock(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<
     walk(&base, "py", &mut files);
     let mut hasher = Sha256::new();
     let mut count = 0usize;
+    let mut lines = 0usize;
     for path in &files {
         let data = std::fs::read(path).unwrap_or_default();
         let r = path
@@ -484,17 +485,19 @@ fn check_upstream_lock(root: &Path, notes: &mut Vec<String>, problems: &mut Vec<
             .replace('\\', "/");
         hasher.update(format!("{r}{}", sha256_hex(&data)).as_bytes());
         count += 1;
+        lines += data.iter().filter(|&&byte| byte == b'\n').count() + usize::from(!data.ends_with(b"\n"));
     }
     let hex: String = hasher.finalize().iter().map(|b| format!("{b:02x}")).collect();
     let expected = lock.get("tree_sha256").and_then(|v| v.as_str()).unwrap_or_default();
-    if hex != expected {
+    let expected_files = lock.get("files").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    let expected_lines = lock.get("lines").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    if hex != expected || count != expected_files || lines != expected_lines {
         problems.push(format!(
-            "[upstream] baseline changed since UPSTREAM.lock ({} files then, {count} now): fixtures, doc line references and acceptance results all need re-checking",
-            lock.get("files").and_then(|v| v.as_u64()).unwrap_or(0)
+            "[upstream] baseline changed since UPSTREAM.lock (lock {expected_files} files / {expected_lines} lines / tree {expected}, actual {count} files / {lines} lines / tree {hex}): fixtures, doc line references and acceptance results all need re-checking"
         ));
     } else {
         notes.push(format!(
-            "[upstream] baseline matches the lock ({}, {count} files)",
+            "[upstream] baseline matches the lock ({}, {count} files, {lines} lines)",
             lock.get("version").and_then(|v| v.as_str()).unwrap_or("?")
         ));
     }

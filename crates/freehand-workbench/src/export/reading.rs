@@ -229,7 +229,7 @@ pub fn user_text(text: &str) -> String {
 /// `export.journal`: tool calls and replies still in `transcript.json`, keyed the way the old journal cut them.
 pub fn known_calls(dir: &Path) -> Map<String, Value> {
     let mut out = Map::new();
-    let Ok(text) = std::fs::read_to_string(dir.join("transcript.json")) else {
+    let Ok(text) = freehand_core::fsutil::read_text(dir.join("transcript.json")) else {
         return out;
     };
     let Ok(data) = serde_json::from_str::<Value>(&text) else {

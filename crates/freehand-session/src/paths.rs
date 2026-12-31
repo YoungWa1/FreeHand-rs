@@ -319,9 +319,17 @@ pub fn transcript_last_good(session: &Path) -> PathBuf {
     state_dir(session).join("transcript.last_good.json")
 }
 
-/// `.state/session.lock` — the per-session mutual exclusion (`agent.Agent.tool_bash`).
+/// The per-session mutual exclusion (`agent.Agent.tool_bash`) under the current FreeHand home.
+///
+/// POSIX keeps `.state/session.lock` inside the session; Windows uses `<home>/locks/<name>-<hash>.lock` so the
+/// session folder can move to the trash while locked (`osutil.session_lock_path`, 0.2.0).
 pub fn session_lock(session: &Path) -> PathBuf {
-    state_dir(session).join("session.lock")
+    session_lock_in(session, &home())
+}
+
+/// [`session_lock`] with the home supplied explicitly (needed by `trash_under` and tests using a temp home).
+pub fn session_lock_in(session: &Path, home: &Path) -> PathBuf {
+    freehand_core::lock::session_lock_path_in(session, home)
 }
 
 pub fn images_dir(session: &Path) -> PathBuf {

@@ -24,6 +24,9 @@ use tokio_util::sync::CancellationToken;
 use crate::item::{key as ik, ItemKind};
 use crate::turn::{self, digest_with, Digest, ModelClient, ModelFailure, ModelReply};
 
+mod credentials;
+use credentials::{api_key, saved_key};
+
 /// The transport resources a session owns for as long as the session itself lives.
 ///
 /// Upstream (`agent.Agent`) constructs one provider object per session and keeps it across turns. The Rust port
@@ -246,7 +249,7 @@ impl ModelClient for SendClient {
         items: &'a [Value],
         cfg: &'a Value,
     ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
-        self.request(items.to_vec(), cfg.clone(), None, None)
+        self.request(items, None, cfg.clone(), None, None)
     }
 
     fn call_streaming<'a>(
@@ -255,7 +258,7 @@ impl ModelClient for SendClient {
         cfg: &'a Value,
         observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
     ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
-        self.request(items.to_vec(), cfg.clone(), observer, None)
+        self.request(items, None, cfg.clone(), observer, None)
     }
 
     /// The stop button reaches the Copilot adapter's polled `check` (`providers.Copilot`); the HTTP providers
@@ -267,7 +270,18 @@ impl ModelClient for SendClient {
         observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
         cancel: Option<CancellationToken>,
     ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
-        self.request(items.to_vec(), cfg.clone(), observer, cancel)
+        self.request(items, None, cfg.clone(), observer, cancel)
+    }
+
+    fn call_streaming_cancellable_with_note<'a>(
+        &'a self,
+        items: &'a [Value],
+        note: Option<Value>,
+        cfg: &'a Value,
+        observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
+        cancel: Option<CancellationToken>,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        self.request(items, note, cfg.clone(), observer, cancel)
     }
 
     fn set_interactive(&self, interactive: bool) {
@@ -504,11 +518,16 @@ impl SendClient {
     // replaces the standard mutex guard that used to sit across the await.
     fn request(
         &self,
-        items: Vec<Value>,
+        items: &[Value],
+        note: Option<Value>,
         config: Value,
         observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
         cancel: Option<CancellationToken>,
     ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'static>> {
+        let mut items = items.to_vec();
+        if let Some(note) = note {
+            items.push(note);
+        }
         let provider = self.provider;
         let last_ws = Arc::clone(&self.last_ws);
         let pending_fallback = Arc::clone(&self.pending_fallback);
@@ -1045,19 +1064,6 @@ fn plan_signs(cfg: &Value, auth_json: Option<&Path>) -> bool {
     auth_json.is_some_and(freehand_providers::chatgpt::has_login)
 }
 
-/// One key saved in `auth.json:api_keys[env]`, without the provider/key-env indirection.
-fn saved_key(env: &str, auth_json: Option<&Path>) -> Option<String> {
-    let text = std::fs::read_to_string(auth_json?).ok()?;
-    let value: Value = serde_json::from_str(&text).ok()?;
-    let raw = value
-        .get("api_keys")?
-        .get(env)?
-        .as_str()
-        .filter(|key| !key.is_empty())?;
-    // R3: a DPAPI-sealed value is unsealed here; legacy plain values come back unchanged.
-    freehand_core::secrets::reveal(raw)
-}
-
 /// `auth.Store().api_keys()[api_key_env]` (`providers.Anthropic.api_key_env`), for the service this config names.
 fn stored_key(cfg: &Value, provider: Provider, auth_json: Option<&Path>) -> Option<String> {
     let auth_json = auth_json?;
@@ -1160,21 +1166,6 @@ pub fn credentials_problem(cfg: &Map<String, Value>, auth_json: &Path) -> Option
          \x20 freehand login openai      save an OpenAI API key (or set {env})\n\
          \x20 freehand login anthropic   save an Anthropic API key and use Claude models"
     ))
-}
-
-/// `providers.api_key`: the environment first, then the key `auth.json` saved under that name.
-fn api_key(env: &str, auth_json: &Path) -> Option<String> {
-    if let Some(value) = std::env::var(env).ok().filter(|value| !value.is_empty()) {
-        return Some(value);
-    }
-    let saved = std::fs::read_to_string(auth_json).ok()?;
-    let value: Value = serde_json::from_str(&saved).ok()?;
-    let raw = value
-        .get("api_keys")?
-        .get(env)?
-        .as_str()
-        .filter(|key| !key.is_empty())?;
-    freehand_core::secrets::reveal(raw)
 }
 
 #[cfg(test)]

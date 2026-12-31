@@ -130,7 +130,7 @@ pub fn problem() -> Option<String> {
 }
 
 fn read_credentials_ok(path: &Path) -> bool {
-    std::fs::read_to_string(path)
+    crate::fsutil::read_text(path)
         .map(|text| credentials_parse_ok(&text))
         .unwrap_or(false)
 }

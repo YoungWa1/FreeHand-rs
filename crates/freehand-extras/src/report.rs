@@ -11,7 +11,7 @@ use freehand_routing::router;
 
 fn auth_keys(home: &Path) -> (serde_json::Map<String, Value>, Option<String>) {
     let path = home.join("auth.json");
-    match std::fs::read_to_string(&path) {
+    match freehand_core::fsutil::read_text(&path) {
         Ok(text) => match serde_json::from_str::<Value>(&text) {
             Ok(Value::Object(map)) => {
                 let keys = map
@@ -43,7 +43,7 @@ fn auth_keys(home: &Path) -> (serde_json::Map<String, Value>, Option<String>) {
 /// may contain private instructions.
 fn config_settings(home: &Path) -> Result<String, String> {
     let path = home.join("config.json");
-    let text = match std::fs::read_to_string(&path) {
+    let text = match freehand_core::fsutil::read_text(&path) {
         Ok(text) => text,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
             return Ok("config.json：未创建（使用核心默认值）".to_string());
@@ -320,7 +320,7 @@ pub fn sessions_stats(home: &Path) -> SessionStats {
         }
         stats.sessions += 1;
         let meta_path = entry.path().join(".state").join("meta.json");
-        let Ok(text) = std::fs::read_to_string(&meta_path) else {
+        let Ok(text) = freehand_core::fsutil::read_text(&meta_path) else {
             continue;
         };
         let Ok(value) = serde_json::from_str::<Value>(&text) else {

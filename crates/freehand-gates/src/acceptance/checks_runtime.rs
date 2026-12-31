@@ -578,19 +578,18 @@ pub(super) fn check_upstream_baseline(root: &Path, repo: &mut Repo) -> Outcome {
     let (tree, files, lines) = tree_fingerprint(&up.join("src/freehand"));
     let lock_tree = lock.get("tree_sha256").and_then(|v| v.as_str()).unwrap_or_default();
     let lock_files = lock.get("files").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
-    if tree != lock_tree || files != lock_files {
+    let lock_lines = lock.get("lines").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+    if tree != lock_tree || files != lock_files || lines != lock_lines {
         return bad(
             format!(
                 "UPSTREAM.lock 与上游不一致：锁 {} 文件 / {} 行，实际 {files} 文件 / {lines} 行；`--check` 会退出 1",
-                lock.get("files").and_then(|v| v.as_u64()).unwrap_or(0),
-                lock.get("lines").and_then(|v| v.as_u64()).unwrap_or(0)
+                lock_files, lock_lines
             ),
             "static",
         );
     }
-    // `UPSTREAM.lock` 与上游 fingerprint 一致即可判 auto-pass（static 证据）。Python 版在这里还会跑
-    // 夹具生成器 `gen_fixtures.py` 已归档到仓库外（docs/18 L-87）；夹具契约由 fixture_contract 等检查独立覆盖。
-    // 2026-12-18 review Z7：不再因为那半段是 Python 就把这条整体记 manual（Python 版本就是 auto）。
+    // `UPSTREAM.lock` 与上游 fingerprint 一致即可判 auto-pass（static 证据）；夹具生成器 `gen_fixtures.py`
+    // 已归档到仓库外（docs/18 L-87），夹具契约由 fixture_contract 等检查独立覆盖；Python 版本此处也是 auto。
     ok(
         format!(
             "UPSTREAM.lock 与上游一致（{files} 文件 / {lines} 行，tree_sha256 匹配；夹具生成器已归档，docs/18 L-87）"

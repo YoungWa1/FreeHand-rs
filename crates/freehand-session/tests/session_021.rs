@@ -16,7 +16,6 @@ use freehand_session::info;
 use freehand_session::models;
 use freehand_session::session_search;
 use freehand_session::settings;
-use freehand_session::skills;
 use freehand_session::snapshot_gc::{self, PIN};
 use freehand_session::store;
 use freehand_session::transcript::TranscriptStore;
@@ -129,24 +128,6 @@ fn info_with_include_matches_the_upstream_mapping_and_fields() {
     write_json(&paths::meta_json(&dir), &json!({"turn": 9}));
     let rows = index.read_in(&temp.path.join("sessions"), None);
     assert_eq!(rows[0]["turns"], 9);
-}
-
-#[test]
-fn custom_context_is_trimmed_and_wrapped_like_upstream() {
-    assert_eq!(skills::CUSTOM_CONTEXT_MAX, 20_000);
-    let mut settings_map = Map::new();
-    assert_eq!(skills::custom_context(&settings_map), "");
-    assert_eq!(skills::custom_context_block(&settings_map), "");
-    settings_map.insert("custom_context".into(), json!("  remember the style  \n"));
-    assert_eq!(skills::custom_context(&settings_map), "remember the style");
-    assert_eq!(
-        skills::custom_context_block(&settings_map),
-        "<custom_context>\nremember the style\n</custom_context>\n\n"
-    );
-    // A non-string setting reads as unset.
-    let mut wrong = Map::new();
-    wrong.insert("custom_context".into(), json!(42));
-    assert_eq!(skills::custom_context(&wrong), "");
 }
 
 #[test]

@@ -1000,7 +1000,7 @@ pub(crate) async fn run_check_agent(dir: &Path) -> Result<CheckRun, String> {
         .map_err(|error| format!("could not settle the check session: {error}"))?;
     // `cli.cmd_check` (0.2.0): `meta.json` and the transcript are read through `osutil.read_text`, which waits out
     // the Windows window in which another process is replacing the file (`freehand_core::fsutil::read_text`).
-    let meta = freehand_core::fsutil::read_text(&freehand_agent::meta_path(dir))
+    let meta = freehand_core::fsutil::read_text(freehand_agent::meta_path(dir))
         .ok()
         .and_then(|text| serde_json::from_str::<Value>(&text).ok())
         .and_then(|value| value.as_object().cloned())

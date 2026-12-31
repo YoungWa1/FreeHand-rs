@@ -136,8 +136,15 @@ pub fn retry_after(headers: &[(String, String)]) -> Option<f64> {
     Some((at - now_seconds()).clamp(0.0, MAX_RETRY_AFTER_SECS))
 }
 
-/// Upper bound on a server-supplied retry wait (X B1). Without it a header like `Retry-After: 1e300` reaches
-/// `Duration::from_secs_f64` (which panics on overflow) and `999999999` turns into an uncancellable sleep.
+/// Upper bound on a server-supplied retry wait (X B1).
+///
+/// Without it a header like `Retry-After: 1e300` reaches `Duration::from_secs_f64` (which panics on overflow)
+/// and `999999999` turns into an uncancellable sleep.
+///
+/// **Recorded deviation (R7-15):** upstream only applies `max(0.0, seconds)` and has no upper bound, so a
+/// `Retry-After: 600` is honoured in full there while this port retries after 300 s. The cap is intentional
+/// hardening; it is registered for `docs/18` and pinned by tests — re-check it when tracking a new upstream
+/// release rather than reverting it as an accident.
 pub const MAX_RETRY_AFTER_SECS: f64 = 300.0;
 
 /// Whether a stream that failed *inside* the events is worth reconnecting (`agent.Agent.call_model`).

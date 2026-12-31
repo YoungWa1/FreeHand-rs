@@ -32,10 +32,11 @@ cargo test -p freehand-gates --test gates repository_static_checks_pass         
 cargo test -p freehand-gates --test gates acceptance_gate_passes            # docs/11-acceptance.md 119 条判据（原 tools\acceptance.py，已归档）
 cargo test -p freehand-gates --test gates parity_guard_passes                 # 差分语料防篡改 + 留出隔离 + 反作弊静态检查（原 tools\parity_guard.py，已归档）
 #    上游差分台架（parity.py / parity_modelcalls.py / bench.py）与夹具生成器已归档到仓库外（docs/18 L-87）
-#    需要时从 git 历史 d7c65f9 临时恢复运行；0.1.6 重录见 parity/reports/README.md
+#    需要时从 git 历史 d7c65f9 临时恢复运行；0.2.2 重录见 parity/reports/README.md
+#    现行性能门禁入口：node --test tools/perf/perf-suite.test.mjs 与 node tools/perf/perf-suite.mjs（bench.py 仅历史）
 
 # 5) 出 NSIS 安装包（版本号默认跟随上游 0.2.2；四段产品版本用 -ProductVersion）
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.2.2
 ```
 
 2026-12-23 基线：`check` 0 warning；`fmt --check` / `clippy -D warnings` 通过；Rust 全量 **1,969 passed / 0 failed / 0 ignored（133 个测试结果集）**；前端测试 **25/25**；桌面 Electron+TS 测试 **34/34**；
@@ -160,6 +161,8 @@ pwsh -File build.ps1 test -p freehand-core -- --list                            
 2026-12-27 上游 0.2.0 同步（`docs/18` L-124、台账 `docs/07` 333）后全量 `cargo test --workspace --no-fail-fast`（`-j 4`）实跑 **2,277 passed / 0 failed / 0 ignored（150 个测试结果集）**；静态 `#[test]` 2,149（不含 `freehand-gates` 的 11 个开发者工具测试；下列分 crate 含 gates 合计 2,160；2026-12-29 清理 104 项）；`freehand-agent` 279、`freehand-cli` 312、`freehand-core` 177、`freehand-extras` 46、`freehand-gates` 11、`freehand-providers` 324、`freehand-routing` 17、`freehand-server` 390、`freehand-session` 93、`freehand-tui` 257、`freehand-workbench` 254。
 静态 `#[test]` 计数沿革：**2,019**（2026-12-23 移除 `desktop/src-tauri` 与 `freehand-desktop-core` 后由 1,970 减去 33 个桌面测试属性，再加 `lifecycle_probe` 4 项与 `extras` 1 项；2026-12-24 迭代新增 11 个（审批门绕过样本 2、TUI `!command` 审批门 1、workbench 终端审批门 1、SSE 混合换行分帧 1、bash 默认剔除密钥环境变量 2、TUI slam 3、`live` `transcript_edit` 1）→ 2,030；2026-12-25 F1–F5 回归 +17 → 2,047；2026-12-27 审查修复 +28 + `restrict_once` 回归 1 → 2,076；2026-12-27 上游 0.2.0 同步 +177 → **2,253**；2026-12-29 清理 104 项 → **2,149**（口径同 README：不含 `freehand-gates` 的 11 个开发者工具测试；含 gates 全树 2,160）。分 crate 明细以 `cargo run -p freehand-gates -- check` 报告为准）。
 2026-12-30 上游 0.2.2 同步（`docs/18` L-133、台账 `docs/07` 352）后静态 `#[test]` 计数以 README 当前状态为准（不含 `freehand-gates` 的 18 个开发者工具测试、含 gates 全树 2,405；分 crate：agent 316、cli 332、control 45、core 189、extras 52、providers 345、routing 20、server 394、session 130、tui 278、workbench 286、gates 18；2026-12-30 已发布 v0.2.2：更新清单 ed25519 签名、安装包无 Authenticode）。2026-12-30 此前已用 0.2.1 源码重建并发布 v0.2.1（无签名清单）。2026-12-30 全量修复后：验收机械化（90 auto-pass static 19/runtime 71 + 29 manual + 0 existence + `--strict-all`）、macOS 全量测试/Windows 平台验收/Linux musl 冒烟/性能工作流、发布脚本可选 Authenticode 签名与 commit 后源码包、`release-tests` mock 13/13；0.2.2 同步并重录 parity 后全量 `cargo test --workspace --no-fail-fast` **2,426 passed / 0 failed / 0 ignored（150 个结果集）**、桌面 49/49、前端 25/25、fmt/clippy 与三门禁通过；静态 `#[test]` 中 gates 自身 18 个（lib 14 + tests/gates.rs 4），含 gates 2,405。
+
+2026-12-31 R7 第七轮修复后（以工作区实测为准）：全量 `cargo test --workspace --no-fail-fast` **2,445 passed / 0 failed / 0 ignored（151 结果集）**；静态 `#[test]` 2,402（不含 gates）/2,425（含 gates 23）；发布自测 `release-flow.test.mjs` 15/15、性能自测 `perf-suite.test.mjs` 9/9、桌面测试 `npm test --prefix desktop` 59/59、前端 25/25；性能基线 `benchmarks/perf-baseline-0.2.2-win-release.json` 为本机 0.2.2 Windows release 实测（win32 x64 / i7-11700F / 64GB RAM / Node 24；`web_background_to_ping` p50 138.22ms、`long_session_read_warm` p50 9.65ms、daemon peak RSS ≈11.7MiB；冷启动单样本已标注）。
 改测试后同步 `README.md` / `docs/10-master-plan.md` 的数字，`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `cargo test -p freehand-gates --test gates acceptance_gate_passes` 会核对。
 
 ### 4.2 ignored：0 条（2026-12-15 全部清掉）
@@ -290,10 +293,12 @@ pwsh -File build.ps1 run -p freehand-gates -- guard --strict --report parity-rep
 
 ### 6.2 `desktop/scripts/package-exe.ps1`
 
+> 发布闸门（R7-06）：`tools/release.ps1` 正式模式拒绝 `-SkipTests`/`-SkipBuild`；如确需跳过，必须显式 `-AllowSkipGate -Reason "原因"`，原因与跳过项会写入日志、`GITHUB_STEP_SUMMARY`（CI）、Release body 与 `dist/release-gate.json`。`-DryRun` 仍可无副作用预览。Authenticode 当前仍为无证书默认不签名（风险接受；采购证书后用 `-SignPfx`/`-SignCertThumbprint -RequireSigning`，私钥不入库由 `Assert-NoPrivateKeyInRepo` 检查）。
+
 ```powershell
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.2.2
 pwsh -File desktop\scripts\package-exe.ps1 -DryRun                       # 只打印会用什么版本
-pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.1.6.15 -SkipBuild -SkipBackendBuild   # 复用已编译产物
+pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.2.2 -SkipBuild -SkipBackendBuild   # 复用已编译产物
 ```
 
 | 开关 | 作用 |
@@ -423,16 +428,15 @@ pwsh -File desktop\scripts\build-desktop.ps1 -SkipBackendBuild
 | job | 平台 | 内容 |
 |---|---|---|
 | `check` | ubuntu-latest | `cargo fmt --all --check`；`cargo clippy --workspace --all-targets -- -D warnings -D clippy::undocumented_unsafe_blocks`；`cargo test --workspace --no-fail-fast` |
-| `gates` | ubuntu-latest | `cargo test -p freehand-gates --test gates repository_static_checks_pass`；`cargo build -p freehand-cli`（P0-BE `web_boot` 用）；`cargo test -p freehand-gates --test gates acceptance_gate_passes`；`cargo test -p freehand-gates --test gates parity_guard_passes` |
-| `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`（前端 i18n 与状态回归测试） |
-| `windows` | windows-latest | `cargo test --workspace --no-fail-fast`（Windows 专属路径/进程树测试）；新增 Windows 平台验收 job（CLI/运行时、`acceptance_gate_passes`、`unified_runtime`、`FREEHAND_REQUIRE_DEPS=1` 的 `windows_process_tree`、安装器 `-DryRun`） |
-| `desktop` | windows-latest | Node 24：`npm ci --no-audit --no-fund`；`npm test`（tsc 严格类型检查 + Node 测试 49 项）；`npx electron-builder --win dir --x64`；完整 Electron+NSIS 打包为 `workflow_dispatch` 手动 job |
+| `gates` | ubuntu-latest | 安装 Node 24 + `npm ci --prefix tools/web-tests`（jsdom）；`cargo test -p freehand-gates --test gates repository_static_checks_pass` / `parity_guard_passes` / `acceptance_gate_passes`；`cargo build -p freehand-cli`；验收输出写入 step summary |
+| `js` | ubuntu-latest | Node 24；`node --test tools/web-tests/*.test.mjs`；`node --test tools/perf/perf-suite.test.mjs` |
+| `windows` / `windows-platform` | windows-latest | 全量 `cargo test --workspace --no-fail-fast`；平台验收安装 Node 24 + jsdom/desktop 依赖并构建 `desktop/dist`，`FREEHAND_REQUIRE_DEPS=1`，验收计数写入 step summary，含运行时/进程树/安装器 DryRun |
+| `desktop` | windows-latest | Node 24：`npm ci`；`npm test`（tsc 严格检查 + Node 测试，当前 59 项）；`npx electron-builder --win dir --x64`；完整 Electron+NSIS 打包为 `workflow_dispatch` 手动 job |
 | `macos` | macos-latest | 从仅 `cargo check` 升级为 `cargo test --workspace --no-fail-fast`（输出 SKIP 计数） |
-| `perf`（`.github/workflows/perf.yml`） | ubuntu-latest 定时/手动 | `tools/perf/perf-suite.mjs` 基准（CLI 冷/暖、web 启动、2,000 条长会话读写/导出、RSS；p50/p95，基线回归阈值为退出码 3），上传 90 天 artifact |
+| `perf`（`.github/workflows/perf.yml`） | ubuntu-latest + windows-latest 矩阵（定时/手动） | `tools/perf/perf-suite.mjs`（CLI 冷/暖、web 启动、2,000 条长会话读写/导出、RSS；p50/p95）；基线下载/校验 fail-closed（仅 `bootstrap=true` 显式重建并标记），阈值默认 15% + 逐用例绝对余量，环境校验更严格；上传 90 天 artifact |
 | `linux-release.yml` | ubuntu | musl 发布前增加解包 `--version`、包内容、真实 `web --background`、Bearer `/api/ping` 与关闭冒烟 |
 
-注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；
-CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）。
+注意：CI 的 Rust 用 `dtolnay/rust-toolchain@master` 并指定 `1.100.1`，与 `rust-toolchain.toml` 一致；另有 `tools`（perf 自测 + release-tests mock）与 `release-preflight`（dispatch/tag 时 fmt/clippy/三门禁/`release.ps1 -DryRun`）job。CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 与手工走查里）；YAML 改动在本地仅做静态解析，远端运行由推送后 CI 验证。
 
 ---
 
@@ -445,14 +449,14 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 - `docs/18-implementation-differences.md`：Rust 与 Python 的差异登记；
 - `docs/24-refactoring-rationale.md`：历史批次与复现门禁配方；
 - `docs/26-security.md`：面向用户的安全模型（能力边界、凭据、Web/桌面/更新、外部请求）；
-- `docs/benchmarks.md`：性能/内存基准的方法与结果（`tools/bench.py` 生成）。
+- `docs/benchmarks.md`：性能/内存基准的方法与结果（现行入口 `tools/perf/perf-suite.mjs`；旧 `tools/bench.py` 已归档）。
 
 ### 6.x 其它分发形态（2026-12-16）
 
 - **Windows 便携 zip**：`pwsh -File tools\package-portable.ps1 -Version 0.1.5.32` → `dist\freehand-rs-portable-<ver>-win-x64.zip`（`freehand-rs.exe`、`web/`、README、LICENSE 与 `.sha256`；不写注册表/开始菜单，数据仍在 `%LOCALAPPDATA%\FreeHand-rs`）。
 - **Linux musl 发布**：`.github/workflows/linux-release.yml`（tag `v*` 或手动）构建 `x86_64-unknown-linux-musl` 的 `freehand-rs`（统一运行时）并打包 `freehand-rs-linux-x86_64.tar.gz`（含 `web/`、`scripts/install.sh`）与 `.sha256`，上传 artifact 并在 tag 时附到 Release。本机 Windows 无 musl target，需由 CI 验证。
 - **一行安装（Linux）**：`curl -fsSL https://raw.githubusercontent.com/YoungWa1/FreeHand-rs/main/scripts/install.sh | sh`；环境变量 `FREEHAND_RS_VERSION`（默认 latest）、`FREEHAND_RS_HOME`（默认 `~/.local/share/freehand-rs`）、`FREEHAND_RS_BIN`（默认 `~/.local/bin`）；脚本做 SHA256 校验并软链 `freehand-rs`。
-- **长会话/成对基准**：`node tools\bench-long-session.mjs --bin <freehand> --messages 2000 --samples 3 --json ...`；`node tools\bench-compare.mjs A.json B.json` 输出成对表（见 `docs/benchmarks.md` 末节）。
+- **长会话/成对基准**：现行 `tools/perf/perf-suite.mjs`（cold/warm、长会话、RSS、基线阈值；示例与 0.2.2 实测基线见 `benchmarks/`）；历史 `bench-long-session.mjs` / `bench-compare.mjs` 仅作归档参考（见 `docs/benchmarks.md` 末节）。
 
 ---
 
@@ -473,7 +477,7 @@ CI 不跑桌面/安装包的实机验收（那部分在 `docs/11-acceptance.md` 
 - 当前 `0.2.0.4`：标签 `v0.2.0.4` 指向发布台账提交（`docs(release): 记录 v0.2.0.4 发布台账与校验值`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.4`；`dist/installer/FreeHand_0.2.0.4_x64-setup.exe` 156,873,073 字节，SHA256 `3769927d274774a3680300e311ec45efaf24a790fdd5c272c634f23ec033cc5a`（built_at 2026-12-29T09:48:26+08:00）；源码包 `dist/freehand-rs-src-0.2.0.4.zip` 10,311,613 字节，SHA256 `964fd660e6eb51c12bdc039036262ba7d7b379b8109ba28972df4a32e8a8c78a`。产品版本 `APP_VERSION` = 0.2.0.4（四段：上游 track `PRODUCT_VERSION`/`VERSION` = 0.2.0 + 构建号），代码 semver `0.2.0`。界面去掉「排队/插入」字样，只保留排队消息行「插入」按钮（撤回左侧）。
 - 当前 `0.2.0.5`：标签 `v0.2.0.5` 指向发布台账提交（`docs(release): 记录 v0.2.0.5 发布台账与校验值`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.5`；`dist/installer/FreeHand_0.2.0.5_x64-setup.exe` 156,873,071 字节，SHA256 `cc825a1c6eb929e1f388d02c07b2c1f6cc2b6efe0b6479b66bc51d27f8078832`（built_at 2026-12-29T10:15:37+08:00）；源码包 `dist/freehand-rs-src-0.2.0.5.zip` 10,313,215 字节，SHA256 `eb95e2155eba337cad34ee8b1d4e6f4139e2d65f0f7174a125f4f0b48da9d4b3`。产品版本 `APP_VERSION` = 0.2.0.5（四段：上游 track `PRODUCT_VERSION`/`VERSION` = 0.2.0 + 构建号），代码 semver `0.2.0`。修复安装器误删 `freehand-rs.exe`（安装后桌面使用安装目录运行时与新页面）。
 - 当前 `0.2.0.6`：标签 `v0.2.0.6` 指向发布台账提交（`docs(release): 记录 v0.2.0.6 发布台账与校验值`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.6`；`dist/installer/FreeHand_0.2.0.6_x64-setup.exe` 156,873,248 字节，SHA256 `52dacd44df56e5fe429d3473a6d68fd7c0f3207af331a439aa0874686cf07c99`（built_at 2026-12-29T10:37:01+08:00）；源码包 `dist/freehand-rs-src-0.2.0.6.zip` 10,316,840 字节，SHA256 `6a91527ff030583a7b6d4338f103c82b0637c7a973b8fb9cf18fbf1d174420b1`。产品版本 `APP_VERSION` = 0.2.0.6（四段：上游 track `PRODUCT_VERSION`/`VERSION` = 0.2.0 + 构建号），代码 semver `0.2.0`。点击「插入」后「插入」与「撤回」按钮都置灰。
-- 当前 `0.2.0.7`（2026-12-30 补录）：标签 `v0.2.0.7` 指向提交 `3d2eca3`（`release: v0.2.0.7 (unsigned)`，`APP_VERSION` 0.2.0.6→0.2.0.7）；`dist/installer/FreeHand_0.2.0.7_x64-setup.exe` 156,872,429 字节，SHA256 `e8b811779566123d93ee3147fae9793fc1ae0de51c423d2de920f35aa8605991`（built_at 2026-12-29T11:42:51+08:00，取文件 mtime）；无源码 zip、无独立 CHANGELOG/台账条目，同日被 `0.2.0.8` 取代。
+- 当前 `0.2.0.7`（2026-12-30 补录；2026-12-31 核对远端未查到该标签，本地标签已补打到 `3d2eca3`，未推送）：标签 `v0.2.0.7` 指向提交 `3d2eca3`（`release: v0.2.0.7 (unsigned)`，`APP_VERSION` 0.2.0.6→0.2.0.7）；`dist/installer/FreeHand_0.2.0.7_x64-setup.exe` 156,872,429 字节，SHA256 `e8b811779566123d93ee3147fae9793fc1ae0de51c423d2de920f35aa8605991`（built_at 2026-12-29T11:42:51+08:00，取文件 mtime）；无源码 zip、无独立 CHANGELOG/台账条目，同日被 `0.2.0.8` 取代。
 - 当前 `0.2.0.8`：标签 `v0.2.0.8` 指向发布台账提交（`docs(release): 记录 v0.2.0.8 发布台账与校验值`），GitHub Release `https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.0.8`；`dist/installer/FreeHand_0.2.0.8_x64-setup.exe` 156,911,714 字节，SHA256 `b94481692ddbfda9692584c0f09750a1cfa0d3fee4611ab0e174d05833f2bac5`（built_at 2026-12-29T15:09:41+08:00）；源码包 `dist/freehand-rs-src-0.2.0.8.zip` 10,429,365 字节，SHA256 `da64c7684d79ebfd2cb3b6389b2a8826708583135052beb5346b73b72b5e4856`。产品版本 `APP_VERSION` = 0.2.0.8（四段：上游 track `PRODUCT_VERSION`/`VERSION` = 0.2.0 + 构建号），代码 semver `0.2.0`。安全加固、控制层抽取（`freehand-control`）与等价强类型化。
 - 当前已发布 `0.2.2`：标签 `v0.2.2` 指向提交 `aab8bba`（`release: v0.2.2`），GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2；`dist/installer/FreeHand_0.2.2_x64-setup.exe` 157,951,867 字节，SHA256 `f09b3837a0976220e27418cfac46e655d355d717217a965c49eab82520068978`（built_at 2026-12-30T20:38:22+08:00）；源码包 `dist/freehand-rs-src-0.2.2.zip` 16,377,119 字节，SHA256 `e59b47edfb310ab0f94d4906ecf3cff86ce7f195b682033dfaf11882fc4825f3`；附签名清单 `update-manifest.json`(192 B, SHA256 `14aecd54…e8b3`) + `update-manifest.json.sig`(128 B, SHA256 `38d62b72…2f36`)，ed25519 公钥同内嵌 `1f0c72e4…b160`；安装包/二进制无 Authenticode 证书。产品版本 `VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.2，workspace/桌面 semver = 0.2.2。
 - 上一版 `0.2.1`：标签 `v0.2.1` 指向提交 `5a06d1d`（`release: v0.2.1`），GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.1；`dist/installer/FreeHand_0.2.1_x64-setup.exe` 157,769,438 字节，SHA256 `86fa79c61f9baac61e83f6e9f954d6a86e6a0176b29c421c62f2bc8d1ba66c99`（built_at 2026-12-30T15:31:29+08:00）；源码包 `dist/freehand-rs-src-0.2.1.zip` 13,639,660 字节，SHA256 `82182dbef1a849898deead3a817d3f24fb327161370065d585b4e03dba99d334`；无签名清单（无 `update-manifest.json/.sig`）。产品版本 `VERSION`/`PRODUCT_VERSION`/`APP_VERSION` = 0.2.1，workspace/桌面 semver = 0.2.1。2026-12-30 已同步上游 0.2.2 并发布 v0.2.2（最新已发布产物见上）。

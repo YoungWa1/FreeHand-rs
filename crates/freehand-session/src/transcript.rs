@@ -371,7 +371,7 @@ fn recover_turn(dir: &Path) -> i64 {
             }
         }
     }
-    if let Ok(text) = std::fs::read_to_string(dir.join("log").join("journal.jsonl")) {
+    if let Ok(text) = freehand_core::fsutil::read_text(dir.join("log").join("journal.jsonl")) {
         for line in text.lines() {
             if let Ok(Value::Object(record)) = serde_json::from_str::<Value>(line) {
                 if let Some(turn) = record.get("turn").and_then(Value::as_i64) {
