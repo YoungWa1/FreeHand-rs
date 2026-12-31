@@ -2,6 +2,33 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.2.5（2026-12-31，独立评审 P2/P3 批次）
+
+- 低危与治理项：`safepath` Windows 去掉 `FILE_SHARE_DELETE` 并处理 `FILE_ATTRIBUTE_READONLY` 删除/覆盖，Unix `open_write_at` 以 `O_NONBLOCK`+`fstat` 校验普通文件/nlink 并先删后建（防硬链接写穿与 FIFO 阻塞），`remove` 对缺失 root 幂等；hooks 临时文件 Unix 0600；`acquire_path` Windows 瞬时共享冲突在预算内重试；`secrets` 宽松 helper 文档警示；`--serve`/`--report`/`--doctor` 使用无副作用只读状态读取（`load_state_ro`）并在 JSON/输出暴露 `config_error`，`serve` 连接名额 CAS 预留；`setup` 配置写入失败时明确告知“密钥已保存、配置未写”；`html_preview` 服务时校验 grant TTL + 常量时间比较；SSE `hello.state` 与 `seq` 取自同一订阅锁内快照；gates `runner` 不再把 `# TODO` 算通过、Node 非零退出恒判失败；`perf-suite` 必带 `--baseline` 或显式 `--record-only`，bootstrap 记录不得作比较锚点，基线中消失的工作负载记为回归；行数豁免清单移除已回落到 1000 行内的 `workbench/mcp.rs`。
+- 版本与文档：`APP_VERSION`/`freehandProductVersion` = 0.2.2.5；README/docs/10 测试计数同步为树内实测（`#[test]` 2,475 不含 gates / 2,502 含 gates；桌面 65/65）。
+
+## 0.2.2.4（2026-12-31，独立评审 P2 批次）
+
+- 正确性与边界：`safepath` Windows 只读属性/目录共享语义、Unix 硬链接与 FIFO（见 0.2.2.5 合并项）；`hooks` Unix 超时杀进程组此前已在 0.2.2.2 落地；`mcp_oauth` 不匹配 state 的回调回 400 并继续等待、`refresh` 持锁；桌面更新器签名清单 64-hex 校验与不回退未签名摘要、临时目录清理跳过符号链接/junction、curl/powershell 使用 SystemRoot 绝对路径、`file-thumbnail` 限定当前会话目录；`web.rs open_browser` 改用 `shell_open`；`package-exe.ps1` 对命令行 PFX 密码告警。
+- 测试与门禁：`perf-suite` 自测更新（9/9）；README 同节计数矛盾清理；`gates` 证据文案按实测退出码列表推导。
+
+## 0.2.2.3（2026-12-31，独立评审 P1 批次：可靠性与边界收敛）
+
+- 网络与认证：OAuth `login`/`logout` 在 `auth.lock` 内读-改-写（防并发刷新丢失轮换 refresh_token），阻塞客户端禁重定向，`revocation_endpoint` 仅接受与 auth base 同源的 https 地址，`FREEHAND_AUTH_BASE` 拒绝非回环 http，`open_url` 仅放行 http(s)，错误消息/`requests.jsonl` 统一脱敏 URL userinfo（`ModelError` 构造层）。
+- Agent：`meta.json` 单调性/ journal 下限校验与 `transcript_edit_tail` 形状过滤（预算与轮次计数不可被模型回改；`meta_reverted` 入 journal）；Copilot `persist_turn_end` 安全切片；Anthropic keep-alive 生命周期绑定到 response；subtask `--print=<task>` 单参数、输出/摘要上限、自动创建 cwd；`redact_env_secrets` 改用 `vars_os` 并优先替换最长密钥；failover `cooldown_s:0` 单次调用内不重复选择已 Switch 失败的路线`hooks` Unix 进程组与 `failover` 初始路由修复见 0.2.2.2。
+- 控制面/后端：Hub 淘汰以 `Arc::strong_count==1` 保护已取出 Controller 并循环降到阈值；PTY 写不再持 process 锁、终端表遍历先快照释放锁；`!command` shell 运行中禁止删除会话/undo/rewind；CSP `frame-src` 收紧为 `'self' blob:` + 精确预览源。
+- 工作台/会话：`gitenv` 发现命令净化 `GIT_*` 并覆盖 `diff.*`/`core.pager`；workbench 写入与连接保存前校验 `compaction`；MCP 行/事件/通道上限与单请求总 deadline；快照 `diff`/`restore` 校验 commit、`diff_report` 用 `:(literal)`、超时杀进程树、`snapshot_gc` stdin 线程化、`warm-index.lock` 清理；catalog 锁迁入 home 并限长响应；`session_search` 内部小写化；导出仅读取会话内路径。
+- CLI/桌面/更新器：Rust 构建不再自动走 pip/managed 更新路径（`is_native_build`），`auto_update` 默认关闭（需显式 true）；桌面签名清单不回退、临时下载清理与绝对路径加固、缩略图目录白名单。
+
+## 0.2.2.2（2026-12-31，独立评审 P0 批次：护栏可信 + 并发正确）
+
+- 审批门：启动器通过 `FREEHAND_GATE_POLICY` 向 gate 传入不可变策略快照（gate 不再重读模型可写的 `extras.json`），移除 `FREEHAND_EXTRAS_YOLO` 环境变量授权，gate 子进程剥离内部变量；`freehand-core::gate` 重写 shell/Windows 命令分类（引号与 ANSI-C `$'..'` 解码、子 shell/复合命令/保留字、多赋值、带值选项包装器 `sudo -u`/`env -u`/`time -o`/`timeout`/`nice`/`setsid`/`watch`/`su -c`、stdin 喂 shell 与进程替换 fail-closed、Windows `del /s`/PowerShell 别名与前缀/`format E:`/`cmd /c"..."`、设备路径归一化），去掉去引号递归造成的误报；Web/工作台终端行门统一为 `TerminalGate`（控制序列污染→下一次提交 fail-closed），工作台缺失 `extras.json` 的默认与路由层一致为启用 deny。
+- 终端与显示：TUI 输出边界清洗（仅保留合法 SGR，丢弃 OSC/CSI/控制字符，`status_line_row` 状态机，粘贴/历史过滤 C0），`expand_pastes` 单趟扫描防死循环与重复展开。
+- 并发与数据完整性：`lock.rs` 进程级持有表（`busy`/重复获取不再打开新句柄释放 Windows 锁）；snapshot `guard()` fail-closed 返回错误；`hooks` Unix `process_group(0)` 与超时兜底；failover `active_client()` 不再抢占 sticky；非 failover 路由池预算在状态锁内预留（`record_reserved`）。
+- Providers：WS `response.incomplete/failed` 状态与详情透传（不再硬编码 completed）；SSE `error` 作为终态；Windows 系统证书库（ROOT/CA，用户与本机）接入 rustls 根；证书错误按 source 链与去 URL 文本判定。
+- 门禁：`A-M4-09` 不再在 release 路径跳过 130 断言且证据从实测推导；`runner::run_command_timeout` 统一带超时杀树运行外部命令（修复 `acceptance_gate_passes` 挂死）；`guard --record` 在 CI 下拒绝。
+- 版本：`APP_VERSION`/`freehandProductVersion` = 0.2.2.2（后续 0.2.2.3–0.2.2.5 依次叠加）。
+
 ## 0.2.2.1（2026-12-31，第七轮源码审查修复）
 
 - 运行时修复：Windows 会话锁按平台接线（`session_lock_path_in`）；`auth.json`/ChatGPT 令牌私有原子写 `write_private_atomic`；统一 TLS 根证书 loader（webpki + Unix bundle + `SSL_CERT_FILE`/`SSL_CERT_DIR` fail-closed）、`build_client` 失败返回终态 `ssl_cert` 不降级、OAuth 回调并发/超时与 RNG 收紧、保留 Retry-After 300s / timeout 3600s 防护并登记；skills 头部有界读；transcript 编辑恢复单实现与 `step_len` 接线；failover 状态事务 `spawn_blocking`；`context_prompt` 虚拟尾注；审批门 NVMe/物理盘、casefold、状态读取重试、extras.json 保存锁；启动/长会话优化（预解析不建 Tokio、build_id 缓存、ACL 缓存/跳过、history LRU、pending_returns 去重限 64、Hub 空闲淘汰）。

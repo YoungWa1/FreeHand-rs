@@ -173,7 +173,9 @@ pub(crate) async fn g_events(
     let controller = hub.controller_async(&sid).await?;
     let after = after_from(&headers, &uri);
     controller.refresh_state();
-    let (subscription, _) = controller.subscribe_hello(after);
+    // 0.2.2.4: use the state snapshot taken under the same lock as the subscription's seq, so hello.state and
+    // hello.seq describe the same instant (reading `controller.state()` separately could race ahead or behind).
+    let (subscription, state) = controller.subscribe_hello(after);
     let snapshot = if after.is_some() && !subscription.resumed() {
         let snapshot_controller = Arc::clone(&controller);
         let found = blocking::run(move || Ok::<_, RouteError>(snapshot_controller.opening_history(true))).await?;
@@ -191,7 +193,6 @@ pub(crate) async fn g_events(
     } else {
         None
     };
-    let state = controller.state();
     Ok(sse::response_with(
         subscription,
         state,

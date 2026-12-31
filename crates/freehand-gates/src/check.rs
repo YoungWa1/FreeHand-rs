@@ -127,7 +127,7 @@ const FILE_LENGTH_ALLOWLIST: &str = "crates/freehand-gates/file-length-allowlist
 /// SHA-256 of `crates/freehand-gates/file-length-allowlist.json` (line endings normalised to LF) as reviewed on
 /// 2026-12-30. Changing an exemption needs an independent review: update the allowlist and this pin together; the
 /// gate fails when the file differs (R4-09, docs/07 350).
-const FILE_LENGTH_ALLOWLIST_SHA256: &str = "d0a1e7b62fb8c9cc284ef1999b180a0c5c0960db9f77ef28458097230081bb17";
+const FILE_LENGTH_ALLOWLIST_SHA256: &str = "e7b4483c6de3f63b551f24c0b8ddba7f58ddd261becf3a1d3205c8f87b7b8af4";
 
 /// A file the gate counts: `crates/**/*.rs` minus the `tests/` directories and the `tests.rs` modules, which are
 /// fixtures rather than shipped code. `src/bin/` binaries stay in scope even when one of them is a test double

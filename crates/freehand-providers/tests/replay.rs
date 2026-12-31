@@ -1052,6 +1052,7 @@ fn reply() -> Reply {
             input_tokens: 10,
             output_tokens: 2,
         },
+        ..Reply::default()
     }
 }
 

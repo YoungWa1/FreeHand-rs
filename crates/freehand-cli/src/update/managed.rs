@@ -82,8 +82,9 @@ pub(crate) fn enabled() -> bool {
     layout().is_some_and(|build| active(&build)) && allowed()
 }
 
-/// `managed.allowed`: not turned off by `FREEHAND_NO_UPDATE_CHECK`, and `auto_update` and `update_check` are both
-/// true in the settings (or absent). A settings file that cannot be read is not permission (`SettingsError`).
+/// `managed.allowed`: not turned off by `FREEHAND_NO_UPDATE_CHECK`, `update_check` is not false, and the person
+/// opted in with `"auto_update": true` (an absent `auto_update` means automatic installation is off; only the
+/// daily check and its notice stay on). A settings file that cannot be read is not permission (`SettingsError`).
 pub(crate) fn allowed() -> bool {
     if std::env::var_os(crate::updates::NO_UPDATE_CHECK_ENV).is_some_and(|value| !value.is_empty()) {
         return false;
@@ -96,13 +97,14 @@ pub(crate) fn allowed() -> bool {
 
 /// [`allowed`] over already-read settings, for tests.
 pub(crate) fn allowed_with(settings: &serde_json::Map<String, serde_json::Value>) -> bool {
-    let flag = |key: &str| {
+    let flag = |key: &str, default: bool| {
         settings
             .get(key)
             .map(|value| value == &serde_json::Value::Bool(true))
-            .unwrap_or(true)
+            .unwrap_or(default)
     };
-    flag(AUTO_UPDATE) && flag(UPDATE_CHECK)
+    // Automatic installation is opt-in: both switches must say `true`; only the check itself defaults on.
+    flag(AUTO_UPDATE, false) && flag(UPDATE_CHECK, true)
 }
 
 /// `managed.start(version)`: a short session may exit before the update finishes, so the updater runs detached and

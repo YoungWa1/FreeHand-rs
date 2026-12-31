@@ -1,3 +1,4 @@
+use super::runner::{run_command_timeout, DEFAULT_COMMAND_TIMEOUT};
 use super::*;
 
 pub(super) fn rust_routes(repo: &Repo) -> BTreeSet<(String, String)> {
@@ -458,7 +459,8 @@ pub(super) fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
             }
             let _ = std::fs::copy(&theirs[name], tmp.join(name));
         }
-        let applied = std::process::Command::new("git")
+        let mut apply = std::process::Command::new("git");
+        apply
             .args([
                 "-c",
                 "core.autocrlf=false",
@@ -470,7 +472,8 @@ pub(super) fn check_web_parity(root: &Path, repo: &mut Repo) -> Outcome {
             .arg(&patch_file)
             .current_dir(&tmp)
             .env("GIT_CEILING_DIRECTORIES", tmp.parent().unwrap_or(&tmp))
-            .output();
+            .stdin(std::process::Stdio::null());
+        let applied = run_command_timeout(&mut apply, DEFAULT_COMMAND_TIMEOUT);
         match applied {
             Ok(out) if out.status.success() => {
                 for name in &patched {

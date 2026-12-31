@@ -486,3 +486,142 @@ fn the_recovery_table_keeps_upstream_s_branch_order() {
         vec![Recovery::Report]
     );
 }
+
+// ---------------------------------------------------------------------------------------------------------------------
+// 0.2.2.3: Copilot estimate tail clamps, keep-alive lifetime, edit-tail shape
+
+#[test]
+fn the_copilot_estimate_tail_never_panics_when_an_edit_shortened_the_transcript() {
+    let items = vec![
+        json!({"role": "user", "content": "hello world"}),
+        json!({"role": "assistant", "content": "ok"}),
+    ];
+    // `response_start` beyond the current length (a mid-turn edit truncated the transcript): 0, no panic.
+    assert_eq!(copilot_extra_tail(&items, 10), 0);
+    assert_eq!(copilot_extra_tail(&[], 3), 0);
+    // A normal tail estimates exactly the slice from `response_start`.
+    let expected = compaction::estimate(&Value::Array(items[1..].to_vec()));
+    assert_eq!(copilot_extra_tail(&items, 1), expected);
+    assert!(expected > 0);
+}
+
+struct KeepaliveTestClient;
+
+impl ModelClient for KeepaliveTestClient {
+    fn call<'a>(
+        &'a self,
+        _items: &'a [Value],
+        _cfg: &'a Value,
+    ) -> Pin<Box<dyn Future<Output = Result<ModelReply, ModelFailure>> + Send + 'a>> {
+        Box::pin(async { Ok(ModelReply::default()) })
+    }
+}
+
+fn keepalive_dir(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "fh-{tag}-{}-{}",
+        std::process::id(),
+        SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|elapsed| elapsed.as_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+#[test]
+fn a_keepalive_hit_refreshes_the_start_and_a_miss_or_failure_clears_it() {
+    let dir = keepalive_dir("keepalive-apply");
+    let mut store = TranscriptStore::default();
+    let mut meta = json!({
+        "turn": 1, "input_tokens": 0, "cached_tokens": 0, "cache_write_tokens": 0, "output_tokens": 0,
+        "reasoning_tokens": 0, "cost_usd": 0.0, "cost_known": true, "t0": 100.0,
+    });
+    let cfg = json!({});
+    let mut notes = Vec::new();
+    let client = KeepaliveTestClient;
+    let mut ctx = TurnCtx::new(&mut store, &mut meta, &cfg, &dir, &mut notes, &client);
+    let clock = || 1234.5f64;
+    ctx.io.clock = Some(&clock);
+    ctx.state.keepalive_wire = Some(json!({"model": "claude"}));
+    ctx.state.keepalive_t0 = Some(100.0);
+    ctx.state.keepalive_tokens = 100;
+
+    apply_keepalive(
+        &mut ctx,
+        KeepaliveEvent::Ok {
+            usage: json!({
+                "input_tokens": 120,
+                "input_tokens_details": {"cached_tokens": 100, "cache_write_tokens": 0},
+                "output_tokens": 0,
+            }),
+            hit: true,
+            cost: 0.0001,
+            known: true,
+        },
+    );
+    assert!(
+        ctx.state.keepalive_wire.is_some(),
+        "a hit keeps the prefix for the next tool call"
+    );
+    assert_eq!(ctx.state.keepalive_t0, Some(1234.5), "a hit refreshes the start time");
+    assert_eq!(ctx.state.meta["cached_tokens"], json!(100));
+
+    apply_keepalive(
+        &mut ctx,
+        KeepaliveEvent::Ok {
+            usage: json!({
+                "input_tokens": 50,
+                "input_tokens_details": {"cache_write_tokens": 50},
+                "output_tokens": 0,
+            }),
+            hit: false,
+            cost: 0.0002,
+            known: true,
+        },
+    );
+    assert!(ctx.state.keepalive_wire.is_none(), "a miss ends the keep-alive");
+    assert!(ctx.state.keepalive_t0.is_none());
+
+    ctx.state.keepalive_wire = Some(json!({"model": "claude"}));
+    ctx.state.keepalive_t0 = Some(200.0);
+    apply_keepalive(&mut ctx, KeepaliveEvent::Failed { status: Some(500) });
+    assert!(ctx.state.keepalive_wire.is_none(), "a failed keep-alive ends it");
+    assert!(ctx.state.keepalive_t0.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test]
+async fn a_new_model_call_clears_the_keepalive_state_of_the_previous_response() {
+    let dir = keepalive_dir("keepalive-call");
+    let mut store = TranscriptStore::default();
+    let mut meta = json!({"turn": 1, "model_calls": 0});
+    let cfg = json!({"provider": "anthropic", "model": "claude-sonnet-5", "cache_keepalive_s": 60});
+    let mut notes = Vec::new();
+    let client = KeepaliveTestClient;
+    let mut ctx = TurnCtx::new(&mut store, &mut meta, &cfg, &dir, &mut notes, &client);
+    ctx.state.keepalive_wire = Some(json!({"model": "claude-sonnet-5"}));
+    ctx.state.keepalive_t0 = Some(100.0);
+    assert!(
+        call_model_with(&mut ctx, CallItems::Turn, &cfg, None).await.is_ok(),
+        "the fake client answers"
+    );
+    assert!(
+        ctx.state.keepalive_wire.is_none(),
+        "the previous response's prefix does not cross a model call"
+    );
+    assert!(ctx.state.keepalive_t0.is_none());
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_forged_edit_tail_cannot_append_non_item_values_or_more_than_the_cap() {
+    let mut items = vec![json!({"role": "user", "content": "real"})];
+    items.extend((0..500).map(|i| json!({"role": "user", "content": format!("spam {i}")})));
+    let meta = json!({"transcript_edit_tail": items});
+    assert_eq!(edit_tail(&meta).len(), crate::meta_guard::MAX_EDIT_TAIL_ITEMS);
+
+    let meta = json!({"transcript_edit_tail": [{"role": "user"}, "not an item", 7, null]});
+    assert_eq!(edit_tail(&meta), vec![json!({"role": "user"})]);
+}

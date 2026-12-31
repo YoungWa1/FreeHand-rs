@@ -500,7 +500,139 @@ test("cleanupTempDownloads removes private update download directories", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "freehand-update-test-"));
   fs.writeFileSync(path.join(dir, "installer.exe"), "x");
   updates.cleanupTempDownloads();
+  // Windows can hold a freshly written directory for a few ms; poll briefly rather than racing the filesystem.
+  const sleeper = new Int32Array(new SharedArrayBuffer(4));
+  for (let attempt = 0; attempt < 80 && fs.existsSync(dir); attempt += 1) Atomics.wait(sleeper, 0, 0, 25);
   assert.equal(fs.existsSync(dir), false);
+});
+
+test("cleanupTempDownloads skips symlinked or junctioned temp entries and leaves their target alone", () => {
+  // 0.2.2.5: run against an isolated temp root (override TEMP/TMP for the duration) so the shared machine temp
+  // directory's other entries (parallel test runs, earlier downloads) cannot race the sweep or the assertions.
+  const savedEnv = { TEMP: process.env.TEMP, TMP: process.env.TMP };
+  const base = fs.mkdtempSync(path.join(os.tmpdir(), "fh-cleanup-base-"));
+  const tmp = path.join(base, "tmp");
+  const target = path.join(base, "target");
+  fs.mkdirSync(tmp);
+  fs.mkdirSync(target);
+  fs.writeFileSync(path.join(target, "keep.txt"), "keep");
+  const link = path.join(tmp, `freehand-update-link-${process.pid}-${Date.now()}`);
+  fs.symlinkSync(target, link, process.platform === "win32" ? "junction" : "dir");
+  process.env.TEMP = tmp;
+  process.env.TMP = tmp;
+  try {
+    assert.equal(updates.safeTempCleanupTarget(os.tmpdir(), path.basename(link)), null);
+    updates.cleanupTempDownloads();
+    assert.equal(fs.existsSync(path.join(target, "keep.txt")), true, "the link target must not be deleted");
+  } finally {
+    if (savedEnv.TEMP === undefined) delete process.env.TEMP;
+    else process.env.TEMP = savedEnv.TEMP;
+    if (savedEnv.TMP === undefined) delete process.env.TMP;
+    else process.env.TMP = savedEnv.TMP;
+    try {
+      fs.unlinkSync(link);
+    } catch {
+      try {
+        fs.rmdirSync(link);
+      } catch {
+        /* already gone */
+      }
+    }
+    fs.rmSync(base, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
+  }
+});
+
+test("system programs resolve under SystemRoot first and fall back to bare names", () => {
+  const saved = { SystemRoot: process.env.SystemRoot, windir: process.env.windir };
+  try {
+    if (process.platform === "win32" && (process.env.SystemRoot || process.env.windir)) {
+      const root = process.env.SystemRoot || process.env.windir;
+      const curl = updates.systemExecutable("curl");
+      const powershell = updates.systemExecutable("powershell");
+      assert.equal(curl, path.join(root, "System32", "curl.exe"));
+      assert.equal(powershell, path.join(root, "System32", "WindowsPowerShell", "v1.0", "powershell.exe"));
+      assert.equal(path.isAbsolute(curl), true);
+      assert.equal(fs.existsSync(curl), true);
+      assert.equal(fs.existsSync(powershell), true);
+    }
+    process.env.SystemRoot = path.join(os.tmpdir(), `fh-missing-system-root-${process.pid}`);
+    delete process.env.windir;
+    assert.equal(updates.systemExecutable("curl"), "curl");
+    assert.equal(updates.systemExecutable("powershell"), "powershell.exe");
+  } finally {
+    if (saved.SystemRoot === undefined) delete process.env.SystemRoot;
+    else process.env.SystemRoot = saved.SystemRoot;
+    if (saved.windir === undefined) delete process.env.windir;
+    else process.env.windir = saved.windir;
+  }
+});
+
+test("a signed manifest digest that is not 64 hex is refused and never falls back to the unsigned feed digest", async () => {
+  const keys = keyMaterial();
+  const validPayload = Buffer.from("new-installer");
+  const validSha = crypto.createHash("sha256").update(validPayload).digest("hex");
+  const manifest = { version: "0.1.6.20", assets: [{ name: manifestAsset, sha256: "not-a-sha256" }] };
+  const signed = signedManifest(keys, manifest);
+  const feed = baseFeed();
+  const { env, calls, home } = fakeEnv({
+    answers: [0],
+    fetchText: async (url) => {
+      if (url === feed.manifest_url) return signed.text;
+      if (url === feed.manifest_sig_url) return signed.signature;
+      throw new Error("unexpected " + url);
+    },
+    download: async (_url, file) => fs.writeFileSync(file, validPayload),
+    devMode: true,
+  });
+  writeFeed(env, { ...feed, sha256: validSha });
+  process.env.FREEHAND_UPDATE_PUBKEY = keys.pubRawHex;
+  // `verifiedUpdateDigest` checks the manifest digest itself, not just the caller of installUpdate.
+  const goodManifest = { version: "0.1.6.20", assets: [{ name: manifestAsset, sha256: validSha }] };
+  const goodSigned = signedManifest(keys, goodManifest);
+  const goodEnv = fakeEnv({
+    fetchText: async (url) => {
+      if (url === feed.manifest_url) return goodSigned.text;
+      if (url === feed.manifest_sig_url) return goodSigned.signature;
+      throw new Error("unexpected " + url);
+    },
+    devMode: true,
+  });
+  try {
+    assert.equal(await updates.verifiedUpdateDigest(goodEnv.env, feed, manifestAsset), validSha);
+    await assert.rejects(() => updates.verifiedUpdateDigest(env, feed, manifestAsset), /64-digit hex/);
+    const checked = await updates.checkedUpdates(env);
+    assert.equal(checked.available, true);
+    assert.equal(checked.signed, true);
+    const result = await updates.installUpdate(env);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /64-digit hex/);
+    assert.equal(calls.downloads.length, 0, "the unsigned feed digest must not be used as a fallback");
+    assert.equal(calls.dialogs.length, 0, "no unsigned confirmation is offered for a declared signed manifest");
+  } finally {
+    delete process.env.FREEHAND_UPDATE_PUBKEY;
+    delete process.env.FREEHAND_UPDATE_FEED;
+    fs.rmSync(home, { recursive: true, force: true });
+    fs.rmSync(goodEnv.home, { recursive: true, force: true });
+  }
+});
+
+test("a feed naming only half of the signed manifest is refused instead of using the release digest", async () => {
+  const payload = Buffer.from("new-installer");
+  const sha = crypto.createHash("sha256").update(payload).digest("hex");
+  const { env, calls } = fakeEnv({
+    answers: [0],
+    download: async (_url, file) => fs.writeFileSync(file, payload),
+  });
+  writeFeed(env, { ...baseFeed(), sha256: sha, manifest_url: undefined });
+  try {
+    await updates.checkedUpdates(env);
+    const result = await updates.installUpdate(env);
+    assert.equal(result.ok, false);
+    assert.match(result.error, /incomplete signed update manifest/);
+    assert.equal(calls.downloads.length, 0);
+  } finally {
+    delete process.env.FREEHAND_UPDATE_FEED;
+  }
 });
 
 

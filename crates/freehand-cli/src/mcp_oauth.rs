@@ -498,7 +498,7 @@ pub fn login(home: &Path, name: &str, spec: &Value, options: &LoginOptions) -> R
     if options.open_browser {
         pkce::open_url(&link);
     }
-    let result = wait_for_callback(listener, options.timeout);
+    let result = wait_for_callback(listener, options.timeout, &state);
     let Some(result) = result else {
         return Err(OAuthError::new(format!(
             "no sign-in came back within {} seconds",
@@ -590,8 +590,10 @@ fn tokens(token: &Map<String, Value>, old: &Map<String, Value>) -> Map<String, V
 }
 
 /// `mcp_oauth._Callback`: wait for the browser's `GET /callback?code=...&state=...`, answer it with one line, and
-/// return the query. `None` when nothing came back within *timeout* seconds.
-fn wait_for_callback(listener: TcpListener, timeout: f64) -> Option<BTreeMap<String, String>> {
+/// return the query. A request whose `state` is missing or differs from *state* is answered `400` and ignored: any
+/// other local process (or a stray browser request) must not be able to end or abort the sign-in in progress; the
+/// wait continues until the matching callback arrives or *timeout* seconds pass. `None` on timeout.
+fn wait_for_callback(listener: TcpListener, timeout: f64, state: &str) -> Option<BTreeMap<String, String>> {
     let deadline = Instant::now() + Duration::from_secs_f64(timeout.max(0.0));
     loop {
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -609,16 +611,18 @@ fn wait_for_callback(listener: TcpListener, timeout: f64) -> Option<BTreeMap<Str
             std::thread::sleep(Duration::from_millis(20).min(remaining));
             continue;
         };
-        let answer = answer_callback(stream);
+        let answer = answer_callback(stream, state);
         if let Some(query) = answer {
             return Some(query);
         }
     }
 }
 
-/// One request on the callback socket: `/callback` with `code` or `error` is the sign-in's answer; anything else is
-/// answered and ignored (`_Callback.do_GET` sets `server.result` only in that case).
-fn answer_callback(stream: TcpStream) -> Option<BTreeMap<String, String>> {
+/// One request on the callback socket: `/callback` with `code` or `error` and the sign-in's `state` is the sign-in's
+/// answer (an OAuth error callback carries the same `state`); anything else is answered and ignored
+/// (`_Callback.do_GET` sets `server.result` only for the matching callback). A callback with another or no state is
+/// told `400 Bad Request`.
+fn answer_callback(stream: TcpStream, expected_state: &str) -> Option<BTreeMap<String, String>> {
     let _ = stream.set_nonblocking(false);
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut reader = BufReader::new(stream.try_clone().ok()?);
@@ -643,16 +647,24 @@ fn answer_callback(stream: TcpStream) -> Option<BTreeMap<String, String>> {
         .into_iter()
         .filter(|(_, value)| !value.is_empty())
         .collect();
+    let callback = path == "/callback" && (parsed.contains_key("code") || parsed.contains_key("error"));
+    let matched = parsed.get("state").map(String::as_str) == Some(expected_state);
+    let finished = b"Freehand: sign-in finished. You can close this tab.";
+    let rejected = b"Freehand: this sign-in callback did not match the sign-in in progress. You can close this tab.";
+    let (status, body): (&str, &[u8]) = if callback && !matched {
+        ("400 Bad Request", rejected.as_slice())
+    } else {
+        ("200 OK", finished.as_slice())
+    };
     let mut stream = stream;
-    let body = b"Freehand: sign-in finished. You can close this tab.";
     let _ = write!(
         stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+        "HTTP/1.1 {status}\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
         body.len()
     );
     let _ = stream.write_all(body);
     let _ = stream.flush();
-    if path == "/callback" && (parsed.contains_key("code") || parsed.contains_key("error")) {
+    if callback && matched {
         return Some(parsed);
     }
     None
@@ -663,7 +675,15 @@ fn answer_callback(stream: TcpStream) -> Option<BTreeMap<String, String>> {
 
 /// `mcp_oauth.refresh`: trade the refresh token for a new access token and save it. `None` when there is nothing to
 /// refresh with or the server refuses (the person must sign in again).
+///
+/// The read-refresh-write cycle holds the sign-in lock: a rotating refresh token can be used once, and two
+/// concurrent refreshes would otherwise both read the old token and the second would overwrite the first one's new
+/// token. `access_token`/`renew` already hold the lock when they call this; `with_lock` re-enters without re-locking.
 pub fn refresh(home: &Path, name: &str, url: &str, spec: Option<&Value>) -> Option<String> {
+    with_lock(home, || refresh_locked(home, name, url, spec))
+}
+
+fn refresh_locked(home: &Path, name: &str, url: &str, spec: Option<&Value>) -> Option<String> {
     let data = load(home);
     let saved = data.get(name)?.as_object()?.clone();
     if saved.get("url").and_then(Value::as_str) != Some(url) {

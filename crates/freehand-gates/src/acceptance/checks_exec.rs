@@ -14,6 +14,7 @@
 //! 其余原先的 `existence` 档判据已改为在 `verified.rs`/`verified_ui.rs`/`m2.rs`/`m3.rs`/`m6.rs`/`m9.rs`
 //! 里实跑仓库测试或真实库函数；需要 GUI 窗口/系统对话框/安装包的条目明确记 `manual` 并写清所需环境。
 
+use super::runner::{run_command_timeout, DEFAULT_COMMAND_TIMEOUT};
 use super::*;
 
 use std::collections::BTreeMap;
@@ -108,10 +109,10 @@ impl Sandbox {
     }
 
     pub(super) fn run(&self, bin: &Path, args: &[&str]) -> Result<Output, String> {
-        self.command(bin)
-            .args(args)
-            .output()
-            .map_err(|error| format!("无法启动 {}: {error}", bin.display()))
+        let mut command = self.command(bin);
+        command.args(args);
+        run_command_timeout(&mut command, DEFAULT_COMMAND_TIMEOUT)
+            .map_err(|error| format!("无法启动或运行 {}: {error}", bin.display()))
     }
 
     pub(super) fn sessions(&self) -> PathBuf {

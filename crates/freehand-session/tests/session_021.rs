@@ -247,6 +247,9 @@ fn search_indexes_user_and_assistant_lines_with_rewinds_and_excerpts() {
     let hit = case.index.lookup("zebra", 40);
     assert_eq!(hit.0.len(), 3, "every session carries cwd");
     assert_eq!(line_of(&hit, "s1").as_deref(), Some("Hello Zebra World"));
+    // The public lookup accepts mixed case without relying on its caller to lowercase the needle.
+    let mixed = case.index.lookup("ZeBrA", 40);
+    assert_eq!(line_of(&mixed, "s1").as_deref(), Some("Hello Zebra World"));
     assert_eq!(line_of(&hit, "s2"), None);
     assert_eq!(line_of(&hit, "s3"), None);
 
@@ -1061,4 +1064,23 @@ fn synced_efforts_is_the_cached_table() {
     let cache: Map<String, Value> = Map::new();
     let _: HashMap<String, String> = HashMap::new();
     assert!(models::synced_efforts_with(&cache).is_empty());
+}
+
+#[test]
+fn search_lookup_accepts_a_mixed_case_needle() {
+    let case = SearchCase::new(
+        "search-mixed-case",
+        vec![(
+            "s1".to_string(),
+            json!([{"kind": "assistant", "text": "The Quick Brown Fox", "ts": 1}]),
+        )],
+    );
+    assert_eq!(
+        line_of(&case.index.lookup("QuIcK bRoWn", 40), "s1").as_deref(),
+        Some("The Quick Brown Fox")
+    );
+    assert_eq!(
+        line_of(&case.index.lookup("THE QUICK", 40), "s1").as_deref(),
+        Some("The Quick Brown Fox")
+    );
 }

@@ -1,3 +1,4 @@
+use super::runner::{run_command_timeout, DEFAULT_COMMAND_TIMEOUT};
 use super::*;
 
 // ----------------------------------------------------------------------------------------------------------------------
@@ -45,19 +46,25 @@ pub(super) fn check_web_boot(root: &Path, which: &str) -> Outcome {
     if let Err(error) = std::fs::create_dir_all(&home).and_then(|_| std::fs::create_dir_all(&work)) {
         return bad(format!("无法创建临时目录：{error}"), "runtime");
     }
-    let output = std::process::Command::new(&bin)
+    let mut command = std::process::Command::new(&bin);
+    command
         .args(["web", "--background"])
         .current_dir(&work)
         .env("HOME", &home)
         .env("USERPROFILE", &home)
         .env("FREEHAND_HOME", &home)
-        .stdin(std::process::Stdio::null())
-        .output();
-    let output = match output {
+        .stdin(std::process::Stdio::null());
+    let output = match run_command_timeout(&mut command, DEFAULT_COMMAND_TIMEOUT) {
         Ok(output) => output,
         Err(error) => {
+            if let Some(pid) = state_pid(&home) {
+                stop_daemon(pid);
+            }
             let _ = std::fs::remove_dir_all(&sandbox);
-            return bad(format!("无法启动 {}: {error}", bin.display()), "runtime");
+            return bad(
+                format!("无法启动 {} 或等待其返回失败: {error}", bin.display()),
+                "runtime",
+            );
         }
     };
     let result = (|| -> Option<Outcome> {
@@ -202,17 +209,22 @@ pub(super) fn state_pid(home: &Path) -> Option<u64> {
 }
 
 pub(super) fn stop_daemon(pid: u64) {
+    let limit = std::time::Duration::from_secs(30);
     #[cfg(windows)]
     {
-        let _ = std::process::Command::new("taskkill")
+        let mut command = std::process::Command::new("taskkill");
+        command
             .args(["/F", "/T", "/PID", &pid.to_string()])
-            .output();
+            .stdin(std::process::Stdio::null());
+        let _ = run_command_timeout(&mut command, limit);
     }
     #[cfg(not(windows))]
     {
-        let _ = std::process::Command::new("kill")
+        let mut command = std::process::Command::new("kill");
+        command
             .args(["-TERM", &pid.to_string()])
-            .output();
+            .stdin(std::process::Stdio::null());
+        let _ = run_command_timeout(&mut command, limit);
     }
 }
 
@@ -296,10 +308,11 @@ pub(super) fn check_bash_boot(which: &str) -> Outcome {
         "05" => {
             // Commands whose output is the same on Linux and in MSYS bash: arithmetic, a pipeline, printf.
             let script = "echo $((6*7)); printf '%s\n' a b c | wc -l; printf '%s|%s\n' one two";
-            let output = std::process::Command::new(&bash).args(["-lc", script]).output();
-            let output = match output {
+            let mut command = std::process::Command::new(&bash);
+            command.args(["-lc", script]).stdin(std::process::Stdio::null());
+            let output = match run_command_timeout(&mut command, DEFAULT_COMMAND_TIMEOUT) {
                 Ok(output) => output,
-                Err(error) => return bad(format!("无法启动 {}: {error}", bash.display()), "runtime"),
+                Err(error) => return bad(format!("无法启动或等待 {} 返回: {error}", bash.display()), "runtime"),
             };
             if !output.status.success() {
                 let code = output.status.code().unwrap_or(0);
@@ -364,15 +377,19 @@ pub(super) fn check_process_tree_kill(_bash: &Path) -> Outcome {
     };
     // Alive before the kill: otherwise "gone afterwards" proves nothing.
     let alive_before = pid_alive(grandchild);
-    let _ = std::process::Command::new("taskkill")
+    let mut kill_parent = std::process::Command::new("taskkill");
+    kill_parent
         .args(["/F", "/T", "/PID", &parent_pid.to_string()])
-        .output();
+        .stdin(std::process::Stdio::null());
+    let _ = run_command_timeout(&mut kill_parent, std::time::Duration::from_secs(30));
     let _ = child.wait();
     let gone = wait_until_gone(grandchild);
     if !gone {
-        let _ = std::process::Command::new("taskkill")
+        let mut kill_child = std::process::Command::new("taskkill");
+        kill_child
             .args(["/F", "/PID", &grandchild.to_string()])
-            .output();
+            .stdin(std::process::Stdio::null());
+        let _ = run_command_timeout(&mut kill_child, std::time::Duration::from_secs(30));
     }
     if alive_before && gone {
         ok(
@@ -418,15 +435,19 @@ pub(super) fn check_process_tree_kill(bash: &Path) -> Outcome {
         return bad(format!("bash 没有输出子进程 PID：{line:?}"), "runtime");
     };
     let alive_before = pid_alive(grandchild);
-    let _ = std::process::Command::new("kill")
+    let mut kill_group = std::process::Command::new("kill");
+    kill_group
         .args(["-KILL", &format!("-{pgid}")])
-        .output();
+        .stdin(std::process::Stdio::null());
+    let _ = run_command_timeout(&mut kill_group, std::time::Duration::from_secs(15));
     let _ = child.wait();
     let gone = wait_until_gone(grandchild);
     if !gone {
-        let _ = std::process::Command::new("kill")
+        let mut kill_child = std::process::Command::new("kill");
+        kill_child
             .args(["-KILL", &grandchild.to_string()])
-            .output();
+            .stdin(std::process::Stdio::null());
+        let _ = run_command_timeout(&mut kill_child, std::time::Duration::from_secs(15));
     }
     if alive_before && gone {
         ok(
@@ -445,22 +466,26 @@ pub(super) fn check_process_tree_kill(bash: &Path) -> Outcome {
 
 #[cfg(windows)]
 pub(super) fn pid_alive(pid: u32) -> bool {
-    let output = std::process::Command::new("tasklist")
+    let mut command = std::process::Command::new("tasklist");
+    command
         .args(["/FI", &format!("PID eq {pid}"), "/NH"])
-        .output();
-    match output {
+        .stdin(std::process::Stdio::null());
+    match run_command_timeout(&mut command, std::time::Duration::from_secs(15)) {
         Ok(output) => String::from_utf8_lossy(&output.stdout).contains(&pid.to_string()),
-        Err(_) => false,
+        // 查不到结果不能推断进程已退出：保守视为仍存活。
+        Err(_) => true,
     }
 }
 
 #[cfg(not(windows))]
 pub(super) fn pid_alive(pid: u32) -> bool {
-    std::process::Command::new("kill")
+    let mut command = std::process::Command::new("kill");
+    command
         .args(["-0", &pid.to_string()])
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
+        .stdin(std::process::Stdio::null());
+    run_command_timeout(&mut command, std::time::Duration::from_secs(15))
+        .map(|output| output.status.success())
+        .unwrap_or(true)
 }
 
 /// Poll `pid_alive` for up to 3 s; `true` once the process is gone.
@@ -494,7 +519,9 @@ pub(super) fn bash_binary() -> Option<std::path::PathBuf> {
                 return Some(path);
             }
         }
-        let output = std::process::Command::new("where").arg("bash").output().ok()?;
+        let mut command = std::process::Command::new("where");
+        command.arg("bash").stdin(std::process::Stdio::null());
+        let output = run_command_timeout(&mut command, std::time::Duration::from_secs(15)).ok()?;
         let stdout = String::from_utf8_lossy(&output.stdout);
         for line in stdout.lines() {
             let line = line.trim();

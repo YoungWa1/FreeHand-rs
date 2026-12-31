@@ -681,7 +681,29 @@ fn fold_timeline(dir: &Path, events: &[Value]) -> Vec<Folded> {
 /// `export.timeline`: the command's full output from its file, without the `$ command` line.
 pub fn bash_output(args: &Map<String, Value>, result: Option<&Map<String, Value>>) -> String {
     let path = result.map_or_else(String::new, |map| text(map.get("output")));
-    let Some(body) = read_text_universal(Path::new(&path)) else {
+    read_bash_output(&path, args)
+}
+
+/// [`bash_output`] for an export: the event's `output` path is only read when it lies inside the session's
+/// `images/`, `log/` folder or working folder (`readable_in_session`); otherwise the path itself is shown.
+pub(crate) fn bash_output_in_session(
+    dir: &Path,
+    cwd: &str,
+    args: &Map<String, Value>,
+    result: Option<&Map<String, Value>>,
+) -> String {
+    let path = result.map_or_else(String::new, |map| text(map.get("output")));
+    if path.is_empty() {
+        return String::new();
+    }
+    if !readable_in_session(Path::new(&path), dir, cwd) {
+        return path;
+    }
+    read_bash_output(&path, args)
+}
+
+fn read_bash_output(path: &str, args: &Map<String, Value>) -> String {
+    let Some(body) = read_text_universal(Path::new(path)) else {
         return String::new();
     };
     if let Some(command) = args.get("command").and_then(Value::as_str) {

@@ -2005,3 +2005,53 @@ fn state_freehand_drafts_evicts_the_oldest_in_key_order() {
         "an updated draft moves to the end so the browser's oldest-first eviction keeps it: {raw}"
     );
 }
+
+#[test]
+fn advanced_refuses_a_malformed_compaction_object_and_keeps_the_config() {
+    let scratch = Scratch::new("compaction");
+    let home = scratch.dir("home");
+    let original = "{\"model\": \"old\", \"keep\": 1}\n";
+    write(&home.join("config.json"), original);
+    let host = FakeHost::new(home.clone());
+    for bad in [
+        json!({"enabled": "yes"}),
+        json!({"threshold_tokens": -5}),
+        json!({"unknown": true}),
+        json!({"model_overrides": {"no-slash": {"reserve_tokens": 1}}}),
+        json!([1, 2]),
+    ] {
+        let refused = call(&host, "advanced", json!({"values": {"compaction": bad}}))
+            .expect_err("a malformed compaction setting is refused");
+        assert_eq!(refused.status, 400, "{refused:?}");
+        assert!(
+            refused.message.starts_with("Invalid compaction setting: "),
+            "{refused:?}"
+        );
+        assert_eq!(read(&home.join("config.json")), original, "the config is unchanged");
+    }
+    call(
+        &host,
+        "advanced",
+        json!({"values": {"compaction": {
+            "enabled": true,
+            "threshold_tokens": 40000,
+            "model_overrides": {"openai/gpt": {"reserve_tokens": 2000}}
+        }}}),
+    )
+    .expect("a valid compaction setting is saved");
+    let saved = json_file(&home.join("config.json"));
+    assert_eq!(saved["compaction"]["threshold_tokens"], 40000);
+    assert_eq!(saved["model"], "old");
+    assert_eq!(saved["keep"], 1);
+
+    // The connection save path shares the validator and must refuse the same object too.
+    let before = read(&home.join("config.json"));
+    let refused = call(
+        &host,
+        "connection",
+        json!({"operation": "save", "name": "Bad", "config": {"compaction": {"enabled": "yes"}}}),
+    )
+    .expect_err("a connection with malformed compaction is refused");
+    assert_eq!(refused.status, 400, "{refused:?}");
+    assert_eq!(read(&home.join("config.json")), before);
+}

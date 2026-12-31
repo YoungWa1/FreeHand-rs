@@ -17,6 +17,15 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
+/// Constant-time equality for preview grant tokens.
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    let mut diff = left.len() ^ right.len();
+    for index in 0..left.len().max(right.len()) {
+        diff |= usize::from(left.get(index).copied().unwrap_or(0) ^ right.get(index).copied().unwrap_or(0));
+    }
+    diff == 0
+}
+
 /// `html_preview.HTML_FILES`: the suffixes a document may be opened in the browser from.
 pub const HTML_FILES: [&str; 2] = [".html", ".htm"];
 
@@ -270,10 +279,14 @@ fn handle(mut stream: TcpStream, inner: &Inner, port: u16) {
     let grant = if pieces.len() > 2 { pieces[1] } else { "" };
     let relative: &[&str] = if pieces.len() > 2 { &pieces[2..] } else { &[] };
     let found = {
+        let now = std::time::Instant::now();
         let roots = inner.roots.lock().unwrap_or_else(PoisonError::into_inner);
+        // 0.2.2.4: expired grants are not served even before the next `url()` prunes them, and the token compare
+        // is constant-time like the main server's bearer check.
         roots
             .iter()
-            .find(|(token, _, _, _)| token == grant)
+            .filter(|(_, _, _, at)| now.duration_since(*at) < GRANT_TTL)
+            .find(|(token, _, _, _)| constant_time_eq(token.as_bytes(), grant.as_bytes()))
             .map(|(_, folder, source, _)| (folder.clone(), source.clone()))
     };
     let (root, source) = match found {

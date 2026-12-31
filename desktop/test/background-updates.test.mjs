@@ -199,6 +199,21 @@ test("background: a signed manifest digest is verified and preferred over the re
   assert.equal(refused.bg.ready(), false);
 });
 
+test("background: a declared signed manifest that is malformed or half-named never falls back to the release digest", async () => {
+  const malformed = setup({
+    feedOverrides: { manifest_url: "https://example.test/m", manifest_sig_url: "https://example.test/s" },
+    options: { verifySigned: async () => "not-a-digest" },
+  });
+  await malformed.bg.check();
+  assert.equal(malformed.calls.downloads.length, 0, "a malformed signed digest refuses the update");
+  assert.equal(malformed.bg.ready(), false);
+
+  const half = setup({ feedOverrides: { manifest_url: "https://example.test/m" } });
+  await half.bg.check();
+  assert.equal(half.calls.downloads.length, 0, "a feed naming only half of the signed manifest is refused");
+  assert.equal(half.bg.ready(), false);
+});
+
 test("background: apply waits for an idle service, saves drafts, stops it and installs silently", async () => {
   const { bg, calls, directory } = setup();
   await bg.check();

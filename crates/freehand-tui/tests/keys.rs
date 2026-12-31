@@ -374,9 +374,9 @@ fn bracketed_paste_normalises_line_endings() {
         bracketed_paste("one\ntwo", &idle),
         Action::Paste("one\ntwo".to_string())
     );
-    // tui.ScreenLog.search: in the search box only `\n` becomes a space.
+    // tui.ScreenLog.search: in the search box `\n` becomes a space; CR is a C0 control and is dropped on entry.
     let finding = Context::new("").with_finding(Finding::Typing);
-    assert_eq!(bracketed_paste("a\r\nb", &finding), Action::Paste("a\r b".to_string()));
+    assert_eq!(bracketed_paste("a\r\nb", &finding), Action::Paste("a b".to_string()));
 }
 
 #[test]

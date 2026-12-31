@@ -210,6 +210,27 @@ fn describe(files: &BTreeMap<String, Vec<u8>>, cases: usize) -> BTreeMap<String,
     map
 }
 
+/// `CI` 环境变量的值是否表示“运行在 CI 里”：非空且不是 `"0"` / `"false"`（大小写不敏感）。
+fn ci_value(value: Option<&str>) -> bool {
+    value.is_some_and(|raw| {
+        let trimmed = raw.trim();
+        !trimmed.is_empty() && !trimmed.eq_ignore_ascii_case("0") && !trimmed.eq_ignore_ascii_case("false")
+    })
+}
+
+fn ci_env() -> bool {
+    ci_value(std::env::var("CI").ok().as_deref())
+}
+
+/// `--record` 会重写 `parity/guard/manifest.json`：在 CI 里拒绝，保证清单变更只能在本地经审查后提交。
+fn record_guarded(root: &Path, is_ci: bool) -> i32 {
+    if is_ci {
+        eprintln!("refusing to re-record guard manifest in CI (CI=true); manifest updates must be reviewed locally");
+        return 1;
+    }
+    record(root)
+}
+
 fn record(root: &Path) -> i32 {
     let cases = match corpus(root) {
         Ok(cases) => cases,
@@ -608,8 +629,39 @@ pub fn run(root: &Path, args: &[String]) -> i32 {
         return 2;
     }
     if record_flag {
-        record(root)
+        record_guarded(root, ci_env())
     } else {
         strict_check(root, report.as_deref().map(Path::new))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn guard_record_is_refused_in_ci() {
+        assert!(ci_value(Some("true")));
+        assert!(ci_value(Some("1")));
+        assert!(ci_value(Some("TRUE")));
+        assert!(ci_value(Some("yes")));
+        assert!(!ci_value(Some("0")));
+        assert!(!ci_value(Some("false")));
+        assert!(!ci_value(Some("FALSE")));
+        assert!(!ci_value(Some("")));
+        assert!(!ci_value(Some("  ")));
+        assert!(!ci_value(None));
+
+        let missing = std::env::temp_dir().join(format!("fh-guard-ci-refuse-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&missing);
+        assert_eq!(
+            record_guarded(&missing, true),
+            1,
+            "CI must refuse --record with a non-zero exit code"
+        );
+        assert!(
+            !missing.join(MANIFEST_FILE).exists(),
+            "CI refusal must not write the manifest"
+        );
     }
 }

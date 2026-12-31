@@ -26,6 +26,7 @@
 // code, the same reason `auth.rs` allows this.
 #![allow(dead_code)]
 
+mod policy;
 mod read_request;
 use read_request::read_request;
 use std::net::{TcpListener, TcpStream};
@@ -358,7 +359,14 @@ pub fn auth_base() -> String {
     if configured.is_empty() {
         "https://auth.openai.com".to_string()
     } else {
-        configured.trim_end_matches('/').to_string()
+        let trimmed = configured.trim_end_matches('/');
+        // 0.2.2.3: an auth base that would send the authorization code / refresh token over plain HTTP to a remote
+        // host is refused (only https, or http on loopback for a local relay/test server).
+        if policy::auth_base_allowed(trimmed) {
+            trimmed.to_string()
+        } else {
+            "https://auth.openai.com".to_string()
+        }
     }
 }
 
@@ -837,6 +845,8 @@ fn blocking_client() -> Result<reqwest::blocking::Client, HttpError> {
     // system/`SSL_CERT_FILE`/`SSL_CERT_DIR` extras from `ws_tls`.
     let builder = reqwest::blocking::Client::builder()
         .timeout(Duration::from_secs(60))
+        // 0.2.2.3: like the model transport, never follow redirects with a token-bearing form body.
+        .redirect(reqwest::redirect::Policy::none())
         .min_tls_version(reqwest::tls::Version::TLS_1_2);
     let builder = crate::ws_tls::with_blocking_reqwest_roots(builder)
         .map_err(|err| HttpError::transport("URLError", err.to_string()))?;
@@ -885,6 +895,11 @@ where
 /// finish the sign-in by opening the link elsewhere. Also used by `login copilot`, whose device-code notice opens the
 /// verification page unless `--no-browser` was given (`cli.login_copilot`).
 pub fn open_url(url: &str) {
+    // 0.2.2.3: only http(s) URLs are handed to the OS launcher; a `file:`/custom-scheme URL from an untrusted
+    // source (e.g. a bridge notification) must not start a local handler.
+    if !policy::openable_url(url) {
+        return;
+    }
     // ShellExecuteW on Windows (via the shared `shell_open`): a URL with `&` in its query string is one argument,
     // never a cmd command line (F12/F76). Unix gets `open`/`xdg-open` without waiting. Both ignore failures: the
     // URL is printed either way.
@@ -1031,6 +1046,9 @@ pub fn login<S: LoginStore + ?Sized>(store: &S, deps: &Deps) -> Result<(Value, b
             }
         }
     }
+    // 0.2.2.3: load and save under the auth lock so a concurrent refresh rotation cannot be overwritten by a stale
+    // snapshot (the refresh path already holds this lock around its own double-checked read-modify-write).
+    let _login_guard = store.lock(LOCK_TIMEOUT_MS)?;
     let mut data = store.load()?;
     let mut account = data
         .get("accounts")
@@ -1305,24 +1323,32 @@ fn not_signed_in() -> TokenError {
 /// The issued client ID and the host ID survive (that is [`clear_tokens`]'s contract), and the file is saved even
 /// when revocation failed — otherwise a credential the service already refused would stay on disk.
 pub fn logout<S: LoginStore + ?Sized>(store: &S, http: &dyn HttpClient, clock: &dyn Clock) -> Result<bool, AuthError> {
-    let mut data = store.load()?;
-    let account = match active_account(&data) {
-        Some(account) if py_truthy(account.get("refresh_token").unwrap_or(&Value::Null)) => account,
-        _ => return Ok(true),
+    let base = auth_base();
+    let initial = store.load()?;
+    let (refresh_token, client_id) = {
+        let account = match active_account(&initial) {
+            Some(account) if py_truthy(account.get("refresh_token").unwrap_or(&Value::Null)) => account,
+            _ => return Ok(true),
+        };
+        (
+            py_str(account.get("refresh_token").unwrap_or(&Value::Null)),
+            py_str(account.get("client_id").unwrap_or(&Value::Null)),
+        )
     };
-    let refresh_token = py_str(account.get("refresh_token").unwrap_or(&Value::Null));
-    let client_id = py_str(account.get("client_id").unwrap_or(&Value::Null));
     let mut revoked = false;
     for attempt in 0..3 {
         let endpoint = http
-            .get_json(&format!("{}/.well-known/openid-configuration", auth_base()), None)
+            .get_json(&format!("{base}/.well-known/openid-configuration"), None)
             .ok()
             .and_then(|document| {
                 document
                     .get("revocation_endpoint")
                     .and_then(Value::as_str)
                     .map(str::to_string)
-            });
+            })
+            // 0.2.2.3: the revocation endpoint comes from a discovery document; only use it when it is https and
+            // on the same origin as the auth base, so tampered discovery cannot receive the refresh token.
+            .filter(|endpoint| policy::same_origin_endpoint(endpoint, &base));
         if let Some(endpoint) = endpoint {
             match http.post_form(
                 &endpoint,
@@ -1349,6 +1375,10 @@ pub fn logout<S: LoginStore + ?Sized>(store: &S, http: &dyn HttpClient, clock: &
         }
         clock.sleep(1.0 * (attempt + 1) as f64);
     }
+    // 0.2.2.3: clearing the tokens is a read-modify-write like the refresh path; do it under the auth lock on a
+    // fresh load so a login/refresh that finished during the network call is not lost (or half overwritten).
+    let _logout_guard = store.lock(LOCK_TIMEOUT_MS)?;
+    let mut data = store.load()?;
     if let Some(account) = account_mut(&mut data) {
         clear_tokens(account);
     }

@@ -185,6 +185,9 @@ if ($SignPfx) {
     if (-not (Test-Path -LiteralPath $SignPfx -PathType Leaf)) { Stop-Package "签名证书文件不存在：$SignPfx" 4 }
     $script:SignPfxPath = (Resolve-Path -LiteralPath $SignPfx).Path
     $script:SignPfxSecret = if ($SignPfxPassword) { $SignPfxPassword } elseif ($env:FREEHAND_SIGN_PFX_PASSWORD) { $env:FREEHAND_SIGN_PFX_PASSWORD } else { '' }
+    if ($SignPfxPassword) {
+        Write-Host '  [警告] -SignPfxPassword 的密码会出现在命令行/进程列表中（并传给 signtool /p）；建议改用环境变量 FREEHAND_SIGN_PFX_PASSWORD 传 PFX 密码' -ForegroundColor Yellow
+    }
     $script:SigningRequested = $true
 }
 if ($SignCertThumbprint) {

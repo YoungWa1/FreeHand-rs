@@ -160,6 +160,9 @@ pub struct Store {
     scope: Vec<String>,
     /// `_left_out_at` (0.2.1): the paths each checkpoint message lists as left out, read once per commit.
     left_out_at: Mutex<BTreeMap<String, BTreeSet<String>>>,
+    /// How long [`Store::guard`] waits for the cross-process `freehand.lock`: `TIMEOUT_S` in production, short in
+    /// tests that check the fail-closed timeout.
+    lock_wait: Duration,
 }
 #[derive(Debug, Default)]
 struct CheckpointOrder {
@@ -210,32 +213,48 @@ impl Store {
             }
         }
     }
+    /// Lets tests shorten how long [`Store::guard`] waits for the cross-process lock.
+    #[doc(hidden)]
+    pub fn with_lock_wait(mut self, wait: Duration) -> Self {
+        self.lock_wait = wait;
+        self
+    }
     /// One git call at a time for this repository: the process-wide mutex, then the OS-level lock.
     ///
-    /// The file lock waits as long as a git call may take (`TIMEOUT_S`) and is skipped if the OS refuses it, so a
-    /// sandbox that cannot create the lock file degrades to the old behaviour instead of failing the checkpoint.
-    fn guard(&self) -> Guard<'_> {
+    /// The file lock waits as long as a git call may take (`TIMEOUT_S`, or [`Store::lock_wait`] in tests). It is
+    /// **fail-closed**: when the repository exists and the lock cannot be taken — another process holds it, or the
+    /// OS refuses to open it — this returns [`ExtrasError::Refused`] and the caller must not touch the repository
+    /// unlocked. Only a store with no repository yet (`self.dir` absent, e.g. a disabled home/root workdir) skips
+    /// the lock: there is nothing on disk to guard, and creating one there is refused elsewhere.
+    fn guard(&self) -> Result<Guard<'_>, ExtrasError> {
         let process = self.lock.lock().unwrap_or_else(|error| error.into_inner());
         // A disabled store has no repository yet and must not create one (`snapshots.TIMEOUT_S`: a home/root workdir
         // is refused before any git runs), so the lock file only appears beside a repository that already exists.
         // The first checkpoint creates both under the process-wide mutex, which is enough while nothing is on disk.
         let file = if self.dir.is_dir() {
-            freehand_core::lock::acquire_ordered(
-                freehand_core::lock::LockKind::Home,
-                &self.dir.join("freehand.lock"),
-                freehand_core::lock::LockTimeouts {
-                    wait: Duration::from_secs(TIMEOUT_S),
-                    ..freehand_core::lock::DEFAULT_TIMEOUTS
-                },
+            Some(
+                freehand_core::lock::acquire_ordered(
+                    freehand_core::lock::LockKind::Home,
+                    &self.dir.join("freehand.lock"),
+                    freehand_core::lock::LockTimeouts {
+                        wait: self.lock_wait,
+                        ..freehand_core::lock::DEFAULT_TIMEOUTS
+                    },
+                )
+                .map_err(|error| {
+                    ExtrasError::Refused(format!(
+                        "another process holds the snapshot lock for {}: {error}",
+                        self.dir.display()
+                    ))
+                })?,
             )
-            .ok()
         } else {
             None
         };
-        Guard {
+        Ok(Guard {
             _process: process,
             _file: file,
-        }
+        })
     }
     fn owner(&self) -> String {
         self.index
@@ -986,7 +1005,8 @@ impl Store {
         let mut spec: Vec<String> = if path.is_empty() {
             Vec::new()
         } else {
-            vec!["--".into(), path.to_string()]
+            // A literal pathspec: the path is data, never a glob or magic prefix chosen by the page.
+            vec!["--".into(), format!(":(literal){path}")]
         };
         let to = match to {
             Some(to) => to.to_string(),
@@ -1317,6 +1337,7 @@ pub fn open_under(home: &Path, user_home: &Path, workdir: &Path, session: &Path)
         private,
         scope,
         left_out_at: Mutex::new(BTreeMap::new()),
+        lock_wait: Duration::from_secs(TIMEOUT_S),
     })
 }
 
@@ -1344,7 +1365,7 @@ pub fn checkpoint(store: &Store, label: &str) -> Result<Option<String>, ExtrasEr
         }
     }
     let _ticket = Ticket { store };
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     if store.permanently_disabled.load(Ordering::SeqCst) {
         return Ok(None);
     }
@@ -1433,7 +1454,7 @@ pub fn checkpoint_after(
 /// that turn's work. `end` is the commit the turn's closing `diff()` returned (`control.Controller.turn.record`).
 pub fn finish(store: &Store, commit: &str, end: &str) -> Result<(), ExtrasError> {
     {
-        let _guard = store.guard();
+        let _guard = store.guard()?;
         let mut entries = store.entries()?;
         for entry in &mut entries {
             if entry.commit == commit {
@@ -1459,7 +1480,7 @@ pub fn finish(store: &Store, commit: &str, end: &str) -> Result<(), ExtrasError>
 /// `commit` and `to` must be a full lowercase hex id of 7..=64 characters; anything else is refused before git runs
 /// (`"Invalid commit ID."`, the page's 400).
 pub fn changes(store: &Store, commit: Option<&str>, to: Option<&str>) -> Result<Value, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     if let Some(reason) = store.disabled_reason() {
         return Ok(json!({"off": reason, "files": [], "patch": "", "label": ""}));
     }
@@ -1490,7 +1511,11 @@ pub fn changes(store: &Store, commit: Option<&str>, to: Option<&str>) -> Result<
 
 /// `diff()` (`snapshots.Snapshots.diff`): the full report, with the unified diff cut at `max_chars`.
 pub fn diff(store: &Store, commit: &str, to: Option<&str>, max_chars: usize, path: &str) -> Result<Value, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
+    valid_commit(commit)?;
+    if let Some(to) = to {
+        valid_commit(to)?;
+    }
     store.diff_report(commit, to, max_chars, path)
 }
 
@@ -1500,7 +1525,7 @@ pub fn diff(store: &Store, commit: &str, to: Option<&str>, max_chars: usize, pat
 /// **refused**: its authorship cannot be established, and a whole-folder snapshot cannot prove the files are the
 /// turn's work. Returns `Ok(None)` when there is nothing to undo.
 pub fn undo(store: &Store, require_end: bool, force: bool) -> Result<Option<(Checkpoint, Vec<Change>)>, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     let entries = store.entries()?;
     let Some(last) = entries.last().cloned() else {
         return Ok(None);
@@ -1529,7 +1554,7 @@ pub fn undo(store: &Store, require_end: bool, force: bool) -> Result<Option<(Che
 /// `preview_restore_to()` (`snapshots.Snapshots.preview_restore_to`): the same ownership checks as a rewind, without restoring
 /// anything or dropping checkpoints — what `rewind-preview` (`G23`) shows.
 pub fn preview_restore_to(store: &Store, commit: &str) -> Result<Vec<Value>, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     let entries = store.entries()?;
     let at = store.checkpoint_index(commit, &entries)?;
     let Some((now, steps)) = store.plan(&entries[at..])? else {
@@ -1564,7 +1589,7 @@ pub fn preview_restore_to(store: &Store, commit: &str) -> Result<Vec<Value>, Ext
 
 /// `restore_to()` (`snapshots.Snapshots.checkpoint`): rewind to `commit` and drop it and every later checkpoint.
 pub fn restore_to(store: &Store, commit: &str, require_end: bool, force: bool) -> Result<Vec<Change>, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     let entries = store.entries()?;
     let at = store.checkpoint_index(commit, &entries)?;
     let planned = store.plan(&entries[at..])?;
@@ -1605,7 +1630,7 @@ pub fn restore_selected(
     paths: &[String],
     expected: Option<&str>,
 ) -> Result<(String, Vec<Change>), ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     let wanted: BTreeSet<&str> = paths.iter().map(String::as_str).collect();
     let now = store.commit_message("before file restore", false, None)?;
     if let Some(expected) = expected {
@@ -1628,7 +1653,7 @@ pub fn restore_selected(
 /// `drop()` (`snapshots.Snapshots.drop`, 0.2.0): forget one checkpoint, under the repository lock so a checkpoint
 /// another process adds meanwhile is not lost. Returns whether it was there.
 pub fn drop_checkpoint(store: &Store, commit: &str) -> Result<bool, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     store.forget(commit)
 }
 
@@ -1643,7 +1668,7 @@ pub fn overwritten(store: &Store) -> Option<(String, Vec<String>)> {
 
 /// `put_back()` (`snapshots.Snapshots.restore`, `control.Controller.put_back`): restore only the person's files a force overwrote.
 pub fn put_back(store: &Store) -> Result<Vec<Change>, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
     let Some((commit, paths)) = overwritten(store) else {
         return Err(ExtrasError::Refused(
             "There are no overwritten changes to put back.".to_string(),
@@ -1662,7 +1687,8 @@ pub fn put_back(store: &Store) -> Result<Vec<Change>, ExtrasError> {
 
 /// `restore()` (`snapshots.Snapshots.restore`): put back every file that changed since `commit`.
 pub fn restore(store: &Store, commit: &str) -> Result<Vec<Change>, ExtrasError> {
-    let _guard = store.guard();
+    let _guard = store.guard()?;
+    valid_commit(commit)?;
     store.restore(commit, None)
 }
 
@@ -1875,10 +1901,13 @@ pub fn warm(home: &Path, user_home: &Path, workdir: &Path) -> Result<bool, Extra
         private,
         scope,
         left_out_at: Mutex::new(BTreeMap::new()),
+        lock_wait: Duration::from_secs(TIMEOUT_S),
     };
     if let Err(error) = store.stage(true, None) {
-        // 0.2.1 (`snapshots.warm`): read-tree may already have seeded an index; it is not ready for reuse yet.
+        // 0.2.1 (`snapshots.warm`): read-tree may already have seeded an index; it is not ready for reuse yet. A
+        // crash or a killed git can leave the lock beside it too, which would keep the index unusable forever.
         let _ = fs::remove_file(store.dir.join("warm-index"));
+        let _ = fs::remove_file(store.dir.join("warm-index.lock"));
         return Err(error);
     }
     Ok(true)
@@ -1946,11 +1975,14 @@ fn run_with_input(
         })
     });
     let deadline = Instant::now() + timeout;
+    let pid = child.id();
     let code = loop {
         match child.try_wait() {
             Ok(Some(status)) => break status.code().or(Some(-1)),
             Ok(None) => {
                 if Instant::now() >= deadline {
+                    // Kill the whole tree: git may have spawned helpers holding the pipes or the index.
+                    freehand_agent::bash::kill_tree(pid);
                     let _ = child.kill();
                     let _ = child.wait();
                     let _ = out_reader.join();

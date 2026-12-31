@@ -11,11 +11,11 @@
 
 use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::fmt;
-use std::io::{BufRead, BufReader, Read, Write};
+use std::io::{Read, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStderr, ChildStdin, ChildStdout, Stdio as ProcStdio};
+use std::process::{Child, ChildStdin, Stdio as ProcStdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::mpsc::{self, Receiver, RecvTimeoutError, SyncSender};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -23,6 +23,9 @@ use std::time::{Duration, Instant};
 use serde_json::{json, Value};
 
 use crate::ExtrasError;
+
+mod limits;
+use limits::*;
 
 /// The MCP revision this client speaks in `initialize` (`mcp.TIMEOUT_S`).
 pub const PROTOCOL: &str = "2025-06-18";
@@ -190,87 +193,6 @@ fn valid_env_name(name: &str) -> bool {
     chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-/// Python's `{timeout:g}` for the messages `mcp.py` builds, so `120` does not become `120.0`.
-fn format_seconds(timeout: Duration) -> String {
-    let seconds = timeout.as_secs_f64();
-    let text = format!("{seconds}");
-    text.strip_suffix(".0").map(str::to_string).unwrap_or(text)
-}
-
-/// The last `limit` characters, never splitting a UTF-8 sequence (upstream slices the string's tail).
-fn tail_chars(text: &str, limit: usize) -> String {
-    let mut chars: Vec<char> = text.chars().rev().take(limit).collect();
-    chars.reverse();
-    chars.into_iter().collect()
-}
-
-fn push_tail(errors: &Arc<Mutex<VecDeque<String>>>, line: String) {
-    if let Ok(mut errors) = errors.lock() {
-        errors.push_back(line);
-        while errors.len() > ERROR_TAIL_LINES {
-            errors.pop_front();
-        }
-    }
-}
-
-fn said_of(errors: &Arc<Mutex<VecDeque<String>>>) -> String {
-    let tail = match errors.lock() {
-        Ok(errors) => errors.iter().cloned().collect::<Vec<_>>().join("\n"),
-        Err(_) => String::new(),
-    };
-    let tail = tail.trim();
-    if tail.is_empty() {
-        String::new()
-    } else {
-        format!("; it said:\n{}", tail_chars(tail, ERROR_TAIL_CHARS))
-    }
-}
-
-fn wait_child(child: &mut Child, limit: Duration) -> Option<std::process::ExitStatus> {
-    let deadline = Instant::now() + limit;
-    loop {
-        match child.try_wait() {
-            Ok(Some(status)) => return Some(status),
-            Ok(None) => {}
-            Err(_) => return None,
-        }
-        if Instant::now() >= deadline {
-            return None;
-        }
-        thread::sleep(Duration::from_millis(10));
-    }
-}
-
-/// Kill the whole process group: `taskkill /F /T` on Windows, a negative-`kill` on Unix.
-///
-/// This is the fix for the leaked-process finding. `Child::kill` only reaches the direct child, so a server that
-/// spawned its own worker (or a shell wrapping one) would leave it running.
-fn kill_tree(pid: u32) {
-    #[cfg(windows)]
-    {
-        let text = pid.to_string();
-        let _ = freehand_core::win::command("taskkill")
-            .args(["/F", "/T", "/PID", text.as_str()])
-            .stdout(ProcStdio::null())
-            .stderr(ProcStdio::null())
-            .status();
-    }
-    #[cfg(unix)]
-    {
-        // `process_group(0)` made the child the leader of a group carrying its pid, so a negative pid is the tree.
-        let _ = freehand_core::win::command("sh")
-            .arg("-c")
-            .arg(format!("kill -KILL -{pid} 2>/dev/null"))
-            .stdout(ProcStdio::null())
-            .stderr(ProcStdio::null())
-            .status();
-    }
-    #[cfg(not(any(unix, windows)))]
-    {
-        let _ = pid;
-    }
-}
-
 fn rpc_message(error: &Value) -> String {
     match error.get("message").and_then(Value::as_str) {
         Some(text) => text.to_string(),
@@ -296,6 +218,10 @@ pub trait Transport {
     fn process_alive(&mut self) -> bool {
         true
     }
+    /// The server's recent error output, quoted in a timeout message.
+    fn said_text(&self) -> String {
+        String::new()
+    }
 }
 
 // ---- transport A: stdio ----------------------------------------------- //
@@ -305,9 +231,9 @@ pub struct Stdio {
     child: Option<Child>,
     pid: u32,
     stdin: Option<ChildStdin>,
-    inbox: Receiver<Option<Value>>,
+    inbox: Receiver<Option<Result<Value, McpError>>>,
     /// A clone of the reader's sender, so an end-of-stream marker can be put back for the next caller (`mcp.Stdio`).
-    inbox_tx: Sender<Option<Value>>,
+    inbox_tx: SyncSender<Option<Result<Value, McpError>>>,
     errors: Arc<Mutex<VecDeque<String>>>,
 }
 
@@ -353,7 +279,7 @@ impl Stdio {
         let stdout = child.stdout.take();
         let stderr = child.stderr.take();
         let errors = Arc::new(Mutex::new(VecDeque::new()));
-        let (sender, inbox) = mpsc::channel();
+        let (sender, inbox) = mpsc::sync_channel(CHANNEL_CAPACITY);
         // `self.inbox.put(None)` (`mcp.PersistentClient.call`): the marker is put back on every read after the end, so a later
         // call fails at once instead of waiting out its whole timeout on an empty channel.
         let inbox_tx = sender.clone();
@@ -378,46 +304,6 @@ impl Stdio {
 
     fn said(&self) -> String {
         said_of(&self.errors)
-    }
-}
-
-fn read_messages(stdout: ChildStdout, sender: Sender<Option<Value>>, errors: Arc<Mutex<VecDeque<String>>>) {
-    let mut reader = BufReader::new(stdout);
-    let mut buffer = Vec::new();
-    loop {
-        buffer.clear();
-        match reader.read_until(b'\n', &mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let line = String::from_utf8_lossy(&buffer).trim().to_string();
-        if line.is_empty() {
-            continue;
-        }
-        match serde_json::from_str::<Value>(&line) {
-            // `mcp.Stdio._read`: only a JSON *object* is a message; valid JSON of any other shape goes to the errors,
-            // exactly like a line that is not JSON at all.
-            Ok(message) if message.is_object() => {
-                if sender.send(Some(message)).is_err() {
-                    break;
-                }
-            }
-            Ok(_) | Err(_) => push_tail(&errors, line),
-        }
-    }
-    let _ = sender.send(None);
-}
-
-fn read_stderr(stderr: ChildStderr, errors: Arc<Mutex<VecDeque<String>>>) {
-    let mut reader = BufReader::new(stderr);
-    let mut buffer = Vec::new();
-    loop {
-        buffer.clear();
-        match reader.read_until(b'\n', &mut buffer) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        push_tail(&errors, String::from_utf8_lossy(&buffer).trim_end().to_string());
     }
 }
 
@@ -450,10 +336,11 @@ impl Transport for Stdio {
 
     fn receive(&mut self, timeout: Duration) -> Result<Value, McpError> {
         match self.inbox.recv_timeout(timeout) {
-            Ok(Some(message)) => Ok(message),
+            Ok(Some(Ok(message))) => Ok(message),
+            Ok(Some(Err(error))) => Err(error),
             Ok(None) => {
                 // Put the end-of-stream marker back (`mcp.PersistentClient.call`), so the next call does not wait for it.
-                let _ = self.inbox_tx.send(None);
+                let _ = self.inbox_tx.try_send(None);
                 // `mcp.PersistentClient.call`: reap with `min(timeout, 0.1)`; a timeout there means stdout closed while the
                 // process lives, and only a reaped process is reported with its exit status.
                 let bound = timeout.min(Duration::from_millis(100));
@@ -481,6 +368,10 @@ impl Transport for Stdio {
                 said: self.said(),
             }),
         }
+    }
+
+    fn said_text(&self) -> String {
+        self.said()
     }
 
     fn close(&mut self) {
@@ -647,12 +538,12 @@ impl Transport for Http {
         let session = Arc::clone(&self.session);
         let stop = Arc::new(AtomicBool::new(false));
         let flag = Arc::clone(&stop);
-        let (sender, receiver) = mpsc::channel();
+        let (sender, receiver) = mpsc::sync_channel(CHANNEL_CAPACITY);
         let _ = thread::spawn(move || {
             if let Err(error) = post_and_stream(&url, headers, body, timeout, expected, &session, &flag, &sender) {
-                let _ = sender.send(StreamItem::Failed(error));
+                let _ = sender.try_send(StreamItem::Failed(error));
             }
-            let _ = sender.send(StreamItem::Done);
+            let _ = sender.try_send(StreamItem::Done);
         });
         self.stop = Some(stop);
         self.stream = Some(receiver);
@@ -708,7 +599,7 @@ fn post_and_stream(
     expected: Option<Value>,
     session: &Arc<Mutex<Option<String>>>,
     stop: &AtomicBool,
-    sender: &Sender<StreamItem>,
+    sender: &SyncSender<StreamItem>,
 ) -> Result<(), McpError> {
     let client = http_client(timeout)?;
     let response = client
@@ -761,7 +652,7 @@ fn post_and_stream(
         });
     }
     if media == "text/event-stream" {
-        stream_events(response, expected.as_ref(), stop, sender);
+        stream_events(response, expected.as_ref(), stop, sender)?;
     } else {
         let mut text = String::new();
         let _ = response.take(8 * 1024 * 1024).read_to_string(&mut text);
@@ -770,68 +661,6 @@ fn post_and_stream(
         }
     }
     Ok(())
-}
-
-/// Read `data:` lines until the reply we are waiting for shows up, then stop — do not wait for the stream to close.
-fn stream_events(response: impl Read, expected: Option<&Value>, stop: &AtomicBool, sender: &Sender<StreamItem>) {
-    let mut reader = BufReader::new(response);
-    let mut line = Vec::new();
-    let mut data: Vec<String> = Vec::new();
-    loop {
-        if stop.load(Ordering::SeqCst) {
-            return;
-        }
-        line.clear();
-        match reader.read_until(b'\n', &mut line) {
-            Ok(0) | Err(_) => break,
-            Ok(_) => {}
-        }
-        let text = String::from_utf8_lossy(&line);
-        let text = text.trim_end_matches(&['\r', '\n'][..]);
-        if let Some(rest) = text.strip_prefix("data:") {
-            data.push(rest.trim_start().to_string());
-        } else if text.is_empty() && !data.is_empty() {
-            let matched = dispatch(&data.join("\n"), expected, sender);
-            data.clear();
-            if matched {
-                // The reply is in hand: the connection can be dropped mid-stream (`A-M8-05`).
-                return;
-            }
-        }
-    }
-    if !data.is_empty() {
-        let _ = dispatch(&data.join("\n"), expected, sender);
-    }
-}
-
-/// Parse one SSE payload (a message or a batch) and hand every object over. Returns true when it held our reply.
-fn dispatch(text: &str, expected: Option<&Value>, sender: &Sender<StreamItem>) -> bool {
-    let Ok(parsed) = serde_json::from_str::<Value>(text) else {
-        return false;
-    };
-    let messages: Vec<&Value> = match &parsed {
-        Value::Array(items) => items.iter().collect(),
-        other => vec![other],
-    };
-    let mut matched = false;
-    for message in messages {
-        if !message.is_object() {
-            continue;
-        }
-        matched = matched || is_reply(message, expected);
-        if sender.send(StreamItem::Message(message.clone())).is_err() {
-            return true;
-        }
-    }
-    matched
-}
-
-/// A reply is an object without `method` whose `id` is the one we sent. Server requests/notifications do not count.
-fn is_reply(message: &Value, expected: Option<&Value>) -> bool {
-    match expected {
-        Some(expected) => message.get("method").is_none() && message.get("id") == Some(expected),
-        None => false,
-    }
 }
 
 /// Python truthiness for a `nextCursor` value: `if not cursor: break` (`mcp.Client.request`). A non-string *truthy*
@@ -925,9 +754,27 @@ impl Client {
         if let Some(params) = params {
             message["params"] = params;
         }
+        // One total deadline for the whole wait (F91): a server that keeps sending notifications must not renew
+        // the timeout forever; every receive only gets what is left of the budget.
+        let deadline = Instant::now() + self.timeout;
         self.transport.send(&message)?;
         loop {
-            let reply = self.transport.receive(self.timeout)?;
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                return Err(McpError::Timeout {
+                    seconds: format_seconds(self.timeout),
+                    said: self.transport.said_text(),
+                });
+            }
+            let reply = match self.transport.receive(remaining) {
+                Err(McpError::Timeout { .. }) => {
+                    return Err(McpError::Timeout {
+                        seconds: format_seconds(self.timeout),
+                        said: self.transport.said_text(),
+                    })
+                }
+                other => other?,
+            };
             if reply.get("method").is_some() {
                 // The server's own request or notification, not our answer. Answer a request, ignore a
                 // notification, and keep waiting (`mcp.Client.request`).

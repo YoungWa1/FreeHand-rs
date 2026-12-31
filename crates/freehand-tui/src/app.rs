@@ -39,6 +39,8 @@ use crate::render::{fit, Renderer};
 mod links;
 mod questions;
 use questions::AnswerMemory;
+mod pastes;
+use pastes::expand_pastes;
 pub use questions::{answer_key_label, parse_answer_key, Answering, TYPING_PAUSE};
 
 /// What the screen says while a turn runs (`ui.py`'s summary line before there is one).
@@ -690,6 +692,9 @@ impl App {
                     self.paste_image(true);
                     return None;
                 }
+                // Pasted text is untrusted: drop C0 controls and ESC so no escape sequence enters the buffer or a
+                // paste body (the frame cleaner is the second line of defence at the output boundary).
+                let text = crate::sanitize::strip_control_chars(&text);
                 let lines = text.trim_end_matches(char::from(10)).matches(char::from(10)).count() + 1;
                 if text.chars().count() > 1500 || lines > 20 {
                     let n = self.next_paste_id;
@@ -2337,7 +2342,8 @@ impl App {
             Some(index) => index - 1,
         };
         self.history_at = Some(at);
-        self.input = self.history[at].clone();
+        // Recalled history is file content too: drop control characters and ESC before it enters the input buffer.
+        self.input = crate::sanitize::strip_control_chars(&self.history[at]);
         self.input_changed();
         self.cursor = self.char_len();
         self.input_anchor = None;
@@ -2347,7 +2353,7 @@ impl App {
         let Some(index) = self.history_at else { return };
         if index + 1 < self.history.len() {
             self.history_at = Some(index + 1);
-            self.input = self.history[index + 1].clone();
+            self.input = crate::sanitize::strip_control_chars(&self.history[index + 1]);
             self.input_changed();
         } else {
             self.history_at = None;
@@ -2660,52 +2666,61 @@ pub fn status_line_row(line: &str, width: usize) -> String {
     while index < chars.len() {
         let ch = chars[index];
         if ch == '\x1b' {
-            match chars.get(index + 1) {
+            // Strict state machine: only a complete `ESC [ [0-9;:]* m` survives. Any other ESC, control character or
+            // final byte terminates and discards the current sequence, so a nested ESC can never be smuggled back out
+            // (e.g. `ESC [ ESC # 8 m` would otherwise reassemble `ESC # 8`).
+            let mut at = index + 1;
+            match chars.get(at).copied() {
+                Some('[') => {
+                    at += 1;
+                    let start = at;
+                    while at < chars.len() && (chars[at].is_ascii_digit() || chars[at] == ';' || chars[at] == ':') {
+                        at += 1;
+                    }
+                    match chars.get(at).copied() {
+                        Some('m') => {
+                            out.push_str("\x1b[");
+                            out.extend(&chars[start..at]);
+                            out.push('m');
+                            styled = true;
+                            index = at + 1;
+                        }
+                        Some(c) if ('\x40'..='\x7e').contains(&c) => {
+                            // Another CSI final byte: discard the whole sequence.
+                            index = at + 1;
+                        }
+                        _ => {
+                            // ESC or control inside the sequence (or the line ends early): drop what was scanned and
+                            // re-examine the offending character as the start of a fresh token.
+                            index = at;
+                        }
+                    }
+                }
                 Some(']') => {
                     // OSC: skip through BEL or ST.
-                    index += 2;
-                    while index < chars.len() {
-                        if chars[index] == '\x07' {
-                            index += 1;
+                    at += 1;
+                    while at < chars.len() {
+                        if chars[at] == '\x07' {
+                            at += 1;
                             break;
                         }
-                        if chars[index] == '\x1b' && chars.get(index + 1) == Some(&'\\') {
-                            index += 2;
+                        if chars[at] == '\x1b' && chars.get(at + 1) == Some(&'\\') {
+                            at += 2;
                             break;
                         }
-                        index += 1;
+                        at += 1;
                     }
-                    continue;
-                }
-                Some('[') => {
-                    let start = index;
-                    index += 2;
-                    while index < chars.len() && !('@'..='~').contains(&chars[index]) {
-                        index += 1;
-                    }
-                    if index < chars.len() {
-                        let final_byte = chars[index];
-                        index += 1;
-                        if final_byte == 'm' {
-                            out.extend(&chars[start..index]);
-                            styled = true;
-                        }
-                    }
-                    continue;
-                }
-                Some('(') | Some(')') => {
-                    index += 2;
-                    continue;
+                    index = at;
                 }
                 Some(_) => {
-                    index += 2;
-                    continue;
+                    // Single-character ESC sequence (including `ESC ( B`): drop ESC and the next character.
+                    index = (at + 1).min(chars.len());
                 }
                 None => {
-                    index += 1;
-                    continue;
+                    index = at;
                 }
             }
+            continue;
         }
         if ch == '\t' {
             let spaces = 4 - (col % 4);
@@ -2735,28 +2750,6 @@ pub fn status_line_row(line: &str, width: usize) -> String {
     }
     if styled {
         out.push_str("\x1b[0m");
-    }
-    out
-}
-
-/// `ui.Interactive.expand_pastes`: put each collapsed paste's body back where its token stands.
-fn expand_pastes(text: &str, pastes: &std::collections::BTreeMap<usize, String>) -> String {
-    let mut out = text.to_string();
-    for (n, body) in pastes {
-        let lines = body.trim_end_matches(char::from(10)).matches(char::from(10)).count() + 1;
-        let token = format!("[Pasted text #{n} +{lines} lines]");
-        if out.contains(&token) {
-            out = out.replace(&token, body);
-            continue;
-        }
-        // The person typed inside the placeholder: keep the body rather than send the literal token.
-        let prefix = format!("[Pasted text #{n}");
-        while let Some(start) = out.find(&prefix) {
-            let Some(end) = out[start..].find(']').map(|at| start + at + 1) else {
-                break;
-            };
-            out.replace_range(start..end, body);
-        }
     }
     out
 }

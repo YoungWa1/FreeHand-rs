@@ -47,6 +47,32 @@ pub enum ModelError {
     },
 }
 
+/// Replace the userinfo of any `scheme://user:pass@host` in `text` with `***@` (0.2.2.3): a configured gateway
+/// credential (`api_base = "https://user:secret@host/v1"`) otherwise appears verbatim in reqwest's URL-bearing error
+/// text, the event stream and `requests.jsonl`.
+pub(crate) fn redact_url_userinfo(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('@') {
+        let prefix = &rest[..at];
+        let scheme_at = prefix.rfind("://").map(|index| index + 3);
+        let redact = scheme_at.is_some_and(|start| {
+            let userinfo = &prefix[start..];
+            !userinfo.is_empty() && !userinfo.contains(|c: char| c.is_whitespace() || c == '/' || c == ')')
+        });
+        if let (true, Some(start)) = (redact, scheme_at) {
+            out.push_str(&rest[..start]);
+            out.push_str("***@");
+            rest = &rest[at + 1..];
+        } else {
+            out.push_str(&rest[..at + 1]);
+            rest = &rest[at + 1..];
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 impl ModelError {
     /// Build from the legacy `(status, body)` pair, keeping the classifier the send layer meant:
     ///
@@ -63,7 +89,7 @@ impl ModelError {
     }
 
     pub fn new(status: u16, body: impl Into<String>) -> Self {
-        let body = body.into();
+        let body = redact_url_userinfo(&body.into());
         match status {
             0 => Self::Transport {
                 code: error_code(&body),
@@ -88,7 +114,7 @@ impl ModelError {
     /// The connection never answered.
     pub fn transport(message: impl Into<String>) -> Self {
         Self::Transport {
-            message: message.into(),
+            message: redact_url_userinfo(&message.into()),
             code: None,
             retry_after: None,
         }
@@ -98,8 +124,8 @@ impl ModelError {
     pub fn stream(code: Option<String>, message: impl Into<String>, body: impl Into<String>) -> Self {
         Self::Stream {
             code,
-            message: message.into(),
-            body: body.into(),
+            message: redact_url_userinfo(&message.into()),
+            body: redact_url_userinfo(&body.into()),
             retry_after: None,
         }
     }
@@ -116,7 +142,7 @@ impl ModelError {
 
     /// The stream stopped before its final event.
     pub fn interrupted(message: impl Into<String>) -> Self {
-        let message = message.into();
+        let message = redact_url_userinfo(&message.into());
         Self::Stream {
             code: error_code(&message),
             message: message.clone(),

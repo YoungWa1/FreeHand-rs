@@ -584,13 +584,56 @@ async fn send(
 /// for a peer certificate that did not verify and for a local TLS client that could not be configured.
 const SSL_CERT_CODE: &str = "ssl_cert";
 
+/// Whether the error or one of its causes is rustls reporting a certificate that failed verification.
+///
+/// Checked on the typed error chain first: reqwest error strings carry the full URL, so a URL path that happens
+/// to contain the word "certificate" must never decide the terminal `ssl_cert` verdict.
+fn is_certificate_source(err: &(dyn std::error::Error + 'static)) -> bool {
+    let mut source: Option<&(dyn std::error::Error + 'static)> = Some(err);
+    while let Some(cause) = source {
+        if let Some(tls) = cause.downcast_ref::<rustls::Error>() {
+            return matches!(tls, rustls::Error::InvalidCertificate(_));
+        }
+        // `io::Error::source` skips the custom payload itself; hyper-rustls wraps a `rustls::Error` in an
+        // `io::Error`, so inspect the payload too.
+        if let Some(io) = cause.downcast_ref::<std::io::Error>() {
+            if let Some(inner) = io.get_ref() {
+                if let Some(tls) = inner.downcast_ref::<rustls::Error>() {
+                    return matches!(tls, rustls::Error::InvalidCertificate(_));
+                }
+            }
+        }
+        source = cause.source();
+    }
+    false
+}
+
+/// Error text with the request URL and its host replaced, so neither can match the certificate keywords.
+fn error_text_without_url(text: &str, url: Option<&str>) -> String {
+    let Some(url) = url.filter(|url| !url.is_empty()) else {
+        return text.to_string();
+    };
+    let without_url = text.replace(url, "<url>");
+    match url::Url::parse(url)
+        .ok()
+        .and_then(|parsed| parsed.host_str().map(str::to_string))
+    {
+        Some(host) if !host.is_empty() => without_url.replace(&host, "<host>"),
+        _ => without_url,
+    }
+}
+
 /// Whether reqwest failed because the peer certificate did not verify.
 fn is_certificate_error(err: &reqwest::Error) -> bool {
-    let mut text = err.to_string().to_lowercase();
+    if is_certificate_source(err) {
+        return true;
+    }
+    let url = err.url().map(|url| url.as_str());
+    let mut text = error_text_without_url(&err.to_string(), url).to_lowercase();
     let mut source = std::error::Error::source(err);
     while let Some(cause) = source {
         text.push(' ');
-        text.push_str(&cause.to_string().to_lowercase());
+        text.push_str(&error_text_without_url(&cause.to_string(), url).to_lowercase());
         source = cause.source();
     }
     text.contains("certificate")

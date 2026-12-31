@@ -177,6 +177,16 @@ pub fn load_state(home: &Path) -> RouterState {
     }
 }
 
+/// Read the state without side effects (0.2.2.5): a corrupt file stays untouched (the next writer's
+/// `mutate_state_with` backs it up). Read-only diagnostics (`--serve`, `--report`, `--doctor`) use this.
+pub fn load_state_ro(home: &Path) -> RouterState {
+    let path = state_path(home);
+    let Ok(text) = freehand_core::fsutil::read_text(&path) else {
+        return RouterState::default();
+    };
+    serde_json::from_str::<RouterState>(&text).unwrap_or_default()
+}
+
 /// The lock file every process that rewrites `extras-state.json` takes (X B5).
 pub fn state_lock_path(home: &Path) -> PathBuf {
     home.join("extras-state.lock")
@@ -273,6 +283,23 @@ impl RouterState {
 }
 
 impl RouterState {
+    /// Record the outcome of a run whose attempt was already reserved by [`RouterState::begin_attempt`] under the
+    /// state lock: like [`RouterState::record`] but without counting the call a second time (0.2.2.3).
+    pub fn record_reserved(&mut self, route: &Route, ok: bool, now_unix: u64) {
+        let entry = self.routes.entry(route.name.clone()).or_default();
+        let day = today(now_unix);
+        if entry.day != day {
+            entry.day = day;
+            entry.calls_today = 0;
+        }
+        if ok {
+            entry.ok += 1;
+        } else {
+            entry.fail += 1;
+            entry.cooldown_until = now_unix.saturating_add(route.cooldown_s);
+        }
+    }
+
     /// Count one provider attempt (before the request goes out) against today's budget.
     pub fn begin_attempt(&mut self, route: &Route, now_unix: u64) {
         let entry = self.routes.entry(route.name.clone()).or_default();

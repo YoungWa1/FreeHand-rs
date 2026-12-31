@@ -368,17 +368,17 @@ async fn static_manifest_is_served_whole_and_nothing_else_is() {
 
 #[test]
 fn themed_injects_once_and_leaves_system_alone() {
-    // The base CSP is the upstream literal with frame-src tightened from every loopback port to the page's own
-    // origin list (M3: `page::csp` adds the exact HTML preview listener port for the page document only).
+    // The base CSP is the upstream literal with frame-src tightened to no loopback port at all (M3: `page::csp`
+    // adds the exact HTML preview listener port for the page document only).
     assert_eq!(
         page::CSP,
         "default-src 'self'; img-src 'self' data: blob: https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'"
+frame-src 'self' blob:; frame-ancestors 'none'"
     );
     assert_eq!(
         page::csp(false, Some("http://127.0.0.1:50538")),
         "default-src 'self'; img-src 'self' data: blob: https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob: http://127.0.0.1:* http://localhost:* http://127.0.0.1:50538; frame-ancestors 'none'"
+frame-src 'self' blob: http://127.0.0.1:50538; frame-ancestors 'none'"
     );
     assert_eq!(page::csp(false, None), page::CSP);
     assert_eq!(page::csp(true, None), page::CSP);

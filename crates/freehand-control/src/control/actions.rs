@@ -42,6 +42,12 @@ impl Controller {
     /// refused rather than restored (`A-M8-03`).
     pub fn undo(&self, store: &snapshots::Store) -> Result<Value, RouteError> {
         let _idle = self.idle_guard()?;
+        // A `!command` shell is still writing in this folder: restoring under it would race the command.
+        if crate::shells::is_running(&self.dir.to_string_lossy()) {
+            return Err(control_error(
+                "A shell command is still running in this session. Stop it before undoing.",
+            ));
+        }
         // `control.Controller.work`: an unfinished snapshot means the entries below are not the turn's yet.
         self.wait_snapshot(true);
         if let Some(reason) = store.disabled_reason() {
@@ -154,6 +160,12 @@ impl Controller {
         force: bool,
     ) -> Result<Value, RouteError> {
         let _idle = self.idle_guard()?;
+        // A `!command` shell is still writing in this folder: rewinding under it would race the command.
+        if crate::shells::is_running(&self.dir.to_string_lossy()) {
+            return Err(control_error(
+                "A shell command is still running in this session. Stop it before rewinding.",
+            ));
+        }
         self.invalidate_suggestion();
         let code = matches!(what, "code" | "both");
         let talk = matches!(what, "conversation" | "both");

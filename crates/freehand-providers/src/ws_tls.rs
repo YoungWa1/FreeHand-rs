@@ -10,9 +10,8 @@
 //! * `webpki-roots` stays the baseline store in both clients, exactly as before;
 //! * `SSL_CERT_FILE` (PEM file) and `SSL_CERT_DIR` (directory of PEM files) are loaded like OpenSSL does;
 //! * on Unix the standard system CA bundle files and `/etc/ssl/certs` are also read best-effort;
-//! * on Windows the platform certificate store is not read: without `rustls-native-certs` it is not a file tree.
-//!   `SSL_CERT_FILE`/`SSL_CERT_DIR` are the supported way to add a CA there (recorded in the iteration report for
-//!   `docs/18`).
+//! * on Windows the system certificate stores (`ROOT` and `CA`, current user and local machine) are read through
+//!   the CryptoAPI in `ws_tls::certs_windows` best-effort (see [`load_extra_roots_from`]).
 //!
 //! Every certificate is validated through `rustls::RootCertStore` before it is returned, so both the WebSocket
 //! (which adds them to its `RootCertStore`) and reqwest (which adds each DER via `add_root_certificate`) see the
@@ -50,6 +49,10 @@ const SYSTEM_BUNDLES: &[&str] = &[
 /// Standard Unix CA directories (`/etc/ssl/certs` holds the hashed OpenSSL links on Debian/Ubuntu and friends).
 #[cfg(unix)]
 const SYSTEM_CERT_DIRS: &[&str] = &["/etc/ssl/certs"];
+
+/// The Windows CryptoAPI reader for the system certificate stores (`ROOT`, `CA`), best effort.
+#[cfg(windows)]
+mod certs_windows;
 
 /// A TLS configuration/root-store problem. It is surfaced as a fail-closed error, never replaced by a default
 /// client or an empty trust store.
@@ -135,6 +138,16 @@ pub(crate) fn load_extra_roots_from(
             if let Ok(entries) = std::fs::read_dir(dir) {
                 add_dir_entries(entries, &mut out, &mut seen);
             }
+        }
+    }
+
+    #[cfg(windows)]
+    for cert in certs_windows::system_roots() {
+        if !is_trust_anchor(&cert) {
+            continue;
+        }
+        if seen.insert(cert.as_ref().to_vec()) {
+            out.push(cert);
         }
     }
 
@@ -310,5 +323,25 @@ mod tests {
         // The explicit protocol list is pinned in `ws::tests::websocket_and_proxy_tls_start_at_tls_12`; here the
         // shared loader must yield a usable config without touching the network.
         let _config = tls_config().expect("TLS config builds");
+    }
+
+    /// Windows reads the system certificate stores (`ROOT`, `CA`) on top of webpki-roots. Reading them must be
+    /// best effort (never an error), and the store must keep at least the webpki baseline. Driven through the
+    /// uncached loader so no other test's environment or cache entry is shared.
+    #[cfg(windows)]
+    #[test]
+    fn windows_system_certificate_stores_keep_the_webpki_baseline() {
+        let extras = load_extra_roots_from(None, None).expect("the system stores are read best effort");
+        let mut roots = rustls::RootCertStore::empty();
+        roots.extend(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
+        let baseline = roots.len();
+        roots.add_parsable_certificates(extras);
+        assert!(
+            roots.len() >= baseline,
+            "system certificates may only add to the webpki baseline"
+        );
+        // The shared store builds too and keeps the baseline.
+        let store = root_store().expect("the root store builds with the system certificate stores");
+        assert!(store.len() >= webpki_roots::TLS_SERVER_ROOTS.len());
     }
 }

@@ -124,35 +124,11 @@ fn json_string(text: &str) -> String {
 }
 
 /// `webbrowser.open(url)` (`cli.cmd_mcp`): the platform's default browser, in the background.
+///
+/// `ShellExecuteW` on Windows (via `shell_open`): the URL is one wide string, never a `cmd /C start` command line
+/// where `&` splits the query or quotes/`%VAR%` are interpreted; Unix gets `open`/`xdg-open` without waiting.
 fn open_browser(url: &str) {
-    #[cfg(windows)]
-    {
-        // `start` is a `cmd` builtin; the empty title keeps a quoted URL from becoming the window title.
-        let mut command = freehand_core::win::command("cmd");
-        command.args(["/C", "start", "", url]);
-        command.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null());
-        let _ = command.spawn();
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut command = std::process::Command::new("open");
-        command
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = command.spawn();
-    }
-    #[cfg(all(unix, not(target_os = "macos")))]
-    {
-        let mut command = std::process::Command::new("xdg-open");
-        command
-            .arg(url)
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null());
-        let _ = command.spawn();
-    }
+    let _ = freehand_core::win::shell_open(std::path::Path::new(url));
 }
 
 // ----------------------------------------------------------------------------------------------------------------------

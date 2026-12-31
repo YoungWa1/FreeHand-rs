@@ -143,6 +143,45 @@ fn a_timeout_is_the_source_text_for_a_blocking_hook() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[cfg(unix)]
+#[test]
+fn a_timed_out_hook_kills_its_process_tree() {
+    let dir = temp_dir("tree-timeout");
+    let path = settings(
+        &dir,
+        json!({
+            "pre_bash": {"command": "sleep 30 & echo $! > grandchild.pid; wait", "timeout_s": 1}
+        }),
+    );
+    let hooks = Hooks {
+        settings_path: path,
+        session: "sid".into(),
+        cwd: dir.clone(),
+    };
+    assert_eq!(hooks.pre_bash("x").as_deref(), Some("hook timed out after 1s"));
+    let pid_text = std::fs::read_to_string(dir.join("grandchild.pid")).expect("the grandchild pid was written");
+    let pid: i32 = pid_text.trim().parse().expect("numeric pid");
+    let mut alive = true;
+    let deadline = Instant::now() + Duration::from_secs(2);
+    while Instant::now() < deadline {
+        // SAFETY: signal 0 only probes whether the pid exists; no pointers or Rust memory are involved.
+        let exists = unsafe { libc::kill(pid, 0) } == 0;
+        if !exists {
+            alive = false;
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    if alive {
+        let mut killer = Command::new("kill");
+        killer.args(["-9", &pid.to_string()]);
+        freehand_core::win::hide_console(&mut killer);
+        let _ = killer.status();
+    }
+    assert!(!alive, "the grandchild sleep {pid} survived the hook timeout");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn status_line_spec_parses_strings_objects_and_falls_back_to_footer_command() {
     assert_eq!(

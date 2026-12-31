@@ -333,3 +333,109 @@ fn install_loaded_refuses_tombstones_and_vanished_folders_without_inserting() {
     assert!(controllers.is_empty(), "the stale candidate was not inserted");
     fs::rename(&moved, &fixture.dir).expect("restore for cleanup");
 }
+
+/// Eviction must spare a controller a request is still holding (`strong_count > 1`) and only remove a truly idle
+/// one (`strong_count == 1`): otherwise a request that got the `Arc` from the registry but has not entered `send`
+/// yet would start a turn on an orphaned instance with its own event log, while a second controller replaces it.
+#[test]
+fn eviction_spares_a_held_controller_and_evicts_idle_ones() {
+    let fixture = Fixture::new();
+    let cwd = fixture.hub.cwd.clone();
+    let mut controllers: HashMap<String, Option<Arc<Controller>>> = HashMap::new();
+    for id in ["held", "idle"] {
+        controllers.insert(
+            id.to_string(),
+            Some(Arc::new(fixture.hub.make_controller(fixture.dir.clone(), &cwd))),
+        );
+    }
+    let held = controllers.get("held").expect("entry").clone().expect("controller");
+    crate::hub_evict::evict_idle_controllers_above(&mut controllers, "keep", 1);
+    assert!(
+        controllers.contains_key("held"),
+        "a controller another caller holds must not be evicted"
+    );
+    assert!(
+        !controllers.contains_key("idle"),
+        "an idle controller with no other reference is evicted"
+    );
+    drop(held);
+    controllers.insert(
+        "fresh".to_string(),
+        Some(Arc::new(fixture.hub.make_controller(fixture.dir.clone(), &cwd))),
+    );
+    crate::hub_evict::evict_idle_controllers_above(&mut controllers, "fresh", 1);
+    assert!(
+        !controllers.contains_key("held"),
+        "once dropped it is idle and evictable"
+    );
+    assert!(controllers.contains_key("fresh"), "the kept session is never evicted");
+    assert_eq!(controllers.len(), 1);
+}
+
+/// The eviction loop removes as many idle controllers as needed to get back under the ceiling, not just one.
+#[test]
+fn eviction_loops_down_to_the_ceiling() {
+    let fixture = Fixture::new();
+    let cwd = fixture.hub.cwd.clone();
+    let mut controllers: HashMap<String, Option<Arc<Controller>>> = HashMap::new();
+    for id in ["keep", "a", "b", "c"] {
+        controllers.insert(
+            id.to_string(),
+            Some(Arc::new(fixture.hub.make_controller(fixture.dir.clone(), &cwd))),
+        );
+    }
+    crate::hub_evict::evict_idle_controllers_above(&mut controllers, "keep", 2);
+    assert_eq!(controllers.len(), 2);
+    assert!(controllers.contains_key("keep"));
+    // And a registry of only tombstones stops instead of spinning.
+    let mut tombstones: HashMap<String, Option<Arc<Controller>>> = HashMap::new();
+    for id in ["t1", "t2", "t3"] {
+        tombstones.insert(id.to_string(), None);
+    }
+    crate::hub_evict::evict_idle_controllers_above(&mut tombstones, "keep", 1);
+    assert_eq!(tombstones.len(), 3);
+}
+
+/// A running `!command` shell refuses delete and rewind with a 409 before touching the session's files or registry.
+#[test]
+fn a_running_shell_blocks_delete_and_rewind() {
+    let fixture = Fixture::new();
+    let controller = fixture.hub.controller(SID).expect("controller");
+    let owner = controller.dir().to_string_lossy().into_owned();
+    let guard = crate::shells::claim(&owner).expect("claim the shell");
+    match fixture.hub.remove(SID).expect_err("delete refuses while a shell runs") {
+        RouteError::Api { status, payload } => {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(payload["code"], "error");
+            assert!(
+                payload["error"].as_str().unwrap_or_default().contains("shell"),
+                "the refusal names the running shell: {payload}"
+            );
+        }
+        other => panic!("expected a 409 envelope, got {other:?}"),
+    }
+    match controller
+        .rewind(None, 0, "conversation", false)
+        .expect_err("rewind refuses while a shell runs")
+    {
+        RouteError::Api { status, payload } => {
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(payload["code"], "refused");
+            assert!(
+                payload["error"].as_str().unwrap_or_default().contains("shell"),
+                "the refusal names the running shell: {payload}"
+            );
+        }
+        other => panic!("expected a 409 refused envelope, got {other:?}"),
+    }
+    assert!(fixture.hub.registered(SID).is_some(), "the session stays registered");
+    assert!(fixture.dir.join("session.json").is_file(), "the folder was not moved");
+    drop(guard);
+    // Once the shell ended the guard no longer refuses: rewind reaches its own validation (no such message).
+    match controller.rewind(None, 0, "conversation", false) {
+        Err(RouteError::Api { payload, .. }) => {
+            assert!(!payload["error"].as_str().unwrap_or_default().contains("shell"));
+        }
+        other => panic!("expected the ordinary rewind refusal, got {other:?}"),
+    }
+}

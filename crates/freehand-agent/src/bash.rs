@@ -350,21 +350,40 @@ const DEFAULT_ENV_EXCLUDES: &[&str] = &["*KEY*", "*SECRET*", "*TOKEN*"];
 /// IT-10（2026-12-24，docs/18 L-110）：把当前进程名称匹配 DEFAULT_ENV_EXCLUDES 且长度 >= 8 的变量值从
 /// 模型可见输出中替换为 `[redacted]`，防止命令打印环境/日志时把本机 API key、token 留给模型与 transcript。
 fn redact_env_secrets(text: &str) -> String {
-    let secrets: Vec<String> = std::env::vars()
+    // `vars_os`, not `vars`: a non-UTF-8 variable anywhere in the environment made the old `std::env::vars()`
+    // iterator panic, aborting every bash tool call on such a machine. Lossy conversion never panics.
+    redact_secrets_from_vars(std::env::vars_os(), text)
+}
+
+/// The secret list of [`redact_env_secrets`] over an explicit environment (so tests need not mutate the process's).
+///
+/// Keeps values of at least [`MIN_SECRET_CHARS`] chars whose name matches [`DEFAULT_ENV_EXCLUDES`], longest first so
+/// a short secret that is a prefix of a longer one never cuts the longer replacement short.
+fn redact_secrets_from_vars<I>(vars: I, text: &str) -> String
+where
+    I: IntoIterator<Item = (OsString, OsString)>,
+{
+    let mut secrets: Vec<String> = vars
+        .into_iter()
         .filter(|(key, _)| {
-            let key = key.to_ascii_uppercase();
+            let key = key.to_string_lossy().to_ascii_uppercase();
             DEFAULT_ENV_EXCLUDES.iter().any(|pattern| glob_match(pattern, &key))
         })
-        .map(|(_, value)| value)
-        .filter(|value| value.chars().count() >= 8)
+        .map(|(_, value)| value.to_string_lossy().into_owned())
+        .filter(|value| value.chars().count() >= MIN_SECRET_CHARS)
         .collect();
+    secrets.sort_by_key(|value| std::cmp::Reverse(value.chars().count()));
+    secrets.dedup();
     redact_secrets_with(text, &secrets)
 }
+
+/// Secrets shorter than this are not redacted: they would match ordinary text everywhere.
+const MIN_SECRET_CHARS: usize = 8;
 
 fn redact_secrets_with(text: &str, secrets: &[String]) -> String {
     let mut out = text.to_string();
     for secret in secrets {
-        if secret.chars().count() >= 8 {
+        if secret.chars().count() >= MIN_SECRET_CHARS {
             out = out.replace(secret.as_str(), "[redacted]");
         }
     }
@@ -837,5 +856,43 @@ mod tests {
         let out = redact_secrets_with("token is sk-abcdef123456 ok", &["sk-abcdef123456".to_string()]);
         assert_eq!(out, "token is [redacted] ok");
         assert_eq!(redact_secrets_with("keep short x", &["x".to_string()]), "keep short x");
+    }
+
+    /// An `OsString` that is not valid Unicode on either platform, without touching the process environment.
+    fn odd_os_string() -> OsString {
+        #[cfg(unix)]
+        {
+            use std::os::unix::ffi::OsStringExt as _;
+            OsString::from_vec(vec![0x62, 0x61, 0x64, 0xff, 0xfe, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46])
+        }
+        #[cfg(windows)]
+        {
+            use std::os::windows::ffi::OsStringExt as _;
+            // An unpaired surrogate is not valid UTF-16.
+            OsString::from_wide(&[0x62, 0x61, 0x64, 0xD800, 0x41, 0x42, 0x43, 0x44, 0x45, 0x46, 0x47, 0x48])
+        }
+    }
+
+    #[test]
+    fn redaction_copies_non_utf8_environment_values_without_panicking() {
+        let vars = vec![
+            (odd_os_string(), OsString::from("some value that is long")),
+            (OsString::from("ODD_SECRET"), odd_os_string()),
+            (OsString::from("SHORT_API_KEY"), OsString::from("sk-1234")),
+            (OsString::from("LONG_API_KEY"), OsString::from("sk-1234567890")),
+            (OsString::from("PLAIN_TOKEN"), OsString::from("tok-abcdefgh")),
+        ];
+        let out = redact_secrets_from_vars(vars, "x sk-1234567890 y sk-1234 z tok-abcdefgh");
+        assert_eq!(out, "x [redacted] y sk-1234 z [redacted]", "values under 8 chars stay");
+    }
+
+    #[test]
+    fn redaction_replaces_the_longest_secret_first() {
+        let vars = vec![
+            (OsString::from("A_SECRET"), OsString::from("shortsecret")),
+            (OsString::from("B_SECRET"), OsString::from("shortsecret-longtail")),
+        ];
+        let out = redact_secrets_from_vars(vars, "v=shortsecret-longtail w=shortsecret");
+        assert_eq!(out, "v=[redacted] w=[redacted]");
     }
 }

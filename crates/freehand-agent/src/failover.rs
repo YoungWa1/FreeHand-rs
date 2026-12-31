@@ -17,7 +17,7 @@
 //! Every attempt counts against the route's daily budget (`begin_attempt`), and successful/failed calls update the
 //! success-rate statistics used for demotion. State lives in `extras-state.json` beside the plan file.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -120,16 +120,30 @@ impl FailoverClient {
     /// available one (`router::ordered_available`), else `None`. The check and `begin_attempt` happen in one locked
     /// state transaction (R-2), so two processes cannot both spend the last call of a daily budget. Errors from the
     /// state lock or write are returned instead of sending an uncounted request.
+    #[cfg(test)]
     async fn choose(&self) -> Result<Option<(Route, Arc<dyn ModelClient>)>, String> {
+        self.choose_excluding(&HashSet::new()).await
+    }
+
+    /// [`choose`] while skipping the routes in `exclude`.
+    ///
+    /// 0.2.2.3: a route that already failed with a Switch-class error in this call must not be picked again. With
+    /// `cooldown_s: 0` the cooldown expires immediately, so the route would still be "available" and sticky and the
+    /// switch loop would keep charging attempts to the same dead endpoint until `hop_limit`.
+    async fn choose_excluding(
+        &self,
+        exclude: &HashSet<String>,
+    ) -> Result<Option<(Route, Arc<dyn ModelClient>)>, String> {
         let _gate = self.state_gate.lock().await;
-        let (home, base, extras, active, names, forced_route) = {
+        let (home, base, extras, active, names, forced_route, excluded) = {
             let inner = lock(&self.inner);
             let names: Vec<String> = self.clients.keys().cloned().collect();
             let forced_route = inner
                 .forced
                 .as_ref()
                 .and_then(|name| self.clients.get(name))
-                .map(|(route, _)| route.clone());
+                .map(|(route, _)| route.clone())
+                .filter(|route| !exclude.contains(&route.name));
             (
                 inner.home.clone(),
                 Self::state_base(&inner),
@@ -137,6 +151,7 @@ impl FailoverClient {
                 inner.active.clone(),
                 names,
                 forced_route,
+                exclude.clone(),
             )
         };
         let now = now_secs();
@@ -152,7 +167,7 @@ impl FailoverClient {
             }
             let (state, chosen) = config::mutate_state_with(&home, base, |state| {
                 let available = router::ordered_available(&extras, state, now, |route| {
-                    names.iter().any(|name| name == &route.name)
+                    names.iter().any(|name| name == &route.name) && !excluded.contains(&route.name)
                 });
                 if available.is_empty() {
                     return None;
@@ -257,15 +272,19 @@ impl FailoverClient {
         cooled
     }
 
+    /// A client for the trait methods that only format transcript items (no route is attempted). Before the first
+    /// `choose()` the alphabetically first route is a read-only fallback: writing it into `inner.active` would make
+    /// it sticky and bypass the priority/`default_route` ordering of the first real call. A route selected by
+    /// `choose()` (or one that just answered) is set as active there; every route in the pool speaks the same
+    /// transcript API, so the fallback produces the same item shapes.
     fn active_client(&self) -> Arc<dyn ModelClient> {
-        let mut inner = lock(&self.inner);
+        let inner = lock(&self.inner);
         if let Some(name) = &inner.active {
             if let Some((_, client)) = self.clients.get(name) {
                 return Arc::clone(client);
             }
         }
         let first = self.clients.iter().next().expect("at least one route");
-        inner.active = Some(first.0.clone());
         Arc::clone(&first.1 .1)
     }
 
@@ -291,8 +310,11 @@ impl FailoverClient {
         Box::pin(async move {
             let hop_limit = self.clients.len().saturating_mul(2).max(2);
             let mut last: Option<ModelFailure> = None;
+            // Routes that failed with a Switch-class error in this call; `choose_excluding` never picks one again,
+            // so a zero-cooldown route cannot be retried (and charged) inside the same call.
+            let mut tried: HashSet<String> = HashSet::new();
             for _ in 0..hop_limit {
-                let chosen = match self.choose().await {
+                let chosen = match self.choose_excluding(&tried).await {
                     Ok(chosen) => chosen,
                     Err(error) => {
                         return Err(ModelFailure::new(format!(
@@ -327,6 +349,7 @@ impl FailoverClient {
                         match class {
                             FailureClass::Fatal => return Err(failure),
                             FailureClass::Switch => {
+                                tried.insert(route.name.clone());
                                 self.note_failure(&route, &failure, class).await;
                                 last = Some(failure);
                                 continue;

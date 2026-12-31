@@ -472,12 +472,35 @@ fn a_successful_sync_leaves_only_the_cache_file() {
         .expect("home directory")
         .filter_map(|entry| entry.ok())
         .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .filter(|name| name != ".cache")
         .collect();
     assert_eq!(
         names,
         vec!["models.json".to_string()],
         "no temporary files survive the rename"
     );
+    // The cross-process lock lives under the home, never the shared temp directory.
+    let lock_names: Vec<String> = fs::read_dir(home.path.join(".cache"))
+        .expect("home cache directory")
+        .filter_map(|entry| entry.ok())
+        .map(|entry| entry.file_name().to_string_lossy().to_string())
+        .collect();
+    assert!(
+        lock_names
+            .iter()
+            .any(|name| name.starts_with("models-") && name.ends_with(".lock")),
+        "{lock_names:?}"
+    );
+}
+
+#[test]
+fn a_catalogue_larger_than_the_limit_is_refused_without_writing_a_cache() {
+    let home = Home::new("too-large");
+    let body = " ".repeat(16 * 1024 * 1024 + 16);
+    let server = FakeCatalog::start(200, body);
+    let error = catalog::sync_from(&home.path, &server.url()).expect_err("an oversized catalogue is refused");
+    assert!(error.contains("exceeded"), "{error}");
+    assert!(!home.models_json().exists(), "a refused catalogue leaves no cache");
 }
 
 #[test]

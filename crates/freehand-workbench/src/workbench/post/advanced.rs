@@ -143,9 +143,20 @@ pub(crate) fn advanced<H: PostHost + ?Sized>(host: &H, params: &Params) -> Resul
         }
     }
     validate_chatgpt_endpoint(&settings)?;
+    validate_compaction_setting(&settings)?;
     sync_connection(&mut settings);
     write_settings(&home, &settings).map_err(unexpected_io)?;
     Ok(json!({"ok": true}))
+}
+
+/// Re-check the merged settings' `compaction` object right before a write, for the paths that copy an existing
+/// value (`active_connection`, a hand-edited `config.json`) rather than a freshly validated one.
+pub(crate) fn validate_compaction_setting(settings: &Map<String, Value>) -> Result<(), ActionError> {
+    if let Some(value) = settings.get("compaction") {
+        freehand_core::config::validate_compaction(value)
+            .map_err(|error| py_bad(format!("Invalid compaction setting: {error}.")))?;
+    }
+    Ok(())
 }
 
 pub(crate) fn validate_advanced(values: &Map<String, Value>) -> Result<(), ActionError> {
@@ -154,9 +165,12 @@ pub(crate) fn validate_advanced(values: &Map<String, Value>) -> Result<(), Actio
             continue;
         }
         match key.as_str() {
-            // The compaction validator lives in the runtime; a value that reaches here has already been serialised
-            // through the page, and the runtime re-validates it when it compacts.
-            "compaction" => {}
+            // F0 / F25 / F90: the runtime refuses a `config.json` whose compaction object is malformed and then
+            // falls back to `{}` for every setting, so a bad value must be refused before it is written.
+            "compaction" => {
+                freehand_core::config::validate_compaction(value)
+                    .map_err(|error| py_bad(format!("Invalid compaction setting: {error}.")))?;
+            }
             "api_base" => {
                 endpoint(value)?;
             }

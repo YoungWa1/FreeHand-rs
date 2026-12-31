@@ -288,7 +288,10 @@ fn auto_update_needs_both_settings_true_and_a_newer_release() {
         value.as_object().cloned().unwrap_or_default()
     }
     let none = serde_json::Map::new();
-    assert!(managed::allowed_with(&none), "absent settings mean on");
+    assert!(
+        !managed::allowed_with(&none),
+        "absent settings mean automatic installation is off"
+    );
     let off = settings(serde_json::json!({"auto_update": false}));
     assert!(!managed::allowed_with(&off));
     let check_off = settings(serde_json::json!({"update_check": false}));
@@ -298,14 +301,47 @@ fn auto_update_needs_both_settings_true_and_a_newer_release() {
     assert!(!managed::allowed_with(&wrong));
     let both = settings(serde_json::json!({"auto_update": true, "update_check": true}));
     assert!(managed::allowed_with(&both));
+    // Opting in to auto_update alone is enough when update_check is absent (the check defaults on).
+    let opt_in = settings(serde_json::json!({"auto_update": true}));
+    assert!(managed::allowed_with(&opt_in));
 
-    assert_eq!(auto_update_target("0.3.0", "0.2.1", true, true, false), Some("managed"));
-    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, true, true), Some("pip"));
-    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, false, true), None);
-    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, true, false), None);
-    assert_eq!(auto_update_target("0.2.1", "0.2.1", true, true, true), None);
-    assert_eq!(auto_update_target("0.2.0", "0.2.1", true, true, true), None);
-    assert_eq!(auto_update_target("not a version", "0.2.1", true, true, true), None);
+    assert_eq!(
+        auto_update_target("0.3.0", "0.2.1", true, true, false, false),
+        Some("managed")
+    );
+    assert_eq!(
+        auto_update_target("0.3.0", "0.2.1", false, true, true, false),
+        Some("pip")
+    );
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, false, true, false), None);
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, true, false, false), None);
+    assert_eq!(auto_update_target("0.2.1", "0.2.1", true, true, true, false), None);
+    assert_eq!(auto_update_target("0.2.0", "0.2.1", true, true, true, false), None);
+    assert_eq!(
+        auto_update_target("not a version", "0.2.1", true, true, true, false),
+        None
+    );
+    // A native Rust build never starts pip/uv installers of the upstream Python package, whatever the settings say.
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", true, true, true, true), None);
+    assert_eq!(auto_update_target("0.3.0", "0.2.1", false, true, true, true), None);
+}
+
+/// The Rust port's own builds (release package or workspace checkout) are native; an installer receipt / pip
+/// fallback plan is not. This test binary is built from the checkout, so it is native too.
+#[test]
+fn release_and_checkout_builds_are_native_and_never_handled_to_pip_or_uv() {
+    assert!(is_native_plan(&Plan::Reinstall));
+    assert!(is_native_plan(&Plan::SourceCheckout(PathBuf::from("/checkout"))));
+    assert!(!is_native_plan(&Plan::Command(pip_command())));
+    assert!(
+        is_native_build(),
+        "the test binary is built from the workspace checkout, so it is a native build"
+    );
+    assert!(!has_update_path(), "a checkout has no PyPI update path of its own");
+    assert_eq!(
+        engine_plan_without_receipts(),
+        Plan::SourceCheckout(source_checkout().unwrap())
+    );
 }
 
 #[test]

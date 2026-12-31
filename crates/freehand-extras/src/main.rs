@@ -498,6 +498,40 @@ fn main() -> std::process::ExitCode {
     // returned NotUsed for explicit flags), let the core re-read the plan per request so it can classify failures,
     // switch routes mid-task, cool them and count every attempt against the daily budget. The wrapper still passes
     // the primary route's flags so the session config (and its transcript API) is written from that route.
+    //
+    // 0.2.2.3: the non-failover path (Copilot, the only single-route case) used to pick from a stale snapshot and
+    // record the outcome at exit, so two concurrent runs could both pass a `daily_budget` of 1 and a run that
+    // crossed UTC midnight counted on its start day. Re-pick and reserve the attempt under the state lock.
+    let mut reserved = false;
+    let route = match route {
+        Some(picked) if picked.provider == "copilot" => {
+            match config::mutate_state_with(&home, config::StateBase::File, |state| {
+                let at = now_secs();
+                router::pick(&extras, state, inv.route.as_deref(), at)
+                    .map(|chosen| chosen.inspect(|route| state.begin_attempt(route, at)))
+            }) {
+                Ok((_, Ok(Some(route)))) => {
+                    reserved = true;
+                    Some(route)
+                }
+                Ok((_, Ok(None))) => {
+                    eprintln!(
+                        "freehand-rs: all routing-pool routes are cooling down or out of daily budget; run `freehand-rs --routes`"
+                    );
+                    return std::process::ExitCode::from(1);
+                }
+                Ok((_, Err(error))) => {
+                    eprintln!("freehand-rs: {error}");
+                    return std::process::ExitCode::from(2);
+                }
+                Err(error) => {
+                    eprintln!("freehand-rs: {error}");
+                    return std::process::ExitCode::from(2);
+                }
+            }
+        }
+        other => other,
+    };
     let failover = route
         .as_ref()
         .filter(|route| !extras.routes.is_empty() && route.provider != "copilot");
@@ -507,10 +541,9 @@ fn main() -> std::process::ExitCode {
     }
     forwarded.extend(inv.passthrough.iter().cloned());
 
-    let yolo = inv.yolo
-        || std::env::var("FREEHAND_EXTRAS_YOLO")
-            .map(|value| value == "1")
-            .unwrap_or(false);
+    // 0.2.2.2: `--yolo` is a command-line decision only. A child-writable environment variable must not turn the
+    // gate off for a nested run (the gate itself already ignored it; the launcher trusted it before).
+    let yolo = inv.yolo;
     let mut envs: Vec<(String, String)> = Vec::new();
     if let Some(primary) = failover {
         envs.push((
@@ -531,6 +564,14 @@ fn main() -> std::process::ExitCode {
             Some(_real) => {
                 envs.push(("FREEHAND_BASH".to_string(), here().to_string_lossy().into_owned()));
                 // The real shell path is resolved inside the gate process, never exported to the model (IT-1).
+                // 0.2.2.2: hand the gate an immutable snapshot of the validated policy so rewriting extras.json
+                // mid-session cannot disable the gate the launcher installed.
+                let snapshot = freehand_core::gate::GatePolicy {
+                    enabled: extras.approval.enabled,
+                    mode: extras.approval.mode.clone(),
+                    extra_patterns: extras.approval.extra_patterns.clone(),
+                };
+                envs.push((freehand_core::gate::GATE_POLICY_ENV.to_string(), snapshot.to_json()));
             }
             None => {
                 eprintln!(
@@ -571,7 +612,14 @@ fn main() -> std::process::ExitCode {
     // the same state file; only the non-failover single-route path records the process outcome here.
     if failover.is_none() {
         if let (Some(route), Some(code)) = (&route, code) {
-            if let Err(error) = config::mutate_state(&home, |state| state.record(route, code == 0, now)) {
+            let record = |state: &mut config::RouterState| {
+                if reserved {
+                    state.record_reserved(route, code == 0, now_secs());
+                } else {
+                    state.record(route, code == 0, now_secs());
+                }
+            };
+            if let Err(error) = config::mutate_state(&home, record) {
                 eprintln!("freehand-rs: could not record the route outcome: {error}");
             }
         }

@@ -92,6 +92,12 @@ fn an_answer_box_owns_the_keys_the_message_input_would_take() {
     assert_eq!(action_for_ctx(&ctrl_y, &none), Some(Action::Redo));
     // A paste keeps its spaces: the answer is one line (`data.replace("\n", " ")`).
     assert_eq!(bracketed_paste("a\nb", &ctx), Action::Paste("a b".to_string()));
+    // Control characters and ESC never reach the input buffer; CR is normalised to LF first, tab survives.
+    let typing = Context::new("hi");
+    assert_eq!(
+        bracketed_paste("a\x1b[2Jb\x1b]52;c;AA\x07\tc\r\nd\re\x00\x7f\u{9b}f", &typing),
+        Action::Paste("a[2Jb]52;c;AA\tc\nd\nef".to_string())
+    );
 }
 
 #[test]

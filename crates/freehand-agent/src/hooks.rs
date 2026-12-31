@@ -543,17 +543,20 @@ fn run_shell_json(command: &str, body: &[u8], timeout_s: f64, cwd: &Path) -> Res
         }
         if started.elapsed() >= Duration::from_secs_f64(timeout_s) {
             kill_tree(child.id());
+            // On Unix the tree kill relies on the child leading its own process group; the direct kill is a
+            // fallback for platforms where the tree kill misses (or the child is still alive).
+            let _ = child.kill();
             // The tree kill is best effort: never wait without a bound for a process that refused to die (F22).
             let deadline = Instant::now() + Duration::from_secs(2);
             while Instant::now() < deadline {
                 match child.try_wait() {
                     Ok(Some(_)) | Err(_) => break,
-                    Ok(None) => std::thread::sleep(Duration::from_millis(10)),
+                    Ok(None) => std::thread::sleep(Duration::from_millis(25)),
                 }
             }
             return Err(HookError::TimedOut);
         }
-        std::thread::sleep(Duration::from_millis(10));
+        std::thread::sleep(Duration::from_millis(25));
     };
     let code = status.code().map(i64::from).unwrap_or(-1);
     let stdout_text = stdout.read_text();
@@ -598,8 +601,12 @@ fn shell_command(command: &str) -> Command {
     }
     #[cfg(not(windows))]
     {
+        use std::os::unix::process::CommandExt;
         let mut cmd = Command::new("sh");
         cmd.arg("-c").arg(command);
+        // Lead a fresh process group, so `bash::kill_tree`'s `kill(-pid, SIGKILL)` reaches the shell and every
+        // descendant it started.
+        cmd.process_group(0);
         cmd
     }
 }
@@ -614,7 +621,16 @@ impl TempFile {
     fn new() -> Result<Self, HookError> {
         let n = NEXT_TEMP.fetch_add(1, Ordering::SeqCst);
         let path = std::env::temp_dir().join(format!("freehand-hook-{}-{n}.tmp", std::process::id()));
-        let file = OpenOptions::new().read(true).write(true).create_new(true).open(&path)?;
+        let mut options = OpenOptions::new();
+        options.read(true).write(true).create_new(true);
+        // 0.2.2.4: the hook body carries the full bash command (which may hold a token or password); on Unix the
+        // temporary file must not be group/world readable by the umask default.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options.open(&path)?;
         Ok(Self { path, file })
     }
 

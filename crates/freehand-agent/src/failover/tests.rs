@@ -136,6 +136,68 @@ async fn a_401_switches_to_the_next_route_inside_one_call() {
 }
 
 #[tokio::test]
+async fn a_zero_cooldown_switch_failure_is_not_retried_inside_the_same_call() {
+    let home = temp_home("zero-cooldown-switch");
+    let mut a = route("a", 1);
+    a.cooldown_s = 0;
+    let mut b = route("b", 2);
+    b.cooldown_s = 0;
+    let fa = FakeClient::new("a", vec![Err(fail(401, Some("invalid_api_key"), "request"))]);
+    let fb = FakeClient::new("b", vec![Ok(reply())]);
+    let fc = client(
+        &home,
+        extras(vec![a.clone(), b.clone()], "a"),
+        "a",
+        vec![(a.clone(), fa.clone()), (b.clone(), fb.clone())],
+        RouterState::default(),
+    );
+    assert!(fc.call(&[], &json!({})).await.is_ok());
+    assert_eq!(
+        fa.calls.load(Ordering::Relaxed),
+        1,
+        "a failed route with cooldown 0 is tried once"
+    );
+    assert_eq!(fb.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fc.attempt_count(), 2, "no extra attempts were charged");
+    let (state, active) = fc.state_snapshot();
+    assert_eq!(active.as_deref(), Some("b"));
+    assert_eq!(
+        state.calls_today("a", now_secs()),
+        1,
+        "a's daily budget is charged once"
+    );
+    assert_eq!(state.calls_today("b", now_secs()), 1);
+
+    // A pool where the only route fails: one attempt, then the failure itself is reported.
+    let single_home = temp_home("zero-cooldown-single");
+    let mut solo = route("solo", 1);
+    solo.cooldown_s = 0;
+    let fs = FakeClient::new("solo", vec![Err(fail(401, Some("invalid_api_key"), "request"))]);
+    let fc = client(
+        &single_home,
+        extras(vec![solo.clone()], "solo"),
+        "solo",
+        vec![(solo.clone(), fs.clone())],
+        RouterState::default(),
+    );
+    let error = match fc.call(&[], &json!({})).await {
+        Ok(_) => panic!("expected the 401"),
+        Err(error) => error,
+    };
+    assert_eq!(error.status, 401);
+    assert_eq!(
+        fs.calls.load(Ordering::Relaxed),
+        1,
+        "the dead route is not picked again in the same call"
+    );
+    assert_eq!(fc.attempt_count(), 1);
+    let (state, _) = fc.state_snapshot();
+    assert_eq!(state.calls_today("solo", now_secs()), 1);
+    let _ = std::fs::remove_dir_all(&home);
+    let _ = std::fs::remove_dir_all(&single_home);
+}
+
+#[tokio::test]
 async fn a_429_retries_the_same_route_then_cools_it_and_the_next_call_switches() {
     let home = temp_home("retry");
     let (a, b) = (route("a", 1), route("b", 2));
@@ -298,6 +360,39 @@ async fn when_every_route_is_cooling_the_error_says_so_without_attempting() {
         error.message
     );
     assert_eq!(fc.attempt_count(), 0);
+}
+
+#[tokio::test]
+async fn an_item_formatted_before_the_first_call_does_not_hijack_the_priority_order() {
+    let home = temp_home("pre-call-sticky");
+    // Alphabetical order ("alpha" first) is the opposite of priority ("zeta" wins).
+    let alpha = route("alpha", 10);
+    let zeta = route("zeta", 1);
+    let fa = FakeClient::new("alpha", vec![]);
+    let fz = FakeClient::new("zeta", vec![]);
+    let alpha_client = fa.clone() as Arc<dyn ModelClient>;
+    let zeta_client = fz.clone() as Arc<dyn ModelClient>;
+    let fc = FailoverClient::new(
+        extras(vec![alpha.clone(), zeta.clone()], "zeta"),
+        home,
+        vec![(alpha, alpha_client), (zeta, zeta_client)],
+        None,
+        RouterState::default(),
+        None,
+    )
+    .expect("two routes");
+    // The first item formatting happens before any call (`agent.rs` `client.user(&task)`): it must not pin a route.
+    let _ = fc.user("hi");
+    let _ = fc.note("hi");
+    let (_, active) = fc.state_snapshot();
+    assert_eq!(active, None, "formatting does not pin a route before choose()");
+    assert!(fc.call(&[], &json!({})).await.is_ok());
+    let (state, active) = fc.state_snapshot();
+    assert_eq!(active.as_deref(), Some("zeta"), "the first call honours priority");
+    assert_eq!(fz.calls.load(Ordering::Relaxed), 1);
+    assert_eq!(fa.calls.load(Ordering::Relaxed), 0);
+    assert_eq!(state.calls_today("zeta", now_secs()), 1);
+    assert_eq!(fc.note("x"), json!({"by": "zeta"}));
 }
 
 #[test]

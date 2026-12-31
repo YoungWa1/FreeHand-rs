@@ -200,6 +200,51 @@ fn only_an_address_on_this_machine_is_a_local_refusal() {
     );
 }
 
+/// A URL that happens to contain "certificate" must not turn an ordinary connection failure into the terminal
+/// `ssl_cert` verdict: the typed rustls error chain is checked first and the text fallback strips the URL/host.
+#[test]
+fn a_url_containing_certificate_is_not_mistaken_for_a_tls_failure() {
+    let url = "https://cdn.example.test/certificate/v1";
+    let text = format!("error sending request for url ({url}): connection closed before message completed");
+    let cleaned = error_text_without_url(&text, Some(url)).to_lowercase();
+    assert!(!cleaned.contains("certificate"), "{cleaned}");
+    assert!(cleaned.contains("<url>"), "{cleaned}");
+    // A real certificate failure keeps its wording once the URL is removed.
+    let real = format!(
+        "error sending request for url ({url}): error trying to connect: invalid peer certificate: UnknownIssuer"
+    );
+    let cleaned = error_text_without_url(&real, Some(url)).to_lowercase();
+    assert!(cleaned.contains("certificate"), "{cleaned}");
+    // A host name with "certificate" in it is removed too.
+    let host_url = "https://certificate.example.test/v1";
+    let dns = "dns error for certificate.example.test: failed to lookup address information";
+    let cleaned = error_text_without_url(dns, Some(host_url)).to_lowercase();
+    assert!(!cleaned.contains("certificate"), "{cleaned}");
+}
+
+/// The typed rustls error chain is recognised directly, including the `io::Error` wrapper hyper-rustls uses.
+#[test]
+fn a_rustls_certificate_error_is_recognised_through_the_source_chain() {
+    let tls = rustls::Error::InvalidCertificate(rustls::CertificateError::UnknownIssuer);
+    assert!(is_certificate_source(&tls));
+    let wrapped = std::io::Error::new(std::io::ErrorKind::InvalidData, tls);
+    assert!(is_certificate_source(&wrapped));
+    assert!(!is_certificate_source(&rustls::Error::DecryptError));
+}
+
+/// End to end with a real reqwest error: a refused connection on a URL whose path says "certificate" stays a
+/// plain transport failure, not `ssl_cert`.
+#[tokio::test]
+async fn a_connection_error_on_a_certificate_url_is_not_marked_ssl_cert() {
+    let client = reqwest::Client::builder().no_proxy().build().expect("client");
+    let err = client
+        .get("http://127.0.0.1:1/certificate")
+        .send()
+        .await
+        .expect_err("nothing listens on the discard port");
+    assert!(!is_certificate_error(&err), "{err}");
+}
+
 /// Regression: the production client passes `max_retries: 0`. The local-refused rule must still get its three
 /// attempts and return the dedicated marker (otherwise the turn's connection layer retries forever).
 #[tokio::test]

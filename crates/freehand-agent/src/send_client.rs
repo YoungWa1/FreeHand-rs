@@ -598,20 +598,23 @@ impl SendClient {
                 send_cfg.stored_api_key = stored_key.clone();
                 send_cfg.turn = turn;
                 send_cfg.trace = Some(trace);
-                // Remember the exact Anthropic wire body for cache keep-alive (0.1.6).
+                // Remember the exact Anthropic wire body for cache keep-alive (0.1.6). 0.2.2.4: when keep-alive is
+                // off, building it (a full clone plus image decode/re-encode for every request) was pure waste.
                 if provider == Provider::Anthropic {
-                    let expanded = if let Some(dir) = session_dir.as_deref() {
-                        freehand_core::imagefiles::outgoing_items(&items, "anthropic", dir)
-                    } else {
-                        items.clone()
-                    };
-                    let wire = freehand_providers::send::anthropic_wire_body(&send_cfg, &expanded, &tools);
                     if keepalive_off.load(std::sync::atomic::Ordering::Relaxed) {
                         if let Ok(mut slot) = last_wire.lock() {
                             *slot = None;
                         }
-                    } else if let Ok(mut slot) = last_wire.lock() {
-                        *slot = Some(wire);
+                    } else {
+                        let expanded = if let Some(dir) = session_dir.as_deref() {
+                            freehand_core::imagefiles::outgoing_items(&items, "anthropic", dir)
+                        } else {
+                            items.clone()
+                        };
+                        let wire = freehand_providers::send::anthropic_wire_body(&send_cfg, &expanded, &tools);
+                        if let Ok(mut slot) = last_wire.lock() {
+                            *slot = Some(wire);
+                        }
                     }
                 }
                 let runtime = request_runtime();

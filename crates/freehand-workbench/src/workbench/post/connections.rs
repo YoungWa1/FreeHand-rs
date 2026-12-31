@@ -484,6 +484,7 @@ pub(crate) fn mutate<H: PostHost + ?Sized>(host: &H, params: &Params) -> Result<
             }
         }
     }
+    validate_compaction_setting(&data)?;
     if write_settings(&home, &data).is_err() {
         return Err(ActionError {
             status: 500,
@@ -726,6 +727,7 @@ pub(crate) fn save_connection<H: PostHost + ?Sized>(
     if params.body.get("default") == Some(&Value::Bool(true)) {
         activate(&mut data, &cid)?;
     }
+    validate_compaction_setting(&data)?;
     if write_settings(&home, &data).is_err() {
         return Err(ActionError {
             status: 500,

@@ -104,7 +104,7 @@ pub fn list_routes(home: &Path, out: &mut dyn Write) {
             return;
         }
     };
-    let state = config::load_state(home);
+    let state = config::load_state_ro(home);
     let now = now_secs();
     if extras.routes.is_empty() {
         let _ = writeln!(
@@ -163,7 +163,7 @@ pub fn doctor(home: &Path, out: &mut dyn Write) -> bool {
         let _ = writeln!(out, "  [x] 未配置路由：运行 `freehand-rs --setup`");
         ok = false;
     }
-    let state = config::load_state(home);
+    let state = config::load_state_ro(home);
     let now = now_secs();
     for route in &extras.routes {
         let key_ok = key_available(&route.api_key_env, &keys);
@@ -221,10 +221,16 @@ pub fn doctor(home: &Path, out: &mut dyn Write) -> bool {
 
 /// Print `--report`: aggregated per-route counters from `extras-state.json`.
 pub fn report(home: &Path, out: &mut dyn Write) {
-    let extras = config::load(home).unwrap_or_default();
-    let state = config::load_state(home);
+    let (extras, config_error) = match config::load(home) {
+        Ok(extras) => (extras, None),
+        Err(error) => (config::Extras::default(), Some(error)),
+    };
+    let state = config::load_state_ro(home);
     let now = now_secs();
     let _ = writeln!(out, "FreeHand-rs 运行统计（本地 extras-state.json，不上报）");
+    if let Some(error) = &config_error {
+        let _ = writeln!(out, "  [x] extras.json 无法读取：{error}");
+    }
     if state.routes.is_empty() && extras.routes.is_empty() {
         let _ = writeln!(out, "  还没有路由调用记录。");
         sessions_summary(home, out);
@@ -384,8 +390,11 @@ pub fn sessions_summary(home: &Path, out: &mut dyn Write) {
 
 /// `--serve` payload: routes, counters and session totals as JSON. Never reads auth.json or key values.
 pub fn status_json(home: &Path) -> Value {
-    let extras = config::load(home).unwrap_or_default();
-    let state = config::load_state(home);
+    let (extras, config_error) = match config::load(home) {
+        Ok(extras) => (extras, None),
+        Err(error) => (config::Extras::default(), Some(error)),
+    };
+    let state = config::load_state_ro(home);
     let now = now_secs();
     let names: std::collections::BTreeSet<&String> = state
         .routes
@@ -432,6 +441,7 @@ pub fn status_json(home: &Path) -> Value {
         },
         "routes": routes,
         "sessions": sessions_stats(home).to_json(),
+        "config_error": config_error,
     })
 }
 

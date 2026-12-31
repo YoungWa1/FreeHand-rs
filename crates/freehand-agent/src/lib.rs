@@ -16,6 +16,7 @@ pub mod hooks;
 pub mod item;
 pub mod journal;
 pub mod meta;
+pub mod meta_guard;
 pub mod progress;
 pub mod questions;
 pub mod send_client;

@@ -1340,7 +1340,7 @@ pub(crate) fn login_copilot_with(
             let code = data.get("code").map(py_str).unwrap_or_default();
             let _ = writeln!(out, "Open {url} and enter code {code}.");
             let _ = out.flush();
-            if !no_browser {
+            if !no_browser && crate::service::is_openable_url(&url) {
                 oauth::open_url(&url);
             }
         };

@@ -7,13 +7,14 @@ use crate::workbench::which_path;
 // H-1（2026-12-24）：终端动作的门统一放在 workbench 动作层（覆盖 `/api/workbench/terminal` 与
 // `/api/workbench/%74erminal` 等所有路由形态），而不只在路由层。
 
-pub(crate) fn approval_for<H: PostHost + ?Sized>(host: &H) -> Result<(bool, String, Vec<String>), ActionError> {
+/// The approval policy is parsed by the single pure implementation in `freehand_core::gate` (fail closed: a
+/// missing `extras.json` is the installed default — enabled, `deny` — and an unknown mode or malformed file is a
+/// refusal, matching the routing configuration the web routes use).
+pub(crate) fn approval_policy<H: PostHost + ?Sized>(host: &H) -> Result<freehand_core::gate::GatePolicy, ActionError> {
     let path = host.home().join("extras.json");
     let text = match freehand_core::fsutil::read_text(&path) {
-        Ok(text) => text,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-            return Ok((false, "deny".to_string(), Vec::new()))
-        }
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => {
             return Err(ActionError {
                 status: 409,
@@ -22,97 +23,40 @@ pub(crate) fn approval_for<H: PostHost + ?Sized>(host: &H) -> Result<(bool, Stri
             })
         }
     };
-    let value: Value = serde_json::from_str(&text).map_err(|error| ActionError {
+    freehand_core::gate::policy_from_extras_json(text.as_deref()).map_err(|error| ActionError {
         status: 409,
-        message: format!("extras.json is not valid JSON ({error})"),
+        message: error,
         code: "workbench",
-    })?;
-    let approval = value.get("approval");
-    let enabled = approval
-        .and_then(|item| item.get("enabled"))
-        .and_then(Value::as_bool)
-        .unwrap_or(false);
-    let mode = approval
-        .and_then(|item| item.get("mode"))
-        .and_then(Value::as_str)
-        .unwrap_or("deny")
-        .to_string();
-    if enabled && !matches!(mode.as_str(), "deny" | "ask" | "yolo" | "off") {
-        return Err(ActionError {
-            status: 409,
-            message: format!(
-                "extras.json has an unknown approval.mode `{mode}`; refusing to run commands without a known gate mode"
-            ),
-            code: "workbench",
-        });
-    }
-    let extra_patterns = approval
-        .and_then(|item| item.get("extra_patterns"))
-        .and_then(Value::as_array)
-        .map(|items| items.iter().filter_map(Value::as_str).map(str::to_string).collect())
-        .unwrap_or_default();
-    Ok((enabled, mode, extra_patterns))
+    })
 }
 
 pub(crate) fn gate_refusal<H: PostHost + ?Sized>(host: &H, command: &str) -> Result<Option<String>, ActionError> {
-    let (enabled, mode, extra_patterns) = approval_for(host)?;
+    let policy = approval_policy(host)?;
     let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
         .map(|value| value == "1")
         .unwrap_or(false);
-    Ok(freehand_core::gate::refusal_without_confirm(
-        enabled,
-        &mode,
-        &extra_patterns,
-        command,
-        yolo,
-    ))
+    Ok(policy.refusal(command, yolo))
 }
 
-pub(crate) fn terminal_pending() -> &'static std::sync::Mutex<std::collections::HashMap<String, String>> {
-    static PENDING: std::sync::OnceLock<std::sync::Mutex<std::collections::HashMap<String, String>>> =
-        std::sync::OnceLock::new();
+/// Pending line-gate state per terminal id (the fail-closed folding lives in `freehand_core::gate::TerminalGate`).
+pub(crate) fn terminal_pending(
+) -> &'static std::sync::Mutex<std::collections::HashMap<String, freehand_core::gate::TerminalGate>> {
+    static PENDING: std::sync::OnceLock<
+        std::sync::Mutex<std::collections::HashMap<String, freehand_core::gate::TerminalGate>>,
+    > = std::sync::OnceLock::new();
     PENDING.get_or_init(|| std::sync::Mutex::new(std::collections::HashMap::new()))
 }
 
-pub(crate) fn fold_terminal_input(pending: &str, text: &str) -> (String, Vec<String>) {
-    let mut current: Vec<char> = pending.chars().collect();
-    let mut done = Vec::new();
-    for ch in text.chars() {
-        match ch {
-            '\r' | '\n' => {
-                done.push(current.iter().collect::<String>());
-                current.clear();
-            }
-            '\u{7f}' | '\u{8}' => {
-                current.pop();
-            }
-            '\u{3}' | '\u{15}' => current.clear(),
-            ch if ch.is_control() => current.clear(),
-            ch => current.push(ch),
-        }
-    }
-    (current.into_iter().collect(), done)
-}
-
 pub(crate) fn check_terminal_input<H: PostHost + ?Sized>(host: &H, id: &str, text: &str) -> Result<(), ActionError> {
+    let policy = approval_policy(host)?;
+    let yolo = std::env::var("FREEHAND_EXTRAS_YOLO")
+        .map(|value| value == "1")
+        .unwrap_or(false);
     let mut pending = terminal_pending().lock().unwrap_or_else(|error| error.into_inner());
-    let previous = pending.remove(id).unwrap_or_default();
-    let (rest, lines) = fold_terminal_input(&previous, text);
-    let mut refusal = None;
-    for line in &lines {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(reason) = gate_refusal(host, line)? {
-            refusal = Some(reason);
-            break;
-        }
-    }
-    if refusal.is_none() && !rest.is_empty() {
-        pending.insert(id.to_string(), rest);
-    }
+    let gate = pending.entry(id.to_string()).or_default();
+    let refusal = gate.feed(&policy, yolo, text);
     if let Some(reason) = refusal {
+        pending.remove(id);
         return Err(ActionError {
             status: 403,
             message: format!("The approval gate refused this command ({reason}); it was not sent to the terminal."),

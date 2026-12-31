@@ -95,6 +95,11 @@ fn main() {
             continue;
         };
         let operation = request.get("operation").and_then(Value::as_str).unwrap_or("");
+        // 0.2.2.3: if the runtime reader died (crash, broken frame), the old `Cli` kept a dead child around and every
+        // later request only wrote into a pipe nobody read. Drop it so the next request starts a fresh runtime.
+        if cli.as_ref().is_some_and(Cli::reader_dead) {
+            cli = None;
+        }
         if cli.is_none() {
             match Cli::start() {
                 Ok(started) => cli = Some(started),
@@ -159,15 +164,38 @@ struct Cli {
     pending: Arc<Mutex<HashMap<u64, Sender<Result<Value, String>>>>>,
     events: Mutex<Receiver<Value>>,
     next_id: AtomicU64,
+    reader_dead: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The Copilot SDK home: `$FREEHAND_HOME/copilot-sdk`, else the platform user profile (`USERPROFILE` on Windows,
+/// `HOME` elsewhere) — never a bare relative path when the profile variable is missing (0.2.2.3).
+fn copilot_home() -> PathBuf {
+    if let Some(home) = std::env::var_os("FREEHAND_HOME").filter(|value| !value.is_empty()) {
+        return PathBuf::from(home).join("copilot-sdk");
+    }
+    let profile = if cfg!(windows) {
+        std::env::var_os("USERPROFILE")
+            .filter(|value| !value.is_empty())
+            .or_else(|| std::env::var_os("HOME").filter(|value| !value.is_empty()))
+    } else {
+        std::env::var_os("HOME")
+            .filter(|value| !value.is_empty())
+            .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()))
+    };
+    match profile {
+        Some(profile) => PathBuf::from(profile).join("copilot-sdk"),
+        None => std::env::temp_dir().join("freehand-copilot-sdk"),
+    }
 }
 
 impl Cli {
+    fn reader_dead(&self) -> bool {
+        self.reader_dead.load(std::sync::atomic::Ordering::SeqCst)
+    }
+
     fn start() -> Result<Cli, String> {
         let cli = cli_path().ok_or_else(|| ERROR_NO_RUNTIME.to_string())?;
-        let home = std::env::var_os("FREEHAND_HOME")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from(std::env::var_os("USERPROFILE").unwrap_or_default()))
-            .join("copilot-sdk");
+        let home = copilot_home();
         let mut command = Command::new(&cli);
         command
             .args(["--headless", "--no-auto-update", "--stdio"])
@@ -184,10 +212,12 @@ impl Cli {
         let stdin = Arc::new(Mutex::new(stdin));
         let pending: Arc<Mutex<HashMap<u64, Sender<Result<Value, String>>>>> = Arc::new(Mutex::new(HashMap::new()));
         let (events_tx, events_rx) = mpsc::channel();
+        let reader_dead = Arc::new(std::sync::atomic::AtomicBool::new(false));
         {
             let stdin = Arc::clone(&stdin);
             let pending = Arc::clone(&pending);
-            thread::spawn(move || reader_loop(stdout, pending, events_tx, stdin));
+            let dead = Arc::clone(&reader_dead);
+            thread::spawn(move || reader_loop(stdout, pending, events_tx, stdin, dead));
         }
         let cli = Cli {
             child,
@@ -195,6 +225,7 @@ impl Cli {
             pending,
             events: Mutex::new(events_rx),
             next_id: AtomicU64::new(1),
+            reader_dead,
         };
         cli.handshake()?;
         Ok(cli)
@@ -254,36 +285,87 @@ fn write_frame(writer: &mut impl Write, payload: &Value) -> std::io::Result<()> 
 }
 
 fn read_frame(reader: &mut impl BufRead) -> std::io::Result<Option<Value>> {
-    let mut content_length: Option<usize> = None;
+    // Header names are case-insensitive (LSP/vscode-jsonrpc) and every line is bounded so a broken runtime cannot
+    // grow memory without a newline. A body that is not valid JSON is skipped and the next frame is read; a frame
+    // header with no Content-Length is skipped as well (0.2.2.3).
+    const MAX_HEADER_LINE: usize = 16 * 1024;
+    const MAX_HEADER_LINES: usize = 64;
     loop {
-        let mut line = String::new();
-        let read = reader.read_line(&mut line)?;
-        if read == 0 {
+        let mut content_length: Option<usize> = None;
+        let mut header_lines = 0usize;
+        let mut saw_any_header = false;
+        loop {
+            let mut line = Vec::new();
+            let read = loop {
+                let buf = reader.fill_buf()?;
+                if buf.is_empty() {
+                    break line.len();
+                }
+                if let Some(pos) = buf.iter().position(|byte| *byte == b'\n') {
+                    line.extend_from_slice(&buf[..=pos]);
+                    reader.consume(pos + 1);
+                    break line.len();
+                }
+                let take = buf.len();
+                line.extend_from_slice(buf);
+                reader.consume(take);
+                if line.len() > MAX_HEADER_LINE {
+                    return Err(std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        "the Copilot CLI header line is over the 16 KiB limit",
+                    ));
+                }
+            };
+            if read == 0 {
+                return Ok(None);
+            }
+            if line.len() > MAX_HEADER_LINE {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the Copilot CLI header line is over the 16 KiB limit",
+                ));
+            }
+            let trimmed = String::from_utf8_lossy(&line).trim().to_string();
+            if trimmed.is_empty() {
+                break;
+            }
+            header_lines += 1;
+            if header_lines > MAX_HEADER_LINES {
+                return Err(std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "the Copilot CLI frame has too many header lines",
+                ));
+            }
+            saw_any_header = true;
+            if let Some((name, value)) = trimmed.split_once(':') {
+                if name.trim().eq_ignore_ascii_case("content-length") {
+                    content_length = value.trim().parse::<usize>().ok();
+                }
+            }
+        }
+        let Some(length) = content_length else {
+            if saw_any_header {
+                // A header block without a length: skip it and try the next frame instead of ending the stream.
+                continue;
+            }
             return Ok(None);
+        };
+        // A frame is capped (F50): a hostile or broken runtime cannot make the bridge allocate gigabytes from a
+        // header alone.
+        const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
+        if length > MAX_FRAME_BYTES {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::InvalidData,
+                format!("the Copilot CLI frame is {length} bytes, over the {MAX_FRAME_BYTES} byte limit"),
+            ));
         }
-        let trimmed = line.trim();
-        if trimmed.is_empty() {
-            break;
-        }
-        if let Some(rest) = trimmed.strip_prefix("Content-Length:") {
-            content_length = rest.trim().parse::<usize>().ok();
+        let mut body = vec![0u8; length];
+        reader.read_exact(&mut body)?;
+        match serde_json::from_slice::<Value>(&body) {
+            Ok(value) => return Ok(Some(value)),
+            Err(_) => continue,
         }
     }
-    let Some(length) = content_length else {
-        return Ok(None);
-    };
-    // A frame is capped (F50): a hostile or broken runtime cannot make the bridge allocate gigabytes from a
-    // header alone.
-    const MAX_FRAME_BYTES: usize = 16 * 1024 * 1024;
-    if length > MAX_FRAME_BYTES {
-        return Err(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            format!("the Copilot CLI frame is {length} bytes, over the {MAX_FRAME_BYTES} byte limit"),
-        ));
-    }
-    let mut body = vec![0u8; length];
-    reader.read_exact(&mut body)?;
-    Ok(serde_json::from_slice(&body).ok())
 }
 
 fn reader_loop(
@@ -291,6 +373,7 @@ fn reader_loop(
     pending: Arc<Mutex<HashMap<u64, Sender<Result<Value, String>>>>>,
     events: Sender<Value>,
     stdin: Arc<Mutex<ChildStdin>>,
+    dead: Arc<std::sync::atomic::AtomicBool>,
 ) {
     let mut reader = BufReader::new(stdout);
     while let Ok(Some(message)) = read_frame(&mut reader) {
@@ -326,6 +409,7 @@ fn reader_loop(
             _ => {}
         }
     }
+    dead.store(true, std::sync::atomic::Ordering::SeqCst);
     for (_, sender) in lock(&pending).drain() {
         let _ = sender.send(Err("the Copilot CLI runtime stopped".to_string()));
     }
@@ -490,7 +574,11 @@ fn run_turn(
                 if data.get("errorType").and_then(Value::as_str) == Some("max_tool_turns") && complete {
                     continue;
                 }
-                let status = data.get("statusCode").and_then(Value::as_u64).unwrap_or(400) as u16;
+                let status = data
+                    .get("statusCode")
+                    .and_then(Value::as_u64)
+                    .and_then(|code| u16::try_from(code).ok())
+                    .unwrap_or(400);
                 return Err((
                     "Copilot could not complete the request. Check the selected model, subscription, organization policies and network."
                         .to_string(),

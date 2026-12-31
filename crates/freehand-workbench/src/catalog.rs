@@ -60,6 +60,7 @@ use freehand_core::keys as k;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
+use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -71,6 +72,9 @@ use freehand_core::PRICING;
 
 /// `session.DEFAULT_CATALOG_URL`.
 pub const DEFAULT_CATALOG_URL: &str = "https://models.dev/api.json";
+
+/// Largest catalogue response accepted (16 MiB): a hostile or broken endpoint must not exhaust memory.
+const MAX_CATALOG_BYTES: usize = 16 * 1024 * 1024;
 
 /// `sync_catalog`'s `timeout` (`session.DEFAULT_CATALOG_URL`).
 pub const CATALOG_TIMEOUT: Duration = Duration::from_secs(15);
@@ -373,9 +377,16 @@ fn fetch(url: &str, timeout: Duration) -> Result<Value, String> {
     if !response.status().is_success() {
         return Err(format!("HTTP {}", response.status().as_u16()));
     }
+    // Bounded read (F91): `json()` would buffer whatever the server sends.
+    let mut bytes = Vec::new();
     response
-        .json::<Value>()
-        .map_err(|error| format!("could not read the catalogue ({error})"))
+        .take(MAX_CATALOG_BYTES as u64 + 1)
+        .read_to_end(&mut bytes)
+        .map_err(|error| format!("could not read the catalogue ({error})"))?;
+    if bytes.len() > MAX_CATALOG_BYTES {
+        return Err(format!("the catalogue exceeded {MAX_CATALOG_BYTES} bytes"));
+    }
+    serde_json::from_slice::<Value>(&bytes).map_err(|error| format!("could not read the catalogue ({error})"))
 }
 
 /// The `updates` dictionary of `sync_catalog` (`session.sync_catalog`), keeping insertion order.
@@ -438,10 +449,12 @@ fn collect_efforts(raw: &Value) -> Map<String, Value> {
 fn write_cache(home: &Path, raw: &Value, updates: &[(String, ModelEntry)]) -> Result<(), String> {
     // Cross-process lock around the read-merge-write (X E10): two concurrent syncs (CLI + server) used to let the
     // later writer overwrite the models the earlier one had just merged.
-    // The lock lives in the temp dir, keyed by the home path, so the home directory still holds only models.json
-    // after a sync (the atomic-write test asserts that).
+    // The lock lives under the home's own `.cache` folder (F91): a shared temp dir is writable by other local
+    // accounts, which could pre-create the lock path or redirect it with a link.
     let key = freehand_core::hash::sha256_hex(home.to_string_lossy().as_bytes());
-    let lock_path = std::env::temp_dir().join(format!("freehand-models-{}.lock", &key[..16]));
+    let lock_dir = home.join(".cache");
+    fs::create_dir_all(&lock_dir).map_err(|error| format!("could not create {} ({error})", lock_dir.display()))?;
+    let lock_path = lock_dir.join(format!("models-{}.lock", &key[..16]));
     let _guard = freehand_core::lock::acquire_ordered(
         freehand_core::lock::LockKind::Custom("models.lock"),
         &lock_path,

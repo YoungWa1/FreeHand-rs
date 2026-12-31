@@ -106,6 +106,19 @@ pub fn has_update_path() -> bool {
     !matches!(plan(), Ok(Plan::SourceCheckout(_)))
 }
 
+/// Whether a plan belongs to the Rust port's own binary (a release package or a workspace checkout) rather than to
+/// an upstream Python package installation. Such a build updates through the native manifest/release feed, never
+/// through `pip install`/`uv tool install` of the upstream package, so the automatic installers must leave it alone.
+fn is_native_plan(plan: &Plan) -> bool {
+    matches!(plan, Plan::Reinstall | Plan::SourceCheckout(_))
+}
+
+/// Whether the running executable is the Rust port (see [`is_native_plan`]). Without an executable path to inspect
+/// the answer is yes: refusing an automatic pip/uv install is the safe side.
+pub(crate) fn is_native_build() -> bool {
+    plan().map(|plan| is_native_plan(&plan)).unwrap_or(true)
+}
+
 fn plan() -> Result<Plan, String> {
     let exe = std::env::current_exe().map_err(|error| format!("could not find this executable: {error}"))?;
     Ok(plan_for(&exe, source_checkout()))

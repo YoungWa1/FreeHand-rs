@@ -421,7 +421,10 @@ export async function verifiedUpdateDigest(
   }
   const digest = manifestSha256(manifest, assetName);
   if (!digest) throw new Error(`the signed update manifest has no SHA-256 for ${assetName}`);
-  return digest;
+  if (!isSha256Hex(digest)) {
+    throw new Error(`the signed update manifest's SHA-256 for ${assetName} is not a 64-digit hex digest`);
+  }
+  return digest.trim();
 }
 
 // ---- network & download ---------------------------------------------------------------------------------------- //
@@ -550,6 +553,24 @@ export async function checkedUpdates(env: UpdateEnv): Promise<CheckResult> {
   };
 }
 
+/// Absolute path to a Windows system program under `%SystemRoot%\System32`, falling back to the bare name when the
+/// environment does not name a real file (or off Windows). Spawning by absolute path keeps a directory earlier on
+/// `PATH` from choosing which `curl` / `powershell.exe` the updater runs.
+export function systemExecutable(kind: "curl" | "powershell"): string {
+  const relative =
+    kind === "curl" ? ["System32", "curl.exe"] : ["System32", "WindowsPowerShell", "v1.0", "powershell.exe"];
+  const fallback = kind === "curl" ? "curl" : "powershell.exe";
+  const root = process.env.SystemRoot || process.env.windir;
+  if (!root) return fallback;
+  const candidate = path.join(root, ...relative);
+  try {
+    if (fs.statSync(candidate).isFile()) return candidate;
+  } catch {
+    /* fall back to the bare name */
+  }
+  return fallback;
+}
+
 /// Download `url` into `file`, resuming and retrying until it finishes. curl resumes from a partial file and the
 /// child is watched here: 20 seconds without growth kills it and the next attempt resumes.
 export async function downloadInstaller(
@@ -570,7 +591,7 @@ export async function downloadInstaller(
     if (expectedSize && expectedSize > 0 && size() >= expectedSize) return;
     const proxy = downloadProxy();
     const child = spawn(
-      "curl",
+      systemExecutable("curl"),
       [
         "-L", "--fail", "--silent", "--show-error", "--connect-timeout", "10", "--max-time", "300", "--speed-limit",
         "4096", "--speed-time", "20", "-C", "-", "-w", "%{http_code}", "-o", file, url,
@@ -681,7 +702,7 @@ function spawnDefaultInstaller(file: string): ChildProcess {
     // grace window, which keeps the pending update.
     const quoted = file.replace(/'/g, "''");
     return spawn(
-      "powershell.exe",
+      systemExecutable("powershell"),
       [
         "-NoProfile",
         "-NonInteractive",
@@ -698,7 +719,9 @@ function spawnDefaultInstaller(file: string): ChildProcess {
 
 function removeDir(dir: string): void {
   try {
-    fs.rmSync(dir, { recursive: true, force: true });
+    // 0.2.2.5: on Windows a directory just written (or briefly held by AV/indexing) can refuse removal for a few
+    // milliseconds; retry inside Node's own rm instead of leaving the stale download behind (and failing cleanup).
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 50 });
   } catch {
     /* already gone */
   }
@@ -710,20 +733,47 @@ export function createUpdateTempDir(): string {
   return fs.mkdtempSync(path.join(os.tmpdir(), "freehand-update-"));
 }
 
+/// Classify a directory entry in the shared temp directory for [`cleanupTempDownloads`]: only real (non-symlink,
+/// non-junction) `freehand-update-*` directories and old-layout regular files are removed. Junctions and symlinks
+/// are skipped so a local process cannot plant a link to someone else's directory tree and have cleanup delete it.
+export function safeTempCleanupTarget(tmpDir: string, name: string): "dir" | "file" | null {
+  if (!name.startsWith("freehand-update-")) return null;
+  let stat: fs.Stats;
+  try {
+    stat = fs.lstatSync(path.join(tmpDir, name));
+  } catch {
+    return null;
+  }
+  if (stat.isSymbolicLink()) return null;
+  if (stat.isDirectory()) {
+    // 0.2.2.5: some Windows environments report a junction as a plain directory from lstat. Resolve both sides
+    // and refuse anything that resolves outside its own expected path (that is a link/junction, never swept).
+    try {
+      const realParent = fs.realpathSync.native(tmpDir);
+      const realChild = fs.realpathSync.native(path.join(tmpDir, name));
+      if (realChild.toLowerCase() !== path.join(realParent, name).toLowerCase()) return null;
+    } catch {
+      return null;
+    }
+    return "dir";
+  }
+  if (stat.isFile() && /^freehand-update-\d+-.+/.test(name)) return "file";
+  return null;
+}
+
 /// Remove private update download directories left by a previous launch (successful or cancelled installs).
 export function cleanupTempDownloads(): void {
-  let entries: fs.Dirent[];
+  const tmp = os.tmpdir();
+  let names: string[];
   try {
-    entries = fs.readdirSync(os.tmpdir(), { withFileTypes: true });
+    names = fs.readdirSync(tmp);
   } catch {
     return;
   }
-  for (const entry of entries) {
-    if (entry.isDirectory() && entry.name.startsWith("freehand-update-")) {
-      removeDir(path.join(os.tmpdir(), entry.name));
-    } else if (entry.isFile() && /^freehand-update-\d+-.+/.test(entry.name)) {
-      removeFile(path.join(os.tmpdir(), entry.name)); // earlier layout: guessable file directly in tmp
-    }
+  for (const name of names) {
+    const kind = safeTempCleanupTarget(tmp, name);
+    if (kind === "dir") removeDir(path.join(tmp, name));
+    else if (kind === "file") removeFile(path.join(tmp, name)); // earlier layout: guessable file directly in tmp
   }
 }
 
@@ -818,7 +868,17 @@ export async function installUpdate(env: UpdateEnv, url?: string | null): Promis
     }
     const assetName = safeAssetFileName(requested);
     let signed: string | null = null;
-    if (feed && feed.manifest_url && feed.manifest_sig_url) {
+    // A feed that names either half of the signed manifest is trusted only through that manifest: when the
+    // manifest digest is missing or malformed the install is refused, never downgraded to the unsigned feed digest.
+    const declaresSigned = Boolean(feed?.manifest_url || feed?.manifest_sig_url);
+    if (declaresSigned) {
+      if (!feed?.manifest_url || !feed?.manifest_sig_url) {
+        env.log("update: the feed names an incomplete signed manifest; refusing to install");
+        return {
+          ok: false,
+          error: "The update feed names an incomplete signed update manifest; it was not downloaded or installed.",
+        };
+      }
       try {
         signed = await verifiedUpdateDigest(env, feed, assetName);
       } catch (error) {
@@ -826,8 +886,20 @@ export async function installUpdate(env: UpdateEnv, url?: string | null): Promis
         env.log(`update: ${message}`);
         return { ok: false, error: message };
       }
+      if (!isSha256Hex(signed)) {
+        env.log("update: the signed manifest digest is not a 64-digit hex SHA-256; refusing to install");
+        return {
+          ok: false,
+          error:
+            "The signed update manifest did not provide a valid SHA-256 for this installer; it was not downloaded or installed.",
+        };
+      }
     }
-    const expected = [signed, feed?.sha256, checkedUpdate?.sha256].find(isSha256Hex)?.trim() ?? null;
+    const expected = declaresSigned
+      ? isSha256Hex(signed)
+        ? signed.trim()
+        : null
+      : [feed?.sha256, checkedUpdate?.sha256].find(isSha256Hex)?.trim() ?? null;
     if (!expected) {
       env.log("update: no SHA-256 from the signed manifest or release feed; refusing to install");
       return {

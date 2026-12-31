@@ -335,9 +335,10 @@ fn draw(app: &mut App) -> Result<(), String> {
     buffer.push_str("\x1b[H");
     for row in 0..height {
         let text = lines.get(row).map(String::as_str).unwrap_or("");
-        // Model/command content is already cleaned when log lines are built (`log::clean_line`); the frame itself
-        // carries SGR colour and selection highlights, so cleaning here would strip the theme and selection (F57).
-        buffer.push_str(&fit_cells(text, width));
+        // Every frame row passes through one output boundary: model/pasted content can reach the frame through the
+        // question card, the input area, menus, flash and status rows, so only well-formed SGR survives here.
+        let clean = freehand_tui::sanitize::sanitize_frame_line(text);
+        buffer.push_str(&fit_cells(&clean, width));
         buffer.push_str("\x1b[K");
         if row + 1 < height {
             buffer.push_str("\r\n");

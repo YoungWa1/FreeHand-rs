@@ -5,6 +5,25 @@ fn big(label: &str) -> String {
 }
 
 #[test]
+fn a_paste_body_containing_placeholder_text_is_expanded_once_without_looping() {
+    let body = "[Pasted text #1 +2 lines] inner\n[Pasted text #1 got no close\nsecond line".to_string();
+    let mut pastes = std::collections::BTreeMap::new();
+    pastes.insert(1usize, body.clone());
+    // Exact token: expands to the body verbatim; the placeholder-like text inside the body is not re-expanded.
+    assert_eq!(
+        expand_pastes("[Pasted text #1 +3 lines] tail", &pastes),
+        format!("{body} tail")
+    );
+    // Modified placeholder (typed inside): bounded by the original string and leaves the tail intact.
+    assert_eq!(
+        expand_pastes("[Pasted text #1 edited] tail", &pastes),
+        format!("{body} tail")
+    );
+    // Unterminated placeholder stops and leaves the remainder as it was.
+    assert_eq!(expand_pastes("x [Pasted text #1", &pastes), "x [Pasted text #1");
+}
+
+#[test]
 fn deleting_an_earlier_paste_never_reuses_an_id_that_is_still_in_the_input() {
     let mut app = App::new(100, 30);
     let first = big("first");

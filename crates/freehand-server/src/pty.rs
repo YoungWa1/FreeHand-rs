@@ -43,6 +43,9 @@ use crate::hub::Hub;
 use freehand_workbench::workbench::post::PostHost;
 use freehand_workbench::workbench::GetHost;
 
+mod input;
+use input::{close_input, terminals_snapshot, write_input};
+
 /// `workbench.Workbench._post`: twelve terminals at once.
 pub const MAX_TERMINALS: usize = 12;
 
@@ -173,6 +176,8 @@ pub struct Terminal {
     pub started: f64,
     buffer: Arc<Mutex<Buffer>>,
     process: Mutex<imp::Process>,
+    /// The input pipe; kept out of `process` so a blocked `write_all` never holds the process lock.
+    writer: input::WriterSlot,
 }
 
 impl Terminal {
@@ -202,7 +207,7 @@ impl Terminal {
             .unwrap_or(0.0);
         let id = terminal_id();
         let buffer = Arc::new(Mutex::new(Buffer::new()));
-        let process = imp::spawn(program, args, cwd, rows, cols, Arc::clone(&buffer))?;
+        let (process, writer) = imp::spawn(program, args, cwd, rows, cols, Arc::clone(&buffer))?;
         Ok(Arc::new(Self {
             id,
             owner: owner.to_string(),
@@ -211,6 +216,7 @@ impl Terminal {
             started,
             buffer,
             process: Mutex::new(process),
+            writer: Mutex::new(Some(writer)),
         }))
     }
 
@@ -284,11 +290,11 @@ impl Terminal {
         if bytes.len() > MAX_INPUT_BYTES {
             return Err(PtyError::bad("Terminal input is limited to 64 KB."));
         }
-        let mut process = self.process();
-        if process.poll().is_some() {
+        // Poll first (brief process lock), then write under the writer slot only (never holding the process lock).
+        if self.process().poll().is_some() {
             return Err(PtyError::bad("This terminal has exited. Start a new terminal."));
         }
-        process.write(bytes).map_err(|error| {
+        write_input(&self.writer, bytes).map_err(|error| {
             PtyError::bad(if error.kind() == std::io::ErrorKind::BrokenPipe {
                 "This terminal has closed."
             } else {
@@ -306,6 +312,7 @@ impl Terminal {
 
     /// `terminals.Terminal.resize`: hang up, then kill if it will not go, and wait for the reader to finish.
     fn close(self: &Arc<Self>) {
+        close_input(&self.writer);
         let mut process = self.process();
         process.terminate();
     }
@@ -317,6 +324,7 @@ impl Terminal {
 
 impl Drop for Terminal {
     fn drop(&mut self) {
+        self.writer.get_mut().unwrap_or_else(PoisonError::into_inner).take();
         self.process
             .get_mut()
             .unwrap_or_else(PoisonError::into_inner)
@@ -450,14 +458,16 @@ pub fn close(id: &str) -> Result<(), PtyError> {
 /// Whether a terminal is open in that folder (`workbench.Workbench.close`).
 pub fn in_folder(cwd: &Path) -> bool {
     let wanted = crate::control::resolve_path(cwd);
-    lock_table()
+    let terminals = terminals_snapshot();
+    terminals
         .iter()
         .any(|terminal| crate::control::resolve_path(&terminal.cwd) == wanted && terminal.exited().is_none())
 }
 
 /// `any(t.owner == sid and t.process.poll() is None ...)` (`server.Hub.remove`): a session's live terminals.
 pub fn running_owned(owner: &str) -> bool {
-    lock_table()
+    let terminals = terminals_snapshot();
+    terminals
         .iter()
         .any(|terminal| terminal.owner == owner && terminal.exited().is_none())
 }
@@ -479,7 +489,8 @@ pub fn close_owned(owner: &str) {
 
 /// `workbench.terminals_running()` (`workbench.Workbench.terminals_running`).
 pub fn running() -> bool {
-    lock_table().iter().any(|terminal| terminal.exited().is_none())
+    let terminals = terminals_snapshot();
+    terminals.iter().any(|terminal| terminal.exited().is_none())
 }
 
 /// `workbench.close()` (`workbench.Workbench.close`): the server's shutdown hook.
@@ -688,8 +699,6 @@ mod imp {
         child: Box<dyn Child + Send + Sync>,
         /// The master side, held for `resize`. Dropping it closes the pseudo console / hangs up the terminal.
         master: Option<Box<dyn MasterPty + Send>>,
-        /// The input side of the master, taken once by `take_writer`. Dropping it closes the shell's stdin.
-        writer: Option<Box<dyn Write + Send>>,
         reader: Option<JoinHandle<()>>,
         /// Windows only: the Job Object holding the shell and its descendants, closed by `terminate` (or by
         /// `Drop` when `terminate` never ran). `None` when the job could not be created or assigned.
@@ -707,17 +716,6 @@ mod imp {
                 Ok(Some(status)) => Some(i64::from(status.exit_code())),
                 _ => None,
             }
-        }
-
-        pub fn write(&mut self, data: &[u8]) -> std::io::Result<()> {
-            let Some(writer) = self.writer.as_mut() else {
-                return Err(std::io::Error::new(
-                    std::io::ErrorKind::BrokenPipe,
-                    "the terminal's input pipe is closed",
-                ));
-            };
-            writer.write_all(data)?;
-            writer.flush()
         }
 
         /// `rows`/`cols` are character cells, as in `TIOCSWINSZ`. `portable-pty` maps them to
@@ -739,8 +737,8 @@ mod imp {
             if self.terminated {
                 return;
             }
-            // Close the input pipe first: the shell sees EOF and can exit on its own before the console goes.
-            self.writer.take();
+            // The input pipe was closed by `Terminal::close`/`Drop` (via `close_input`) before `terminate` runs;
+            // when a write was blocked, terminating the process/console is what unblocks it.
             #[cfg(windows)]
             {
                 // The Job Object holds the shell and every descendant it started after being assigned, so
@@ -851,7 +849,7 @@ mod imp {
     }
 
     /// Start `shell` (with the arguments `terminals.windows_shell` chose) in a PTY of that size, reading its output
-    /// into `buffer`.
+    /// into `buffer`. The writer is returned alongside the process so it can live behind its own lock.
     pub fn spawn(
         shell: &Path,
         args: &[std::ffi::OsString],
@@ -859,7 +857,7 @@ mod imp {
         rows: u16,
         cols: u16,
         buffer: Arc<Mutex<Buffer>>,
-    ) -> std::io::Result<Process> {
+    ) -> std::io::Result<(Process, Box<dyn Write + Send>)> {
         // `portable-pty` silently falls back to the user's home directory when the requested cwd is not a
         // directory; the hand-written layer passed it straight to `CreateProcessW`/`Command::current_dir`, which
         // fails instead. Keep failing rather than starting the shell somewhere the caller did not ask for.
@@ -997,15 +995,17 @@ mod imp {
                 return Err(error);
             }
         };
-        Ok(Process {
-            child,
-            master: Some(pair.master),
-            writer: Some(writer),
-            reader: Some(thread),
-            #[cfg(windows)]
-            job,
-            terminated: false,
-        })
+        Ok((
+            Process {
+                child,
+                master: Some(pair.master),
+                reader: Some(thread),
+                #[cfg(windows)]
+                job,
+                terminated: false,
+            },
+            writer,
+        ))
     }
 
     /// `portable-pty` reports failures as `anyhow::Error`; the rest of this module speaks `std::io::Error`, which

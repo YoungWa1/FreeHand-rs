@@ -221,13 +221,19 @@ fn run_check(home: &Path, fetch: impl FnOnce(&str) -> Option<String>) -> bool {
 
 /// What a new release found by the daily check should start (`updates.check_later`, 0.2.1): a managed installation
 /// switches builds; any other installation allowed to update does so in place when pip, uv tool or pipx installed it.
+/// A Rust native build (release package or checkout) updates through its own native path instead, so the pip/uv
+/// installers of the upstream Python package are never started for it, whatever the settings say.
 pub(crate) fn auto_update_target(
     latest: &str,
     current: &str,
     managed_enabled: bool,
     managed_allowed: bool,
     pip_installed: bool,
+    native_build: bool,
 ) -> Option<&'static str> {
+    if native_build {
+        return None;
+    }
     let found = version(latest)?;
     let running = version(current)?;
     if found <= running {
@@ -243,8 +249,18 @@ pub(crate) fn auto_update_target(
 }
 
 /// `updates.check_later`: start the in-place update the fresh release calls for (`managed.start` or
-/// `pip_updates.start`). `auto_update: false` leaves only the notice.
+/// `pip_updates.start`). `auto_update: false` leaves only the notice. The two starters are passed in so the native
+/// guard is testable without spawning a detached updater.
 fn after_check(latest: &str) {
+    after_check_with(
+        latest,
+        crate::update::is_native_build(),
+        crate::update::managed::start,
+        crate::update::pip_updates::start,
+    );
+}
+
+fn after_check_with(latest: &str, native_build: bool, start_managed: impl FnOnce(&str), start_pip: impl FnOnce(&str)) {
     use crate::update::{managed, pip_updates};
     let target = auto_update_target(
         latest,
@@ -252,10 +268,11 @@ fn after_check(latest: &str) {
         managed::enabled(),
         managed::allowed(),
         pip_updates::installation().is_some(),
+        native_build,
     );
     match target {
-        Some("managed") => managed::start(latest),
-        Some("pip") => pip_updates::start(latest),
+        Some("managed") => start_managed(latest),
+        Some("pip") => start_pip(latest),
         _ => {}
     }
 }

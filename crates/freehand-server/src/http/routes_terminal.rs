@@ -74,56 +74,26 @@ pub(crate) fn page_yolo() -> bool {
         .unwrap_or(false)
 }
 
-/// Fold one terminal input chunk into the not-yet-submitted line: returns the new pending text and every line
-/// the chunk completed. Backspace edits the pending line, Ctrl-C / Ctrl-U cancel it, and any other control
-/// character (arrow keys, escape sequences, tab completion) makes the tracked line unreliable and clears it —
-/// the person is typing interactively, not the model.
-fn fold_input(pending: &str, text: &str) -> (String, Vec<String>) {
-    let mut current: Vec<char> = pending.chars().collect();
-    let mut done = Vec::new();
-    for ch in text.chars() {
-        match ch {
-            '\r' | '\n' => {
-                done.push(current.iter().collect::<String>());
-                current.clear();
-            }
-            '\u{7f}' | '\u{8}' => {
-                current.pop();
-            }
-            '\u{3}' | '\u{15}' => current.clear(),
-            ch if ch.is_control() => current.clear(),
-            ch => current.push(ch),
-        }
-    }
-    (current.into_iter().collect(), done)
-}
-
-/// Pending input per terminal id, so a command split over several `input` requests (`rm -rf ` then `/\n`) is
-/// checked as the whole line rather than two harmless halves.
-fn pending_input() -> &'static Mutex<HashMap<String, String>> {
-    static PENDING: OnceLock<Mutex<HashMap<String, String>>> = OnceLock::new();
+/// Pending line-gate state per terminal id (the fail-closed folding lives in `freehand_core::gate::TerminalGate`).
+fn pending_input() -> &'static Mutex<HashMap<String, freehand_core::gate::TerminalGate>> {
+    static PENDING: OnceLock<Mutex<HashMap<String, freehand_core::gate::TerminalGate>>> = OnceLock::new();
     PENDING.get_or_init(|| Mutex::new(HashMap::new()))
 }
 
-/// Check every line this input chunk submits through the gate. Returns the refusal reason and leaves the pending
-/// buffer empty (the caller cancels the shell line with Ctrl-C).
+/// Check every line this input chunk submits through the gate. Returns the refusal reason and resets the tracked
+/// state; the caller cancels the shell line with Ctrl-C. Control sequences (arrows, tab completion, …) poison the
+/// line and the next submit is refused instead of being waved through.
 fn check_terminal_input(approval: &Approval, yolo: bool, id: &str, text: &str) -> Option<String> {
+    let policy = freehand_core::gate::GatePolicy {
+        enabled: approval.enabled,
+        mode: approval.mode.clone(),
+        extra_patterns: approval.extra_patterns.clone(),
+    };
     let mut pending = pending_input().lock().unwrap_or_else(PoisonError::into_inner);
-    let previous = pending.remove(id).unwrap_or_default();
-    let (rest, lines) = fold_input(&previous, text);
-    let mut refusal = None;
-    for line in lines {
-        let line = line.trim();
-        if line.is_empty() {
-            continue;
-        }
-        if let Some(reason) = gate_refusal(approval, line, yolo) {
-            refusal = Some(reason);
-            break;
-        }
-    }
-    if refusal.is_none() && !rest.is_empty() {
-        pending.insert(id.to_string(), rest);
+    let gate = pending.entry(id.to_string()).or_default();
+    let refusal = gate.feed(&policy, yolo, text);
+    if refusal.is_some() {
+        pending.remove(id);
     }
     refusal
 }
@@ -427,19 +397,43 @@ mod gate_tests {
 
     #[test]
     fn terminal_input_is_folded_into_lines_before_the_gate_sees_it() {
-        assert_eq!(
-            fold_input("", "echo hi\n"),
-            (String::new(), vec!["echo hi".to_string()])
-        );
-        assert_eq!(
-            fold_input("rm -rf /tm", "p\r\nnext"),
-            ("next".to_string(), vec!["rm -rf /tmp".to_string(), String::new()])
-        );
-        assert_eq!(
-            fold_input("rm -rf XXX", "\u{7f}\u{7f}\u{7f}/"),
-            ("rm -rf /".to_string(), vec![])
-        );
-        assert_eq!(fold_input("rm -rf ", "\u{3}"), (String::new(), vec![]));
+        let policy = deny(Vec::new());
+        let mut gate = freehand_core::gate::TerminalGate::new();
+        assert!(gate.feed(&core_policy(&policy), false, "echo hi\n").is_none());
+        assert!(gate.feed(&core_policy(&policy), false, "rm -rf /tm").is_none());
+        assert!(gate.feed(&core_policy(&policy), false, "p\r\n").is_some());
+        let mut gate = freehand_core::gate::TerminalGate::new();
+        assert!(gate.feed(&core_policy(&policy), false, "rm -rf XXX").is_none());
+        assert!(gate
+            .feed(&core_policy(&policy), false, "\u{7f}\u{7f}\u{7f}/\n")
+            .is_some());
+        let mut gate = freehand_core::gate::TerminalGate::new();
+        assert!(gate.feed(&core_policy(&policy), false, "rm -rf ").is_none());
+        assert!(gate.feed(&core_policy(&policy), false, "\u{3}").is_none());
+        assert!(gate.feed(&core_policy(&policy), false, "echo ok\n").is_none());
+    }
+
+    fn core_policy(approval: &Approval) -> freehand_core::gate::GatePolicy {
+        freehand_core::gate::GatePolicy {
+            enabled: approval.enabled,
+            mode: approval.mode.clone(),
+            extra_patterns: approval.extra_patterns.clone(),
+        }
+    }
+
+    #[test]
+    fn control_sequences_in_terminal_input_are_refused_fail_closed() {
+        let policy = deny(Vec::new());
+        // Arrow-up history recall: ESC clears the tracked line in a naive folder, and the Enter that follows would
+        // run whatever history the shell recalls. The gate now poisons the line and refuses the submit.
+        assert!(check_terminal_input(&policy, false, "gate-t-esc", "\u{1b}[A").is_none());
+        assert!(check_terminal_input(&policy, false, "gate-t-esc", "\r").is_some());
+        // Tab completion is the same.
+        assert!(check_terminal_input(&policy, false, "gate-t-tab", "ech\t").is_none());
+        assert!(check_terminal_input(&policy, false, "gate-t-tab", "\r").is_some());
+        // Ctrl-C resets the line and the gate.
+        assert!(check_terminal_input(&policy, false, "gate-t-tab", "\u{3}").is_none());
+        assert!(check_terminal_input(&policy, false, "gate-t-tab", "cargo test\n").is_none());
     }
 
     #[test]

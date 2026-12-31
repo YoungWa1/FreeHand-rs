@@ -9,7 +9,14 @@ import { once } from "node:events";
 import fs from "node:fs";
 import * as fsp from "node:fs/promises";
 import * as path from "node:path";
-import { downloadInstaller, feedMatchesVersion, isReleaseAssetUrl, versionNewer, type Feed } from "./updates";
+import {
+  downloadInstaller,
+  feedMatchesVersion,
+  isReleaseAssetUrl,
+  systemExecutable,
+  versionNewer,
+  type Feed,
+} from "./updates";
 
 export const WINDOWS_SETUP_NAME = "FreeHand-rs-Setup.exe";
 export const windowsSetup = (directory: string): string => path.join(directory, WINDOWS_SETUP_NAME);
@@ -78,7 +85,7 @@ function defaultWindowsLaunch(
   const quoted = file.replace(/'/g, "''");
   const list = args.map((arg) => `'${arg.replace(/'/g, "''")}'`).join(",");
   return spawn(
-    "powershell.exe",
+    systemExecutable("powershell"),
     [
       "-NoProfile",
       "-NonInteractive",
@@ -180,10 +187,14 @@ export function createBackground(options: BackgroundOptions): Background {
     }
     if (!assetName || assetName === "." || assetName === ".." || assetName !== path.basename(assetName)) return;
     let expected = release.sha256?.trim() ?? "";
-    if (release.manifest_url && release.manifest_sig_url && verifySigned) {
+    // A feed that names either half of the signed manifest is trusted only through that manifest; a missing or
+    // malformed signed digest refuses the update instead of falling back to the unsigned release digest.
+    if (release.manifest_url || release.manifest_sig_url) {
+      if (!release.manifest_url || !release.manifest_sig_url || !verifySigned) return;
       try {
         const signed = await verifySigned(release, assetName);
-        if (signed) expected = signed;
+        if (!signed || !/^[0-9a-fA-F]{64}$/.test(signed.trim())) return;
+        expected = signed.trim();
       } catch (error) {
         log?.(`background update: signed manifest refused: ${error instanceof Error ? error.message : String(error)}`);
         return;

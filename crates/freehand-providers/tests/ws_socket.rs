@@ -170,6 +170,7 @@ impl HttpTransport for FakeHttp {
                 input_tokens: 1,
                 output_tokens: 1,
             },
+            ..Reply::default()
         })
     }
 }
@@ -578,6 +579,57 @@ async fn a_socket_reply_is_written_to_the_call_trace() {
     let record = timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
     assert_eq!(record.requests.len(), 1);
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+/// `response.incomplete` is a finished-but-truncated reply: its `status` and `incomplete_details` must reach
+/// `SendReply` over the socket exactly as over HTTPS (the turn's context-exhaustion check reads both). Hard-coding
+/// `completed` here hid a full input window and let partial tool calls run.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_incomplete_socket_response_keeps_its_status_and_details() {
+    let (port, server) = serve(
+        None,
+        vec![
+            text(json!({"type": "response.created", "response": {"id": "resp_1"}})),
+            text(json!({"type": "response.incomplete",
+                        "response": {"id": "resp_1", "status": "incomplete",
+                                     "incomplete_details": {"reason": "model_context_window_exceeded"},
+                                     "usage": {"input_tokens": 11, "output_tokens": 7}}})),
+            Step::Silence,
+        ],
+    )
+    .await;
+    let cfg = SendConfig {
+        provider: Provider::Responses,
+        api_base: format!("http://127.0.0.1:{port}/v1"),
+        model: Some("gpt-6.1-sol".to_string()),
+        session_id: Some("0123456789abcdef0123456789abcdef".to_string()),
+        config: json!({"mid_turn_steering": "on", "prompt_cache_key": false}),
+        ..SendConfig::default()
+    };
+    let items = vec![json!({"type": "message", "role": "user",
+                             "content": [{"type": "input_text", "text": "hello"}]})];
+    let out = send_with_steer(
+        &items,
+        &cfg,
+        &[],
+        &ReqwestHttp::new(json!({})),
+        None,
+        &mut TransportState::new(),
+        &SteerQueue::new(),
+        None,
+    )
+    .await
+    .expect("an incomplete socket reply");
+    assert_eq!(out.status, "incomplete");
+    assert_eq!(
+        out.incomplete_details
+            .as_ref()
+            .and_then(|details| details.get("reason")),
+        Some(&json!("model_context_window_exceeded"))
+    );
+    assert_eq!(out.usage["input_tokens"], json!(11));
+    let record = timeout(Duration::from_secs(5), server).await.unwrap().unwrap();
+    assert_eq!(record.requests.len(), 1);
 }
 
 /// A service failure inside the socket stream keeps its structured `code`, raw body and retry-after all the way to

@@ -307,7 +307,16 @@ pub fn run(
         save_key(preset.login_service, &api_key_env, &key)?;
         saved_key = true;
     }
-    config::save(home, &extras)?;
+    // 0.2.2.5: if the config write fails after the key was saved, say exactly that instead of only surfacing the
+    // IO error (the key is already in auth.json and a retry with the same answers completes the setup).
+    if let Err(error) = config::save(home, &extras) {
+        if saved_key {
+            return Err(format!(
+                "{error}（密钥已保存到 auth.json，但 extras.json 未写入；重试 `freehand-rs --setup` 即可完成）"
+            ));
+        }
+        return Err(error);
+    }
 
     let _ = writeln!(out, "\n已写入 {}", config::config_path(home).display());
     if saved_key {

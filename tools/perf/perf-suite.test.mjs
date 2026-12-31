@@ -59,6 +59,11 @@ test('compareRecords flags a p50 regression above the threshold (unknown case: r
   const failed = compareRecords(baseline, candidate, 20);
   assert.equal(failed.regressions.length, 1);
   assert.equal(failed.regressions[0].name, 'cli_version');
+
+  // 0.2.2.5: a baseline workload missing from the candidate is a regression, not informational.
+  const dropped = compareRecords(baseline, { results: {} }, 20);
+  assert.equal(dropped.regressions.length, 1);
+  assert.equal(dropped.regressions[0].status, 'REGRESSION');
 });
 
 test('compareRecords absolute allowance: relative overrun within the absolute allowance passes', () => {
@@ -126,6 +131,14 @@ test('loadBaseline is fail-closed and only tolerates a missing baseline with exp
   const loaded = loadBaseline(valid);
   assert.equal(loaded.bootstrap, false);
   assert.deepEqual(loaded.baseline, { schema_version: 1, results: {} });
+
+  // 0.2.2.5: a bootstrap record is never treated as a comparison anchor.
+  const bootRecord = path.join(dir, 'bootstrap.json');
+  fs.writeFileSync(bootRecord, JSON.stringify({ schema_version: 1, bootstrap: true, results: {} }));
+  assert.throws(() => loadBaseline(bootRecord), /baseline-is-bootstrap/);
+  const reseed = loadBaseline(bootRecord, { bootstrap: true });
+  assert.equal(reseed.bootstrap, true);
+  assert.equal(reseed.reason, 'baseline-is-bootstrap');
 });
 
 test('compareEnvironment blocks platform/capacity mismatches and warns on advisory fields; old baselines stay compatible', () => {

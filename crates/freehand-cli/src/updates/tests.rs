@@ -136,6 +136,48 @@ fn a_finished_check_keeps_the_stamp_and_records_the_latest_release() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+/// Regression: the Rust build updates through its own native path, so the daily check must never hand it to the
+/// upstream pip/uv installers even when a newer PyPI release is found and the settings allow automatic updates.
+#[test]
+fn a_native_build_never_starts_a_pip_or_managed_install_after_a_check() {
+    assert!(
+        crate::update::is_native_build(),
+        "the test binary is built from the workspace checkout, so it is a native build"
+    );
+    assert_eq!(
+        auto_update_target(
+            "999.0.0",
+            freehand_core::PRODUCT_VERSION,
+            true,
+            true,
+            true,
+            crate::update::is_native_build()
+        ),
+        None
+    );
+    let mut managed_started: Vec<String> = Vec::new();
+    let mut pip_started: Vec<String> = Vec::new();
+    after_check_with(
+        "999.0.0",
+        crate::update::is_native_build(),
+        |version| managed_started.push(version.to_string()),
+        |version| pip_started.push(version.to_string()),
+    );
+    assert!(
+        managed_started.is_empty() && pip_started.is_empty(),
+        "native build started {managed_started:?} / {pip_started:?}"
+    );
+    // The Python package layout (non-native) is still offered when the settings allow it.
+    assert_eq!(
+        auto_update_target("999.0.0", "0.2.1", true, true, false, false),
+        Some("managed")
+    );
+    assert_eq!(
+        auto_update_target("999.0.0", "0.2.1", false, true, true, false),
+        Some("pip")
+    );
+}
+
 #[test]
 fn a_failed_or_odd_check_leaves_the_latest_release_alone() {
     let home = scratch("fail");

@@ -204,3 +204,22 @@ fn retry_after_reads_typed_leaves_and_the_error_or_data_fallback() {
         assert_eq!(retry_after_from_body(body), *expected, "retry_after({body})");
     }
 }
+
+#[test]
+fn model_errors_redact_url_userinfo_before_it_reaches_the_trace_or_the_ui() {
+    let error = ModelError::transport(
+        "error sending request for url (https://user:secret@gateway.example/v1/models): connection reset",
+    );
+    assert!(!error.body().contains("secret"), "{}", error.body());
+    assert!(error.body().contains("***@gateway.example"), "{}", error.body());
+    let parsed = ModelError::new(
+        0,
+        "failed https://user:pass@gw.test:8443/v1 (mail: someone@example.test)",
+    );
+    assert!(!parsed.body().contains("pass"), "{}", parsed.body());
+    assert!(
+        parsed.body().contains("someone@example.test"),
+        "plain e-mail addresses stay: {}",
+        parsed.body()
+    );
+}

@@ -75,6 +75,7 @@ async function loadMain(t, { packageJson = {} } = {}) {
     dialogs: [],
     openFolder: { canceled: false, filePaths: [] },
     spawnCalls: [],
+    thumbnails: [],
     quit: false,
   };
   const ipcMain = {
@@ -172,7 +173,10 @@ async function loadMain(t, { packageJson = {} } = {}) {
     nativeImage: {
       createFromPath: () => ({ resize: () => ({ toDataURL: () => "data:image/png;base64,AAAA" }), isEmpty: () => true }),
       createFromDataURL: () => ({ isEmpty: () => false, toDataURL: () => "data:image/png;base64,AAAA" }),
-      createThumbnailFromPath: async () => ({ isEmpty: () => true, toDataURL: () => "data:image/png;base64,AAAA" }),
+      createThumbnailFromPath: async (file) => {
+        state.thumbnails.push(file);
+        return { isEmpty: () => false, toDataURL: () => "data:image/png;base64,AAAA" };
+      },
     },
     nativeTheme: { shouldUseDarkColors: false },
     screen: {
@@ -602,4 +606,40 @@ test("automatic-updates preference and set-shortcuts validate input and persist 
   await assert.rejects(async () => ctx.invoke("set-shortcuts", { bogus: "Mod+N" }), /Invalid or conflicting shortcut/);
   await assert.rejects(async () => ctx.invoke("set-shortcuts", { new: "Mod+Q" }), /Invalid or conflicting shortcut/);
   await assert.rejects(async () => ctx.invoke("set-shortcuts", ["Mod+N"]), /Untrusted shortcut request/);
+});
+
+test("file-thumbnail only reads documents inside the selected session folder, not arbitrary absolute paths", async (t) => {
+  const ctx = await loadMain(t);
+  if (!["darwin", "win32"].includes(process.platform)) return; // the handler is desktop-only
+  const workspace = fs.mkdtempSync(path.join(os.tmpdir(), "fh-thumb-workspace-"));
+  const outside = fs.mkdtempSync(path.join(os.tmpdir(), "fh-thumb-outside-"));
+  t.after(() => {
+    fs.rmSync(workspace, { recursive: true, force: true });
+    fs.rmSync(outside, { recursive: true, force: true });
+  });
+  const allowed = path.join(workspace, "report.pdf");
+  const denied = path.join(outside, "secret.pdf");
+  fs.writeFileSync(allowed, "pdf");
+  fs.writeFileSync(denied, "pdf");
+  // No remembered folder yet: the allowed root is the user's home directory (pointed at the workspace here).
+  const savedHome = { USERPROFILE: process.env.USERPROFILE, HOME: process.env.HOME };
+  process.env.USERPROFILE = workspace;
+  process.env.HOME = workspace;
+  try {
+    assert.equal(await ctx.invoke("file-thumbnail", allowed), "data:image/png;base64,AAAA");
+    assert.equal(ctx.state.thumbnails.at(-1), fs.realpathSync(allowed));
+    assert.equal(await ctx.invoke("file-thumbnail", denied), "");
+    assert.equal(ctx.state.thumbnails.length, 1, "only the document under the home directory reached the thumbnailer");
+  } finally {
+    for (const [key, value] of Object.entries(savedHome)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  }
+  // With the session folder remembered, documents inside it are allowed and outside files are not.
+  fs.writeFileSync(ctx.stateFile, JSON.stringify({ folder: workspace }));
+  assert.equal(await ctx.invoke("file-thumbnail", allowed), "data:image/png;base64,AAAA");
+  assert.equal(ctx.state.thumbnails.length, 2);
+  assert.equal(await ctx.invoke("file-thumbnail", denied), "");
+  assert.equal(ctx.state.thumbnails.length, 2, "the outside document never reached the thumbnailer");
 });

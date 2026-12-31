@@ -748,23 +748,27 @@ async fn send_with_steer_inner(
                 "input_tokens": result.reply.usage.input_tokens,
                 "output_tokens": result.reply.usage.output_tokens,
             });
+            // The socket reply is the same normalised response object the HTTPS readers return: `status` and the
+            // four extras (`model`, `stop_reason`, `incomplete_details`, `refusal`) come from the final response,
+            // never hard-coded `completed`, so `response.incomplete` reaches the turn's context-exhaustion check.
+            let data = json!({
+                "output": items.clone(),
+                "usage": usage,
+                "status": result.reply.status,
+                "model": result.reply.model,
+                "stop_reason": result.reply.stop_reason,
+                "incomplete_details": result.reply.incomplete_details,
+                "refusal": result.reply.refusal,
+            });
+            let reply = reply_with_items(items, &data);
             let mut fields = Map::new();
-            fields.insert("output".to_string(), Value::Array(items.clone()));
-            fields.insert("usage".to_string(), usage.clone());
-            fields.insert("status".to_string(), Value::String("completed".to_string()));
+            fields.insert("output".to_string(), Value::Array(reply.items.clone()));
+            fields.insert("usage".to_string(), reply.usage.clone());
+            fields.insert("status".to_string(), Value::String(reply.status.clone()));
             trace_response(cfg, traced, true, fields);
             Ok(SendReply {
-                items,
-                usage,
-                status: "completed".to_string(),
-                model: None,
-                stop_reason: None,
-                incomplete_details: None,
-                refusal: None,
                 steered: result.steered,
-                provider_context_window: None,
-                provider_context_tokens: None,
-                input_transformations: None,
+                ..reply
             })
         }
         // The gate declined, or the socket fell back before its first event: the ordinary HTTPS call decides.
@@ -1280,8 +1284,14 @@ fn chat_reply(
 /// only when truthy. Reading it once here is what keeps Copilot from growing a third copy of that reading.
 pub(crate) fn reply_from_normalised(data: &Value) -> SendReply {
     let output = data.get("output").cloned().unwrap_or(Value::Null);
+    reply_with_items(vec![output], data)
+}
+
+/// The shared reply constructor behind [`reply_from_normalised`] and the WebSocket path: `items` are already the
+/// provider-shaped output items and `data` is the normalised response object (`status`, `usage` and the extras).
+fn reply_with_items(items: Vec<Value>, data: &Value) -> SendReply {
     SendReply {
-        items: vec![output],
+        items,
         usage: data.get("usage").cloned().unwrap_or(Value::Null),
         status: data.get("status").map(py_str).unwrap_or_else(|| "completed".into()),
         ..SendReply::default()
@@ -2063,8 +2073,9 @@ impl HttpOnce for ReqwestHttp {
     }
 }
 
-/// Whether an SSE frame ends the reply (`response.completed`/`response.failed`/`response.incomplete`,
-/// Anthropic `message_stop`, or Chat `[DONE]`) — F10.
+/// Whether an SSE frame ends the reply (`response.completed`/`response.failed`/`response.incomplete`, a stream
+/// `error` event, Anthropic `message_stop`, or Chat `[DONE]`) — F10. An `error` frame is terminal because the
+/// providers' reply readers raise it as the stream failure; reading on would wait for the stall limit.
 fn is_terminal_sse(event: &crate::sse::SseEvent) -> bool {
     if event.event.as_deref().is_some_and(EventKind::is_terminal_sse) {
         return true;

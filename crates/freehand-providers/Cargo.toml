@@ -35,5 +35,11 @@ webpki-roots = "0.26"
 # Splitting a URL into scheme/host/port/path and its userinfo. Already in the graph through reqwest.
 url = "2"
 
+# Windows certificates live in the CryptoAPI system stores (`ROOT`, `CA`), not in a file tree; the shared root
+# loader reads them with crypt32 so enterprise/domain CAs are trusted like OpenSSL does on Unix. Already in the
+# graph through freehand-core/freehand-server at the same version, so no new download.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61.2", features = ["Win32_Security_Cryptography"] }
+
 [dev-dependencies]
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "io-util", "time"] }

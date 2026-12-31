@@ -553,12 +553,22 @@ impl Agent {
             .as_ref()
             .and_then(Value::as_object)
             .is_some_and(|map| !map.is_empty());
-        let store = TranscriptStore::load_with_meta(dir, &mut meta);
+        let mut store = TranscriptStore::load_with_meta(dir, &mut meta);
         // `agent.Agent.load_state` (0.2.0): `self._edit_tail = list(meta.get("transcript_edit_tail", ())) if
-        // self.edited_pending else []` — without a pending edit the tail means nothing, so it is dropped here
-        // rather than carried into the next save.
-        if !store.edited_pending {
-            turn::set_edit_tail(&mut meta, None);
+        // self.edited_pending else []`. 0.2.2.3 trust boundary: `meta.json` is model-writable (`bash`), so the
+        // `transcript_edit_pending` flag and `transcript_edit_tail` merged from disk are not trusted. Only an edit
+        // adopted in this process (`adopt_edits`) may arm the provisional edit whose tail a rejected request puts
+        // back; a disk flag/tail is dropped and the counters are reconciled with the journal floor.
+        let untrusted_edit = store.edited_pending || meta.get(meta::TRANSCRIPT_EDIT_TAIL).is_some();
+        store.edited_pending = false;
+        turn::set_edit_tail(&mut meta, None);
+        let report = crate::meta_guard::guard_loaded(&mut meta, dir);
+        if untrusted_edit || !report.is_empty() {
+            let _ = journal_event(
+                dir,
+                "meta_reverted",
+                json!({"source": "open", "keys": report.keys, "cost_known_forced_false": report.cost_unknown, "transcript_edit_discarded": untrusted_edit}),
+            );
         }
         // `agent.Agent.load_state`: True when a previous state existed (meta dict or transcript items).
         let resumed = has_meta || !store.items.is_empty();
@@ -1306,10 +1316,24 @@ impl Agent {
         if sha256_hex(&raw) != theirs {
             return Ok(false);
         }
+        let previous = self.meta.clone();
         self.store = TranscriptStore::load_with_meta(&self.dir, &mut self.meta);
-        // `load_state` again: the tail belongs to a pending edit, and this store may not have one.
-        if !self.store.edited_pending {
-            turn::set_edit_tail(&mut self.meta, None);
+        // 0.2.2.3 trust boundary: `meta.json` on disk may have been rewritten by the model through `bash`. Drop any
+        // disk edit state (only `adopt_edits` in this process may arm it), clamp every monotonic counter back to the
+        // in-memory value and raise anything below what the journal proves was already spent.
+        let untrusted_edit = self.store.edited_pending || self.meta.get(meta::TRANSCRIPT_EDIT_TAIL).is_some();
+        self.store.edited_pending = false;
+        turn::set_edit_tail(&mut self.meta, None);
+        let mut report = crate::meta_guard::enforce_monotonic(&mut self.meta, &previous);
+        let floor = crate::meta_guard::enforce_floor(&mut self.meta, &crate::meta_guard::journal_floor(&self.dir));
+        report.keys.extend(floor.keys);
+        report.cost_unknown |= floor.cost_unknown;
+        if untrusted_edit || !report.is_empty() {
+            let _ = journal_event(
+                &self.dir,
+                "meta_reverted",
+                json!({"source": "sync", "keys": report.keys, "cost_known_forced_false": report.cost_unknown, "transcript_edit_discarded": untrusted_edit}),
+            );
         }
         self.context_est = None;
         Ok(true)
@@ -1563,6 +1587,18 @@ pub fn switch_api_in_dir(
 ) -> Result<Option<String>, String> {
     let mut meta = read_json(&crate::meta_path(dir)).unwrap_or_else(|| json!({}));
     let mut store = TranscriptStore::load_with_meta(dir, &mut meta);
+    // 0.2.2.3: this path has no live `Agent`; disk edit state is untrusted and counters are bounded by the journal.
+    let untrusted_edit = store.edited_pending || meta.get(meta::TRANSCRIPT_EDIT_TAIL).is_some();
+    store.edited_pending = false;
+    turn::set_edit_tail(&mut meta, None);
+    let report = crate::meta_guard::guard_loaded(&mut meta, dir);
+    if untrusted_edit || !report.is_empty() {
+        let _ = journal_event(
+            dir,
+            "meta_reverted",
+            json!({"source": "switch_api", "keys": report.keys, "cost_known_forced_false": report.cost_unknown, "transcript_edit_discarded": untrusted_edit}),
+        );
+    }
     let changed = switch_api_state(dir, cfg, &mut store, &mut meta, None, model, provider, settings)?;
     Ok(changed)
 }
@@ -1791,109 +1827,4 @@ pub fn load_prompt(dir: &std::path::Path, cfg: &mut Value) {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// `providers.Copilot.close/813-816/1184-1188`: only calls without a result are open, and each API stores the pair
-    /// in its own shape. An item another format would call a result does not close anything.
-    #[test]
-    fn open_calls_are_read_in_the_sessions_own_transcript_format() {
-        let responses = vec![
-            json!({"type": "function_call", "call_id": "a", "name": "bash"}),
-            json!({"type": "function_call_output", "call_id": "a", "output": "ok"}),
-            json!({"type": "function_call", "call_id": "b", "name": "bash"}),
-            json!({"role": "tool", "tool_call_id": "b", "content": "ok"}),
-        ];
-        assert_eq!(
-            open_calls(&responses, freehand_providers::RESPONSES),
-            vec![Some("b".to_string())],
-            "a Chat-shaped result does not answer a Responses call"
-        );
-
-        let chat = vec![
-            json!({"role": "assistant", "tool_calls": [{"id": "a"}, {"id": "b"}]}),
-            json!({"role": "tool", "tool_call_id": "a", "content": "ok"}),
-            json!({"type": "function_call", "call_id": "x"}),
-        ];
-        assert_eq!(open_calls(&chat, freehand_providers::CHAT), vec![Some("b".to_string())]);
-        // `providers.Copilot` extends Chat, so a Copilot transcript is read the same way.
-        assert_eq!(
-            open_calls(&chat, freehand_providers::COPILOT),
-            vec![Some("b".to_string())],
-            "Copilot keeps Chat-shaped calls and results"
-        );
-
-        let anthropic = vec![
-            json!({"role": "assistant", "content": [
-                {"type": "text", "text": "one moment"},
-                {"type": "tool_use", "id": "a", "name": "bash"},
-                {"type": "tool_use", "id": "b", "name": "bash"},
-            ]}),
-            json!({"role": "user", "content": [
-                {"type": "tool_result", "tool_use_id": "a", "content": "ok"},
-            ]}),
-            json!({"role": "assistant", "tool_calls": [{"id": "c"}]}),
-        ];
-        assert_eq!(
-            open_calls(&anthropic, freehand_providers::ANTHROPIC),
-            vec![Some("b".to_string())]
-        );
-    }
-
-    #[test]
-    fn switch_api_converts_the_transcript_and_journals_the_change() {
-        let dir = std::env::temp_dir().join(format!("fh-switch-api-{}-{}", std::process::id(), session_id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("log")).unwrap();
-        std::fs::create_dir_all(dir.join(".state")).unwrap();
-        let items = json!([{"type": "message", "role": "user", "content": [{"type": "input_text", "text": "hello"}]}]);
-        std::fs::write(
-            dir.join(crate::TRANSCRIPT),
-            crate::transcript::py_dumps_indent(&json!({"items": items})),
-        )
-        .unwrap();
-        std::fs::write(dir.join("prompt.md"), "You are a coding agent. {image_part}").unwrap();
-        std::fs::write(dir.join(".state").join("meta.json"), "{\"t0\": 0, \"turn\": 0}").unwrap();
-        let mut cfg = json!({"provider": "openai-responses", "model": "gpt-6.1-sol", "api_base": "https://gw/v1"});
-        let mut settings = Map::new();
-        settings.insert("api_base".into(), json!("https://gw/anthropic"));
-        let format = switch_api_in_dir(&dir, &mut cfg, "claude-opus-5-5", "anthropic", settings)
-            .expect("the transcript converts");
-        assert_eq!(format.as_deref(), Some("Anthropic Messages"));
-        assert_eq!(cfg["provider"], "anthropic");
-        assert_eq!(cfg["model"], "claude-opus-5-5");
-        let saved: Value =
-            serde_json::from_str(&freehand_core::fsutil::read_text(dir.join(crate::TRANSCRIPT)).unwrap()).unwrap();
-        assert_eq!(saved["items"][0]["role"], "user");
-        assert_eq!(saved["items"][0]["content"][0]["type"], "text");
-        let journal = freehand_core::fsutil::read_text(dir.join("log").join("journal.jsonl")).unwrap();
-        assert!(journal.contains("\"kind\": \"api_switch\""), "{journal}");
-        assert!(journal.contains("\"items_before\": 1"), "{journal}");
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// 0.1.5 `_session_lock`: a second holder in the same directory is refused with the upstream sentence.
-    #[test]
-    fn a_session_can_only_be_running_once() {
-        let dir = std::env::temp_dir().join(format!("fh-agent-session-lock-{}-{}", std::process::id(), session_id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let agent = Agent::open(&dir, json!({})).expect("open");
-        let first = agent.lock_session().expect("first lock");
-        let error = agent.lock_session().expect_err("second lock is refused");
-        assert_eq!(error.kind(), io::ErrorKind::WouldBlock);
-        assert!(error
-            .to_string()
-            .contains("is already running in another Freehand process"));
-        drop(first);
-        agent.lock_session().expect("the lock is released");
-        drop(agent);
-        let _ = std::fs::remove_dir_all(dir);
-    }
-
-    /// `agent.Agent.add_user_context`: a call without an id still gets a result, with the id left null the way the transcript has it.
-    #[test]
-    fn an_open_call_without_an_id_is_still_closed() {
-        let items = vec![json!({"type": "function_call", "name": "bash"})];
-        assert_eq!(open_calls(&items, freehand_providers::RESPONSES), vec![None]);
-    }
-}
+mod tests;

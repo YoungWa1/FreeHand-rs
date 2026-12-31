@@ -803,6 +803,12 @@ pub fn publish_live(ctx: &TurnCtx<'_>) {
 /// Run one turn. The caller loops until this returns something other than [`TurnEnd::Replied`].
 pub async fn run_turn(ctx: &mut TurnCtx<'_>) -> Result<TurnEnd, ModelFailure> {
     ensure_meta(ctx);
+    // 0.2.2.3: `meta.json` is model-writable (`bash`). Before any limit reads a counter, reconcile the in-memory
+    // meta with the journal's lower bound (a session loaded from disk may carry rolled-back turn/cost counters).
+    let floor_report = crate::meta_guard::enforce_floor(ctx.state.meta, &crate::meta_guard::journal_floor(ctx.env.dir));
+    if !floor_report.is_empty() {
+        journal_event(ctx, "meta_reverted", floor_report.fields("run_turn"));
+    }
     publish_live(ctx);
     // `agent.Agent.journal`: "Keep session-wide turn numbers while giving each run its own loop budget." `meta["turn"]`
     // keeps accumulating across runs (the status line, `meta.json` and the journal name the session-wide number);
@@ -1431,6 +1437,11 @@ async fn call_model_with(
     cfg: &Value,
     observer: Option<Arc<dyn Fn(&str, Value) + Send + Sync>>,
 ) -> Result<ModelReply, RunErr> {
+    // 0.2.2.3: the Anthropic keep-alive prefix belongs to the response whose tools are running. Every model call
+    // (the next turn, a compaction summary, a retry) ends that lifetime; `prepare_keepalive` arms it again after
+    // the reply. `run_bash` no longer clears it, so it now lives across every tool call of one response.
+    ctx.state.keepalive_wire = None;
+    ctx.state.keepalive_t0 = None;
     // Settings → Context prompt (`docs/07` 253): free text injected with every turn's request as a trailing
     // note (developer message on Responses, user message on Chat), built on the side so the transcript on disk
     // never grows with it. Compaction summary requests are left alone.
@@ -2395,8 +2406,8 @@ async fn run_bash(ctx: &mut TurnCtx<'_>, args: &Value, k: usize) -> Result<Strin
     for event in keepalive_events {
         apply_keepalive(ctx, event);
     }
-    ctx.state.keepalive_wire = None;
-    ctx.state.keepalive_t0 = None;
+    // 0.2.2.3: keep-alive state outlives this command. A hit refreshed `keepalive_t0` in `apply_keepalive`; a miss or
+    // failure cleared it there. It is cleared when the next model call begins (`call_model_with`).
     let outcome = outcome?;
 
     // `agent.Agent.tool_bash`: observational, after the command has finished; a hook failure never fails the turn.
@@ -2683,6 +2694,10 @@ fn apply_keepalive(ctx: &mut TurnCtx<'_>, event: KeepaliveEvent) {
             set_f64(ctx.state.meta, "cache_keepalive_cost_usd", cp);
             if !hit {
                 ctx.state.keepalive_wire = None;
+                ctx.state.keepalive_t0 = None;
+            } else {
+                // A hit kept the cached prefix alive; the next refresh is due one interval after this one.
+                ctx.state.keepalive_t0 = Some(now(ctx));
             }
             journal_event(
                 ctx,
@@ -2696,6 +2711,7 @@ fn apply_keepalive(ctx: &mut TurnCtx<'_>, event: KeepaliveEvent) {
         }
         KeepaliveEvent::Failed { status } => {
             ctx.state.keepalive_wire = None;
+            ctx.state.keepalive_t0 = None;
             journal_event(ctx, "cache_keepalive", json!({"ok": false, "status": status}));
         }
     }
@@ -2782,7 +2798,16 @@ fn rates_from(map: &Map<String, Value>) -> Rates {
 pub(crate) fn edit_tail(meta: &Value) -> Vec<Value> {
     meta.get(meta::TRANSCRIPT_EDIT_TAIL)
         .and_then(Value::as_array)
-        .cloned()
+        .map(|items| {
+            // 0.2.2.3: only transcript-item objects of a bounded length may be put back by a rejected edit, even if
+            // a tail was forged on disk (see `meta_guard::sanitize_edit_tail` for the load-time check).
+            items
+                .iter()
+                .filter(|item| item.is_object())
+                .take(crate::meta_guard::MAX_EDIT_TAIL_ITEMS)
+                .cloned()
+                .collect()
+        })
         .unwrap_or_default()
 }
 
@@ -3664,6 +3689,16 @@ async fn run_tool_calls(ctx: &mut TurnCtx<'_>, calls: &[Value]) -> Result<ToolPh
     Ok(ToolPhase::Done)
 }
 
+/// The Copilot session estimate of the items added since `response_start` (0.1.6), used before `adopt_edits`.
+///
+/// A mid-turn edit adopted while the tools ran may have shortened the transcript below `response_start`; the old
+/// direct slice panicked then. Clamping the start to the current length keeps the estimate for whatever is still
+/// there (and yields 0 when nothing is).
+fn copilot_extra_tail(items: &[Value], response_start: usize) -> u64 {
+    let start = response_start.min(items.len());
+    compaction::estimate(&Value::Array(items[start..].to_vec()))
+}
+
 /// The teardown that ends a turn whose reply was digested and whose calls ran.
 ///
 /// The order (adopt an edit made through bash during this turn, notes, the status line, the transcript,
@@ -3683,7 +3718,7 @@ fn persist_turn_end(
     // the edited file already contains, so nothing is appended twice.
     // 0.1.6: the next disposable Copilot session imports the new tool output too; keep this estimate out of billing.
     if !calls.is_empty() && compaction::provider_name(ctx.env.cfg) == "copilot" {
-        let extra = compaction::estimate(&Value::Array(ctx.state.store.items[response_start..].to_vec()));
+        let extra = copilot_extra_tail(&ctx.state.store.items, response_start);
         ctx.state.context_est = Some(meta_u64(ctx.state.meta, meta::LAST_CONTEXT_TOKENS) + extra);
     }
     adopt_edits(ctx, "mid-turn")?;

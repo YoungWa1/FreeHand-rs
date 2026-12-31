@@ -152,6 +152,30 @@ function rememberFolder(folder: unknown): void {
   if (folder === null || isFolder(folder)) remember({ folder });
 }
 
+/// Whether `file` may be read for a document thumbnail: a real path inside the remembered session folder, or inside
+/// the user's home directory when no folder is selected. Links are resolved first so `..` or a symlink cannot step
+/// outside that tree. Returns the resolved path, or null when the file is outside the allowed roots.
+function thumbnailAllowed(file: string): string | null {
+  let resolved: string;
+  try {
+    resolved = fs.realpathSync(file);
+  } catch {
+    return null;
+  }
+  const selected = selectedFolder();
+  const roots = selected ? [selected] : [os.homedir()];
+  const inside = roots.some((root) => {
+    try {
+      const realRoot = fs.realpathSync(root);
+      const relative = path.relative(realRoot, resolved);
+      return Boolean(relative) && !relative.startsWith("..") && !path.isAbsolute(relative);
+    } catch {
+      return false;
+    }
+  });
+  return inside ? resolved : null;
+}
+
 function redactTokens(message: string): string {
   return message.replace(/([?&](?:token|ticket)=)[^&\s"']+/g, "$1***");
 }
@@ -1095,10 +1119,12 @@ ipcMain.handle("file-thumbnail", async (event, file) => {
   if (!["darwin", "win32"].includes(process.platform) || typeof file !== "string" || file.includes("\0")) return "";
   if (!path.isAbsolute(file) || /^(?:\\\\|\/\/)/.test(file)) return "";
   if (!/\.(pdf|xlsx?|ods|docx?|odt|pptx?|odp|pages|numbers|key)$/i.test(file)) return "";
+  const resolved = thumbnailAllowed(file);
+  if (!resolved) return "";
   try {
-    const stat = await fs.promises.stat(file);
+    const stat = await fs.promises.stat(resolved);
     if (!stat.isFile() || stat.size > 64_000_000) return "";
-    const image = await nativeImage.createThumbnailFromPath(file, { width: 320, height: 180 });
+    const image = await nativeImage.createThumbnailFromPath(resolved, { width: 320, height: 180 });
     return image.isEmpty() ? "" : image.toDataURL();
   } catch {
     return "";

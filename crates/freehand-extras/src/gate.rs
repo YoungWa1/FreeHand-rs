@@ -141,22 +141,46 @@ pub fn run(args: &[String]) -> i32 {
         return 127;
     };
     let command = args.get(1).cloned().unwrap_or_default();
-    // Fail closed (X F4): a broken extras.json used to fall back to the default "approval off" and let every
-    // dangerous command through silently.
-    let extras = match freehand_routing::config::load(&freehand_session::paths::home()) {
-        Ok(extras) => extras,
-        Err(error) => {
-            eprintln!("[freehand-rs gate] cannot read extras.json ({error}); refusing to run the command");
-            return 126;
-        }
+    // 0.2.2.2: the lane enforces the immutable policy snapshot the launcher handed over in
+    // `FREEHAND_GATE_POLICY`, never a file the model's shell could rewrite while the session runs. Only a gate
+    // invoked without a snapshot (e.g. someone pointing FREEHAND_BASH at this executable by hand) falls back to
+    // `extras.json`. Both paths fail closed on bad input.
+    let policy = match std::env::var_os(freehand_core::gate::GATE_POLICY_ENV) {
+        Some(raw) => match raw.to_str().map(freehand_core::gate::GatePolicy::from_json) {
+            Some(Ok(policy)) => policy,
+            Some(Err(error)) => {
+                eprintln!("[freehand-rs gate] invalid gate policy snapshot ({error}); refusing to run the command");
+                return 126;
+            }
+            None => {
+                eprintln!("[freehand-rs gate] gate policy snapshot is not valid UTF-8; refusing to run the command");
+                return 126;
+            }
+        },
+        None => match freehand_routing::config::load(&freehand_session::paths::home()) {
+            Ok(extras) => freehand_core::gate::GatePolicy {
+                enabled: extras.approval.enabled,
+                mode: extras.approval.mode,
+                extra_patterns: extras.approval.extra_patterns,
+            },
+            Err(error) => {
+                eprintln!("[freehand-rs gate] cannot read extras.json ({error}); refusing to run the command");
+                return 126;
+            }
+        },
+    };
+    let approval = Approval {
+        enabled: policy.enabled,
+        mode: policy.mode.clone(),
+        extra_patterns: policy.extra_patterns.clone(),
     };
     // B-1（2026-12-24）：子进程可写的 FREEHAND_EXTRAS_YOLO 不得作为授权开关（--yolo 由启动器决定不装门）。
     let yolo = false;
     let mut asked = false;
     let blocked = refusal_with(
-        &extras.approval,
+        &approval,
         &command,
-        &extras.approval.extra_patterns,
+        &approval.extra_patterns,
         yolo,
         &mut |command, reason| {
             asked = true;
@@ -175,7 +199,16 @@ pub fn run(args: &[String]) -> i32 {
         );
         return 126;
     }
-    match Command::new(&real).args(args).status() {
+    // The internal plumbing variables must not reach the model's shell (the gate's child), or a command could read
+    // the policy snapshot or re-enter the gate with altered settings.
+    match Command::new(&real)
+        .args(args)
+        .env_remove(freehand_core::gate::GATE_POLICY_ENV)
+        .env_remove("FREEHAND_BASH")
+        .env_remove("FREEHAND_REAL_BASH")
+        .env_remove("FREEHAND_EXTRAS_YOLO")
+        .status()
+    {
         Ok(status) => status.code().unwrap_or(1),
         Err(error) => {
             eprintln!("[freehand-rs gate] could not start {}: {error}", real.display());

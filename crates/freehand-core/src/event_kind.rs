@@ -208,12 +208,21 @@ impl EventKind {
         })
     }
 
-    /// Whether a provider SSE event name ends the reply: Responses completed/incomplete/failed, Anthropic
-    /// `message_stop`.
+    /// Whether a provider SSE event name ends the reply: Responses completed/incomplete/failed, a stream `error`
+    /// event (which the reply readers raise as the stream failure), Anthropic `message_stop`.
+    ///
+    /// `Error` is terminal so the read loop stops at once; a connection the service keeps open afterwards would
+    /// otherwise hold the call until the stall limit. It is not a success: callers must raise the recorded error.
     pub fn is_terminal_sse(name: &str) -> bool {
         matches!(
             Self::from_str(name),
-            Some(Self::ResponseCompleted | Self::ResponseIncomplete | Self::ResponseFailed | Self::MessageStop)
+            Some(
+                Self::ResponseCompleted
+                    | Self::ResponseIncomplete
+                    | Self::ResponseFailed
+                    | Self::MessageStop
+                    | Self::Error
+            )
         )
     }
 
@@ -241,6 +250,18 @@ mod tests {
             assert_eq!(EventKind::from_str(kind.as_str()), Some(*kind));
             assert!(is_known(kind.as_str()));
         }
+    }
+
+    #[test]
+    fn terminal_sse_names_include_error_events() {
+        assert!(EventKind::is_terminal_sse("response.completed"));
+        assert!(EventKind::is_terminal_sse("response.incomplete"));
+        assert!(EventKind::is_terminal_sse("response.failed"));
+        assert!(EventKind::is_terminal_sse("message_stop"));
+        assert!(EventKind::is_terminal_sse("error"));
+        assert!(!EventKind::is_terminal_sse("response.output_text.delta"));
+        assert!(!EventKind::is_terminal_sse("message_delta"));
+        assert!(!EventKind::is_terminal_sse("something_new"));
     }
 
     #[test]

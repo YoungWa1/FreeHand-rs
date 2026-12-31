@@ -73,7 +73,7 @@ pub fn export_html_at(dir: &Path, now: LocalTime) -> String {
             }),
             TimelineEntry::Tool { kind, args, result, .. } => match kind.as_str() {
                 "bash" => {
-                    let (failed, html) = bash_step(&args, result.as_ref());
+                    let (failed, html) = bash_step(&args, result.as_ref(), &info);
                     turn.push(TurnItem {
                         kind: if failed { "failed" } else { "step" },
                         html: format!("<div class=\"entry\">{html}</div>"),
@@ -284,7 +284,7 @@ pub(crate) fn stats_line(meta: &Map<String, Value>) -> Vec<String> {
 
 /// `export.export_html`'s bash branch: the step and whether it *failed* — one that was interrupted did not fail,
 /// which is why the answer is not simply `!ok`.
-fn bash_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>) -> (bool, String) {
+fn bash_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>, info: &SessionInfo) -> (bool, String) {
     let command = args
         .get("command")
         .filter(|value| py_truthy(Some(value)))
@@ -310,7 +310,7 @@ fn bash_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>) -> 
             side
         }
     };
-    let mut lines = py_splitlines(bash_output(args, result).trim_end_matches('\n'));
+    let mut lines = py_splitlines(bash_output_in_session(&info.dir, &info.cwd, args, result).trim_end_matches('\n'));
     if lines.len() > MAX_OUTPUT_LINES {
         let half = MAX_OUTPUT_LINES / 2;
         let hidden = lines.len() - MAX_OUTPUT_LINES;
@@ -412,7 +412,7 @@ fn view_step(args: &Map<String, Value>, result: Option<&Map<String, Value>>, inf
     let ok = result
         .and_then(|map| map.get("ok"))
         .is_none_or(|value| !matches!(value, Value::Bool(false)));
-    let body = if ok {
+    let body = if ok && readable_in_session(Path::new(&shown), &info.dir, &info.cwd) {
         image_tag(Path::new(&shown))
     } else {
         String::new()
@@ -531,12 +531,23 @@ pub fn export_markdown_with(dir: &Path, max_output_lines: usize) -> String {
                     out.push(format!("{fence}console"));
                 }
                 let path = text(event.get("output"));
-                let body = read_text_universal(Path::new(&path)).unwrap_or_default();
+                let allowed = !path.is_empty() && readable_in_session(Path::new(&path), &info.dir, &info.cwd);
+                let body = if allowed {
+                    read_text_universal(Path::new(&path)).unwrap_or_default()
+                } else {
+                    String::new()
+                };
                 // `session.fork`: the first line of the file holds the command; only the body is shown.
                 let body = body
                     .split_once('\n')
                     .map_or(String::new(), |(_, rest)| rest.to_string());
-                let mut lines = py_splitlines(body.trim_end_matches('\n'));
+                let mut lines = if path.is_empty() {
+                    Vec::new()
+                } else if allowed {
+                    py_splitlines(body.trim_end_matches('\n'))
+                } else {
+                    vec![path]
+                };
                 if lines.len() > max_output_lines {
                     let half = max_output_lines / 2;
                     let hidden = lines.len() - max_output_lines;

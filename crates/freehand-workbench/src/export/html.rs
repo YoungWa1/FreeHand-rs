@@ -291,6 +291,7 @@ pub(crate) struct SessionInfo {
     pub(crate) cwd: String,
     pub(crate) created: String,
     pub(crate) meta: Map<String, Value>,
+    pub(crate) dir: PathBuf,
 }
 
 pub(crate) fn read_json_object(path: &Path) -> Map<String, Value> {
@@ -316,7 +317,40 @@ pub(crate) fn session_info(dir: &Path) -> SessionInfo {
         cwd: text(data.get("cwd")),
         created: text(data.get("created")),
         meta,
+        dir: dir.to_path_buf(),
     }
+}
+
+/// Whether the export may read `path`: it must resolve inside the session's own `images/`, `log/` (which holds
+/// `log/outputs/` and older command logs) or working folder. Anything else is shown as text, never read.
+pub(crate) fn readable_in_session(path: &Path, dir: &Path, cwd: &str) -> bool {
+    let cwd_path = if cwd.is_empty() {
+        None
+    } else {
+        let candidate = PathBuf::from(py_path_str(cwd));
+        candidate.is_absolute().then_some(candidate)
+    };
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else if let Some(base) = &cwd_path {
+        base.join(path)
+    } else {
+        return false;
+    };
+    let Ok(target) = std::fs::canonicalize(&candidate) else {
+        return false;
+    };
+    let target = freehand_core::paths::strip_verbatim_path(&target);
+    let mut roots = vec![dir.join("images"), dir.join("log")];
+    if let Some(base) = cwd_path {
+        roots.push(base);
+    }
+    roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|resolved| freehand_core::paths::strip_verbatim_path(&resolved))
+            .map(|resolved| target.starts_with(&resolved))
+            .unwrap_or(false)
+    })
 }
 
 /// `session.sync_catalog`: the person's first words, without the context block.

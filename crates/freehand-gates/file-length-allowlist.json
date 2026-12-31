@@ -28,7 +28,6 @@
     "crates/freehand-tui/src/input.rs": 1262,
     "crates/freehand-tui/src/render.rs": 1676,
     "crates/freehand-workbench/src/export/markdown.rs": 1055,
-    "crates/freehand-workbench/src/mcp.rs": 1055,
     "crates/freehand-workbench/src/snapshots.rs": 2316,
     "crates/freehand-workbench/src/workbench/get.rs": 1238
   }

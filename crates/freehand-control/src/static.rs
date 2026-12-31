@@ -25,26 +25,23 @@ pub const TYPES: [(&str, &str); 4] = [
 
 /// `server.TYPES`, byte for byte (the source builds it from adjacent literals with no stray spaces).
 ///
-/// 2026-12-23 security review M3: `frame-src` no longer allows every loopback port. The only frame origin a page
-/// needs is the HTML preview listener; [`csp`] adds that exact origin (see [`crate::html_preview::HtmlPreviews::origin`]).
+/// 2026-12-23 security review M3: `frame-src` allows no loopback port at all in the base policy. The only frame
+/// origin a page needs is the HTML preview listener; [`csp`] adds that exact origin (see
+/// [`crate::html_preview::HtmlPreviews::origin`]).
 pub const CSP: &str = "default-src 'self'; img-src 'self' data: blob: \
 https://www.google.com https://*.gstatic.com; \
-frame-src 'self' blob: http://127.0.0.1:* http://localhost:*; \
+frame-src 'self' blob:; \
 frame-ancestors 'none'";
 
-/// The CSP a page response carries: the tightened base plus the one HTML preview origin when the hub knows it.
+/// The CSP a page response carries: the base policy plus the one HTML preview origin when the hub knows it.
 ///
 /// `preview_origin` is `http://127.0.0.1:<port>` (no path); CSP source expressions cannot name a path, so the exact
 /// port is what keeps any other local service out of `frame-src`.
-/// L-7（2026-12-24）：Electron 壳不再使用 Tauri 时期的 `?desktop=1`/IPC CSP 变体，统一返回基础 CSP；
-/// M-4：基础 CSP 的 `frame-src` 允许本机回环任意端口（工作台 dev 预览），页面侧仍校验只接受 127.0.0.1/localhost。
+/// L-7（2026-12-24）：Electron 壳不再使用 Tauri 时期的 `?desktop=1`/IPC CSP 变体，统一返回基础 CSP。
 pub fn csp(_desktop: bool, preview_origin: Option<&str>) -> String {
     let base = CSP;
     match preview_origin.filter(|origin| !origin.is_empty()) {
-        Some(origin) => base.replace(
-            "frame-src 'self' blob: http://127.0.0.1:* http://localhost:*;",
-            &format!("frame-src 'self' blob: http://127.0.0.1:* http://localhost:* {origin};"),
-        ),
+        Some(origin) => base.replace("frame-src 'self' blob:;", &format!("frame-src 'self' blob: {origin};")),
         None => base.to_string(),
     }
 }

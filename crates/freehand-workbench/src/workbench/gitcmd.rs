@@ -73,11 +73,7 @@ pub fn run(cwd: &Path, argv: &[String], timeout: Duration) -> Result<String, Act
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(key);
-        }
-    }
+    scrub_git_env(&mut command);
     command
         .env("GIT_LITERAL_PATHSPECS", "1")
         .env("GIT_TERMINAL_PROMPT", "0");
@@ -161,11 +157,7 @@ pub fn filters(cwd: &Path) -> Vec<String> {
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::null());
-    for (key, _) in std::env::vars_os() {
-        if key.to_string_lossy().starts_with("GIT_") {
-            command.env_remove(key);
-        }
-    }
+    scrub_git_env(&mut command);
     let Ok(output) = command.output() else {
         return Vec::new();
     };

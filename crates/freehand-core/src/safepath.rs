@@ -232,6 +232,11 @@ fn same_entry(left: &std::fs::Metadata, right: &std::fs::Metadata) -> bool {
 /// Unix deletes relative to the parent's directory handle (`unlinkat` / `fstatat`), so the entry inspected is the
 /// entry removed.
 pub fn remove(root: &Path, path: &Path) -> io::Result<()> {
+    // Idempotent: a root that does not exist has nothing to remove, the same as a path that does not exist.
+    match std::fs::symlink_metadata(root) {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
+        _ => {}
+    }
     #[cfg(unix)]
     {
         unix_fd::remove(root, path)
@@ -294,16 +299,20 @@ mod win_fd {
         STATUS_OBJECT_NAME_NOT_FOUND, STATUS_OBJECT_PATH_NOT_FOUND, UNICODE_STRING,
     };
     use windows_sys::Win32::Storage::FileSystem::{
-        FileDispositionInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW, SetFileInformationByHandle,
-        BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_REPARSE_POINT,
-        FILE_DISPOSITION_INFO, FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_DELETE, FILE_SHARE_READ,
-        FILE_SHARE_WRITE, SYNCHRONIZE,
+        FileBasicInfo, FileDispositionInfo, GetFileInformationByHandle, GetFinalPathNameByHandleW,
+        SetFileInformationByHandle, BY_HANDLE_FILE_INFORMATION, DELETE, FILE_ATTRIBUTE_DIRECTORY,
+        FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_REPARSE_POINT, FILE_BASIC_INFO, FILE_DISPOSITION_INFO,
+        FILE_LIST_DIRECTORY, FILE_READ_ATTRIBUTES, FILE_SHARE_READ, FILE_SHARE_WRITE, FILE_WRITE_ATTRIBUTES,
+        SYNCHRONIZE,
     };
     use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
     /// Access and sharing for opening a directory handle (list/read attributes; no deletion/rename by others).
+    /// `FILE_SHARE_DELETE` is deliberately absent: while this handle is open no other open can rename, delete or
+    /// replace the directory object, so `GetFinalPathNameByHandleW` keeps naming the same directory. Deleting the
+    /// entries *inside* the directory is unaffected — that acts on the child's own handle, not on this one.
     const DIR_ACCESS: u32 = FILE_LIST_DIRECTORY | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
-    const DIR_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE;
+    const DIR_SHARE: u32 = FILE_SHARE_READ | FILE_SHARE_WRITE;
     const DIR_OPTIONS: u32 = FILE_DIRECTORY_FILE | FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT;
 
     fn raw(handle: &OwnedHandle) -> HANDLE {
@@ -461,7 +470,39 @@ mod win_fd {
         Ok((dir, last.clone()))
     }
 
-    fn delete_handle(handle: &OwnedHandle) -> io::Result<()> {
+    /// Clear the read-only attribute of a non-directory so the delete disposition below is accepted. A directory's
+    /// read-only bit does not prevent deletion on NTFS and carries custom meaning, so it is left alone.
+    fn clear_readonly(handle: &OwnedHandle, attributes: u32) -> io::Result<()> {
+        if attributes & FILE_ATTRIBUTE_READONLY == 0 || attributes & FILE_ATTRIBUTE_DIRECTORY != 0 {
+            return Ok(());
+        }
+        // Time fields 0 mean "keep the current value" for `FileBasicInfo`; the attributes must carry the full new
+        // value (not a delta), so only the read-only bit is dropped from the attributes just read.
+        let info = FILE_BASIC_INFO {
+            CreationTime: 0,
+            LastAccessTime: 0,
+            LastWriteTime: 0,
+            ChangeTime: 0,
+            FileAttributes: attributes & !FILE_ATTRIBUTE_READONLY,
+        };
+        // SAFETY: `handle` is a valid handle opened with FILE_WRITE_ATTRIBUTES access; `info` is a valid input
+        // buffer of the stated size and outlives the call.
+        let ok = unsafe {
+            SetFileInformationByHandle(
+                raw(handle),
+                FileBasicInfo,
+                &info as *const FILE_BASIC_INFO as *const core::ffi::c_void,
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        if ok == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+
+    fn delete_handle(handle: &OwnedHandle, attributes: u32) -> io::Result<()> {
+        clear_readonly(handle, attributes)?;
         let info = FILE_DISPOSITION_INFO { DeleteFile: true };
         // SAFETY: `handle` is a valid handle opened with DELETE access; `info` is a valid input buffer of the
         // stated size and outlives the call.
@@ -496,8 +537,10 @@ mod win_fd {
         )))
     }
 
-    /// Child names of the directory the handle names: the handle pins the directory object (no share-delete), so
-    /// the final path cannot point at a different directory, and each child is then acted on relative to the handle.
+    /// Child names of the directory the handle names. The handle is opened without `FILE_SHARE_DELETE` (see
+    /// [`DIR_SHARE`]), so while it is held nobody can rename, delete or replace this directory object: the path from
+    /// `GetFinalPathNameByHandleW` still names the same directory, and each child is then acted on relative to the
+    /// handle itself.
     fn child_names(handle: &OwnedHandle) -> io::Result<Vec<std::ffi::OsString>> {
         let directory = path_of(handle)?;
         let mut names = Vec::new();
@@ -508,7 +551,7 @@ mod win_fd {
     }
 
     fn remove_at(parent: &OwnedHandle, name: &OsStr) -> io::Result<()> {
-        let access = DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE;
+        let access = DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE;
         let handle = match nt_open(
             raw(parent),
             name,
@@ -527,7 +570,7 @@ mod win_fd {
                 remove_at(&handle, &child)?;
             }
         }
-        delete_handle(&handle)
+        delete_handle(&handle, attributes)
     }
 
     pub(super) fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
@@ -537,7 +580,7 @@ mod win_fd {
         let existing = nt_open(
             raw(&dir),
             &name,
-            DELETE | FILE_READ_ATTRIBUTES | SYNCHRONIZE,
+            DELETE | FILE_READ_ATTRIBUTES | FILE_WRITE_ATTRIBUTES | SYNCHRONIZE,
             FILE_OPEN,
             FILE_OPEN_REPARSE_POINT | FILE_SYNCHRONOUS_IO_NONALERT,
             DIR_SHARE,
@@ -550,7 +593,7 @@ mod win_fd {
                         remove_at(&handle, &child)?;
                     }
                 }
-                delete_handle(&handle)?;
+                delete_handle(&handle, attributes)?;
                 drop(handle);
             }
             Err(error) if error.kind() == io::ErrorKind::NotFound => {}
@@ -745,28 +788,94 @@ mod unix_fd {
         }
     }
 
-    /// Open the final component for writing relative to the parent handle, replacing a link or directory in its
-    /// place (`O_NOFOLLOW` turns a link into `ELOOP`, a directory into `EISDIR`; both are removed under the handle
-    /// and the file is recreated).
+    /// Whether an open descriptor is a regular file with a single link (a hard link inside the root can point at a
+    /// sensitive file outside it; writing through it would modify the outside file).
+    fn is_plain_file(fd: RawFd) -> io::Result<bool> {
+        // SAFETY: `libc::stat` is plain-old-data; all-zero is a valid value to be filled by fstat.
+        let mut status: libc::stat = unsafe { std::mem::zeroed() };
+        // SAFETY: `fd` is a valid open descriptor and `status` a valid out-parameter.
+        if unsafe { libc::fstat(fd, &mut status) } != 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(is_plain_entry(&status))
+    }
+
+    fn is_plain_entry(status: &libc::stat) -> bool {
+        status.st_mode & libc::S_IFMT == libc::S_IFREG && status.st_nlink == 1
+    }
+
+    /// Open the final component for writing relative to the parent handle as a new regular file: a link or
+    /// directory in its place is replaced (never written through), and a hard link, FIFO, socket or device node is
+    /// unlinked and replaced by a fresh file instead of writing through it or blocking on it. Only an existing
+    /// regular file with a single link is truncated and reused.
     fn open_write_at(dir: RawFd, name: &OsStr) -> io::Result<OwnedFd> {
         let c = c_name(name)?;
-        let flags = libc::O_WRONLY | libc::O_CREAT | libc::O_TRUNC | libc::O_NOFOLLOW | libc::O_CLOEXEC;
-        // SAFETY: `dir` is a valid directory fd, `c` a NUL-terminated component, and the mode is the file mode.
-        let mut fd = unsafe { libc::openat(dir, c.as_ptr(), flags, 0o600 as libc::c_uint) };
-        if fd < 0 {
+        for _ in 0..3 {
+            let existing_plain = lstat_at(dir, name)?.is_some_and(|status| is_plain_entry(&status));
+            if existing_plain {
+                // No O_TRUNC yet: the descriptor must be checked by handle before anything is truncated.
+                let flags = libc::O_WRONLY | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+                // SAFETY: `dir` is a valid directory fd and `c` a NUL-terminated component.
+                let fd = unsafe { libc::openat(dir, c.as_ptr(), flags) };
+                if fd >= 0 {
+                    match is_plain_file(fd) {
+                        Ok(true) => {
+                            // SAFETY: `fd` is the open descriptor just returned by openat.
+                            if unsafe { libc::ftruncate(fd, 0) } != 0 {
+                                let error = io::Error::last_os_error();
+                                // SAFETY: `fd` is owned here and not used again on the error path.
+                                unsafe { libc::close(fd) };
+                                return Err(error);
+                            }
+                            // SAFETY: `fd` was returned by openat and ownership moves into `OwnedFd`.
+                            return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+                        }
+                        Ok(false) => {
+                            // Replaced between lstat and open (e.g. by a link/hard link/FIFO): drop and replace.
+                            // SAFETY: `fd` is owned here and not used again.
+                            unsafe { libc::close(fd) };
+                        }
+                        Err(error) => {
+                            // SAFETY: `fd` is owned here and not used again.
+                            unsafe { libc::close(fd) };
+                            return Err(error);
+                        }
+                    }
+                } else {
+                    let error = io::Error::last_os_error();
+                    if error.kind() == io::ErrorKind::Interrupted {
+                        continue;
+                    }
+                    if !matches!(
+                        error.raw_os_error(),
+                        Some(libc::ENOENT) | Some(libc::ELOOP) | Some(libc::EISDIR) | Some(libc::ENXIO)
+                    ) {
+                        return Err(error);
+                    }
+                }
+            }
+            // Whatever is there now (a link, directory, FIFO, device, hard link, socket) is removed under the
+            // parent handle: a directory tree through handles, anything else unlinked itself.
+            remove_at(dir, name)?;
+            let flags =
+                libc::O_WRONLY | libc::O_CREAT | libc::O_EXCL | libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK;
+            // SAFETY: `dir` is a valid directory fd, `c` a NUL-terminated component, and the mode is the file mode.
+            let fd = unsafe { libc::openat(dir, c.as_ptr(), flags, 0o600 as libc::c_uint) };
+            if fd >= 0 {
+                // SAFETY: `fd` was just returned by openat and is owned by this function.
+                return Ok(unsafe { OwnedFd::from_raw_fd(fd) });
+            }
             let error = io::Error::last_os_error();
-            let errno = error.raw_os_error();
-            if errno == Some(libc::ELOOP) || errno == Some(libc::EISDIR) {
-                remove_at(dir, name)?;
-                // SAFETY: as above; the entry was just removed under the same handle.
-                fd = unsafe { libc::openat(dir, c.as_ptr(), flags, 0o600 as libc::c_uint) };
+            if error.kind() == io::ErrorKind::AlreadyExists {
+                // Someone created the entry again between the unlink and the exclusive create: re-check it.
+                continue;
             }
-            if fd < 0 {
-                return Err(io::Error::last_os_error());
-            }
+            return Err(error);
         }
-        // SAFETY: `fd` was just returned by openat and is owned by this function.
-        Ok(unsafe { OwnedFd::from_raw_fd(fd) })
+        Err(io::Error::new(
+            io::ErrorKind::AlreadyExists,
+            "the entry kept changing while it was being replaced",
+        ))
     }
 
     pub(super) fn write_bytes(root: &Path, path: &Path, data: &[u8]) -> io::Result<()> {
@@ -787,117 +896,4 @@ mod unix_fd {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use std::fs;
-
-    fn temp_dir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!("freehand-safepath-{name}-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
-    #[test]
-    fn a_plain_path_under_the_root_is_returned_real() {
-        let root = temp_dir("ok");
-        let target = root.join("a").join("b.txt");
-        fs::create_dir_all(target.parent().unwrap()).unwrap();
-        fs::write(&target, b"x").unwrap();
-        let real_root = strip_verbatim(fs::canonicalize(&root).unwrap());
-        assert_eq!(
-            check_within(&root, &target, false).unwrap(),
-            real_root.join("a").join("b.txt")
-        );
-        assert!(check_within(&root, &root, false).is_err());
-        assert!(check_within(&root, &root, true).is_ok());
-        assert!(check_within(&root, &root.join("..").join("else.txt"), false).is_err());
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn a_link_in_the_middle_is_refused_and_removing_it_keeps_the_target() {
-        let root = temp_dir("link");
-        let outside = temp_dir("outside");
-        fs::write(outside.join("keep.txt"), b"keep").unwrap();
-        let link = root.join("dir");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(&outside, &link).unwrap();
-        #[cfg(windows)]
-        {
-            // A directory junction needs no privileges; fall back to a file symlink when junction creation fails.
-            if std::os::windows::fs::symlink_dir(&outside, &link).is_err() {
-                let _ = fs::remove_dir_all(&root);
-                let _ = fs::remove_dir_all(&outside);
-                return;
-            }
-        }
-        assert!(check_within(&root, &link.join("keep.txt"), false).is_err());
-        remove(&root, &link).unwrap();
-        assert!(!link.exists());
-        assert!(outside.join("keep.txt").exists(), "the target is untouched");
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&outside);
-    }
-
-    #[test]
-    fn write_replaces_a_link_without_writing_through_it() {
-        let root = temp_dir("write");
-        let outside = temp_dir("write-outside");
-        fs::write(outside.join("target.txt"), b"original").unwrap();
-        let link = root.join("file.txt");
-        #[cfg(unix)]
-        std::os::unix::fs::symlink(outside.join("target.txt"), &link).unwrap();
-        #[cfg(windows)]
-        {
-            if std::os::windows::fs::symlink_file(outside.join("target.txt"), &link).is_err() {
-                let _ = fs::remove_dir_all(&root);
-                let _ = fs::remove_dir_all(&outside);
-                return;
-            }
-        }
-        write_bytes(&root, &link, b"new").unwrap();
-        assert_eq!(fs::read(&link).unwrap(), b"new");
-        assert_eq!(fs::read(outside.join("target.txt")).unwrap(), b"original");
-        let _ = fs::remove_dir_all(&root);
-        let _ = fs::remove_dir_all(&outside);
-    }
-
-    #[test]
-    fn write_creates_missing_parents_and_replaces_a_directory_with_a_file() {
-        let root = temp_dir("write-tree");
-        let nested = root.join("a").join("b").join("c.txt");
-        write_bytes(&root, &nested, b"one").unwrap();
-        assert_eq!(fs::read(&nested).unwrap(), b"one");
-
-        let tree = root.join("dir");
-        fs::create_dir_all(tree.join("sub")).unwrap();
-        fs::write(tree.join("sub").join("f.txt"), b"x").unwrap();
-        write_bytes(&root, &tree, b"now a file").unwrap();
-        assert_eq!(fs::read(&tree).unwrap(), b"now a file");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn remove_deletes_a_whole_tree_through_handles_and_keeps_outside_data() {
-        let root = temp_dir("remove-tree");
-        let tree = root.join("dir");
-        fs::create_dir_all(tree.join("sub").join("deep")).unwrap();
-        fs::write(tree.join("sub").join("deep").join("f.txt"), b"x").unwrap();
-        remove(&root, &tree).unwrap();
-        assert!(!tree.exists());
-
-        #[cfg(unix)]
-        {
-            let outside = temp_dir("remove-outside");
-            fs::write(outside.join("keep.txt"), b"keep").unwrap();
-            let link = root.join("linkdir");
-            std::os::unix::fs::symlink(&outside, &link).unwrap();
-            assert!(remove(&root, &link.join("keep.txt")).is_err());
-            remove(&root, &link).unwrap();
-            assert!(outside.join("keep.txt").exists());
-            let _ = std::fs::remove_dir_all(&outside);
-        }
-        let _ = std::fs::remove_dir_all(&root);
-    }
-}
+mod tests;

@@ -30,6 +30,12 @@ impl Drop for ShellGuard {
     }
 }
 
+/// Whether a `!command` shell is running for *owner* (the controller folder path, the key `claim` registers under).
+/// Delete, undo and rewind check this so they do not move or restore files under a running command.
+pub fn is_running(owner: &str) -> bool {
+    shells().lock().unwrap_or_else(PoisonError::into_inner).contains(owner)
+}
+
 pub fn claim(sid: &str) -> Option<ShellGuard> {
     let mut running = shells().lock().unwrap_or_else(PoisonError::into_inner);
     if running.contains(sid) {
@@ -302,5 +308,26 @@ impl Captured {
         }
         out.extend(self.tail.drain(..));
         out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A claimed owner reads as running until its guard drops; a different owner is unaffected.
+    #[test]
+    fn claim_marks_the_owner_running_until_the_guard_drops() {
+        let owner = format!("shell-test-{}", std::process::id());
+        assert!(!is_running(&owner));
+        let guard = claim(&owner).expect("first claim wins");
+        assert!(is_running(&owner));
+        assert!(claim(&owner).is_none(), "a second claim for the same owner is refused");
+        drop(guard);
+        assert!(!is_running(&owner));
+        assert!(
+            claim(&owner).is_some(),
+            "the owner can be claimed again after the shell ended"
+        );
     }
 }

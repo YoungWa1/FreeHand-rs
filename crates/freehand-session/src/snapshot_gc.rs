@@ -436,6 +436,13 @@ fn temporaries(repo: &Path, cutoff: f64) -> Vec<PathBuf> {
             }
         }
     }
+    // A killed warm-up can leave git's index lock behind; stale, it only blocks the next warm index.
+    let warm_lock = repo.join("warm-index.lock");
+    if let Ok(meta) = fs::symlink_metadata(&warm_lock) {
+        if meta.is_file() && !freehand_core::safepath::is_link(&meta) && mtime_secs(&warm_lock) < cutoff {
+            stale.push(warm_lock);
+        }
+    }
     stale.sort();
     stale
 }
@@ -557,11 +564,14 @@ fn run_git(argv: &[String], workdir: &Path, stdin: Option<String>) -> Result<Git
     let stderr_pipe = child.stderr.take();
     let stdout_reader = std::thread::spawn(move || read_all(stdout_pipe));
     let stderr_reader = std::thread::spawn(move || read_all(stderr_pipe));
-    if let Some(data) = stdin {
-        if let Some(mut pipe) = child.stdin.take() {
-            pipe.write_all(data.as_bytes()).map_err(|error| error.to_string())?;
-        }
-    }
+    // Feeding stdin can block on a full pipe (or a child that never reads); the writer runs on its own thread so
+    // the timeout and the wait loop below stay in control.
+    let writer = stdin.map(|data| {
+        let mut pipe = child.stdin.take().expect("stdin is piped");
+        std::thread::spawn(move || {
+            let _ = pipe.write_all(data.as_bytes());
+        })
+    });
     let deadline = Instant::now() + Duration::from_secs(TIMEOUT_S);
     let status = loop {
         match child.try_wait() {
@@ -576,10 +586,14 @@ fn run_git(argv: &[String], workdir: &Path, stdin: Option<String>) -> Result<Git
             }
             Err(error) => {
                 let _ = child.kill();
+                let _ = child.wait();
                 break Err(error.to_string());
             }
         }
     };
+    if let Some(writer) = writer {
+        let _ = writer.join();
+    }
     let stdout = stdout_reader.join().unwrap_or_default();
     let stderr = stderr_reader.join().unwrap_or_default();
     let status = status?;

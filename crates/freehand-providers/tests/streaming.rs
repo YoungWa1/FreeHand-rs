@@ -172,6 +172,58 @@ async fn keepalives_do_not_hide_a_stalled_stream() {
     server.abort();
 }
 
+/// An `error` SSE event is a terminal frame: the read loop must stop and return the stream failure at once, not
+/// wait for the stall timeout while the service keeps the connection alive with keep-alives.
+#[tokio::test(flavor = "multi_thread")]
+async fn an_error_event_ends_the_stream_without_waiting_for_the_stall_timeout() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().unwrap().port();
+
+    let server = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let mut buf = [0u8; 4096];
+        let _ = socket.read(&mut buf).await;
+        socket
+            .write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nConnection: close\r\n\r\n")
+            .await
+            .unwrap();
+        socket
+            .write_all(b"event: error\ndata: {\"type\":\"error\",\"code\":\"server_error\",\"message\":\"boom\"}\n\n")
+            .await
+            .unwrap();
+        socket.flush().await.unwrap();
+        loop {
+            if socket.write_all(b": keep-alive\n\n").await.is_err() || socket.flush().await.is_err() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(15)).await;
+        }
+    });
+
+    let url = format!("http://127.0.0.1:{port}");
+    let cfg = SendConfig::new(
+        Provider::Responses,
+        json!({"model": "gpt-6", "api_base": url, "stream": true, "stream_idle_timeout_ms": 600_000}),
+    );
+    let http = ReqwestHttp::new(cfg.config.clone());
+    let error = tokio::time::timeout(Duration::from_secs(3), send_with_observer(&[], &cfg, &[], &http, None))
+        .await
+        .expect("an error event must terminate the stream at once, not at the stall timeout")
+        .expect_err("the service reported a stream error");
+    assert_eq!(error.status(), 200);
+    assert!(
+        !error.body().contains("only keep-alives and no reply data"),
+        "an error event must not surface as a stall: {}",
+        error.body()
+    );
+    assert!(
+        error.body().contains("server_error"),
+        "the stream error keeps the service code: {}",
+        error.body()
+    );
+    server.abort();
+}
+
 #[tokio::test(flavor = "multi_thread")]
 async fn an_anthropic_body_read_timeout_is_a_retryable_stream_interruption() {
     let server = FakeServer::start(

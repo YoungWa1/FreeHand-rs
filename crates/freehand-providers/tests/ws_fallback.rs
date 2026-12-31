@@ -29,6 +29,7 @@ fn reply() -> Reply {
             input_tokens: 1200,
             output_tokens: 340,
         },
+        ..Reply::default()
     }
 }
 

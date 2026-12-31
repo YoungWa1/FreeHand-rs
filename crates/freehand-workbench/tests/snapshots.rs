@@ -982,3 +982,69 @@ fn undo_refuses_when_a_folder_became_a_link_out_of_the_work_tree() {
         "checkpoints are kept"
     );
 }
+
+// ---- the repository lock is fail-closed ----------------------------------------------------------------------- //
+
+/// `Store::guard()` used to swallow a cross-process lock timeout with `.ok()`, leaving `checkpoint` to write the
+/// index and delete `index.lock` with no lock at all. Now another holder makes the locked entry points fail closed
+/// with `Refused`, without touching the repository or the existing holder's lock.
+#[test]
+fn a_held_repository_lock_refuses_snapshot_operations_instead_of_running_unlocked() {
+    let fx = Fixture::new("lock-fail-closed");
+    fx.write("a.txt", "one\n");
+    let store = fx.begin().with_lock_wait(std::time::Duration::from_millis(50));
+    let commit = store.last_commit().expect("begin records a commit");
+    let index_before = fs::read_to_string(&store.index).expect("the index exists");
+    // A stale index lock would be removed by a checkpoint that ran unlocked: it must survive this refusal.
+    let stale = store.dir.join("index.lock");
+    fs::write(&stale, "").expect("the stale lock is written");
+    let lock_path = store.dir.join("freehand.lock");
+
+    // Another holder of `freehand.lock` (the same process here: the lock layer refuses a second acquisition either
+    // way and must not open a second handle that would release this one on Windows).
+    let held = freehand_core::lock::try_acquire_ordered(freehand_core::lock::LockKind::Home, &lock_path)
+        .expect("the test takes the repository lock");
+    assert!(freehand_core::lock::busy(&lock_path).expect("busy probes"));
+
+    let refused = snapshots::checkpoint(&store, "blocked").expect_err("the checkpoint is refused");
+    assert!(matches!(refused, ExtrasError::Refused(_)), "got: {refused:?}");
+    assert!(
+        refused.to_string().contains("another process holds the snapshot lock"),
+        "{refused}"
+    );
+    let refused = snapshots::diff(&store, &commit, None, 0, "").expect_err("diff is refused too");
+    assert!(matches!(refused, ExtrasError::Refused(_)), "got: {refused:?}");
+
+    assert!(stale.exists(), "the refused checkpoint did not delete index.lock");
+    assert_eq!(
+        fs::read_to_string(&store.index).expect("the index is readable"),
+        index_before,
+        "the refused checkpoint did not write the index"
+    );
+    assert_eq!(held.path(), lock_path.as_path());
+    assert_eq!(
+        freehand_core::lock::try_acquire_path(&lock_path).unwrap_err().kind(),
+        std::io::ErrorKind::WouldBlock,
+        "the refused operations must not drop the existing holder's lock"
+    );
+
+    drop(held);
+    let next = snapshots::checkpoint(&store, "after").expect("the checkpoint runs once the lock is free");
+    assert!(next.is_some(), "the store works again after the holder lets go");
+    assert!(!stale.exists(), "the now-locked checkpoint clears the stale index.lock");
+}
+
+#[test]
+fn diff_and_restore_refuse_a_commit_that_is_not_a_lowercase_hex_id() {
+    let fx = Fixture::new("diff-restore-invalid");
+    let store = fx.begin();
+    let commit = store.last_commit().expect("a commit");
+    for bad in ["abc", "ABCDEFG", "zzzzzzz", "abc1234g", ""] {
+        let err = snapshots::diff(&store, bad, None, 0, "").expect_err("a bad commit is refused by diff");
+        assert_eq!(err.to_string(), "Invalid commit ID.", "{bad}");
+        let err = snapshots::diff(&store, &commit, Some(bad), 0, "").expect_err("a bad `to` is refused by diff");
+        assert_eq!(err.to_string(), "Invalid commit ID.", "{bad}");
+        let err = snapshots::restore(&store, bad).expect_err("a bad commit is refused by restore");
+        assert_eq!(err.to_string(), "Invalid commit ID.", "{bad}");
+    }
+}

@@ -366,6 +366,61 @@ fn an_expired_token_is_renewed_and_the_new_one_saved() {
     let _ = std::fs::remove_dir_all(&home);
 }
 
+#[test]
+fn refresh_holds_the_sign_in_lock_while_reading_and_writing_the_token() {
+    let fake = Fake::start(|method, path| match (method, path) {
+        ("POST", "/token") => (
+            200,
+            r#"{"access_token":"fresh","refresh_token":"next","expires_in":3600}"#.to_string(),
+        ),
+        _ => (404, "{}".to_string()),
+    });
+    let home = scratch("refresh-lock");
+    let url = format!("{}/mcp", fake.url);
+    signed_in(&home, "docs", &url, Some(now() - 10.0));
+    {
+        let mut data = load(&home);
+        let saved = data.get_mut("docs").and_then(Value::as_object_mut).unwrap();
+        saved.insert("refresh_token".into(), Value::String("first".into()));
+        saved.insert("token_endpoint".into(), Value::String(format!("{}/token", fake.url)));
+        save(&home, &data);
+    }
+    // Another thread holds the sign-in lock and drops the saved sign-in before releasing it. A refresh that read
+    // the store outside the lock would still see `first` and spend the refresh token; one that waits re-reads the
+    // store after the lock is free and finds nothing to refresh.
+    let (locked_tx, locked_rx) = std::sync::mpsc::channel::<()>();
+    let (release_tx, release_rx) = std::sync::mpsc::channel::<()>();
+    let holder_home = home.clone();
+    let holder = std::thread::spawn(move || {
+        with_lock(&holder_home, || {
+            locked_tx.send(()).unwrap();
+            release_rx.recv().unwrap();
+            let mut data = load(&holder_home);
+            data.remove("docs");
+            save(&holder_home, &data);
+        });
+    });
+    locked_rx.recv().unwrap();
+    let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
+    let refresher_home = home.clone();
+    let refresher_url = url.clone();
+    let refresher = std::thread::spawn(move || {
+        started_tx.send(()).unwrap();
+        refresh(&refresher_home, "docs", &refresher_url, None)
+    });
+    started_rx.recv().unwrap();
+    std::thread::sleep(Duration::from_millis(100));
+    release_tx.send(()).unwrap();
+    holder.join().unwrap();
+    assert_eq!(refresher.join().unwrap(), None);
+    assert!(
+        !fake.requests().iter().any(|line| line == "POST /token"),
+        "the refresh must read the store only after taking the lock: {:?}",
+        fake.requests()
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
 // ----------------------------------------------------------------------------------------------------------------------
 // The whole sign-in (`mcp_oauth.login`)
 
@@ -465,7 +520,67 @@ fn login_registers_a_client_signs_in_and_saves_a_refreshable_token() {
 }
 
 #[test]
-fn login_refuses_a_callback_with_the_wrong_state() {
+fn login_ignores_a_callback_with_the_wrong_state_and_waits_for_the_right_one() {
+    let fake = sign_in_server();
+    let home = scratch("login-state-ignore");
+    let spec = serde_json::json!({"url": format!("{}/mcp", fake.url)});
+    let port = free_port();
+    let (sender, receiver) = std::sync::mpsc::channel::<String>();
+    let say = move |text: &str| {
+        let _ = sender.send(text.to_string());
+    };
+    let browser = std::thread::spawn(move || {
+        let link = receiver.recv().expect("the sign-in prints its link");
+        let query = link.split_once('?').expect("a query string").1;
+        let fields: BTreeMap<String, String> = pkce::parse_query(query).into_iter().collect();
+        let state = fields.get("state").cloned().expect("a state parameter");
+        // A stray local request (no state at all) and one with a wrong state are both answered 400 and ignored.
+        for target in [
+            "/callback?error=access_denied",
+            "/callback?code=evil-code&state=not-the-state",
+        ] {
+            let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).unwrap();
+            write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+            let mut answer = String::new();
+            stream.read_to_string(&mut answer).unwrap();
+            assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{target}: {answer}");
+            assert!(!answer.contains("sign-in finished"), "{target}: {answer}");
+        }
+        // The real browser callback with the sign-in's own state then finishes the sign-in.
+        let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).unwrap();
+        write!(
+            stream,
+            "GET /callback?code=the-code&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
+        )
+        .unwrap();
+        let mut answer = String::new();
+        stream.read_to_string(&mut answer).unwrap();
+        assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
+        assert!(answer.contains("sign-in finished"), "{answer}");
+    });
+    let options = LoginOptions {
+        open_browser: false,
+        port,
+        timeout: 10.0,
+        say: &say,
+        header: Some(""),
+    };
+    let done = login(&home, "docs", &spec, &options).expect("the matching callback finishes the sign-in");
+    browser.join().unwrap();
+    assert_eq!(done.url, format!("{}/mcp", fake.url));
+    let saved = entry(&home, "docs", &done.url).expect("the sign-in is saved");
+    assert_eq!(saved.get("access_token").map(py_str).as_deref(), Some("access-1"));
+    // The exchange used the sign-in's own code, never the code the mismatched request carried.
+    assert!(
+        fake.requests().iter().any(|line| line == "POST /token"),
+        "{:?}",
+        fake.requests()
+    );
+    let _ = std::fs::remove_dir_all(&home);
+}
+
+#[test]
+fn login_times_out_when_only_mismatched_callbacks_arrive() {
     let fake = Fake::start(|method, path| match (method, path) {
         ("GET", "/.well-known/oauth-authorization-server") => (
             200,
@@ -473,7 +588,7 @@ fn login_refuses_a_callback_with_the_wrong_state() {
         ),
         _ => (404, "{}".to_string()),
     });
-    let home = scratch("login-state");
+    let home = scratch("login-state-timeout");
     let spec = serde_json::json!({"url": format!("{}/mcp", fake.url), "oauth": {"client_id": "cid"}});
     let port = free_port();
     let (sender, receiver) = std::sync::mpsc::channel::<String>();
@@ -490,17 +605,18 @@ fn login_refuses_a_callback_with_the_wrong_state() {
         .unwrap();
         let mut answer = String::new();
         let _ = stream.read_to_string(&mut answer);
+        assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{answer}");
     });
     let options = LoginOptions {
         open_browser: false,
         port,
-        timeout: 10.0,
+        timeout: 0.5,
         say: &say,
         header: Some(""),
     };
-    let error = login(&home, "docs", &spec, &options).expect_err("a wrong state is refused");
+    let error = login(&home, "docs", &spec, &options).expect_err("a wrong state never finishes the sign-in");
     browser.join().unwrap();
-    assert_eq!(error.message(), "the sign-in came back with the wrong state; try again");
+    assert_eq!(error.message(), "no sign-in came back within 0.5 seconds");
     assert!(entry(&home, "docs", &format!("{}/mcp", fake.url)).is_none());
     let _ = std::fs::remove_dir_all(&home);
 }

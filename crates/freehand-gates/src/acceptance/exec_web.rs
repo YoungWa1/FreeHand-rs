@@ -3,6 +3,7 @@
 //! 一次实测（同 build 复用、异 build 替换、在活着的服务上建会话 + 连 SSE）留下 [`WebFacts`]，四个判据共用。
 //! 沙箱、回环请求与分派在 `checks_exec.rs`。
 
+use super::runner::{run_command_timeout, DEFAULT_COMMAND_TIMEOUT};
 use super::*;
 
 use std::io::{Read, Write};
@@ -198,11 +199,11 @@ fn web_facts(root: &Path, bin: &Path) -> Arc<Result<WebFacts, String>> {
     cached(&WEB_FACTS, root, || {
         let sandbox = Sandbox::new("web");
         // 1) 第一次启动（build=accept-a）。
-        let first_out = sandbox
-            .command(bin)
+        let mut first_cmd = sandbox.command(bin);
+        first_cmd
             .env("FREEHAND_WEB_BUILD", "accept-a")
-            .args(["web", "--background"])
-            .output()
+            .args(["web", "--background"]);
+        let first_out = run_command_timeout(&mut first_cmd, DEFAULT_COMMAND_TIMEOUT)
             .map_err(|error| format!("无法启动 `freehand web --background`：{error}"))?;
         if first_out.status.code() != Some(0) {
             return Err(format!(
@@ -231,11 +232,11 @@ fn web_facts(root: &Path, bin: &Path) -> Arc<Result<WebFacts, String>> {
             .to_string();
 
         // 2) 同 build 再启动一次：必须复用（reused=true、url/token/pid 不变）。
-        let second_out = sandbox
-            .command(bin)
+        let mut second_cmd = sandbox.command(bin);
+        second_cmd
             .env("FREEHAND_WEB_BUILD", "accept-a")
-            .args(["web", "--background"])
-            .output()
+            .args(["web", "--background"]);
+        let second_out = run_command_timeout(&mut second_cmd, DEFAULT_COMMAND_TIMEOUT)
             .map_err(|error| format!("第二次 `freehand web --background` 起不来：{error}"))?;
         let second_printed = printed_json(&second_out).unwrap_or(Value::Null);
         let reused = second_printed.get("reused").and_then(Value::as_bool).unwrap_or(false);
@@ -245,11 +246,11 @@ fn web_facts(root: &Path, bin: &Path) -> Arc<Result<WebFacts, String>> {
             && second_state.get("token").and_then(Value::as_str) == Some(first_token.as_str());
 
         // 3) 换 build：必须替换（新端口、旧进程退场）。
-        let third_out = sandbox
-            .command(bin)
+        let mut third_cmd = sandbox.command(bin);
+        third_cmd
             .env("FREEHAND_WEB_BUILD", "accept-b")
-            .args(["web", "--background"])
-            .output()
+            .args(["web", "--background"]);
+        let third_out = run_command_timeout(&mut third_cmd, DEFAULT_COMMAND_TIMEOUT)
             .map_err(|error| format!("第三次 `freehand web --background` 起不来：{error}"))?;
         let third_printed = printed_json(&third_out)?;
         if third_printed.get("reused").and_then(Value::as_bool) != Some(false) {

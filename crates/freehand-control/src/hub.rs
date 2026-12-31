@@ -593,6 +593,13 @@ impl Hub {
         let _idle = controller.idle_guard()?;
         // A completed text reply can still be writing to the directory about to move (`c._wait_snapshot()`).
         controller.wait_snapshot(true);
+        // A `!command` shell still running in the folder would be orphaned by the move; refuse like a live terminal.
+        if crate::shells::is_running(&controller.dir().to_string_lossy()) {
+            return Err(crate::control::RouteError::api(
+                StatusCode::CONFLICT,
+                "Stop this conversation's shell command before deleting it.",
+            ));
+        }
         let lock = freehand_session::paths::session_lock(controller.dir());
         if freehand_session::lock::busy(&lock).map_err(io_failure)? {
             return Err(crate::control::RouteError::api(

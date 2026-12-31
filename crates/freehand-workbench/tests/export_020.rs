@@ -559,3 +559,54 @@ fn timeline_keeps_the_turn_and_the_tool_call_time_and_turn_resume() {
     assert!(matches!(entries[3], export::TimelineEntry::TurnResume { .. }));
     assert!(matches!(entries[4], export::TimelineEntry::TurnEnd { .. }));
 }
+
+#[test]
+fn export_does_not_embed_or_read_paths_outside_the_session() {
+    let events = vec![
+        json!({"kind": "tool_call", "tool": "view_image", "args": json!({"path": "OUTSIDE_IMAGE"}).to_string(), "ts": 1}),
+        json!({"kind": "tool_result", "tool": "view_image", "ok": true, "path": "OUTSIDE_IMAGE", "ts": 2}),
+        json!({"kind": "tool_call", "tool": "bash", "args": json!({"command": "cat outside"}).to_string(), "ts": 3}),
+        json!({"kind": "tool_result", "tool": "bash", "exit_code": 0, "duration_s": 1, "output": "OUTSIDE_OUTPUT", "ts": 4}),
+    ];
+    let session = Session::new("outside-paths", &[], &[]);
+    let outside = session.root.join("outside");
+    std::fs::create_dir_all(&outside).expect("outside folder");
+    let image = outside.join("secret.png");
+    std::fs::write(&image, b"\x89PNG\r\n\x1a\nSECRETIMAGE").expect("outside image");
+    let output = outside.join("secret.txt");
+    std::fs::write(&output, "$ cat outside\nTOPSECRET_OUTPUT\n").expect("outside output");
+    let events: Vec<Value> = events
+        .into_iter()
+        .map(|event| {
+            let text = serde_json::to_string(&event).unwrap();
+            let text = text
+                .replace("OUTSIDE_IMAGE", &image.to_string_lossy().replace('\\', "\\\\"))
+                .replace("OUTSIDE_OUTPUT", &output.to_string_lossy().replace('\\', "\\\\"));
+            serde_json::from_str(&text).unwrap()
+        })
+        .collect();
+    let journal: String = events
+        .iter()
+        .map(|event| format!("{}\n", serde_json::to_string(event).unwrap()))
+        .collect();
+    std::fs::write(session.dir.join("log").join("journal.jsonl"), journal).expect("write the journal");
+
+    let html = session.html();
+    assert!(
+        !html.contains("data:image"),
+        "the outside image is not embedded: {html}"
+    );
+    assert!(!html.contains("TOPSECRET_OUTPUT"), "the outside output is not read");
+    assert!(html.contains("secret.png"), "the view path is still shown as text");
+    assert!(html.contains("secret.txt"), "the output path is still shown as text");
+
+    let markdown = session.markdown();
+    assert!(
+        !markdown.contains("TOPSECRET_OUTPUT"),
+        "the markdown export does not read it either"
+    );
+    assert!(
+        markdown.contains("secret.txt"),
+        "the output path is still shown in markdown"
+    );
+}

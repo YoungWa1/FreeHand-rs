@@ -13,10 +13,12 @@ use super::*;
 
 use std::cell::RefCell;
 use std::collections::BTreeMap;
-use std::io::Read;
+use std::io::{self, Read};
 use std::path::{Path, PathBuf};
-use std::process::{Command, Stdio};
+use std::process::{Command, Output, Stdio};
 use std::rc::Rc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// 测试的逐条结果。
@@ -162,6 +164,120 @@ fn kill_tree(pid: u32) {
     }
 }
 
+/// 验收门禁里外部命令（`freehand` 子进程、bash、git、taskkill 等）的默认超时；超时视为该判据的问题，不挂死。
+pub(super) const DEFAULT_COMMAND_TIMEOUT: Duration = Duration::from_secs(120);
+
+fn spawn_reader<R: Read + Send + 'static>(
+    mut pipe: R,
+    buffer: Arc<Mutex<Vec<u8>>>,
+    done: Arc<AtomicBool>,
+) -> std::thread::JoinHandle<()> {
+    std::thread::spawn(move || {
+        let mut chunk = [0u8; 4096];
+        loop {
+            match pipe.read(&mut chunk) {
+                Ok(0) => break,
+                Ok(read) => {
+                    if let Ok(mut guard) = buffer.lock() {
+                        guard.extend_from_slice(&chunk[..read]);
+                    }
+                }
+                Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
+                Err(_) => break,
+            }
+        }
+        done.store(true, Ordering::Release);
+    })
+}
+
+fn tail_for_error(bytes: &[u8]) -> String {
+    let text = String::from_utf8_lossy(bytes);
+    let chars: Vec<char> = text.trim().chars().collect();
+    let start = chars.len().saturating_sub(300);
+    chars[start..].iter().collect()
+}
+
+/// 运行外部子进程并读取 stdout/stderr，超过 `limit` 即杀掉整棵进程树并返回 [`io::ErrorKind::TimedOut`]
+/// （错误信息带已捕获的输出）。
+///
+/// 与 `Command::output()` 的差别：如果子进程留下的后代（如 `freehand web --background` 的 daemon）继承了
+/// stdout/stderr 管道，`output()` 会等不到 EOF 而永久挂死；这里在子进程退出后只宽限一小段时间收集已产生的输出，
+/// 然后直接返回，不等待管道 EOF。stdin 由调用方配置（沙箱命令已设 `Stdio::null()`）；若调用方设为
+/// `Stdio::piped()`，这里在子进程启动后立即关闭写端，等价于 `Command::output()` 的空输入。
+pub(super) fn run_command_timeout(command: &mut Command, limit: Duration) -> io::Result<Output> {
+    command.stdout(Stdio::piped()).stderr(Stdio::piped());
+    let mut child = command.spawn()?;
+    let pid = child.id();
+    drop(child.stdin.take());
+    let stdout_pipe = child.stdout.take().expect("stdout is piped");
+    let stderr_pipe = child.stderr.take().expect("stderr is piped");
+    let stdout_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stderr_buf = Arc::new(Mutex::new(Vec::<u8>::new()));
+    let stdout_done = Arc::new(AtomicBool::new(false));
+    let stderr_done = Arc::new(AtomicBool::new(false));
+    let stdout_reader = spawn_reader(stdout_pipe, Arc::clone(&stdout_buf), Arc::clone(&stdout_done));
+    let stderr_reader = spawn_reader(stderr_pipe, Arc::clone(&stderr_buf), Arc::clone(&stderr_done));
+    let deadline = Instant::now() + limit;
+    let mut status = None;
+    while Instant::now() < deadline {
+        match child.try_wait() {
+            Ok(Some(finished)) => {
+                status = Some(finished);
+                break;
+            }
+            Ok(None) => std::thread::sleep(Duration::from_millis(20)),
+            Err(error) => {
+                kill_tree(pid);
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(error);
+            }
+        }
+    }
+    let timed_out = status.is_none();
+    if timed_out {
+        kill_tree(pid);
+        let _ = child.kill();
+        status = child.wait().ok();
+    }
+    // 普通命令退出即 EOF，读线程马上结束；留下后台 daemon 持有管道时等不到 EOF：给一个短宽限期拿已产生的输出，
+    // 不 join 仍阻塞的读线程（drop 句柄，让它随管道关闭自然退出）。
+    let grace = if timed_out {
+        Duration::from_secs(2)
+    } else {
+        Duration::from_millis(500)
+    };
+    let grace_deadline = Instant::now() + grace;
+    while Instant::now() < grace_deadline {
+        if stdout_done.load(Ordering::Acquire) && stderr_done.load(Ordering::Acquire) {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let stdout = stdout_buf.lock().map(|guard| guard.clone()).unwrap_or_default();
+    let stderr = stderr_buf.lock().map(|guard| guard.clone()).unwrap_or_default();
+    if stdout_done.load(Ordering::Acquire) {
+        let _ = stdout_reader.join();
+    }
+    if stderr_done.load(Ordering::Acquire) {
+        let _ = stderr_reader.join();
+    }
+    if timed_out {
+        return Err(io::Error::new(
+            io::ErrorKind::TimedOut,
+            format!(
+                "命令超时（{} s，已杀进程树，退出码 {:?}）；stdout={}；stderr={}",
+                limit.as_secs_f64(),
+                status.and_then(|finished| finished.code()),
+                tail_for_error(&stdout),
+                tail_for_error(&stderr),
+            ),
+        ));
+    }
+    let status = status.ok_or_else(|| io::Error::other("无法取得子进程退出状态"))?;
+    Ok(Output { status, stdout, stderr })
+}
+
 fn tail_of(text: &str) -> String {
     let lines: Vec<&str> = text.lines().filter(|line| !line.trim().is_empty()).collect();
     let start = lines.len().saturating_sub(8);
@@ -286,8 +402,12 @@ pub(super) fn parse_node_tap(output: &str) -> BTreeMap<String, Case> {
             let reason = directive.trim_start_matches([':', ' ']).to_string();
             name = before.trim().to_string();
             skipped = Some(reason);
-        } else if let Some((before, _)) = name.split_once(" # TODO") {
+        } else if let Some((before, directive)) = name.split_once(" # TODO") {
+            // 0.2.2.5: an expected failure (TODO) is not a pass; count it as skipped so it reads as manual rather
+            // than being reported as a passing test.
+            let todo_reason = format!("TODO{}", directive.trim_end());
             name = before.trim().to_string();
+            skipped = Some(todo_reason);
         }
         if name.is_empty() {
             continue;
@@ -475,8 +595,23 @@ impl Runner {
                 let tail = tail_of(&combined);
                 let error = if output.timed_out {
                     Some(format!("测试命令超时（{} s）", timeout().as_secs()))
-                } else if !output.success && cases.is_empty() {
-                    Some(format!("Node 测试命令退出码 {:?}：{tail}", output.code))
+                } else if !output.success {
+                    // 0.2.2.5: a non-zero exit is a failure even when some cases parsed as ok (the file itself
+                    // crashed/errored, or another case in the same file failed without a TAP line).
+                    let failed: Vec<String> = cases
+                        .iter()
+                        .filter(|(_, case)| matches!(case, Case::Failed))
+                        .map(|(name, _)| name.clone())
+                        .collect();
+                    Some(format!(
+                        "Node 测试命令退出码 {:?}：{tail}；失败用例：{}",
+                        output.code,
+                        if failed.is_empty() {
+                            "（未从 TAP 解析到，查看上方输出）".to_string()
+                        } else {
+                            failed.join(", ")
+                        }
+                    ))
                 } else {
                     None
                 };
@@ -685,7 +820,10 @@ ok 4 - todo test # TODO later
             cases.get("skipped test"),
             Some(&Case::Skipped("needs desktop".to_string()))
         );
-        assert_eq!(cases.get("todo test"), Some(&Case::Passed));
+        assert!(
+            matches!(cases.get("todo test"), Some(Case::Skipped(_))),
+            "a TODO directive is not a pass"
+        );
     }
 
     #[test]
@@ -711,5 +849,40 @@ ok 4 - todo test # TODO later
             tail: String::new(),
         };
         assert!(matches!(verdict(&run, &["a"]), Verdict::Fail(_)));
+    }
+
+    #[test]
+    fn run_command_timeout_kills_a_slow_command_and_reports_timed_out() {
+        let mut command = Command::new("cmd");
+        if cfg!(windows) {
+            command.args(["/C", "ping -n 10 127.0.0.1"]);
+        } else {
+            command = Command::new("sh");
+            command.args(["-c", "sleep 5"]);
+        }
+        let started = Instant::now();
+        let error = run_command_timeout(&mut command, Duration::from_millis(100))
+            .expect_err("a command sleeping longer than the limit must time out");
+        assert_eq!(error.kind(), io::ErrorKind::TimedOut, "unexpected error: {error}");
+        assert!(error.to_string().contains("超时"), "unexpected error: {error}");
+        assert!(
+            started.elapsed() < Duration::from_secs(5),
+            "run_command_timeout took {:?} instead of returning promptly",
+            started.elapsed()
+        );
+    }
+
+    #[test]
+    fn run_command_timeout_returns_fast_command_output() {
+        let mut command = Command::new("cmd");
+        if cfg!(windows) {
+            command.args(["/C", "echo hello"]);
+        } else {
+            command = Command::new("sh");
+            command.args(["-c", "echo hello"]);
+        }
+        let output = run_command_timeout(&mut command, Duration::from_secs(10)).expect("fast command succeeds");
+        assert!(output.status.success(), "status: {:?}", output.status);
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "hello");
     }
 }

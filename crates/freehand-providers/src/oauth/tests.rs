@@ -259,3 +259,35 @@ fn reading_a_request_head_has_an_idle_and_a_total_deadline() {
     drop(server);
     let _ = trickle.join();
 }
+
+#[test]
+fn auth_base_policy_rejects_plain_http_remote_hosts_but_allows_https_and_loopback() {
+    use super::policy::{auth_base_allowed, openable_url, same_origin_endpoint};
+    assert!(auth_base_allowed("https://auth.openai.com"));
+    assert!(auth_base_allowed("http://127.0.0.1:8787"));
+    assert!(auth_base_allowed("http://localhost:3000"));
+    assert!(!auth_base_allowed("http://auth.openai.com"));
+    assert!(!auth_base_allowed("file:///etc/passwd"));
+    assert!(!auth_base_allowed("not a url"));
+    assert!(openable_url("https://example.test/login?x=1"));
+    assert!(openable_url("http://127.0.0.1:1455/callback"));
+    assert!(!openable_url("file:///C:/Windows/System32/cmd.exe"));
+    assert!(!openable_url("ms-msdt:/id"));
+    assert!(same_origin_endpoint(
+        "https://auth.openai.com/oauth/revoke",
+        "https://auth.openai.com"
+    ));
+    assert!(!same_origin_endpoint(
+        "https://evil.example/oauth/revoke",
+        "https://auth.openai.com"
+    ));
+    assert!(!same_origin_endpoint(
+        "http://auth.openai.com/oauth/revoke",
+        "https://auth.openai.com"
+    ));
+    assert!(same_origin_endpoint("http://127.0.0.1:9/revoke", "http://127.0.0.1:9"));
+    assert!(!same_origin_endpoint(
+        "http://127.0.0.1:10/revoke",
+        "http://127.0.0.1:9"
+    ));
+}

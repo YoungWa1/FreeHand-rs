@@ -192,3 +192,68 @@ fn closing_a_terminal_kills_a_grandchild_that_outlived_the_shell() {
         std::thread::sleep(Duration::from_millis(100));
     }
 }
+
+/// A writer whose `write_all` blocks until the test releases it, modelling a full PTY input pipe.
+struct BlockingWriter {
+    entered: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+impl std::io::Write for BlockingWriter {
+    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
+        Ok(buf.len())
+    }
+
+    fn flush(&mut self) -> std::io::Result<()> {
+        Ok(())
+    }
+
+    fn write_all(&mut self, _buf: &[u8]) -> std::io::Result<()> {
+        let _ = self.entered.send(());
+        let _ = self.release.recv();
+        Ok(())
+    }
+}
+
+/// A blocked `write_all` holds only the writer slot, never the process lock: `Terminal::close` (through
+/// `close_input`) must return immediately instead of waiting for the write to drain.
+#[test]
+fn a_blocked_write_does_not_hold_up_close_input() {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+    let (entered_tx, entered_rx) = mpsc::channel();
+    let (release_tx, release_rx) = mpsc::channel();
+    let slot: Arc<Mutex<Option<Box<dyn std::io::Write + Send>>>> =
+        Arc::new(Mutex::new(Some(Box::new(BlockingWriter {
+            entered: entered_tx,
+            release: release_rx,
+        }))));
+    let writer = Arc::clone(&slot);
+    let handle = std::thread::spawn(move || write_input(&writer, b"paste"));
+    entered_rx
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the write reached write_all");
+    let started = Instant::now();
+    close_input(&slot);
+    assert!(
+        started.elapsed() < Duration::from_secs(1),
+        "close_input must not wait for a blocked write"
+    );
+    assert!(
+        slot.try_lock().is_err(),
+        "the blocked write still holds the writer slot"
+    );
+    release_tx.send(()).expect("release the writer");
+    assert!(handle.join().expect("writer thread").is_ok());
+    close_input(&slot);
+    let slot = slot.lock().unwrap_or_else(PoisonError::into_inner);
+    assert!(slot.is_none(), "close_input dropped the writer once it was free");
+}
+
+/// The table snapshot clones the entries and releases the table lock before any `exited()`/`poll()` runs.
+#[test]
+fn a_terminal_table_snapshot_does_not_hold_the_table_lock() {
+    let snapshot = terminals_snapshot();
+    assert!(table().try_lock().is_ok(), "the snapshot must release the table lock");
+    assert_eq!(snapshot.len(), count());
+}

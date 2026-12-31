@@ -2,11 +2,12 @@
 //!
 //! 沙箱、假模型与分派在 `checks_exec.rs`；这里只放每个判据的断言。
 
+use super::runner::{run_command_timeout, DEFAULT_COMMAND_TIMEOUT};
 use super::*;
 
 use std::path::Path;
 use std::process::Stdio;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 /// 逐条比对（参数、期望退出码、stdout、stderr）的 CLI 快照。
 #[allow(clippy::too_many_arguments)]
@@ -393,108 +394,97 @@ pub(super) fn exec_exit_codes(repo: &mut Repo, bin: &Path) -> Outcome {
     // 130：`-p` 运行中被打断（debug 构建用 `FREEHAND_TEST_INTERRUPT_AFTER_MS` 触发同一条路径）。
     let interrupt = Sandbox::new("m4-09-interrupt");
     if let Some(url) = holding_mock() {
-        match interrupt
-            .command(bin)
+        let mut command = interrupt.command(bin);
+        command
             .env("FREEHAND_TEST_INTERRUPT_AFTER_MS", "500")
-            .args(["-p", "long job", "--api-base", &url])
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-        {
-            Ok(mut child) => {
-                let deadline = Instant::now() + Duration::from_secs(30);
-                let mut finished = false;
-                loop {
-                    match child.try_wait() {
-                        Ok(Some(_)) => {
-                            finished = true;
-                            break;
-                        }
-                        Ok(None) if Instant::now() < deadline => {
-                            std::thread::sleep(Duration::from_millis(20));
-                        }
-                        _ => break,
+            .args(["-p", "long job", "--api-base", &url]);
+        match run_command_timeout(&mut command, Duration::from_secs(30)) {
+            Ok(output) => {
+                let code = output.status.code();
+                if code == Some(130) {
+                    let mut local = Vec::new();
+                    if !stdout_of(&output).is_empty() {
+                        local.push(format!("stdout 应为空：{:?}", stdout_of(&output)));
                     }
-                }
-                if !finished {
-                    let _ = child.kill();
-                    problems.push("被打断的 `-p` 运行 30 秒内没有结束".to_string());
-                } else {
-                    match child.wait_with_output() {
-                        Ok(output) => {
-                            let code = output.status.code();
-                            if code == Some(130) {
-                                let mut local = Vec::new();
-                                if !stdout_of(&output).is_empty() {
-                                    local.push(format!("stdout 应为空：{:?}", stdout_of(&output)));
+                    if !stderr_of(&output).is_empty() {
+                        local.push(format!("stderr 应为空：{:?}", stderr_of(&output)));
+                    }
+                    match interrupt.only_session() {
+                        None => local.push("打断后会话目录缺失".to_string()),
+                        Some(dir) => {
+                            let result = session_file(&dir, "log/result.md").unwrap_or_default();
+                            if result != "# interrupted\n\ninterrupted by the user\n" {
+                                local.push(format!("log/result.md 不符：{result:?}"));
+                            }
+                            let meta = session_file(&dir, ".state/meta.json").unwrap_or_default();
+                            let parsed: Value = serde_json::from_str(&meta).unwrap_or(Value::Null);
+                            for (key, want) in
+                                [("status", "interrupted"), ("finish_summary", "interrupted by the user")]
+                            {
+                                if parsed.get(key).and_then(Value::as_str) != Some(want) {
+                                    local.push(format!("meta.{key} 应为 {want}，实际 {:?}", parsed.get(key)));
                                 }
-                                if !stderr_of(&output).is_empty() {
-                                    local.push(format!("stderr 应为空：{:?}", stderr_of(&output)));
-                                }
-                                match interrupt.only_session() {
-                                    None => local.push("打断后会话目录缺失".to_string()),
-                                    Some(dir) => {
-                                        let result = session_file(&dir, "log/result.md").unwrap_or_default();
-                                        if result != "# interrupted\n\ninterrupted by the user\n" {
-                                            local.push(format!("log/result.md 不符：{result:?}"));
-                                        }
-                                        let meta = session_file(&dir, ".state/meta.json").unwrap_or_default();
-                                        let parsed: Value = serde_json::from_str(&meta).unwrap_or(Value::Null);
-                                        for (key, want) in
-                                            [("status", "interrupted"), ("finish_summary", "interrupted by the user")]
-                                        {
-                                            if parsed.get(key).and_then(Value::as_str) != Some(want) {
-                                                local.push(format!(
-                                                    "meta.{key} 应为 {want}，实际 {:?}",
-                                                    parsed.get(key)
-                                                ));
-                                            }
-                                        }
-                                        if parsed.get("crashes").and_then(Value::as_u64) != Some(0) {
-                                            local
-                                                .push(format!("meta.crashes 应为 0，实际 {:?}", parsed.get("crashes")));
-                                        }
-                                        if dir.join(".state").join("last_error.txt").exists() {
-                                            local.push("打断不该写 .state/last_error.txt（那是 crash 的）".to_string());
-                                        }
-                                        let journal = session_file(&dir, "log/journal.jsonl").unwrap_or_default();
-                                        if !journal.contains("\"kind\": \"interrupt\"") {
-                                            local.push(format!("journal 缺 interrupt 事件：{journal}"));
-                                        }
-                                        if !(journal.contains("\"kind\": \"finish\"")
-                                            && journal.contains("\"status\": \"interrupted\""))
-                                        {
-                                            local.push(format!("journal 缺 finish/interrupted：{journal}"));
-                                        }
-                                    }
-                                }
-                                if local.is_empty() {
-                                    seen.push("130（-p 被打断）".to_string());
-                                } else {
-                                    problems.extend(local);
-                                }
-                            } else if !bin.to_string_lossy().contains("release") {
-                                problems.push(format!(
-                                    "被打断的 `-p` 退出码 {code:?}（期望 130）：stderr={}",
-                                    stderr_of(&output).trim()
-                                ));
+                            }
+                            if parsed.get("crashes").and_then(Value::as_u64) != Some(0) {
+                                local.push(format!("meta.crashes 应为 0，实际 {:?}", parsed.get("crashes")));
+                            }
+                            if dir.join(".state").join("last_error.txt").exists() {
+                                local.push("打断不该写 .state/last_error.txt（那是 crash 的）".to_string());
+                            }
+                            let journal = session_file(&dir, "log/journal.jsonl").unwrap_or_default();
+                            if !journal.contains("\"kind\": \"interrupt\"") {
+                                local.push(format!("journal 缺 interrupt 事件：{journal}"));
+                            }
+                            if !(journal.contains("\"kind\": \"finish\"")
+                                && journal.contains("\"status\": \"interrupted\""))
+                            {
+                                local.push(format!("journal 缺 finish/interrupted：{journal}"));
                             }
                         }
-                        Err(error) => problems.push(format!("无法读取被打断运行的输出：{error}")),
                     }
+                    if local.is_empty() {
+                        seen.push("130（-p 被打断）".to_string());
+                    } else {
+                        problems.extend(local);
+                    }
+                } else {
+                    // 不论二进制路径是否含 `release`，缺少 130 都是问题（不能静默放过）。
+                    problems.push(format!(
+                        "被打断的 `-p` 退出码 {code:?}（期望 130）：stderr={}",
+                        stderr_of(&output).trim()
+                    ));
                 }
             }
-            Err(error) => problems.push(format!("无法启动被打断的 `-p` 运行：{error}")),
+            Err(error) => problems.push(format!("被打断的 `-p` 运行失败（30 秒超时或无法启动）：{error}")),
         }
     } else {
         problems.push("无法在本机回环端口上起 holding mock（A-M4-09 需要它）".to_string());
     }
 
-    let evidence = format!(
-        "真实进程四类退出码齐备：{}；130 那条同时断言 log/result.md=`# interrupted\\n\\ninterrupted by the user\\n`、meta.crashes=0、无 last_error.txt、journal 有 interrupt/finish；登记测试锚点：{anchor}",
-        seen.join("、")
-    );
+    let evidence = exit_codes_evidence(&seen, &anchor);
     problems_verdict("A-M4-09", problems, evidence, "runtime")
+}
+
+/// A-M4-09 的证据只陈述实测通过的退出码；只有 0/1/2/130 四类都实测通过才写“四类齐备”。
+fn exit_codes_evidence(seen: &[String], anchor: &str) -> String {
+    let seen_text = if seen.is_empty() {
+        "（无）".to_string()
+    } else {
+        seen.join("、")
+    };
+    let mut evidence = format!("真实进程退出码实测 {} 类：{seen_text}", seen.len());
+    if seen.iter().any(|item| item.starts_with("130")) {
+        evidence.push_str(
+            "；130 那条同时断言 log/result.md=`# interrupted\\n\\ninterrupted by the user\\n`、meta.crashes=0、无 last_error.txt、journal 有 interrupt/finish",
+        );
+    }
+    if seen.len() >= 4 {
+        evidence.push_str("；0/1/2/130 四类齐备");
+    } else {
+        evidence.push_str("；四类退出码未齐备");
+    }
+    evidence.push_str(&format!("；登记测试锚点：{anchor}"));
+    evidence
 }
 
 /// A-M4-10：`first_message` 的两个预处理（裸词进交互会话 / `mcp add … -- cmd --flag` 参数原样落盘）。
@@ -604,7 +594,9 @@ pub(super) fn exec_pipe_degradation(repo: &mut Repo, bin: &Path) -> Outcome {
     let mut problems = Vec::new();
     let sandbox = Sandbox::new("m5-05");
     // 管道（空 stdin）上的裸词：`run_interactive` 的终端检查先说话，退出码 2。
-    let piped = sandbox.command(bin).stdin(Stdio::piped()).args(["export"]).output();
+    let mut command = sandbox.command(bin);
+    command.stdin(Stdio::piped()).args(["export"]);
+    let piped = run_command_timeout(&mut command, DEFAULT_COMMAND_TIMEOUT);
     match piped {
         Ok(output) => {
             if output.status.code() != Some(2) {
@@ -634,4 +626,35 @@ pub(super) fn exec_pipe_degradation(repo: &mut Repo, bin: &Path) -> Outcome {
     }
     let evidence = "真实管道进程：`freehand export` 在管道上给 `needs a terminal` 那句话、退出 2、不建会话；TUI 侧的 Mode::Pipe 断言锚定 freehand-tui/tests/{keys,app}.rs".to_string();
     problems_verdict("A-M5-05", problems, evidence, "runtime")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn exit_codes_evidence_never_claims_all_four_when_incomplete() {
+        let partial = vec!["0（--version）".to_string(), "1（裸词 + 无终端）".to_string()];
+        let evidence = exit_codes_evidence(&partial, "anchor");
+        assert!(evidence.contains("实测 2 类"), "unexpected evidence: {evidence}");
+        assert!(
+            evidence.contains("0（--version）、1（裸词 + 无终端）"),
+            "unexpected evidence: {evidence}"
+        );
+        assert!(evidence.contains("未齐备"), "unexpected evidence: {evidence}");
+        assert!(!evidence.contains("四类齐备"), "unexpected evidence: {evidence}");
+        assert!(!evidence.contains("130 那条"), "unexpected evidence: {evidence}");
+
+        let full = vec![
+            "0（--version）".to_string(),
+            "1（裸词 + 无终端）".to_string(),
+            "2（非法 --effort choice）".to_string(),
+            "130（-p 被打断）".to_string(),
+        ];
+        let evidence = exit_codes_evidence(&full, "anchor");
+        assert!(evidence.contains("实测 4 类"), "unexpected evidence: {evidence}");
+        assert!(evidence.contains("130 那条同时断言"), "unexpected evidence: {evidence}");
+        assert!(evidence.contains("四类齐备"), "unexpected evidence: {evidence}");
+        assert!(!evidence.contains("未齐备"), "unexpected evidence: {evidence}");
+    }
 }

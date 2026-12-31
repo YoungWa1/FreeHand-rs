@@ -137,7 +137,11 @@ fn sibling_names() -> &'static [&'static str] {
 
 /// The child's argv: a headless JSON run of the task with the session's connection settings as normal flags.
 pub fn child_args(cfg: &Value, task: &str) -> Vec<String> {
-    let mut args = vec!["-p".to_string(), task.to_string(), "--json".to_string()];
+    // `--print=<task>` is a single argv value: a task starting with `-` (e.g. `--json ...` or `--model x`) must not
+    // be mistaken for a flag by the child's clap parser. clap accepts `--print=value` for the `-p/--print`
+    // `Option<String>` (`crates/freehand-cli/src/lib.rs`), and the text after `=` is taken verbatim even when it
+    // begins with a dash.
+    let mut args = vec![format!("--print={task}"), "--json".to_string()];
     for (key, flag) in [
         ("provider", "--provider"),
         ("api_base", "--api-base"),
@@ -153,8 +157,44 @@ pub fn child_args(cfg: &Value, task: &str) -> Vec<String> {
     args
 }
 
+/// Bytes of the child's stdout/stderr kept in memory: the tail, where the `result` event lives.
+pub const MAX_CAPTURE_BYTES: usize = 4 * 1024 * 1024;
+/// Prepended to a captured stream that was cut down to its tail.
+const TRUNCATED_MARKER: &str = "[subtask output truncated: kept the last 4 MiB]\n";
+/// The summary length `parse_outcome` keeps when the caller has no config limit (`tool_output_max_chars`).
+pub const DEFAULT_SUMMARY_MAX_CHARS: usize = crate::bash::DEFAULT_OUTPUT_MAX_CHARS;
+
+/// Append `bytes` to a tail buffer, dropping from the front once it grows past `limit`. Returns whether it cut.
+fn push_tail(buf: &mut Vec<u8>, bytes: &[u8], limit: usize) -> bool {
+    buf.extend_from_slice(bytes);
+    if buf.len() > limit {
+        let cut = buf.len() - limit;
+        buf.drain(..cut);
+        true
+    } else {
+        false
+    }
+}
+
+/// `summary` cut to `limit` characters, keeping the head (the answer starts there) and marking the cut.
+pub fn truncate_summary(summary: &str, limit: usize) -> String {
+    let limit = limit.max(1);
+    let total = summary.chars().count();
+    if total <= limit {
+        return summary.to_string();
+    }
+    let head: String = summary.chars().take(limit).collect();
+    format!("{head}\n[subtask summary truncated: {total} chars total, showing first {limit}]")
+}
+
 /// Read the child's `--json` stdout: the last `result` event is the answer.
 pub fn parse_outcome(stdout: &str, stderr: &str) -> Result<String, String> {
+    parse_outcome_with_limit(stdout, stderr, DEFAULT_SUMMARY_MAX_CHARS)
+}
+
+/// [`parse_outcome`] with the `tool_output_max_chars` budget for the summary (the result is tool output the model
+/// reads, so an unbounded child answer must not flood the parent's transcript).
+pub fn parse_outcome_with_limit(stdout: &str, stderr: &str, max_chars: usize) -> Result<String, String> {
     let mut result: Option<Value> = None;
     for line in stdout.lines() {
         let line = line.trim();
@@ -184,12 +224,16 @@ pub fn parse_outcome(stdout: &str, stderr: &str) -> Result<String, String> {
         Ok(if summary.is_empty() {
             format!("(subtask finished with status {status} and no summary)")
         } else {
-            summary.to_string()
+            truncate_summary(summary, max_chars)
         })
     } else {
         Err(format!(
             "subtask {status}: {}",
-            if summary.is_empty() { "(no summary)" } else { summary }
+            if summary.is_empty() {
+                "(no summary)".to_string()
+            } else {
+                truncate_summary(summary, max_chars)
+            }
         ))
     }
 }
@@ -215,6 +259,15 @@ pub async fn run(
         _ = cancel.cancelled() => return Err("subtask cancelled".to_string()),
     };
     let args = child_args(cfg, task);
+    // A configured workdir may not exist yet; `spawn` with `current_dir` would fail on the first subtask otherwise.
+    if let Err(error) = std::fs::create_dir_all(cwd) {
+        if error.kind() != std::io::ErrorKind::AlreadyExists {
+            return Err(format!(
+                "subtask could not create working directory {}: {error}",
+                cwd.display()
+            ));
+        }
+    }
     let mut command = tokio::process::Command::new(binary);
     command
         .args(&args)
@@ -244,29 +297,75 @@ pub async fn run(
     let mut err_pipe = child.stderr.take();
     let reader_progress = progress.clone();
     let stdout_task = tokio::spawn(async move {
-        use tokio::io::AsyncBufReadExt as _;
-        let mut collected = String::new();
-        if let Some(pipe) = out_pipe.take() {
-            let mut lines = tokio::io::BufReader::new(pipe).lines();
-            while let Ok(Some(line)) = lines.next_line().await {
-                if let Ok(event) = serde_json::from_str::<Value>(&line) {
-                    if let Some(callback) = &reader_progress {
-                        forward_progress(callback.as_ref(), &event);
+        use tokio::io::AsyncReadExt as _;
+        // Bounded in both places: complete lines are forwarded as they arrive and only the last `MAX_CAPTURE_BYTES`
+        // are kept; an unterminated line longer than the cap is also cut to its tail.
+        let mut collected: Vec<u8> = Vec::new();
+        let mut pending: Vec<u8> = Vec::new();
+        let mut truncated = false;
+        if let Some(mut pipe) = out_pipe.take() {
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                let read = match pipe.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => read,
+                };
+                pending.extend_from_slice(&chunk[..read]);
+                while let Some(pos) = pending.iter().position(|byte| *byte == b'\n') {
+                    let line_bytes: Vec<u8> = pending.drain(..=pos).collect();
+                    let line = String::from_utf8_lossy(&line_bytes);
+                    let line = line.trim_end_matches(['\r', '\n']);
+                    if let Ok(event) = serde_json::from_str::<Value>(line) {
+                        if let Some(callback) = &reader_progress {
+                            forward_progress(callback.as_ref(), &event);
+                        }
                     }
+                    truncated |= push_tail(&mut collected, line.as_bytes(), MAX_CAPTURE_BYTES);
+                    truncated |= push_tail(&mut collected, b"\n", MAX_CAPTURE_BYTES);
                 }
-                collected.push_str(&line);
-                collected.push('\n');
+                if pending.len() > MAX_CAPTURE_BYTES {
+                    let cut = pending.len() - MAX_CAPTURE_BYTES;
+                    pending.drain(..cut);
+                    truncated = true;
+                }
             }
         }
-        collected
+        if !pending.is_empty() {
+            let line = String::from_utf8_lossy(&pending);
+            let line = line.trim_end_matches(['\r', '\n']);
+            if let Ok(event) = serde_json::from_str::<Value>(line) {
+                if let Some(callback) = &reader_progress {
+                    forward_progress(callback.as_ref(), &event);
+                }
+            }
+            truncated |= push_tail(&mut collected, line.as_bytes(), MAX_CAPTURE_BYTES);
+            truncated |= push_tail(&mut collected, b"\n", MAX_CAPTURE_BYTES);
+        }
+        let mut text = String::from_utf8_lossy(&collected).into_owned();
+        if truncated {
+            text.insert_str(0, TRUNCATED_MARKER);
+        }
+        text
     });
     let stderr_task = tokio::spawn(async move {
         use tokio::io::AsyncReadExt as _;
-        let mut buf = Vec::new();
+        let mut collected: Vec<u8> = Vec::new();
+        let mut truncated = false;
         if let Some(mut pipe) = err_pipe.take() {
-            let _ = pipe.read_to_end(&mut buf).await;
+            let mut chunk = [0u8; 16 * 1024];
+            loop {
+                let read = match pipe.read(&mut chunk).await {
+                    Ok(0) | Err(_) => break,
+                    Ok(read) => read,
+                };
+                truncated |= push_tail(&mut collected, &chunk[..read], MAX_CAPTURE_BYTES);
+            }
         }
-        String::from_utf8_lossy(&buf).into_owned()
+        let mut text = String::from_utf8_lossy(&collected).into_owned();
+        if truncated {
+            text.insert_str(0, TRUNCATED_MARKER);
+        }
+        text
     });
     let mut waited = Box::pin(child.wait());
     let outcome = tokio::select! {
@@ -278,7 +377,13 @@ pub async fn run(
         Some(Ok(_)) => {
             let stdout = stdout_task.await.unwrap_or_default();
             let stderr = stderr_task.await.unwrap_or_default();
-            parse_outcome(&stdout, &stderr)
+            let max_chars = cfg
+                .get("tool_output_max_chars")
+                .and_then(Value::as_u64)
+                .filter(|value| *value > 0)
+                .map(|value| value as usize)
+                .unwrap_or(DEFAULT_SUMMARY_MAX_CHARS);
+            parse_outcome_with_limit(&stdout, &stderr, max_chars)
         }
         Some(Err(error)) => Err(format!("subtask failed to wait for its process: {error}")),
         None => {
@@ -368,8 +473,7 @@ mod tests {
         assert_eq!(
             args,
             vec![
-                "-p",
-                "do it",
+                "--print=do it",
                 "--json",
                 "--provider",
                 "openai-chat",
@@ -382,7 +486,48 @@ mod tests {
             ]
         );
         let empty = child_args(&json!({}), "t");
-        assert_eq!(empty, vec!["-p", "t", "--json"]);
+        assert_eq!(empty, vec!["--print=t", "--json"]);
+    }
+
+    #[test]
+    fn a_task_that_looks_like_a_flag_stays_one_option_value() {
+        for task in ["--json", "--model x --print y", "-p", "--help"] {
+            let args = child_args(&json!({}), task);
+            assert_eq!(args.len(), 2, "the task is one argv value: {args:?}");
+            assert_eq!(args[0], format!("--print={task}"));
+            assert_eq!(args[1], "--json");
+        }
+    }
+
+    #[test]
+    fn an_oversized_summary_is_cut_and_marked() {
+        let long = "x".repeat(100);
+        let line = json!({"type": "result", "status": "done", "summary": long}).to_string();
+        let out = parse_outcome_with_limit(&line, "", 20).unwrap();
+        assert!(out.starts_with(&"x".repeat(20)), "{out}");
+        assert!(!out.contains(&"x".repeat(21)), "{out}");
+        assert!(out.contains("subtask summary truncated: 100 chars total"), "{out}");
+        // The default keeps a normal answer intact.
+        let normal = json!({"type": "result", "status": "done", "summary": "final answer"}).to_string();
+        assert_eq!(parse_outcome(&normal, "").unwrap(), "final answer");
+        // The error branch is bounded the same way.
+        let failed = json!({"type": "result", "status": "error", "summary": "e".repeat(100)}).to_string();
+        let err = parse_outcome_with_limit(&failed, "", 10).unwrap_err();
+        assert!(err.contains("subtask error:") && err.contains("truncated"), "{err}");
+    }
+
+    #[test]
+    fn captured_tails_keep_the_last_bytes_and_report_when_they_cut() {
+        let mut buf = Vec::new();
+        let mut cut = false;
+        for line in ["aaaa\n", "bbbb\n", "cccc\n"] {
+            cut |= push_tail(&mut buf, line.as_bytes(), 10);
+        }
+        assert!(cut);
+        assert_eq!(String::from_utf8(buf).unwrap(), "bbbb\ncccc\n");
+        let mut small = Vec::new();
+        assert!(!push_tail(&mut small, b"ok\n", 10));
+        assert_eq!(String::from_utf8(small).unwrap(), "ok\n");
     }
 
     #[test]

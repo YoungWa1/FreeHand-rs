@@ -451,6 +451,49 @@ pub fn provider_of(service: &str) -> Option<&'static str> {
     preset(service).map(|preset| preset.provider)
 }
 
+/// Whether a login link from the runtime may be handed to the desktop browser: `https://`, or plain `http://` only
+/// on this machine's loopback address (`127.0.0.1` / `[::1]`), with no whitespace, control character, backslash,
+/// fragment or user information. The link is printed either way; only opening it is refused (`auth.rs`).
+pub fn is_openable_url(url: &str) -> bool {
+    if url.is_empty()
+        || url
+            .chars()
+            .any(|ch| ch <= ' ' || ch == '\u{7f}' || ch == '\\' || ch == '#')
+    {
+        return false;
+    }
+    let lower = url.to_ascii_lowercase();
+    let (https, rest) = if let Some(rest) = lower.strip_prefix("https://") {
+        (true, rest)
+    } else if let Some(rest) = lower.strip_prefix("http://") {
+        (false, rest)
+    } else {
+        return false;
+    };
+    let authority = rest.split(['/', '?']).next().unwrap_or("");
+    if authority.is_empty() || authority.contains('@') {
+        return false;
+    }
+    if https {
+        return true;
+    }
+    let (host, port) = match authority.rfind(']') {
+        Some(close) => {
+            let after = &authority[close + 1..];
+            if !after.is_empty() && !after.starts_with(':') {
+                return false;
+            }
+            (&authority[..=close], after.strip_prefix(':'))
+        }
+        None => match authority.split_once(':') {
+            Some((host, port)) => (host, Some(port)),
+            None => (authority, None),
+        },
+    };
+    (host == "127.0.0.1" || host == "[::1]")
+        && port.is_none_or(|port| !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit()))
+}
+
 /// `repr` for the message `place_problem` builds: the same spelling the CLI uses for the task-taken-twice sentence.
 fn python_repr(text: &str) -> String {
     let quote = if text.contains('\'') && !text.contains('"') {
@@ -464,6 +507,33 @@ fn python_repr(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_https_or_loopback_http_links_are_openable() {
+        assert!(is_openable_url("https://github.com/login/device"));
+        assert!(is_openable_url("https://example.com/oauth?client_id=a&state=b"));
+        // Plain http is only ever this machine's loopback address.
+        assert!(is_openable_url("http://127.0.0.1:8080/callback"));
+        assert!(is_openable_url("http://[::1]:9000/x"));
+        for refused in [
+            "http://example.com/login/device",
+            "http://127.0.0.1.example.com/x",
+            "http://user@127.0.0.1/x",
+            "http://[::1]evil/x",
+            "https://user:pass@example.com/x",
+            "file:///C:/Windows/System32/cmd.exe",
+            "javascript:alert(1)",
+            "ms-msdt:/id",
+            "ftp://example.com/x",
+            "https://example.com/a b",
+            "https://example.com/mcp#frag",
+            "https://",
+            "https:///x",
+            "",
+        ] {
+            assert!(!is_openable_url(refused), "{refused} must not be opened");
+        }
+    }
 
     #[test]
     fn the_two_bedrock_addresses_are_upstreams() {

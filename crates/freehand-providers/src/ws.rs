@@ -14,7 +14,7 @@
 //! this module pins down is the state machine, the exact words it logs, and the counters it resets.
 
 use crate::error::ModelError;
-use freehand_core::{event_kind::EventKind, jsonnum};
+use freehand_core::event_kind::EventKind;
 
 /// The two transports a model call can take, as `agent._last_transport` spells them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -186,19 +186,11 @@ pub enum Verdict {
     Raise(ModelError),
 }
 
-/// One completed model reply: the items the response produced and the tokens it spent.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Reply {
-    pub items: Vec<String>,
-    pub usage: Usage,
-}
-
-/// The token counts a reply reports.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct Usage {
-    pub input_tokens: u64,
-    pub output_tokens: u64,
-}
+mod reply;
+use reply::reply_from;
+#[cfg(test)]
+use reply::token_count;
+pub use reply::{Reply, Usage};
 
 /// The request both transports receive.
 #[derive(Debug, Clone)]
@@ -1228,6 +1220,7 @@ fn tls_config_error(err: crate::ws_tls::TlsError) -> WsError {
 }
 
 /// What [`try_call_over_socket`] decided: the socket answered, or the caller should use HTTPS.
+#[allow(clippy::large_enum_variant)] // the Done reply carries the full response metadata; boxing it would churn every match arm
 pub enum SocketAttempt {
     Done(SocketCallResult),
     /// The socket was not usable (gate, handshake refusal, or a connection that died before any event). The events
@@ -1458,31 +1451,6 @@ async fn drive(
         }
     }
     Ok(())
-}
-
-/// The reply's items and usage, from the last response of the chain (`providers.Chat.usage`, `providers.Chat.usage`).
-fn reply_from(last: Option<&Value>, items: &crate::responses_stream::ResponseItems) -> Reply {
-    let ordered: Vec<Value> = match last
-        .and_then(|response| response.get("output"))
-        .and_then(Value::as_array)
-    {
-        Some(output) => output.clone(),
-        None => items.ordered(),
-    };
-    let usage = last.and_then(|response| response.get("usage"));
-    Reply {
-        items: ordered.iter().map(jsonpy::dumps_ascii).collect(),
-        usage: Usage {
-            input_tokens: token_count(usage.and_then(|usage| usage.get("input_tokens"))),
-            output_tokens: token_count(usage.and_then(|usage| usage.get("output_tokens"))),
-        },
-    }
-}
-
-fn token_count(value: Option<&Value>) -> u64 {
-    // `int(u.get("input_tokens") or 0)` upstream: `1.0`, `1e3` and `" 12 "` count as 1, 1000 and 12. Reading the
-    // number with `as_u64` here used to turn the float spellings into zero (the pitfall the core matrix pins).
-    value.and_then(jsonnum::to_u64).unwrap_or(0)
 }
 
 /// Read frames until one carries a JSON object, the peer closes, or the socket fails.

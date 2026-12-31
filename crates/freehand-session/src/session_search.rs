@@ -91,17 +91,19 @@ impl Index {
             .into_iter()
             .filter(|session| session.get("cwd").is_some_and(truthy))
             .collect();
-        let lines = match self.query_file(&found, needle, limit) {
+        // The index stores lowercase text; the public lookup accepts any case (F91).
+        let needle = needle.to_lowercase();
+        let lines = match self.query_file(&found, &needle, limit) {
             Ok(lines) => lines,
             Err(error) => {
                 if is_corrupt(&error) {
                     let _ = fs::remove_file(&self.inner.path);
-                    if let Ok(lines) = self.query_file(&found, needle, limit) {
+                    if let Ok(lines) = self.query_file(&found, &needle, limit) {
                         return (found, lines);
                     }
                 }
                 // A read-only home or unavailable cache must not make conversations unsearchable.
-                self.query_memory(&found, needle, limit).unwrap_or_default()
+                self.query_memory(&found, &needle, limit).unwrap_or_default()
             }
         };
         (found, lines)

@@ -75,6 +75,8 @@ pub fn reveal_document(document: &mut Value) -> bool {
 }
 
 /// Seal the secret fields of an `auth.json` document in place. Returns whether anything changed.
+/// Legacy helper kept for compatibility; it silently falls back to plaintext on failure. New code must use
+/// [`protect_document_strict`] / [`protect_for_save`].
 pub fn protect_document(document: &mut Value) -> bool {
     transform_secrets(document, protect)
 }
@@ -171,6 +173,8 @@ pub fn sealing_enabled() -> bool {
 }
 
 /// Seal on save only when [`sealing_enabled`] is true; otherwise the document is left as it is (upstream bytes).
+/// Legacy helper kept for compatibility; it silently falls back to plaintext. New code must use the strict/checked
+/// helpers.
 pub fn protect_document_if_enabled(document: &mut Value) -> bool {
     if sealing_enabled() {
         protect_document(document)

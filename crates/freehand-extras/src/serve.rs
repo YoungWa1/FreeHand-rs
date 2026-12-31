@@ -59,10 +59,18 @@ pub fn run(home: &Path, port: u16) -> Result<(), String> {
         let Ok(mut stream) = stream else {
             continue;
         };
-        if active.load(std::sync::atomic::Ordering::Relaxed) >= 32 {
+        // Reserve a slot atomically (0.2.2.5): the old load-then-fetch_add let concurrent connections overshoot
+        // the limit of 32.
+        if active
+            .try_update(
+                std::sync::atomic::Ordering::AcqRel,
+                std::sync::atomic::Ordering::Acquire,
+                |current| (current < 32).then_some(current + 1),
+            )
+            .is_err()
+        {
             continue;
         }
-        active.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         let guard = ActiveGuard(std::sync::Arc::clone(&active));
         let home = home.to_path_buf();
         std::thread::spawn(move || {

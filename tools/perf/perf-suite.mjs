@@ -45,6 +45,7 @@ const DEFAULT_OPTIONS = {
   baseline: '',
   maxRegressionPct: DEFAULT_MAX_REGRESSION_PCT,
   bootstrap: false,
+  recordOnly: false,
   allowEnvMismatch: false,
   tempDir: '',
   timeoutMs: 60_000,
@@ -131,6 +132,7 @@ export function parseArgs(argv) {
     else if (key === '--baseline') options.baseline = value();
     else if (key === '--max-regression-pct') options.maxRegressionPct = Number(value());
     else if (key === '--bootstrap') options.bootstrap = true;
+    else if (key === '--record-only') options.recordOnly = true;
     else if (key === '--allow-env-mismatch') options.allowEnvMismatch = true;
     else if (key === '--temp-dir') options.tempDir = value();
     else if (key === '--timeout-ms') options.timeoutMs = Number(value());
@@ -745,7 +747,18 @@ export function compareRecords(baseline, candidate, maxRegressionPct, options = 
     const left = before.get(name);
     const right = after.get(name);
     if (!left || !right) {
-      rows.push({ name, baseline: left?.value ?? null, candidate: right?.value ?? null, unit: left?.unit || right?.unit || '', delta_pct: null, status: left ? 'missing candidate' : 'new' });
+      // 0.2.2.5: a baseline workload that disappeared from the candidate is a regression (renaming/deleting a
+      // workload must not silently escape the comparison); a genuinely new candidate case is informational.
+      const row = {
+        name,
+        baseline: left?.value ?? null,
+        candidate: right?.value ?? null,
+        unit: left?.unit || right?.unit || '',
+        delta_pct: null,
+        status: left ? 'REGRESSION' : 'new',
+      };
+      rows.push(row);
+      if (left) regressions.push(row);
       continue;
     }
     const leftValue = left.unit === 's' ? left.value * 1000 : left.value;
@@ -821,6 +834,11 @@ export function loadBaseline(baselinePath, { bootstrap = false } = {}) {
   if (!baseline) {
     if (bootstrap) return { baseline: null, bootstrap: true, reason, resolved };
     throw new Error(`baseline unusable ${resolved}: ${reason} (fail-closed; pass --bootstrap to record a new baseline explicitly)`);
+  }
+  // 0.2.2.5: a bootstrap record is never a comparison anchor; it may only be replaced by another bootstrap run.
+  if (baseline.bootstrap === true) {
+    if (bootstrap) return { baseline: null, bootstrap: true, reason: 'baseline-is-bootstrap', resolved };
+    throw new Error(`baseline unusable ${resolved}: baseline-is-bootstrap (fail-closed; record a real compared baseline first)`);
   }
   return { baseline, bootstrap: false, reason: '', resolved };
 }
@@ -962,6 +980,8 @@ export async function runSuite(options) {
           console.error(`performance regression: ${comparison.regressions.map((row) => row.name).join(', ')}`);
         }
       }
+    } else if (!options.recordOnly) {
+      throw new Error('no --baseline supplied (fail-closed; pass --baseline FILE, or --record-only for an uncompared run)');
     }
 
     if (options.json) {

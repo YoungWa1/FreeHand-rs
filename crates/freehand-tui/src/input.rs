@@ -567,9 +567,10 @@ pub fn accepts_keys(mode: Mode) -> bool {
 /// business, so the text is returned as it stands for it to decide.
 pub fn bracketed_paste(data: &str, ctx: &Context<'_>) -> Action {
     if ctx.finding.is_active() || ctx.answering {
-        Action::Paste(data.replace('\n', " "))
+        Action::Paste(crate::sanitize::strip_control_chars(&data.replace('\n', " ")))
     } else {
-        Action::Paste(data.replace("\r\n", "\n").replace('\r', "\n"))
+        let normalised = data.replace("\r\n", "\n").replace('\r', "\n");
+        Action::Paste(crate::sanitize::strip_control_chars(&normalised))
     }
 }
 

@@ -18,6 +18,7 @@ pub mod layout;
 pub mod link;
 pub mod log;
 pub mod render;
+pub mod sanitize;
 pub mod selection;
 pub mod terminal_input;
 pub mod theme;
