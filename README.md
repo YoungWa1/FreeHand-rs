@@ -105,7 +105,7 @@ pwsh -File desktop\scripts\package-exe.ps1 -ProductVersion 0.2.2
 
 ## 当前状态
 
-- **2026-12-31 发布 v0.2.2.1**（第七轮源码审查修复，基于 `v0.2.2`）：会话锁按平台接线、`auth.json` 私有原子写、providers TLS/失败降级/OAuth 回调加固、启动与长会话优化、transcript 单实现、failover 异步事务；门禁/证据链加固（`A-M9-06` 结构化校验、runner 崩溃判定、验收阈值收紧、guard 219 文件）、发布闸门与性能 fail-closed/0.2.2 实测基线、桌面 IPC mock 10 项、文档台账同步。
+- **2026-12-31 发布 v0.2.2.1**（第七轮源码审查修复，基于 `v0.2.2`；标签 `v0.2.2.1` → `d6d542c`，Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2.1；安装包 `FreeHand_0.2.2.1_x64-setup.exe` 158,007,888 B SHA256 `80a23e0b…1cf6c`，源码包 `freehand-rs-src-0.2.2.1.zip` 16,431,842 B SHA256 `fd10cf44…5f1c6`，更新清单已 ed25519 签名；安装包无 Authenticode）：会话锁按平台接线、`auth.json` 私有原子写、providers TLS/失败降级/OAuth 回调加固、启动与长会话优化、transcript 单实现、failover 异步事务；门禁/证据链加固（`A-M9-06` 结构化校验、runner 崩溃判定、验收阈值收紧、guard 219 文件）、发布闸门与性能 fail-closed/0.2.2 实测基线、桌面 IPC mock 10 项、文档台账同步。
 
 - **2026-12-31 第七轮源码审查全量修复**（未发布；台账 `docs/07` 356–357、`docs/16` §7.53、差异 `docs/18` L-136/L-137/L-138）：修复 R7-01 Windows 会话锁接线、R7-02 `auth.json` 私有原子写、providers TLS 根证书/失败降级/OAuth 回调加固、skills 有界读、transcript 编辑恢复单实现、failover 异步状态事务与 `context_prompt` 虚拟尾注；加固 `A-M9-06` 与 `exec_cargo` 崩溃判定、验收阈值（119/85-34/78-41）、parity guard 纳入模型数据文件（recorded 219/45）、更新 128 个源字段；发布闸门拒绝无记录跳测、`perf-suite` fail-closed/15%+绝对余量并新增 0.2.2 Windows 实测基线；桌面新增 10 项 IPC mock 测试（59/59），验收映射后本机实测 101 auto-pass / 18 manual / 0 auto-fail，静态 `#[test]` 2,402（不含 gates）/2,425（含 gates）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 个结果集）；文档/台账同步，发布/CI 闸门与 Authenticode 风险接受说明已落档。
 

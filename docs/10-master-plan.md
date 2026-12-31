@@ -789,8 +789,8 @@ reehand.exe`）→ `/api/ping` 200；`A-M7-04` 崩溃恢复：默认 60s 间隔 
 - 资产：`FreeHand_0.2.2_x64-setup.exe` 157,951,867 B SHA256 `f09b3837a0976220e27418cfac46e655d355d717217a965c49eab82520068978`；`freehand-rs-src-0.2.2.zip` 16,377,119 B SHA256 `e59b47edfb310ab0f94d4906ecf3cff86ce7f195b682033dfaf11882fc4825f3`；`update-manifest.json` 192 B SHA256 `14aecd54…e8b3`；`update-manifest.json.sig` 128 B SHA256 `38d62b72…2f36`（ed25519 验签通过，远端 4 资产 size/digest 一致）。
 - 风险接受：安装包/运行时未做 Authenticode（无证书），首次运行有 SmartScreen 提示，需核对 SHA256；后续发布按 `docs/25` §9 的发布闸门执行（不得无记录跳过测试/构建）。
 
-### 14.11 2026-12-31 第七轮源码审查全量修复（未发布，台账 356–357）
+### 14.11 2026-12-31 第七轮源码审查全量修复与 v0.2.2.1 发布（台账 356–358）
 
 - 按 `.chief-reports/r7-20261231/00-source-review-and-iteration-plan.md` 完成 R7-01～R7-20 的可落地修复：会话锁、私有原子写、providers 运行时 P2、启动/长会话优化、transcript 单实现、failover 异步事务、安全边缘；门禁/证据链/发布/CI/perf/桌面 mock 与文档台账同步（详见 `docs/07` 356–357、`docs/16` §7.53、`docs/18` L-136～L-138）。
 - 验收：本机实测 101 auto-pass / 18 manual / 0 auto-fail / 0 existence / 0 unknown（119；无交互式桌面时桌面 7 条按跳过记 manual，约 94/25）；静态门禁、验收门禁、parity guard（recorded 219/45、heldout 1/13）通过；静态 `#[test]` 2,402（不含 gates）/2,425（含 gates，gates 23）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 结果集）；前端 25/25、桌面 59/59、发布流 15/15、perf 自测 9/9。
-- 发布：保持未发布状态；下一次正式发布必须走 release 闸门（禁止无记录 `-SkipTests/-SkipBuild`），安装包仍无 Authenticode（风险接受）。
+- 发布：v0.2.2.1（标签 `v0.2.2.1` → `d6d542c`，Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2.1）：安装包 158,007,888 B（SHA256 `80a23e0b78a2e9098f5b1e88d73c55d2b1e0365f2cf407d063a0c26940e1cf6c`）、源码包 16,431,842 B（SHA256 `fd10cf44797999b0cf458d80ee0a3327d7a3dfac7dfe4523c7320943a9b5f1c6`）、`update-manifest.json` 196 B（SHA256 `65b7a292368beebfa4f668ea03e186fbe80c350e1bc73a891b60e01bcc5ae565`） 与 `.sig` 128 B（SHA256 `180e507966a2313b587e28b669adb2f07a78be2a8a6b7efd38bba3ce1db17105`） 已 ed25519 签名上传校验；安装包仍无 Authenticode（风险接受）。

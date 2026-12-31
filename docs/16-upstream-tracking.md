@@ -912,8 +912,9 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 发布：v0.2.2（标签 `v0.2.2` → `aab8bba`，文档提交 `9fefd3e`）：`FreeHand_0.2.2_x64-setup.exe` 157,951,867 B（SHA256 `f09b3837a0976220e27418cfac46e655d355d717217a965c49eab82520068978`）、`freehand-rs-src-0.2.2.zip` 16,377,119 B（SHA256 `e59b47edfb310ab0f94d4906ecf3cff86ce7f195b682033dfaf11882fc4825f3`）、`update-manifest.json` 192 B + `.sig` 128 B 已 ed25519 签名上传；安装包/运行时无 Authenticode（风险接受）。
 - 说明：草稿中的“parity 0.2.2 待重录 / `A-M9-06` manual / 旧版本字面量夹具待收尾 / `ColorDepth::Ansi` 未构造”等中间态均已在 352–355 解决；R7 第七轮源码审查修复见 `docs/07` 356 起与 `docs/16` §7.53。
 
-### 7.53 2026-12-31：R7 第七轮源码审查全量修复（未发布；台账 356–357；差异 `docs/18` L-136/L-137/L-138）
+### 7.53 2026-12-31：R7 第七轮源码审查全量修复与 v0.2.2.1 发布（台账 356–358；差异 `docs/18` L-136/L-137/L-138）
 
 - 运行时：R7-01 会话锁统一平台路径并接线；R7-02 私有原子写；providers TLS 根证书/失败降级/OAuth 回调/超时上限登记；skills 有界读；transcript 编辑恢复单实现；failover 异步状态事务；虚拟尾注避免 transcript 克隆；审批门设备规则/casefold/状态读重试/extras 锁；启动/长会话优化。
 - 门禁/证据链：`A-M9-06` 结构化校验、`exec_cargo` 崩溃判定、阈值 119/85-34/78-41、`UPSTREAM.lock` lines 校验、guard 219/45 纳入模型数据文件、128 个 parity 元数据源字段更正、报告 provenance 恢复（hash `274dae68…`）。
 - 发布/CI/桌面/文档：release 正式模式拒绝无记录跳过（`-AllowSkipGate -Reason`）、perf fail-closed/15%+绝对余量 + 0.2.2 Windows 实测基线、CI 新增 tools/release-preflight 与依赖补齐、10 项桌面 IPC mock 测试（59/59）、文档/台账/parity README 回写；测试数 2,402/2,425（gates 23）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 结果集）；验收本机 101 auto-pass / 18 manual / 0 auto-fail（无交互桌面时约 94/25）。
+- 发布 v0.2.2.1（2026-12-31，台账 358）：标签  → ，Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2.1；安装包  158,007,888 B（SHA256 ）；源码包  16,431,842 B（SHA256 ）； 196 B +  128 B 已 ed25519 签名上传校验；安装包仍无 Authenticode。
