@@ -53,7 +53,13 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
     let mut body = Map::new();
     body.insert(
         "model".into(),
-        deployment(cfg_get(cfg, "model"), cfg_get(cfg, "accounts")),
+        // Responses renders the model with `str(model)` (`py_str`), so a missing/null model becomes `"None"`
+        // here, while Anthropic and Chat use upstream's `str(model or "")`. The difference is provider-specific
+        // and kept; the account-prefix rewrite itself is shared in [`crate::provider::deployment`].
+        Value::String(crate::provider::deployment(
+            &py_str(cfg_get(cfg, "model").unwrap_or(&Value::Null)),
+            cfg_get(cfg, "accounts"),
+        )),
     );
     body.insert(
         "instructions".into(),
@@ -200,24 +206,10 @@ fn strip_id(item: &Value) -> Value {
     Value::Object(rebuilt)
 }
 
-/// `deployment()` (`providers.deployment`): a gateway prefix with an account becomes
-/// `<prefix without its dash>/<model>@<account>`; everything else goes as it is.
-fn deployment(model: Option<&Value>, accounts: Option<&Value>) -> Value {
-    let name = py_str(model.unwrap_or(&Value::Null));
-    if let Some(accounts) = accounts.and_then(Value::as_object) {
-        for (prefix, account) in accounts {
-            if !py_truthy(&Value::String(prefix.clone())) || !py_truthy(account) {
-                continue;
-            }
-            if name.starts_with(prefix.as_str()) && name.len() > prefix.len() {
-                let stripped = prefix.trim_end_matches('-');
-                return Value::String(format!("{stripped}/{}@{}", &name[prefix.len()..], py_str(account)));
-            }
-        }
-    }
-    Value::String(name)
-}
-
+// `deployment()` lives in `crate::provider` (shared with Chat and Anthropic). Responses renders `model` with
+// `str(model)` (`py_str`) before the rewrite, so a missing/null model becomes the literal `"None"` here, while
+// Anthropic and Chat use upstream's `str(model or "")`; that provider-specific difference is preserved at the call
+// site so existing bodies stay byte-for-byte identical.
 fn is_object(v: &Value) -> bool {
     v.is_object()
 }

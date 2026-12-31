@@ -12,10 +12,12 @@ use clap::{CommandFactory, Parser, Subcommand};
 
 use freehand_core::PRODUCT_VERSION;
 
+use argv_scan::{first_message, version_requested};
 use auth::LoginArgs;
 
 #[cfg(feature = "control")]
 mod acp;
+mod argv_scan;
 mod auth;
 mod diagnostics;
 mod entry;
@@ -117,19 +119,6 @@ const LOGOUT_SERVICE_CHOICES: &str = "chatgpt,copilot,openai,anthropic,openroute
 #[allow(dead_code)]
 const CHECK_SERVICE_CHOICES: &str = "openai,anthropic,openrouter,aimlapi,gemini,deepseek,kimi,kimi-cn,qwen,qwen-cn,zai,zhipu,minimax,minimax-cn,xai,groq,mistral,bedrock,bedrock-openai,azure,azure-claude";
 
-/// `cli.first_message` `VALUE_OPTIONS`: the options whose next word is their value. `first_message` must step over that
-/// word, or `freehand --model m "fix it"` would take `m` for the session's opener.
-const VALUE_OPTIONS: &[&str] = &[
-    "-p",
-    "--print",
-    "--model",
-    "--effort",
-    "--provider",
-    "--api-base",
-    "--api-key-env",
-    "--harbor-root",
-];
-
 /// `argparse`'s "invalid choice" sentence (`cli.VALUE_OPTIONS` and every `choices=` declaration): the program and the
 /// argument name precede it, and the choices are listed the way Python 3.13 prints them (no quotes, `, ` between).
 fn invalid_choice(argument: &str, value: &str, choices: impl IntoIterator<Item = impl AsRef<str>>) -> String {
@@ -162,40 +151,6 @@ const ROOT_USAGE: &str = "usage: freehand [-h] [--version] [-p TASK] [--json] [-
 fn root_choice_error(message: &str) -> i32 {
     eprintln!("{ROOT_USAGE}");
     usage_error("freehand", message)
-}
-
-/// `--version`, `-h/--help` and every parse error travel through clap; the scan keeps `argparse`'s precedence for
-/// `--version` after an unknown option.
-fn version_requested(argv: &[OsString], commands: &[String]) -> bool {
-    let mut i = 0;
-    while i < argv.len() {
-        let owned = argv[i].to_string_lossy();
-        let arg: &str = &owned;
-        if arg == "--" || arg == "--help" || arg == "-h" {
-            return false;
-        }
-        if arg == "--version" {
-            return true;
-        }
-        if arg.starts_with('-') {
-            i += if VALUE_OPTIONS.contains(&arg) { 2 } else { 1 };
-            if arg == "--resume" && i < argv.len() {
-                let next = argv[i].to_string_lossy();
-                let next: &str = &next;
-                if !next.starts_with('-') && !commands.iter().any(|command| command == next) {
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        if commands.iter().any(|command| command == arg) {
-            return false;
-        }
-        // An opener was lifted by `first_message` before this scan; any later bare word is a value or a command
-        // argument, never another top-level flag upstream would act on.
-        return false;
-    }
-    false
 }
 
 /// The command line as `freehand --help` shows it.
@@ -690,32 +645,7 @@ pub fn is_subcommand(name: &str) -> bool {
 /// Global options may come before the subcommand (`--json sessions`), so the scan stops at the first word that is
 /// not an option; value-taking options are stepped over exactly as `first_message` steps over them. `--resume`'s
 /// optional session ID is skipped only when it cannot be a subcommand, the same way `first_message` treats it.
-pub fn is_task_invocation(args: &[String]) -> bool {
-    let mut i = 0;
-    while i < args.len() {
-        let arg = args[i].as_str();
-        if arg == "--" {
-            return true;
-        }
-        if arg.starts_with('-') {
-            // A help/version request is not a task (C7): `--json --help` must reach the core CLI instead of being
-            // stopped by a cooling-down routing pool. The next word of a value option is never reached here.
-            if matches!(arg, "--help" | "-h" | "--version" | "-V") {
-                return false;
-            }
-            i += if VALUE_OPTIONS.contains(&arg) { 2 } else { 1 };
-            if arg == "--resume" && i < args.len() {
-                let next = args[i].as_str();
-                if !next.starts_with('-') && !is_subcommand(next) {
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        return !is_subcommand(arg);
-    }
-    true
-}
+pub use argv_scan::is_task_invocation;
 
 /// Save an API key for `env_name` into `auth.json` without the interactive `login` prompt.
 ///
@@ -737,41 +667,6 @@ fn command_names() -> Vec<String> {
         .filter(|command| command.get_name() != "help")
         .map(|command| command.get_name().to_string())
         .collect()
-}
-
-/// `cli.first_message` `first_message`: a first word that is not a subcommand is the interactive session's first
-/// message, and is removed from argv (only that one word).
-fn first_message(argv: Vec<OsString>, commands: &[String]) -> (Vec<OsString>, Option<String>) {
-    let mut i = 0;
-    while i < argv.len() {
-        let arg = argv[i].to_string_lossy().into_owned();
-        if arg == "--" {
-            // `cli.first_message`: everything after `--` belongs to whatever command took the `--`; scan nothing.
-            return (argv, None);
-        }
-        if arg.starts_with('-') {
-            // `cli.first_message`: a value option's next word is its value, not a candidate message. Membership, not
-            // a prefix test: `--model=m` is not in the set upstream either.
-            i += if VALUE_OPTIONS.contains(&arg.as_str()) { 2 } else { 1 };
-            if arg == "--resume" && i < argv.len() {
-                let next = argv[i].to_string_lossy();
-                if !next.starts_with('-') && !commands.iter().any(|command| command == next.as_ref()) {
-                    // `--resume`'s optional session ID, but only when it cannot be a subcommand.
-                    i += 1;
-                }
-            }
-            continue;
-        }
-        if commands.iter().any(|command| command == &arg) {
-            // A subcommand takes the rest of argv; there is no opener to extract.
-            return (argv, None);
-        }
-        let message = arg;
-        let mut rest = argv;
-        rest.remove(i);
-        return (rest, Some(message));
-    }
-    (argv, None)
 }
 
 /// Python's `repr` for the strings that reach the `give the task once` message: single quotes unless the word

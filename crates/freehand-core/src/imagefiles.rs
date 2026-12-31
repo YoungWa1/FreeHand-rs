@@ -515,10 +515,77 @@ fn freeze_local(url: &str, workdir: &Path, home: &Path, limit: usize) -> Result<
     store(home, &data).map(Some)
 }
 
+/// Whether `freeze_local` could rewrite this URL: local paths, `file:` URLs and Windows drive paths are frozen;
+/// a URL with a real scheme (`https:`, `data:`, `freehand-image:`, …) is returned unchanged (`Ok(None)`).
+fn url_needs_freeze(url: &str) -> bool {
+    let lower = url.to_ascii_lowercase();
+    let drive = cfg!(windows) && is_windows_drive(url);
+    if !drive && !lower.starts_with("file:") {
+        if let Some(colon) = url.find(':') {
+            let scheme = &url[..colon];
+            if scheme.chars().next().is_some_and(|ch| ch.is_ascii_alphabetic())
+                && scheme
+                    .chars()
+                    .all(|ch| ch.is_ascii_alphanumeric() || matches!(ch, '+' | '-' | '.'))
+            {
+                return false;
+            }
+        }
+    }
+    true
+}
+
+/// Whether one content part would go through `replace_content`'s URL conversion at all.
+fn part_needs_freeze(part: &Value) -> bool {
+    let Some(map) = part.as_object() else {
+        return false;
+    };
+    if map.get("type").and_then(Value::as_str) == Some("tool_result") {
+        if let Some(Value::Array(content)) = map.get("content") {
+            return content.iter().any(part_needs_freeze);
+        }
+    }
+    block_url(map).is_some_and(|url| url_needs_freeze(&url))
+}
+
+/// Whether one transcript item holds an image reference the capture path could rewrite (read-only scan).
+fn item_needs_freeze(item: &Value) -> bool {
+    let Some(map) = item.as_object() else {
+        return false;
+    };
+    if map.get("role").and_then(Value::as_str) != Some("user") {
+        return false;
+    }
+    let Some(Value::Array(content)) = map.get("content") else {
+        return false;
+    };
+    content.iter().any(part_needs_freeze)
+}
+
 /// `imagefiles.capture`: freeze local file references in the transcript into session snapshots.
 pub fn capture_items(items: &[Value], provider: &str, workdir: &Path, home: &Path, limit: usize) -> Vec<Value> {
+    if !items.iter().any(item_needs_freeze) {
+        return items.to_vec();
+    }
     let mut freeze = |url: &str| -> Result<Option<String>, String> { freeze_local(url, workdir, home, limit) };
     replace_items(provider, items, &mut freeze)
+}
+
+/// Fast path of [`capture_items`] for callers that own the item list: returns `None` when a read-only scan finds no
+/// local image reference to freeze (the input is already final), so nothing is cloned. Otherwise returns the same
+/// result as [`capture_items`] when it differs from `items` (and `None` in the degenerate equal case).
+pub fn capture_items_if_needed(
+    items: &[Value],
+    provider: &str,
+    workdir: &Path,
+    home: &Path,
+    limit: usize,
+) -> Option<Vec<Value>> {
+    if !items.iter().any(item_needs_freeze) {
+        return None;
+    }
+    let captured = capture_items(items, provider, workdir, home, limit);
+    (captured != items).then_some(captured)
 }
 
 /// `imagefiles.capture(agent, pending)` (0.2.0): freeze one attachment the person just added, before it enters the
@@ -813,6 +880,46 @@ mod tests {
             .as_str()
             .unwrap()
             .contains("image not sent"));
+        let _ = fs::remove_dir_all(&home);
+    }
+
+    #[test]
+    fn capture_if_needed_skips_the_clone_without_local_refs_and_matches_capture_with_them() {
+        let home = std::env::temp_dir().join(format!("freehand-imagefiles-fast-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&home);
+        fs::create_dir_all(&home).unwrap();
+        let plain = vec![
+            json!({"role": "user", "content": [{"type": "input_text", "text": "hi"}]}),
+            json!({"role": "assistant", "content": [{"type": "output_text", "text": "ok"}]}),
+            json!({"role": "user", "content": [{"type": "input_image", "image_url": "https://example.com/a.png"}]}),
+            json!({"role": "user", "content": [{"type": "input_image", "image_url": format!("{PREFIX}{}", "0".repeat(64))}]}),
+        ];
+        let workdir = std::env::temp_dir();
+        assert!(
+            capture_items_if_needed(&plain, "openai-responses", &workdir, &home, MAX_BYTES).is_none(),
+            "no local reference means no clone"
+        );
+        assert_eq!(
+            capture_items(&plain, "openai-responses", &workdir, &home, MAX_BYTES),
+            plain
+        );
+
+        let shot = home.join("shot.png");
+        fs::write(&shot, valid_png()).unwrap();
+        let with_ref = vec![json!({
+            "role": "user",
+            "content": [{"type": "input_image", "image_url": shot.to_string_lossy()}],
+        })];
+        let captured = capture_items_if_needed(&with_ref, "openai-responses", &workdir, &home, MAX_BYTES)
+            .expect("a local reference takes the slow path");
+        assert_eq!(
+            captured,
+            capture_items(&with_ref, "openai-responses", &workdir, &home, MAX_BYTES)
+        );
+        assert!(captured[0]["content"][0]["image_url"]
+            .as_str()
+            .unwrap()
+            .starts_with(PREFIX));
         let _ = fs::remove_dir_all(&home);
     }
 }

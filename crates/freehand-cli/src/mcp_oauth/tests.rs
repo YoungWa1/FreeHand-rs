@@ -535,14 +535,28 @@ fn login_ignores_a_callback_with_the_wrong_state_and_waits_for_the_right_one() {
         let fields: BTreeMap<String, String> = pkce::parse_query(query).into_iter().collect();
         let state = fields.get("state").cloned().expect("a state parameter");
         // A stray local request (no state at all) and one with a wrong state are both answered 400 and ignored.
+        let read_answer = |stream: &mut TcpStream| -> String {
+            // Tolerate a reset after the server closed the connection: Windows loopback can turn the close into
+            // ECONNRESET after the answer bytes have already arrived.
+            let mut buf = Vec::new();
+            let mut chunk = [0u8; 1024];
+            loop {
+                match stream.read(&mut chunk) {
+                    Ok(0) => break,
+                    Ok(n) => buf.extend_from_slice(&chunk[..n]),
+                    Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => break,
+                    Err(error) => panic!("reading the callback answer failed: {error}"),
+                }
+            }
+            String::from_utf8_lossy(&buf).into_owned()
+        };
         for target in [
             "/callback?error=access_denied",
             "/callback?code=evil-code&state=not-the-state",
         ] {
             let mut stream = TcpStream::connect(SocketAddr::from((Ipv4Addr::LOCALHOST, port))).unwrap();
             write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
-            let mut answer = String::new();
-            stream.read_to_string(&mut answer).unwrap();
+            let answer = read_answer(&mut stream);
             assert!(answer.starts_with("HTTP/1.1 400 Bad Request"), "{target}: {answer}");
             assert!(!answer.contains("sign-in finished"), "{target}: {answer}");
         }
@@ -553,8 +567,7 @@ fn login_ignores_a_callback_with_the_wrong_state_and_waits_for_the_right_one() {
             "GET /callback?code=the-code&state={state} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"
         )
         .unwrap();
-        let mut answer = String::new();
-        stream.read_to_string(&mut answer).unwrap();
+        let answer = read_answer(&mut stream);
         assert!(answer.starts_with("HTTP/1.1 200 OK"), "{answer}");
         assert!(answer.contains("sign-in finished"), "{answer}");
     });

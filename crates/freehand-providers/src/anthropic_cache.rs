@@ -13,8 +13,8 @@
 //!
 //! **Wired (0.1.5.43, X audit B7):** `send.rs` calls [`cache_points`] on every Anthropic request, rewrites the wire
 //! `messages` with [`mark_cache_points`], and passes the points to `trace_request` (the trace keeps the unmarked
-//! body). The stream side still has its own `AnthropicRelayState` in `send.rs`; this module's [`Relay`] is the older
-//! duplicate kept for its tests — folding the two relays together is an open cleanup, not a behaviour gap.
+//! body). The streaming callback in `send.rs` drives [`Relay::relay_named`] one parsed event at a time; [`Relay`] is
+//! the single relay implementation (the older duplicate `AnthropicRelayState` in `send.rs` was folded into it).
 
 use freehand_core::event_kind::EventKind;
 use freehand_core::py::py_int;
@@ -206,7 +206,19 @@ impl Relay {
 
     /// Handle one parsed Messages event, returning what the display (and the cancel hook) should see.
     pub fn relay(&mut self, event: &Value) -> Vec<RelayEmit> {
-        let event_type = event.get("type").and_then(Value::as_str).unwrap_or("");
+        self.relay_named("", event)
+    }
+
+    /// [`Self::relay`] with the SSE `event:` name as the fallback when the payload carries no non-empty `type`.
+    ///
+    /// This is the one relay implementation: the fixture-driven [`Self::relay`] API passes an empty name, and the
+    /// streaming callback in `send.rs` passes the wire event name so an event without `type` still works. A missing
+    /// `text`/`thinking` in a delta renders as `""` (the streaming path's long-standing default).
+    pub fn relay_named(&mut self, name: &str, event: &Value) -> Vec<RelayEmit> {
+        let event_type = match event.get("type").and_then(Value::as_str) {
+            Some(kind) if !kind.is_empty() => kind,
+            _ => name,
+        };
         match EventKind::from_str(event_type) {
             Some(EventKind::ContentBlockStart) => {
                 let index = event.get("index").and_then(py_int).unwrap_or(0);
@@ -226,11 +238,11 @@ impl Relay {
                 match delta.get("type").and_then(Value::as_str).unwrap_or("") {
                     "text_delta" => vec![RelayEmit::Stream {
                         event: EventKind::ResponseOutputTextDelta.as_str(),
-                        data: json!({"delta": delta.get("text").cloned().unwrap_or(Value::Null)}),
+                        data: json!({"delta": delta.get("text").cloned().unwrap_or_else(|| json!(""))}),
                     }],
                     "thinking_delta" => vec![RelayEmit::Stream {
                         event: EventKind::ResponseReasoningSummaryTextDelta.as_str(),
-                        data: json!({"delta": delta.get("thinking").cloned().unwrap_or(Value::Null)}),
+                        data: json!({"delta": delta.get("thinking").cloned().unwrap_or_else(|| json!(""))}),
                     }],
                     // `input_json_delta`, `signature_delta`, `citations_delta`: the SDK accumulates them, the relay
                     // only checks for cancellation (L1365-1366).

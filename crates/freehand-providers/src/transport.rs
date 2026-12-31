@@ -423,6 +423,16 @@ impl StallStream {
     }
 
     fn note_reply_data(&mut self, chunk: &[u8]) {
+        // `observed` never holds a newline between calls: every complete line is drained below. A single
+        // unterminated line larger than the SSE frame limit can never be a keep-alive line (the decoder rejects
+        // that frame on its own); treat it as reply data, reset the stall deadline and drop the buffer so an
+        // endless no-newline chunk cannot grow it without bound. The cap is the SSE frame cap so the two
+        // limits stay one constant.
+        if self.observed.len() + chunk.len() > crate::sse::MAX_FRAME_BYTES {
+            self.observed.clear();
+            self.deadline.as_mut().reset(Instant::now() + self.limit);
+            return;
+        }
         self.observed.extend_from_slice(chunk);
         let Some(end) = self.observed.iter().rposition(|byte| *byte == b'\n') else {
             return;

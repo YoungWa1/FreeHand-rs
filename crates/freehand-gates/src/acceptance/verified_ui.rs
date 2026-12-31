@@ -4,7 +4,7 @@
 //! * `P0-SH-01/02/03`：`four_entry_smoke::entry_desktop_window_opens_and_the_backend_outlives_it`（真实 Electron 窗口
 //!   + 真实后端进程）；如果在没有交互式桌面/已有实例运行时按策略跳过，记 `manual` 并把跳过原因写出来；
 //! * `P0-PK-02/03/04`：`desktop/test/{updates,background-updates}.test.mjs`（真实执行更新验签、篡改拒绝、自动检查
-//!   与后台安装逻辑），要求 `desktop/dist` 存在且不旧于 `desktop/src`；
+//!   与后台安装逻辑），要求 `desktop/dist/build-manifest.json` 与 `desktop/src/**/*.ts` 的内容哈希一致；
 //! * `P0-FE-02`：`tools/web-tests` 的 dom/i18n/turn-fold/frontend-state 测试 + `turn_engine` 集成测试。
 //!
 //! 其余需要交互式桌面窗口、系统对话框、真实拖拽/粘贴、安装包安装卸载的条目明确记 `manual` 并写清所需环境；
@@ -12,7 +12,6 @@
 
 use super::*;
 use std::rc::Rc;
-use std::time::SystemTime;
 
 fn p0_manual(cid: &str, what: &str, environment: &str, script: &str) -> Outcome {
     let mut reason = format!("{cid} 需{what}；门禁无法在无头环境观察该行为。所需环境：{environment}。");
@@ -22,42 +21,75 @@ fn p0_manual(cid: &str, what: &str, environment: &str, script: &str) -> Outcome 
     manual(reason, "")
 }
 
-fn mtime_of(path: &Path) -> Option<SystemTime> {
-    std::fs::metadata(path).ok().and_then(|meta| meta.modified().ok())
-}
-
-/// `desktop/dist/*.js` 必须存在且不旧于对应的 `desktop/src/*.ts`（CI desktop job 先 `npm ci && npm run build`）。
-fn desktop_dist_ready(root: &Path) -> Result<(), String> {
-    let src = root.join("desktop/src");
-    let dist = root.join("desktop/dist");
-    let entries = std::fs::read_dir(&src).map_err(|error| format!("无法读取 desktop/src：{error}"))?;
-    let mut checked = 0usize;
-    for entry in entries.flatten() {
-        let path = entry.path();
-        if path.extension().and_then(|ext| ext.to_str()) != Some("ts") {
-            continue;
-        }
-        let stem = path.file_stem().and_then(|stem| stem.to_str()).unwrap_or("");
-        let js = dist.join(format!("{stem}.js"));
-        if !js.is_file() {
-            return Err(format!(
-                "desktop/dist/{stem}.js 缺失（需要先在 CI desktop job 执行 npm ci && npm run build）"
-            ));
-        }
-        let (Some(src_time), Some(js_time)) = (mtime_of(&path), mtime_of(&js)) else {
-            return Err(format!("无法读取 desktop/src/{stem}.ts 或 dist 的时间戳"));
-        };
-        if js_time < src_time {
-            return Err(format!(
-                "desktop/dist/{stem}.js 早于 desktop/src/{stem}.ts（dist 已过期，需要重新 npm run build）"
-            ));
-        }
-        checked += 1;
-    }
-    if checked == 0 {
+/// 按 `desktop/dist/build-manifest.json` 的源文件 sha256 判断 dist 是否由当前 `desktop/src/**/*.ts` 构建而来。
+fn desktop_dist_check(src: &Path, dist: &Path) -> Result<(), String> {
+    let mut files = Vec::new();
+    crate::util::walk(src, "ts", &mut files);
+    if files.is_empty() {
         return Err("desktop/src 下没有 .ts 源文件".to_string());
     }
+    let manifest_path = dist.join("build-manifest.json");
+    let manifest_text = std::fs::read_to_string(&manifest_path).map_err(|error| {
+        format!("无法读取 desktop/dist/build-manifest.json（{error}）；需要执行 npm run build --prefix desktop")
+    })?;
+    let manifest: Value = serde_json::from_str(&manifest_text)
+        .map_err(|error| format!("desktop/dist/build-manifest.json 不是合法 JSON：{error}"))?;
+    if manifest.get("schema").and_then(Value::as_u64) != Some(1) {
+        return Err(
+            "desktop/dist/build-manifest.json 的 schema 不是 1；需要重新执行 npm run build --prefix desktop"
+                .to_string(),
+        );
+    }
+    let sources = manifest
+        .get("sources")
+        .and_then(Value::as_object)
+        .ok_or_else(|| "desktop/dist/build-manifest.json 缺少 sources 对象".to_string())?;
+    let mut seen = std::collections::BTreeSet::new();
+    for path in files {
+        let relative = path
+            .strip_prefix(src)
+            .unwrap_or(&path)
+            .to_string_lossy()
+            .replace('\\', "/");
+        let key = format!("src/{relative}");
+        seen.insert(key.clone());
+        let bytes = std::fs::read(&path).map_err(|error| format!("无法读取 {key}：{error}"))?;
+        let actual = crate::util::sha256_hex(&bytes);
+        match sources.get(&key).and_then(Value::as_str) {
+            None => {
+                return Err(format!(
+                    "desktop/dist/build-manifest.json 未列出 {key}（新增源文件）；需要重新执行 npm run build --prefix desktop"
+                ))
+            }
+            Some(expected) if expected != actual => {
+                return Err(format!(
+                    "desktop/dist/build-manifest.json 中 {key} 的哈希与当前源码不一致（dist 已过期）；需要重新执行 npm run build --prefix desktop"
+                ))
+            }
+            Some(_) => {}
+        }
+        let js_rel = format!("{}.js", relative.strip_suffix(".ts").unwrap_or(&relative));
+        if !dist.join(&js_rel).is_file() {
+            return Err(format!(
+                "desktop/dist/{js_rel} 缺失（需要先在 CI desktop job 执行 npm ci && npm run build）"
+            ));
+        }
+    }
+    if let Some(stale) = sources.keys().find(|key| !seen.contains(key.as_str())) {
+        return Err(format!(
+            "desktop/dist/build-manifest.json 列出了已不存在的源文件 {stale}；需要重新执行 npm run build --prefix desktop"
+        ));
+    }
     Ok(())
+}
+
+/// `desktop/dist/*.js` 必须存在且与 `desktop/src/**/*.ts` 的内容哈希一致（CI desktop job 先 `npm ci && npm run build`）。
+fn desktop_dist_ready(root: &Path) -> Result<(), String> {
+    let src = root.join("desktop/src");
+    if !src.is_dir() {
+        return Err(format!("无法读取 desktop/src：{} 不存在", src.display()));
+    }
+    desktop_dist_check(&src, &root.join("desktop/dist"))
 }
 
 struct NodeFile {
@@ -324,4 +356,68 @@ fn desktop_node_check(root: &Path, repo: &Repo, cid: &str, summary: &str, files:
         return manual(format!("{cid} 的桌面更新测试未运行：{reason}"), "");
     }
     combine_runs(cid, summary, node_parts(repo, files))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    fn desktop_fixture(tag: &str) -> PathBuf {
+        let nanos = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|age| age.as_nanos())
+            .unwrap_or(0);
+        let root = std::env::temp_dir().join(format!("fh-desktop-dist-{tag}-{}-{nanos}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("desktop/src")).unwrap();
+        std::fs::create_dir_all(root.join("desktop/dist")).unwrap();
+        root
+    }
+
+    fn write_manifest(root: &Path, sources: &[(&str, &str)]) {
+        let map: serde_json::Map<String, Value> = sources
+            .iter()
+            .map(|(key, hash)| (key.to_string(), serde_json::json!(hash)))
+            .collect();
+        let manifest = serde_json::json!({"schema": 1, "sources": map});
+        std::fs::write(root.join("desktop/dist/build-manifest.json"), manifest.to_string()).unwrap();
+    }
+
+    #[test]
+    fn desktop_dist_manifest_detects_fresh_stale_unlisted_and_missing_outputs() {
+        let root = desktop_fixture("manifest");
+        let desktop = root.join("desktop");
+        let ts = b"export const x = 1;\n";
+        std::fs::write(desktop.join("src/updates.ts"), ts).unwrap();
+        std::fs::write(desktop.join("dist/updates.js"), b"exports.x = 1;\n").unwrap();
+        write_manifest(&root, &[("src/updates.ts", &crate::util::sha256_hex(ts))]);
+        assert!(desktop_dist_ready(&root).is_ok(), "fresh manifest must pass");
+
+        // Source edited without rebuilding: the stored sha256 no longer matches.
+        std::fs::write(desktop.join("src/updates.ts"), b"export const x = 2;\n").unwrap();
+        let stale = desktop_dist_ready(&root).unwrap_err();
+        assert!(stale.contains("哈希与当前源码不一致"), "{stale}");
+        std::fs::write(desktop.join("src/updates.ts"), ts).unwrap();
+
+        // New source file not listed in the manifest.
+        std::fs::write(desktop.join("src/new.ts"), b"export {};\n").unwrap();
+        std::fs::write(desktop.join("dist/new.js"), b"").unwrap();
+        let unlisted = desktop_dist_ready(&root).unwrap_err();
+        assert!(unlisted.contains("未列出 src/new.ts"), "{unlisted}");
+        std::fs::remove_file(desktop.join("src/new.ts")).unwrap();
+        std::fs::remove_file(desktop.join("dist/new.js")).unwrap();
+
+        // Compiled output missing.
+        std::fs::remove_file(desktop.join("dist/updates.js")).unwrap();
+        let missing = desktop_dist_ready(&root).unwrap_err();
+        assert!(missing.contains("dist/updates.js 缺失"), "{missing}");
+        std::fs::write(desktop.join("dist/updates.js"), b"exports.x = 1;\n").unwrap();
+
+        // Manifest missing altogether.
+        std::fs::remove_file(desktop.join("dist/build-manifest.json")).unwrap();
+        let no_manifest = desktop_dist_ready(&root).unwrap_err();
+        assert!(no_manifest.contains("build-manifest.json"), "{no_manifest}");
+        let _ = std::fs::remove_dir_all(&root);
+    }
 }

@@ -1,5 +1,9 @@
 use std::io::Read;
+use std::net::{TcpListener, TcpStream};
+use std::time::Duration;
 
+use super::callback::handle_connection;
+use super::helpers::{percent_decode, split_target};
 use super::read_request::read_request_with_timeout;
 use super::*;
 

@@ -5,7 +5,9 @@
 ## 0.2.2.5（2026-12-31，独立评审 P2/P3 批次）
 
 - 低危与治理项：`safepath` Windows 去掉 `FILE_SHARE_DELETE` 并处理 `FILE_ATTRIBUTE_READONLY` 删除/覆盖，Unix `open_write_at` 以 `O_NONBLOCK`+`fstat` 校验普通文件/nlink 并先删后建（防硬链接写穿与 FIFO 阻塞），`remove` 对缺失 root 幂等；hooks 临时文件 Unix 0600；`acquire_path` Windows 瞬时共享冲突在预算内重试；`secrets` 宽松 helper 文档警示；`--serve`/`--report`/`--doctor` 使用无副作用只读状态读取（`load_state_ro`）并在 JSON/输出暴露 `config_error`，`serve` 连接名额 CAS 预留；`setup` 配置写入失败时明确告知“密钥已保存、配置未写”；`html_preview` 服务时校验 grant TTL + 常量时间比较；SSE `hello.state` 与 `seq` 取自同一订阅锁内快照；gates `runner` 不再把 `# TODO` 算通过、Node 非零退出恒判失败；`perf-suite` 必带 `--baseline` 或显式 `--record-only`，bootstrap 记录不得作比较锚点，基线中消失的工作负载记为回归；行数豁免清单移除已回落到 1000 行内的 `workbench/mcp.rs`。
-- 版本与文档：`APP_VERSION`/`freehandProductVersion` = 0.2.2.5；README/docs/10 测试计数同步为树内实测（`#[test]` 2,475 不含 gates / 2,502 含 gates；桌面 65/65）。
+- 补充（重构/性能/治理）：拆分全部巨型文件（行数豁免清单由 28 项缩到仅 `freehand-cli/src/lib.rs` 1 项，所有拆分后的入口与新增子模块均 ≤1000 行）：turn/agent/send_client、send/ws/oauth/anthropic/chat、cli auth/diagnostics/headless/live + 统一 `argv_scan`、tui app/input/render、snapshots/export/get、control mod/session/turn、server routes_settings/routes_search/pty、session store、core copilot；providers `deployment()` 与 Anthropic relay 去重；恒真 helper 测试改 `#[ignore]`（`--include-ignored` 驱动）、`upstream_source_manifest` 改显式 ignore 与 `FREEHAND_UPSTREAM_0_1_5`；gates 增 `acceptance-baseline.json` 按 id 档位回归检查、`desktop_dist_ready` 改校验 `desktop/dist/build-manifest.json` 内容哈希（新增 `desktop/scripts/write-build-manifest.mjs`）；性能：compaction 回滚快照延迟 clone、图片冻结只读快路径、`usage_checkpoint` 流式 SHA-256 不克隆 transcript、流式路径不再同时驻留原始 body 与解析后事件（Responses/Chat/Anthropic 增量状态）、`StallStream.observed` 8 MiB 上限。
+
+- 版本与文档：`APP_VERSION`/`freehandProductVersion` = 0.2.2.5；README/docs/10 测试计数同步为树内实测（`#[test]` 2,483 不含 gates / 2,512 含 gates；桌面 65/65）。
 
 ## 0.2.2.4（2026-12-31，独立评审 P2 批次）
 

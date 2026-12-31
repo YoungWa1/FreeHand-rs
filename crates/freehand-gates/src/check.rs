@@ -127,7 +127,7 @@ const FILE_LENGTH_ALLOWLIST: &str = "crates/freehand-gates/file-length-allowlist
 /// SHA-256 of `crates/freehand-gates/file-length-allowlist.json` (line endings normalised to LF) as reviewed on
 /// 2026-12-30. Changing an exemption needs an independent review: update the allowlist and this pin together; the
 /// gate fails when the file differs (R4-09, docs/07 350).
-const FILE_LENGTH_ALLOWLIST_SHA256: &str = "e7b4483c6de3f63b551f24c0b8ddba7f58ddd261becf3a1d3205c8f87b7b8af4";
+const FILE_LENGTH_ALLOWLIST_SHA256: &str = "599d09cae9860692cad93173964a17bbb214a123c0f37b73f72f3018f8f74f8f";
 
 /// A file the gate counts: `crates/**/*.rs` minus the `tests/` directories and the `tests.rs` modules, which are
 /// fixtures rather than shipped code. `src/bin/` binaries stay in scope even when one of them is a test double
@@ -455,34 +455,34 @@ fn ratio_after(text: &str, marker: &str) -> Option<(usize, usize)> {
     None
 }
 
-/// The full-suite claim after *marker*: `<passed> passed / 0 failed / 0 ignored` and the `（<n> …结果集` count.
+/// Consume a leading decimal integer (commas allowed) followed by the literal *suffix*; yield the number and rest.
+fn leading_number<'a>(text: &'a str, suffix: &str) -> Option<(usize, &'a str)> {
+    if !text.starts_with(|ch: char| ch.is_ascii_digit()) {
+        return None;
+    }
+    let end = text
+        .char_indices()
+        .find(|(_, ch)| !(ch.is_ascii_digit() || *ch == ','))
+        .map(|(at, _)| at)
+        .unwrap_or(text.len());
+    let digits: String = text[..end].chars().filter(|ch| *ch != ',').collect();
+    let rest = text[end..].strip_prefix(suffix)?;
+    Some((digits.parse().ok()?, rest))
+}
+
+/// The full-suite claim after *marker*: `<passed> passed / <failed> failed / <ignored> ignored` and the
+/// `（<n> …结果集` count. Failed must be 0; ignored may be positive (a real full run can skip ignored helpers).
 fn full_test_claim(text: &str, marker: &str) -> Option<(usize, usize)> {
     let tail = text.get(text.find(marker)? + marker.len()..)?;
     let tail = tail.trim_start_matches([' ', '*', '`']);
-    let mut digits = String::new();
-    let mut rest = "";
-    for (at, ch) in tail.char_indices() {
-        if ch.is_ascii_digit() {
-            digits.push(ch);
-        } else if ch == ',' && !digits.is_empty() {
-            continue;
-        } else {
-            rest = tail.get(at..)?;
-            break;
-        }
-    }
-    if digits.is_empty() {
+    let (passed, rest) = leading_number(tail, " passed / ")?;
+    let (failed, rest) = leading_number(rest, " failed / ")?;
+    if failed != 0 {
         return None;
     }
-    let passed: usize = digits.parse().ok()?;
-    let rest = rest.strip_prefix(" passed / 0 failed / 0 ignored")?;
+    let (_ignored, rest) = leading_number(rest, " ignored")?;
     let rest = rest.trim_start_matches([' ', '*', '`', '（', '(']);
-    let results: String = rest
-        .chars()
-        .take_while(|ch| ch.is_ascii_digit() || *ch == ',')
-        .filter(|ch| *ch != ',')
-        .collect();
-    let results: usize = results.parse().ok()?;
+    let (results, _) = leading_number(rest, "")?;
     Some((passed, results))
 }
 
@@ -593,7 +593,7 @@ fn check_declared_counts(root: &Path) -> Vec<String> {
             }
         }
         None => problems.push(
-            "README.md does not state the current full-suite result (`全量 `cargo test --workspace --no-fail-fast` 实跑 **N passed / 0 failed / 0 ignored**（M 个测试结果集）`)".to_string(),
+            "README.md does not state the current full-suite result (`全量 `cargo test --workspace --no-fail-fast` 实跑 **N passed / 0 failed / I ignored**（M 个测试结果集）`)".to_string(),
         ),
     }
     problems
@@ -772,6 +772,19 @@ mod tests {
         write("CHANGELOG.md", &changelog_ok);
         let problems = check_declared_counts(&root);
         assert!(problems.is_empty(), "clean tree reported: {}", problems.join(" | "));
+        // A real full run may report ignored tests (re-exec helpers); only failures are rejected.
+        assert_eq!(
+            full_test_claim("实跑 **10 passed / 0 failed / 3 ignored**（4 个测试结果集）", "实跑 "),
+            Some((10, 4))
+        );
+        assert_eq!(
+            full_test_claim("实跑 **10 passed / 1 failed / 0 ignored**（4 个结果集）", "实跑 "),
+            None
+        );
+        assert_eq!(
+            full_test_claim("实跑 **10 passed / 0 failed**（4 个结果集）", "实跑 "),
+            None
+        );
 
         // Wrong gates numbers, a stale desktop ratio and a CHANGELOG that disagrees must all be reported.
         let readme_bad = [

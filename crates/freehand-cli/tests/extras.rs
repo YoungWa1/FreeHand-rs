@@ -423,14 +423,10 @@ fn mcp_call_reads_standard_input_when_the_arguments_are_a_dash() {
 /// [`mcp_call_uses_args_over_the_positional`]. Ignored in a normal run; the tests start it by re-executing this binary
 /// with `--exact fake_stdio_server --include-ignored --nocapture`.
 #[test]
+#[ignore = "re-exec helper: driven by the MCP tests with --exact --include-ignored"]
 fn fake_stdio_server() {
     use std::io::{BufRead, BufReader, Write};
 
-    // The helper is this binary re-executed with `--exact`; a plain `cargo test` run (no `--exact` on the command
-    // line) must not sit here waiting on the test harness's stdin, so it returns at once and counts as a pass.
-    if !std::env::args().any(|arg| arg == "--exact") {
-        return;
-    }
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     // The harness writes `test fake_stdio_server ... ` without a newline before the body runs; end that line so the
@@ -479,11 +475,9 @@ fn fake_stdio_server() {
 
 /// A persistent server that can exit abruptly; re-executed exactly like `fake_stdio_server`.
 #[test]
+#[ignore = "re-exec helper: driven by the MCP tests with --exact --include-ignored"]
 fn fake_crash_server() {
     use std::io::{BufRead, BufReader, Write};
-    if !std::env::args().any(|arg| arg == "--exact") {
-        return;
-    }
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     writeln!(out).unwrap();
@@ -537,6 +531,7 @@ fn fake_crash_server_argv() -> Vec<String> {
         exe.to_string_lossy().into_owned(),
         "--exact".to_string(),
         "fake_crash_server".to_string(),
+        "--include-ignored".to_string(),
         "--nocapture".to_string(),
         "--test-threads=1".to_string(),
     ]
@@ -573,6 +568,7 @@ fn fake_server_argv() -> Vec<String> {
         exe.to_string_lossy().into_owned(),
         "--exact".to_string(),
         "fake_stdio_server".to_string(),
+        "--include-ignored".to_string(),
         "--nocapture".to_string(),
         "--test-threads=1".to_string(),
     ]

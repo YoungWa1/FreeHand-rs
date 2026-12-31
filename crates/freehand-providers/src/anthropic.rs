@@ -120,7 +120,7 @@ pub fn request_body(items: &[Value], cfg: &Value, tools: &[Value]) -> Value {
     let mut body = Map::new();
     body.insert(
         "model".into(),
-        Value::String(deployment(model, cfg_get(cfg, "accounts"))),
+        Value::String(crate::provider::deployment_for(model, cfg_get(cfg, "accounts"))),
     );
     body.insert("max_tokens".into(), Value::from(max_tokens));
     body.insert("system".into(), system);
@@ -239,6 +239,170 @@ impl PartialEq<StreamInterrupted> for AnthropicStreamError {
     }
 }
 
+/// The incremental form of [`assemble_stream`]: feed each parsed event as it arrives, then finish once the
+/// stream ended.
+///
+/// The streaming send path (`send.rs`) drives this state machine while the HTTP body is still arriving, so no
+/// list of parsed events has to stay resident beside the reply being assembled.
+#[derive(Default)]
+pub struct StreamAssembler {
+    blocks: BTreeMap<u64, Block>,
+    usage: Map<String, Value>,
+    stop_reason: Option<String>,
+    input_transformations: Option<Value>,
+}
+
+impl StreamAssembler {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Feed one parsed event. `name` is the SSE `event:` name; the payload's own `type` wins (see [`assemble_stream`]).
+    /// An `error` event fails the call at once, whatever was assembled so far.
+    pub fn feed(&mut self, name: &str, data: &Value) -> Result<(), AnthropicStreamError> {
+        let kind = event_kind(data, name);
+        match EventKind::from_str(&kind) {
+            // The SDK raises `APIError` for this event, which upstream lets through as a retryable failure; the
+            // assembled blocks are discarded on purpose — half a reply is not a reply.
+            Some(EventKind::Error) => return Err(stream_failure(data).into()),
+            Some(EventKind::MessageStart) => {
+                let message = data.get("message");
+                if let Some(usage_in) = message
+                    .and_then(|message| message.get("usage"))
+                    .and_then(Value::as_object)
+                {
+                    merge_usage(&mut self.usage, usage_in);
+                }
+                if let Some(value) = message
+                    .and_then(|message| message.get("input_transformations"))
+                    .filter(|value| !value.is_null())
+                {
+                    self.input_transformations = Some(value.clone());
+                }
+                // A conforming stream leaves `stop_reason` null here; honour it if a gateway filled it in early.
+                if let Some(reason) = message
+                    .and_then(|message| message.get("stop_reason"))
+                    .filter(|v| py_truthy(v))
+                {
+                    self.stop_reason = Some(py_str(reason));
+                }
+            }
+            Some(EventKind::ContentBlockStart) => {
+                let index = block_index(data);
+                let mut block = data
+                    .get("content_block")
+                    .and_then(Value::as_object)
+                    .cloned()
+                    .unwrap_or_default();
+                let block_kind = block.get("type").and_then(Value::as_str).unwrap_or("").to_string();
+                // `content_block_start` for a tool already carries `input: {}`; the fragments replace it on stop.
+                if block_kind == "tool_use" {
+                    block.entry("input").or_insert_with(|| json!({}));
+                }
+                self.blocks.insert(
+                    index,
+                    Block {
+                        kind: block_kind,
+                        block,
+                        fragments: String::new(),
+                    },
+                );
+            }
+            Some(EventKind::ContentBlockDelta) => {
+                let index = block_index(data);
+                let Some(block) = self.blocks.get_mut(&index) else {
+                    return Ok(());
+                };
+                let delta = data.get("delta");
+                match delta
+                    .and_then(|delta| delta.get("type"))
+                    .and_then(Value::as_str)
+                    .unwrap_or("")
+                {
+                    "text_delta" => block.append("text", delta.and_then(|delta| delta.get("text"))),
+                    "thinking_delta" => block.append("thinking", delta.and_then(|delta| delta.get("thinking"))),
+                    "signature_delta" => block.replace("signature", delta.and_then(|delta| delta.get("signature"))),
+                    "input_json_delta" => {
+                        if let Some(piece) = delta
+                            .and_then(|delta| delta.get("partial_json"))
+                            .and_then(Value::as_str)
+                        {
+                            block.fragments.push_str(piece);
+                        }
+                    }
+                    // `citations_delta` and anything newer: the SDK keeps them; nothing to assemble here.
+                    _ => {}
+                }
+            }
+            Some(EventKind::ContentBlockStop) => {
+                let index = block_index(data);
+                let Some(block) = self.blocks.get_mut(&index) else {
+                    return Ok(());
+                };
+                if block.kind != "tool_use" {
+                    return Ok(());
+                }
+                let fragments = block.fragments.trim();
+                if fragments.is_empty() {
+                    return Ok(());
+                }
+                // `json.loads` of the concatenated fragments, the step `get_final_message` did.
+                let parsed: Value =
+                    serde_json::from_str(fragments).map_err(|_| StreamInterrupted(INCOMPLETE_TOOL_INPUT.into()))?;
+                block.block.insert("input".into(), parsed);
+            }
+            Some(EventKind::MessageDelta) => {
+                if let Some(reason) = data
+                    .get("delta")
+                    .and_then(|delta| delta.get("stop_reason"))
+                    .filter(|v| py_truthy(v))
+                {
+                    self.stop_reason = Some(py_str(reason));
+                }
+                if let Some(usage_in) = data.get("usage").and_then(Value::as_object) {
+                    merge_usage(&mut self.usage, usage_in);
+                }
+                // The SDK only replaces `message_start`'s value when `message_delta` carries a non-null array
+                // (a server-side model fallback). An absent or null field preserves the initial value.
+                if let Some(value) = data.get("input_transformations").filter(|value| !value.is_null()) {
+                    self.input_transformations = Some(value.clone());
+                }
+            }
+            // The end-of-stream marker. It is not part of the completeness test: upstream decides on `stop_reason`
+            // alone (`providers.Chat.normalize_parts.part`), and the SDK's snapshot is complete before this event arrives.
+            Some(EventKind::MessageStop) => {}
+            // `ping` and anything newer: the relay passes them by too (`providers.Chat.normalize_parts.part`).
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Finish assembly once the stream ended: a reply without a stop reason is an interruption.
+    pub fn finish(self) -> Result<Reply, AnthropicStreamError> {
+        let Some(stop_reason) = self.stop_reason else {
+            return Err(StreamInterrupted(NO_STOP_REASON.into()).into());
+        };
+
+        let content: Vec<Value> = self
+            .blocks
+            .into_values()
+            .map(|block| clean_block(block.block))
+            .collect();
+        let items = if content.is_empty() {
+            Vec::new()
+        } else {
+            vec![json!({"role": "assistant", "content": content})]
+        };
+
+        Ok(Reply {
+            items,
+            usage: usage_value(&self.usage),
+            stop_reason: Some(stop_reason),
+            input_transformations: self.input_transformations,
+        })
+    }
+}
+
 /// Assemble a Messages stream from its events. `event` is the SSE `event:` name, `data` its JSON payload.
 ///
 /// This is the work the SDK did behind `for event in stream: relay(...)` followed by
@@ -266,126 +430,11 @@ impl PartialEq<StreamInterrupted> for AnthropicStreamError {
 /// still assembled a message with a stop reason, and upstream accepts it
 /// (see `stop_reason_without_message_stop_is_still_complete` in the tests).
 pub fn assemble_stream<'a>(events: impl Iterator<Item = (&'a str, Value)>) -> Result<Reply, AnthropicStreamError> {
-    let mut blocks: BTreeMap<u64, Block> = BTreeMap::new();
-    let mut usage: Map<String, Value> = Map::new();
-    let mut stop_reason: Option<String> = None;
-    let mut input_transformations: Option<Value> = None;
-
+    let mut assembler = StreamAssembler::new();
     for (name, data) in events {
-        let kind = event_kind(&data, name);
-        match EventKind::from_str(&kind) {
-            // The SDK raises `APIError` for this event, which upstream lets through as a retryable failure; the
-            // assembled blocks are discarded on purpose — half a reply is not a reply.
-            Some(EventKind::Error) => return Err(stream_failure(&data).into()),
-            Some(EventKind::MessageStart) => {
-                let message = data.get("message").cloned().unwrap_or(Value::Null);
-                if let Some(usage_in) = message.get("usage").and_then(Value::as_object) {
-                    merge_usage(&mut usage, usage_in);
-                }
-                if let Some(value) = message.get("input_transformations").filter(|value| !value.is_null()) {
-                    input_transformations = Some(value.clone());
-                }
-                // A conforming stream leaves `stop_reason` null here; honour it if a gateway filled it in early.
-                if let Some(reason) = message.get("stop_reason").filter(|v| py_truthy(v)) {
-                    stop_reason = Some(py_str(reason));
-                }
-            }
-            Some(EventKind::ContentBlockStart) => {
-                let index = block_index(&data);
-                let mut block = data
-                    .get("content_block")
-                    .and_then(Value::as_object)
-                    .cloned()
-                    .unwrap_or_default();
-                let block_kind = block.get("type").and_then(Value::as_str).unwrap_or("").to_string();
-                // `content_block_start` for a tool already carries `input: {}`; the fragments replace it on stop.
-                if block_kind == "tool_use" {
-                    block.entry("input").or_insert_with(|| json!({}));
-                }
-                blocks.insert(
-                    index,
-                    Block {
-                        kind: block_kind,
-                        block,
-                        fragments: String::new(),
-                    },
-                );
-            }
-            Some(EventKind::ContentBlockDelta) => {
-                let index = block_index(&data);
-                let Some(block) = blocks.get_mut(&index) else {
-                    continue;
-                };
-                let delta = data.get("delta").cloned().unwrap_or(Value::Null);
-                match delta.get("type").and_then(Value::as_str).unwrap_or("") {
-                    "text_delta" => block.append("text", delta.get("text")),
-                    "thinking_delta" => block.append("thinking", delta.get("thinking")),
-                    "signature_delta" => block.replace("signature", delta.get("signature")),
-                    "input_json_delta" => {
-                        if let Some(piece) = delta.get("partial_json").and_then(Value::as_str) {
-                            block.fragments.push_str(piece);
-                        }
-                    }
-                    // `citations_delta` and anything newer: the SDK keeps them; nothing to assemble here.
-                    _ => {}
-                }
-            }
-            Some(EventKind::ContentBlockStop) => {
-                let index = block_index(&data);
-                let Some(block) = blocks.get_mut(&index) else {
-                    continue;
-                };
-                if block.kind != "tool_use" {
-                    continue;
-                }
-                let fragments = block.fragments.trim();
-                if fragments.is_empty() {
-                    continue;
-                }
-                // `json.loads` of the concatenated fragments, the step `get_final_message` did.
-                let parsed: Value =
-                    serde_json::from_str(fragments).map_err(|_| StreamInterrupted(INCOMPLETE_TOOL_INPUT.into()))?;
-                block.block.insert("input".into(), parsed);
-            }
-            Some(EventKind::MessageDelta) => {
-                let delta = data.get("delta").cloned().unwrap_or(Value::Null);
-                if let Some(reason) = delta.get("stop_reason").filter(|v| py_truthy(v)) {
-                    stop_reason = Some(py_str(reason));
-                }
-                if let Some(usage_in) = data.get("usage").and_then(Value::as_object) {
-                    merge_usage(&mut usage, usage_in);
-                }
-                // The SDK only replaces `message_start`'s value when `message_delta` carries a non-null array
-                // (a server-side model fallback). An absent or null field preserves the initial value.
-                if let Some(value) = data.get("input_transformations").filter(|value| !value.is_null()) {
-                    input_transformations = Some(value.clone());
-                }
-            }
-            // The end-of-stream marker. It is not part of the completeness test: upstream decides on `stop_reason`
-            // alone (`providers.Chat.normalize_parts.part`), and the SDK's snapshot is complete before this event arrives.
-            Some(EventKind::MessageStop) => {}
-            // `ping` and anything newer: the relay passes them by too (`providers.Chat.normalize_parts.part`).
-            _ => {}
-        }
+        assembler.feed(name, &data)?;
     }
-
-    let Some(stop_reason) = stop_reason else {
-        return Err(StreamInterrupted(NO_STOP_REASON.into()).into());
-    };
-
-    let content: Vec<Value> = blocks.into_values().map(|block| clean_block(block.block)).collect();
-    let items = if content.is_empty() {
-        Vec::new()
-    } else {
-        vec![json!({"role": "assistant", "content": content})]
-    };
-
-    Ok(Reply {
-        items,
-        usage: usage_value(&usage),
-        stop_reason: Some(stop_reason),
-        input_transformations,
-    })
+    assembler.finish()
 }
 
 /// One open `content_block`, as the SDK's snapshot holds it (`accumulate_event`).
@@ -828,34 +877,6 @@ pub(crate) fn materialize_images(items: &[Value], workdir: &str) -> Vec<Value> {
         .collect()
 }
 
-/// `Path(raw).expanduser()` for the two forms that name the person's home (`~` and `~/…`).
-///
-/// Same rule as the workbench's `expand_user`: a leading `~` is the *person's* home, not `$FREEHAND_HOME`; a
-/// `~otheruser` form is left as it is (upstream resolves it through the platform user database, which has no portable
-/// Rust equivalent — and the path then simply fails the `is_file` test with the raw path in the message).
-#[cfg(test)]
-#[cfg(test)]
-fn expand_user(raw: &str) -> String {
-    if raw == "~" {
-        let home = std::env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
-        if let Some(home) = home {
-            return home.to_string_lossy().into_owned();
-        }
-    }
-    if raw.starts_with("~/") || raw.starts_with("~\\") {
-        let home = std::env::var_os("HOME")
-            .filter(|value| !value.is_empty())
-            .or_else(|| std::env::var_os("USERPROFILE").filter(|value| !value.is_empty()));
-        if let Some(home) = home {
-            let rest = raw.strip_prefix('~').unwrap_or(raw).trim_start_matches(['/', '\\']);
-            return Path::new(&home).join(rest).to_string_lossy().into_owned();
-        }
-    }
-    raw.to_string()
-}
-
 /// Standard base64 with padding, what `base64.b64encode(...).decode("ascii")` produces.
 fn base64_encode(data: &[u8]) -> String {
     freehand_core::encoding::base64_encode(data)
@@ -926,28 +947,6 @@ fn takes_system(model: Option<&Value>) -> bool {
     }
 }
 
-/// `deployment` (`providers.deployment`): a gateway prefix with an account becomes
-/// `<prefix without its dash>/<model>@<account>`, first match in dict order.
-pub(crate) fn deployment(model: Option<&Value>, accounts: Option<&Value>) -> String {
-    let name = str_or_empty(model);
-    if let Some(accounts) = accounts.and_then(Value::as_object) {
-        for (prefix, account) in accounts {
-            if !py_truthy(&Value::String(prefix.clone())) || !py_truthy(account) {
-                continue;
-            }
-            if name.starts_with(prefix.as_str()) && name.len() > prefix.len() {
-                return format!(
-                    "{}/{}@{}",
-                    prefix.trim_end_matches('-'),
-                    &name[prefix.len()..],
-                    py_str(account)
-                );
-            }
-        }
-    }
-    name
-}
-
 fn cfg_get<'a>(cfg: &'a Value, key: &str) -> Option<&'a Value> {
     cfg.as_object()?.get(key)
 }
@@ -979,91 +978,4 @@ fn to_int(v: Option<&Value>) -> i64 {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    /// R-12: the provider-side `image_mime` is the same sniff as `freehand-core::tokens` and the workbench copy.
-    #[test]
-    fn image_mime_sniffs_the_four_supported_formats() {
-        assert_eq!(image_mime(b"\x89PNG\r\n\x1a\nxxxx"), "image/png");
-        assert_eq!(image_mime(b"\xff\xd8\xff\xe0"), "image/jpeg");
-        assert_eq!(image_mime(b"GIF87a...."), "image/gif");
-        assert_eq!(image_mime(b"GIF89a...."), "image/gif");
-        assert_eq!(image_mime(b"RIFF\0\0\0\0WEBPVP8 "), "image/webp");
-        // Not a supported image: an HTML page, a short GIF prefix, a RIFF of another kind, empty bytes.
-        assert_eq!(image_mime(b"<!DOCTYPE html>"), "");
-        assert_eq!(image_mime(b"GIF88a"), "");
-        assert_eq!(image_mime(b"RIFF\0\0\0\0WAVE"), "");
-        assert_eq!(image_mime(b""), "");
-    }
-
-    #[test]
-    fn valid_image_source_is_the_upstream_schema_check() {
-        for good in [
-            json!({"type": "url", "url": "https://example.com/a.png"}),
-            json!({"type": "base64", "media_type": "image/png", "data": "AAAA"}),
-            json!({"type": "base64", "media_type": "image/jpeg", "data": "AAAA"}),
-            json!({"type": "base64", "media_type": "image/gif", "data": "AAAA"}),
-            json!({"type": "base64", "media_type": "image/webp", "data": "AAAA"}),
-        ] {
-            assert!(valid_image_source(&good), "{good}");
-        }
-        for bad in [
-            json!(null),
-            json!("url"),
-            json!({"type": "url"}),
-            json!({"type": "url", "url": ""}),
-            json!({"type": "url", "url": 3}),
-            json!({"type": "base64", "media_type": "text/plain", "data": "AAAA"}),
-            json!({"type": "base64", "media_type": "image/png", "data": ""}),
-            json!({"type": "base64", "media_type": "image/png"}),
-            json!({"type": "file", "url": "https://example.com/a.png"}),
-        ] {
-            assert!(!valid_image_source(&bad), "{bad}");
-        }
-    }
-
-    #[test]
-    fn base64_matches_pythons_b64encode() {
-        // Printed by CPython's `base64.b64encode(...).decode("ascii")` for these payloads.
-        assert_eq!(base64_encode(b""), "");
-        assert_eq!(base64_encode(b"f"), "Zg==");
-        assert_eq!(base64_encode(b"fo"), "Zm8=");
-        assert_eq!(base64_encode(b"foo"), "Zm9v");
-        assert_eq!(base64_encode(b"foob"), "Zm9vYg==");
-        assert_eq!(base64_encode(b"fooba"), "Zm9vYmE=");
-        assert_eq!(base64_encode(b"foobar"), "Zm9vYmFy");
-        assert_eq!(base64_encode(b"\x89PNG\r\n\x1a\n\x00\x01\x02\xff"), "iVBORw0KGgoAAQL/");
-    }
-
-    #[test]
-    fn expand_user_only_touches_the_home_forms() {
-        let home = std::env::var_os("HOME")
-            .or_else(|| std::env::var_os("USERPROFILE"))
-            .map(|value| value.to_string_lossy().into_owned());
-        if let Some(home) = home {
-            let expected = std::path::Path::new(&home)
-                .join("x/y.png")
-                .to_string_lossy()
-                .into_owned();
-            assert_eq!(expand_user("~/x/y.png"), expected);
-            assert_eq!(expand_user("~"), home);
-        }
-        // A `~user` form and a mid-path `~` are left as they are (documented deviation for the user database).
-        assert_eq!(expand_user("~other/x"), "~other/x");
-        assert_eq!(expand_user("a/~/b"), "a/~/b");
-    }
-    #[test]
-    fn consecutive_tool_result_messages_are_joined() {
-        let messages = vec![
-            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "a", "content": "1"}]}),
-            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "b", "content": "2"}]}),
-            json!({"role": "assistant", "content": [{"type": "text", "text": "x"}]}),
-            json!({"role": "user", "content": [{"type": "tool_result", "tool_use_id": "c", "content": "3"}]}),
-        ];
-        let joined = joined_results(messages);
-        assert_eq!(joined.len(), 3, "the two consecutive result messages became one");
-        assert_eq!(joined[0]["content"].as_array().unwrap().len(), 2);
-        assert_eq!(joined[2]["content"].as_array().unwrap().len(), 1);
-    }
-}
+mod tests;

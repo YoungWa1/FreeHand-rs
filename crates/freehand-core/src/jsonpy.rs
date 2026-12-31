@@ -17,6 +17,8 @@
 //! matter most — Python's `repr(float)` and Python's `\uXXXX` escaping — are orthogonal to serde's writer and much
 //! easier to get right (and to test) as plain functions.
 
+use std::fmt::Write as _;
+
 use serde_json::Value;
 
 /// `json.dumps(value, ensure_ascii=False)`.
@@ -36,25 +38,33 @@ pub fn dumps_sorted(value: &Value, sort_keys: bool, ascii_only: bool) -> String 
     out
 }
 
-fn write_value(out: &mut String, value: &Value, sort_keys: bool, ascii_only: bool) {
+fn write_value<W: std::fmt::Write>(out: &mut W, value: &Value, sort_keys: bool, ascii_only: bool) {
     match value {
-        Value::Null => out.push_str("null"),
-        Value::Bool(true) => out.push_str("true"),
-        Value::Bool(false) => out.push_str("false"),
-        Value::Number(number) => out.push_str(&py_number(number)),
+        Value::Null => {
+            let _ = out.write_str("null");
+        }
+        Value::Bool(true) => {
+            let _ = out.write_str("true");
+        }
+        Value::Bool(false) => {
+            let _ = out.write_str("false");
+        }
+        Value::Number(number) => {
+            let _ = out.write_str(&py_number(number));
+        }
         Value::String(text) => write_string(out, text, ascii_only),
         Value::Array(items) => {
-            out.push('[');
+            let _ = out.write_char('[');
             for (i, item) in items.iter().enumerate() {
                 if i > 0 {
-                    out.push_str(", ");
+                    let _ = out.write_str(", ");
                 }
                 write_value(out, item, sort_keys, ascii_only);
             }
-            out.push(']');
+            let _ = out.write_char(']');
         }
         Value::Object(map) => {
-            out.push('{');
+            let _ = out.write_char('{');
             if sort_keys {
                 // Python compares `str` by code point; UTF-8 byte order is the same order, so `sort` on the `&str`
                 // is exactly `sorted(d)`.
@@ -62,24 +72,24 @@ fn write_value(out: &mut String, value: &Value, sort_keys: bool, ascii_only: boo
                 keys.sort();
                 for (i, key) in keys.into_iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        let _ = out.write_str(", ");
                     }
                     write_string(out, key, ascii_only);
-                    out.push_str(": ");
+                    let _ = out.write_str(": ");
                     write_value(out, &map[key], sort_keys, ascii_only);
                 }
             } else {
                 // `preserve_order` keeps the insertion order Python's dicts have.
                 for (i, (key, item)) in map.iter().enumerate() {
                     if i > 0 {
-                        out.push_str(", ");
+                        let _ = out.write_str(", ");
                     }
                     write_string(out, key, ascii_only);
-                    out.push_str(": ");
+                    let _ = out.write_str(": ");
                     write_value(out, item, sort_keys, ascii_only);
                 }
             }
-            out.push('}');
+            let _ = out.write_char('}');
         }
     }
 }
@@ -134,40 +144,40 @@ pub fn py_float_repr(float: f64) -> String {
 
     let mut out = String::new();
     if negative {
-        out.push('-');
+        let _ = out.write_char('-');
     }
 
     if decpt <= -4 || decpt > 16 {
-        out.push_str(&digits[..1]);
+        let _ = out.write_str(&digits[..1]);
         if digits.len() > 1 {
-            out.push('.');
-            out.push_str(&digits[1..]);
+            let _ = out.write_char('.');
+            let _ = out.write_str(&digits[1..]);
         }
-        out.push('e');
-        out.push(if exponent < 0 { '-' } else { '+' });
+        let _ = out.write_char('e');
+        let _ = out.write_char(if exponent < 0 { '-' } else { '+' });
         let magnitude = exponent.unsigned_abs();
         if magnitude < 10 {
-            out.push('0');
+            let _ = out.write_char('0');
         }
-        out.push_str(&magnitude.to_string());
+        let _ = out.write_str(&magnitude.to_string());
     } else if decpt <= 0 {
-        out.push_str("0.");
+        let _ = out.write_str("0.");
         for _ in 0..(-decpt) {
-            out.push('0');
+            let _ = out.write_char('0');
         }
-        out.push_str(&digits);
+        let _ = out.write_str(&digits);
     } else {
         let decpt = decpt as usize;
         if decpt < digits.len() {
-            out.push_str(&digits[..decpt]);
-            out.push('.');
-            out.push_str(&digits[decpt..]);
+            let _ = out.write_str(&digits[..decpt]);
+            let _ = out.write_char('.');
+            let _ = out.write_str(&digits[decpt..]);
         } else {
-            out.push_str(&digits);
+            let _ = out.write_str(&digits);
             for _ in 0..(decpt - digits.len()) {
-                out.push('0');
+                let _ = out.write_char('0');
             }
-            out.push_str(".0");
+            let _ = out.write_str(".0");
         }
     }
     out
@@ -178,33 +188,86 @@ pub fn py_float_repr(float: f64) -> String {
 /// `"` `\` and the five short escapes are used first; every remaining code point below `0x20` becomes `\u00XX`
 /// (lower-case hex). With `ensure_ascii=True` anything above `0x7e` becomes `\uXXXX`, using a UTF-16 surrogate pair
 /// above the BMP — `😀` is `"\ud83d\ude00"`, not `"\U0001f600"`.
-fn write_string(out: &mut String, text: &str, ascii_only: bool) {
-    out.push('"');
+fn write_string<W: std::fmt::Write>(out: &mut W, text: &str, ascii_only: bool) {
+    let _ = out.write_char('"');
     for ch in text.chars() {
         match ch {
-            '"' => out.push_str("\\\""),
-            '\\' => out.push_str("\\\\"),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{08}' => out.push_str("\\b"),
-            '\u{0c}' => out.push_str("\\f"),
-            ch if (ch as u32) < 0x20 => out.push_str(&format!("\\u{:04x}", ch as u32)),
+            '"' => {
+                let _ = out.write_str("\\\"");
+            }
+            '\\' => {
+                let _ = out.write_str("\\\\");
+            }
+            '\n' => {
+                let _ = out.write_str("\\n");
+            }
+            '\r' => {
+                let _ = out.write_str("\\r");
+            }
+            '\t' => {
+                let _ = out.write_str("\\t");
+            }
+            '\u{08}' => {
+                let _ = out.write_str("\\b");
+            }
+            '\u{0c}' => {
+                let _ = out.write_str("\\f");
+            }
+            ch if (ch as u32) < 0x20 => {
+                let _ = out.write_str(&format!("\\u{:04x}", ch as u32));
+            }
             ch if ascii_only && (ch as u32) > 0x7e => {
                 let code = ch as u32;
                 if code <= 0xFFFF {
-                    out.push_str(&format!("\\u{:04x}", code));
+                    let _ = out.write_str(&format!("\\u{:04x}", code));
                 } else {
                     let offset = code - 0x1_0000;
                     let high = 0xD800 + (offset >> 10);
                     let low = 0xDC00 + (offset & 0x3FF);
-                    out.push_str(&format!("\\u{:04x}\\u{:04x}", high, low));
+                    let _ = out.write_str(&format!("\\u{:04x}\\u{:04x}", high, low));
                 }
             }
-            ch => out.push(ch),
+            ch => {
+                let _ = out.write_char(ch);
+            }
         }
     }
-    out.push('"');
+    let _ = out.write_char('"');
+}
+
+/// Stream `json.dumps(items, sort_keys=True, ensure_ascii=False)` into any `fmt::Write` sink.
+///
+/// Byte-for-byte the same spelling as `py_json_dumps_sorted(&Value::Array(items.to_vec()))`, without cloning the
+/// item list or allocating the whole JSON string.
+pub fn dumps_sorted_items_into<W: std::fmt::Write>(out: &mut W, items: &[Value]) {
+    let _ = out.write_char('[');
+    for (i, item) in items.iter().enumerate() {
+        if i > 0 {
+            let _ = out.write_str(", ");
+        }
+        write_value(out, item, true, false);
+    }
+    let _ = out.write_char(']');
+}
+
+/// SHA-256 hex digest of `json.dumps(items, sort_keys=True, ensure_ascii=False)`.
+///
+/// Identical to `sha256_hex(&py_json_dumps_sorted(&Value::Array(items.to_vec())))`, streamed into the hasher so the
+/// hot transcript-checkpoint path clones neither the items nor their serialized form.
+pub fn sha256_sorted_items(items: &[Value]) -> String {
+    use sha2::Digest as _;
+
+    struct Sink(sha2::Sha256);
+    impl std::fmt::Write for Sink {
+        fn write_str(&mut self, text: &str) -> std::fmt::Result {
+            self.0.update(text.as_bytes());
+            Ok(())
+        }
+    }
+
+    let mut sink = Sink(sha2::Sha256::new());
+    dumps_sorted_items_into(&mut sink, items);
+    sink.0.finalize().iter().map(|byte| format!("{byte:02x}")).collect()
 }
 
 /// `json.dumps(value, indent=1, ensure_ascii=True)` plus a newline: Python's indented encoder.
@@ -406,5 +469,18 @@ mod tests {
             dumps_indent_ascii(&v),
             "{\n \"a\": [\n  1,\n  {\n   \"\\u4e2d\": \"\\u6587\"\n  }\n ],\n \"b\": {}\n}\n"
         );
+    }
+
+    #[test]
+    fn streamed_sorted_sha256_matches_the_string_fingerprint() {
+        let items = vec![
+            json!({"b": 1, "a": [true, null, "中"]}),
+            json!({"z": 2.5, "y": -0.0, "x": {"k": "v"}}),
+            json!("plain"),
+        ];
+        let rendered = dumps_sorted(&Value::Array(items.clone()), true, false);
+        let expected = crate::hash::sha256_hex(rendered.as_bytes());
+        assert_eq!(sha256_sorted_items(&items), expected);
+        assert_eq!(sha256_sorted_items(&[]), crate::hash::sha256_hex(b"[]"));
     }
 }

@@ -557,26 +557,32 @@ fn check_console_windows(root: &Path, problems: &mut Vec<String>) {
 // 11. the server must not keep a second builder for new-session configs (ledger #188)
 
 fn check_new_config_delegation(root: &Path, problems: &mut Vec<String>) {
-    let path = root.join("crates/freehand-control/src/control/mod.rs");
-    if !path.exists() {
+    // 0.2.2.5: the controller module was split into `control/*.rs`; the delegation rule still applies to whichever
+    // file defines `pub fn new_config` (typically `control/mod.rs` or `control/settings.rs`).
+    let dir = root.join("crates/freehand-control/src/control");
+    let mut files = vec![dir.join("mod.rs"), dir.join("settings.rs")];
+    files.retain(|path| path.exists());
+    if files.is_empty() {
         return;
     }
-    let text = read_text(&path);
-    let Some(start) = text.find("pub fn new_config(") else {
-        problems.push(
-            "[new-config] freehand-server/src/control/mod.rs has no `pub fn new_config`; it moved or was renamed"
-                .to_string(),
-        );
+    for path in &files {
+        let text = read_text(path);
+        let Some(start) = text.find("pub fn new_config(") else {
+            continue;
+        };
+        let end = text[start..].find("\n}\n").map(|i| start + i).unwrap_or(text.len());
+        let body = &text[start..end];
+        if !body.contains("new_config_with") {
+            problems.push(
+                "[new-config] control::new_config does not call freehand_session::config::new_config_with; a second skeleton drifts from the session crate (ledger #188: web sessions lost api_base)"
+                    .to_string(),
+            );
+        }
         return;
-    };
-    let end = text[start..].find("\n}\n").map(|i| start + i).unwrap_or(text.len());
-    let body = &text[start..end];
-    if !body.contains("new_config_with") {
-        problems.push(
-            "[new-config] freehand-server/src/control.rs::new_config does not call freehand_session::config::new_config_with; a second skeleton drifts from the session crate (ledger #188: web sessions lost api_base)"
-                .to_string(),
-        );
     }
+    problems.push(
+        "[new-config] freehand-control/src/control has no `pub fn new_config`; it moved or was renamed".to_string(),
+    );
 }
 
 // ----------------------------------------------------------------------------------------------------------------------

@@ -6,8 +6,11 @@
 
 use std::collections::BTreeMap;
 
+use serde_json::Value;
+
 use crate::convert::Api;
 pub(crate) use freehand_core::py::py_repr;
+use freehand_core::py::{py_str, py_str_or_empty, truthy as py_truthy};
 
 /// The four APIs, as a value rather than the `&str` constants the rest of the crate uses.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -152,6 +155,38 @@ pub fn format_names() -> BTreeMap<&'static str, &'static str> {
     map.insert(crate::ANTHROPIC, "Anthropic Messages");
     map.insert(crate::CHAT, "Chat Completions");
     map
+}
+
+/// `deployment()` (`providers.deployment`): a gateway prefix with an account becomes
+/// `<prefix without its dash>/<model>@<account>`, first match in dict order; everything else goes as it is.
+///
+/// This is the shared prefix rewrite for the three request builders ([`crate::responses`], [`crate::chat`] and
+/// [`crate::anthropic`]). `name` is the model as the provider renders it *before* the rewrite: Anthropic and Chat
+/// pass upstream's `str(model or "")` through [`deployment_for`]; Responses renders the model with `str(model)`
+/// (`py_str`), so a missing/null model becomes the literal `"None"` there. That rendering is a provider-specific
+/// difference kept so existing Responses bodies stay byte-for-byte identical; only the account rewrite is shared.
+pub(crate) fn deployment(name: &str, accounts: Option<&Value>) -> String {
+    if let Some(accounts) = accounts.and_then(Value::as_object) {
+        for (prefix, account) in accounts {
+            if prefix.is_empty() || !py_truthy(account) {
+                continue;
+            }
+            if name.starts_with(prefix.as_str()) && name.len() > prefix.len() {
+                return format!(
+                    "{}/{}@{}",
+                    prefix.trim_end_matches('-'),
+                    &name[prefix.len()..],
+                    py_str(account)
+                );
+            }
+        }
+    }
+    name.to_string()
+}
+
+/// `providers.deployment` with upstream's model rendering `str(model or "")` (Anthropic and Chat).
+pub(crate) fn deployment_for(model: Option<&Value>, accounts: Option<&Value>) -> String {
+    deployment(&py_str_or_empty(model.unwrap_or(&Value::Null)), accounts)
 }
 
 #[cfg(test)]

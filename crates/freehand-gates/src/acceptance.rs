@@ -146,6 +146,7 @@ fn strip_markdown(text: &str) -> String {
     Regex::new(r"\s+").unwrap().replace_all(&text, " ").trim().to_string()
 }
 
+mod baseline;
 mod checks_contract;
 mod checks_exec;
 mod checks_runtime;
@@ -157,6 +158,7 @@ mod hashes;
 mod runner;
 mod verified;
 mod verified_ui;
+pub use baseline::baseline_regressions;
 use checks_contract::*;
 use checks_exec::*;
 use checks_runtime::*;

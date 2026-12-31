@@ -1,4 +1,8 @@
+use super::reply::{from_stream_failure, responses_complete};
 use super::*;
+use crate::chat::py_truthy;
+use crate::error::StreamFailure;
+use serde_json::{json, Value};
 
 #[test]
 fn uuid_normalisation_matches_python() {

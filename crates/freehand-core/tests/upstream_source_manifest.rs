@@ -1,12 +1,13 @@
 //! Guard the file-by-file 0.1.5 refactor ledger against upstream drift.
 //!
 //! The ledger (`docs/audit/0.1.5-file-by-file-refactor.md`) lists 46 modules. This test recomputes the same
-//! inventory from the canonical 0.1.5 checkout when it exists; a moved/edited upstream file fails loudly instead of
-//! silently making the ledger stale. On a machine without the checkout it is a no-op, like the web asset tests.
+//! inventory from the canonical 0.1.5 checkout (`FREEHAND_UPSTREAM_0_1_5` or
+//! `E:\Agent\FreeHand\FreeHand-0.1.5`); it is ignored unless requested, because the checkout is an optional local
+//! dependency. When run without the checkout it fails loudly instead of passing silently.
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
@@ -27,11 +28,19 @@ fn count_functions(text: &str) -> usize {
 }
 
 #[test]
+#[ignore = "requires a local FreeHand 0.1.5 checkout (FREEHAND_UPSTREAM_0_1_5 or E:\\Agent\\FreeHand\\FreeHand-0.1.5)"]
 fn upstream_0_1_5_manifest_matches_the_refactor_ledger() {
-    let root = Path::new(r"E:\Agent\FreeHand\FreeHand-0.1.5\src\freehand");
-    if !root.is_dir() {
-        return;
-    }
+    let base = std::env::var_os("FREEHAND_UPSTREAM_0_1_5")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(r"E:\Agent\FreeHand\FreeHand-0.1.5"));
+    let nested = base.join("src").join("freehand");
+    let root = if nested.is_dir() { nested } else { base };
+    assert!(
+        root.is_dir(),
+        "FreeHand 0.1.5 checkout not found at {} (set FREEHAND_UPSTREAM_0_1_5)",
+        root.display()
+    );
+    let root = root.as_path();
     let fixture: Value = serde_json::from_str(
         &fs::read_to_string(Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/upstream_0_1_5_manifest.json"))
             .expect("manifest fixture"),

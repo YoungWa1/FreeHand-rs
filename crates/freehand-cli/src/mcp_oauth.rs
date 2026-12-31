@@ -664,6 +664,9 @@ fn answer_callback(stream: TcpStream, expected_state: &str) -> Option<BTreeMap<S
     );
     let _ = stream.write_all(body);
     let _ = stream.flush();
+    // 0.2.2.5: send a graceful FIN before the socket is dropped so a Windows client reading the answer gets EOF
+    // instead of an occasional connection reset (the reset made the callback test flaky under load).
+    let _ = stream.shutdown(std::net::Shutdown::Write);
     if callback && matched {
         return Some(parsed);
     }

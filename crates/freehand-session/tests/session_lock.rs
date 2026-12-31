@@ -5,7 +5,7 @@
 //! lock. Whether it really excludes a *second process* is exactly what must be measured, not inferred.
 //!
 //! The two processes here are real `freehand-session` test binaries: the test binary re-executes itself
-//! (`std::env::current_exe`) with `--exact <helper> --ignored`, so the second process runs the same `lock::acquire`
+//! (`std::env::current_exe`) with `--exact <helper> --include-ignored`, so the second process runs the same `lock::acquire`
 //! code path and holds the lock on the same session directory. The helper reports readiness through a file because
 //! "it acquired the lock" is not observable from outside; the parent then probes the lock three ways:
 //!
@@ -40,12 +40,12 @@ fn self_exe() -> PathBuf {
 }
 
 /// Start this binary as the named helper test, with the helper's variables in the child environment. The helper
-/// tests are ordinary tests that return at once unless their `FH_LOCK_*` variables are present, so a plain
-/// `cargo test` run does not need `--ignored` to skip them and the child is selected by `--exact` alone.
+/// tests carry `#[ignore]`, so a plain `cargo test` run does not execute them; the child re-enables them with
+/// `--include-ignored` and is selected by `--exact` alone.
 fn helper(name: &str, session: &Path, home: &Path, files: &[(&str, &Path)]) -> Child {
     let mut command = Command::new(self_exe());
     command
-        .args(["--exact", name, "--nocapture"])
+        .args(["--exact", name, "--include-ignored", "--nocapture"])
         .env("FH_LOCK_SESSION", session)
         .env("FH_LOCK_HOME", home)
         .stdin(Stdio::null())
@@ -189,16 +189,14 @@ fn a_freshly_started_process_is_refused_while_the_parent_holds_the_lock() {
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
-// Helpers: started by the tests above with `--exact <name>`. They are not tests of the lock, they *are* the second
-// process: without their `FH_LOCK_*` variables (a plain `cargo test` run) they return at once and pass.
+// Helpers: started by the tests above with `--exact <name> --include-ignored`. They are not tests of the lock, they
+// *are* the second process, so they stay ignored in a plain `cargo test` run.
 
 /// Hold the session lock until the stop file appears, after writing the ready file.
 #[test]
+#[ignore = "re-exec helper: driven by the session_lock tests with --exact --include-ignored"]
 fn session_lock_helper_holds_the_lock() {
-    let Ok(session) = std::env::var("FH_LOCK_SESSION") else {
-        return;
-    };
-    let session = PathBuf::from(session);
+    let session = PathBuf::from(std::env::var("FH_LOCK_SESSION").expect("FH_LOCK_SESSION"));
     let home = PathBuf::from(std::env::var("FH_LOCK_HOME").expect("FH_LOCK_HOME"));
     let ready = PathBuf::from(std::env::var("FH_LOCK_READY").expect("FH_LOCK_READY"));
     let stop = PathBuf::from(std::env::var("FH_LOCK_STOP").expect("FH_LOCK_STOP"));
@@ -216,11 +214,9 @@ fn session_lock_helper_holds_the_lock() {
 
 /// Try once, never wait: report `would-block` / `acquired` / `error: <kind>` to the result file.
 #[test]
+#[ignore = "re-exec helper: driven by the session_lock tests with --exact --include-ignored"]
 fn session_lock_helper_tries_once() {
-    let Ok(session) = std::env::var("FH_LOCK_SESSION") else {
-        return;
-    };
-    let session = PathBuf::from(session);
+    let session = PathBuf::from(std::env::var("FH_LOCK_SESSION").expect("FH_LOCK_SESSION"));
     let home = PathBuf::from(std::env::var("FH_LOCK_HOME").expect("FH_LOCK_HOME"));
     let result = PathBuf::from(std::env::var("FH_LOCK_RESULT").expect("FH_LOCK_RESULT"));
 

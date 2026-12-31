@@ -237,12 +237,19 @@ pub fn fingerprint(value: &Value) -> String {
     sha256_hex(py_json_dumps_sorted(value).as_bytes())
 }
 
+/// `compaction.fingerprint` over a slice of items: the same digest as
+/// `fingerprint(&Value::Array(items.to_vec()))`, streamed straight into SHA-256 without cloning the transcript or
+/// building its full JSON string.
+fn fingerprint_items(items: &[Value]) -> String {
+    freehand_core::jsonpy::sha256_sorted_items(items)
+}
+
 /// `compaction.usage_checkpoint`: what a request was, so its reported input tokens can
 /// be reused as an anchor while that prefix and that request are unchanged.
 pub fn usage_checkpoint(items: &[Value], cfg: &Value, provider: &str) -> Value {
     json!({
         "count": items.len(),
-        "prefix": fingerprint(&Value::Array(items.to_vec())),
+        "prefix": fingerprint_items(items),
         "request": request_fingerprint(cfg, provider),
     })
 }
@@ -267,12 +274,12 @@ pub fn context_tokens_with(cfg: &Value, items: &[Value], meta: &Value, provider:
     let count = baseline.get("count").and_then(Value::as_u64).unwrap_or(0) as usize;
     let tokens = baseline.get("tokens").and_then(Value::as_u64).unwrap_or(0);
     if tokens > 0 && count <= items.len() {
-        let prefix = fingerprint(&Value::Array(items[..count].to_vec()));
+        let prefix = fingerprint_items(&items[..count]);
         let request = request_fingerprint(cfg, provider);
         if baseline.get("prefix").and_then(Value::as_str) == Some(prefix.as_str())
             && baseline.get("request").and_then(Value::as_str) == Some(request.as_str())
         {
-            return tokens + estimate(&Value::Array(items[count..].to_vec()));
+            return tokens + items[count..].iter().map(chars).sum::<u64>().div_ceil(4);
         }
     }
     context_tokens(cfg, items)

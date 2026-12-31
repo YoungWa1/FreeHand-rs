@@ -1,4 +1,8 @@
     use super::*;
+    use super::helpers::load_settings;
+    use super::login::key_target;
+    use super::logout::logout_copilot;
+    use super::credentials::private_temp_name;
 
     /// `session.refresh_models`: Anthropic lists through the SDK's `client.models.list`, whose
     /// path is `/v1/models` with `limit=1000`; everything else is the plain `GET {api_base}/models` of

@@ -71,6 +71,15 @@ fn acceptance_gate_passes() {
         Some(summary["manual"].as_u64().unwrap_or(0) > 0),
         "strict-all blocks exactly on manual when existence/unknown/auto-fail are zero"
     );
+    let baseline_path = repo_root().join("crates/freehand-gates/acceptance-baseline.json");
+    let baseline_text = std::fs::read_to_string(&baseline_path).expect("acceptance baseline present");
+    let baseline: serde_json::Value = serde_json::from_str(&baseline_text).expect("acceptance baseline is valid JSON");
+    let regressions = acceptance::baseline_regressions(&report, &baseline);
+    assert!(
+        regressions.is_empty(),
+        "acceptance grade regressed against acceptance-baseline.json:\n  {}",
+        regressions.join("\n  ")
+    );
     let _ = std::fs::remove_file(&out);
 }
 

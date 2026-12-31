@@ -269,3 +269,32 @@ async fn production_reqwest_turns_a_refused_loopback_port_into_the_local_refused
     assert!(message.contains("nothing is listening at 127.0.0.1:1"), "{message}");
     assert!(message.contains("Not retried for longer"), "{message}");
 }
+
+/// A reply stream of newline-free bytes used to grow `StallStream::observed` without bound until a newline
+/// arrived. The buffer is now capped at the SSE frame limit: past it the bytes count as reply data (deadline
+/// reset) and the buffer is dropped, so it can never grow past the cap.
+#[tokio::test]
+async fn stall_stream_bounds_its_observed_buffer_for_newline_free_chunks() {
+    let inner: Pin<Box<dyn Stream<Item = Result<Vec<u8>, BodyError>> + Send>> = Box::pin(futures_util::stream::empty());
+    let mut stall = StallStream::new(inner, Duration::from_secs(60));
+    let chunk = vec![b'x'; 64 * 1024];
+    let mut total = 0usize;
+    while total < crate::sse::MAX_FRAME_BYTES + chunk.len() {
+        stall.note_reply_data(&chunk);
+        total += chunk.len();
+        assert!(
+            stall.observed.len() <= crate::sse::MAX_FRAME_BYTES,
+            "observed grew to {} bytes",
+            stall.observed.len()
+        );
+    }
+    // Exceeding the cap drops the buffered bytes (it was treated as reply data, not kept for a later newline).
+    assert!(stall.observed.is_empty());
+    // A single oversized chunk is bounded the same way.
+    let huge = vec![b'x'; crate::sse::MAX_FRAME_BYTES + 1];
+    stall.note_reply_data(&huge);
+    assert!(stall.observed.is_empty());
+    // A normal complete line is still drained as before.
+    stall.note_reply_data(b"data: {\"type\":\"response.completed\"}\n");
+    assert!(stall.observed.is_empty());
+}
