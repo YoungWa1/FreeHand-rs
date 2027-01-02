@@ -9,6 +9,8 @@
 
 - 版本与文档：`APP_VERSION`/`freehandProductVersion` = 0.2.2.5；README/docs/10 测试计数同步为树内实测（`#[test]` 2,483 不含 gates / 2,512 含 gates；桌面 65/65）。
 
+- 发布（2027-01-02）：标签 `v0.2.2.5` → `0ec9e22`，GitHub Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2.5；安装包 `dist/installer/FreeHand_0.2.2.5_x64-setup.exe` 158,080,323 B（SHA256 `c95a3e96c12df8731941ad0513711039bea646cfa4435cf9ea8e1808bd886c7d`，built_at 2027-01-02T08:16:14+08:00）；源码包 `dist/freehand-rs-src-0.2.2.5.zip` 16,602,838 B（SHA256 `6aa9d7d84699ae425eebe34fdfa7905982a66c34f5818d663bf9326b0e2fd91f`，commit `0ec9e22`，2417 文件）；`update-manifest.json` 196 B（SHA256 `9403817a6ef35127793cff634a67bb75b086ac644658a3846d78c8cdfec1ed48`）+ `update-manifest.json.sig` 128 B（SHA256 `23958c1ab34e890ce450ce90e00e3259c5f986dd08f87a7926206c5df3c38909`，ed25519，仓库外私钥）；四资产回读 size/digest 一致后 draft→published；安装包无 Authenticode 签名（SmartScreen 提示，请核对 SHA256）；发布闸门按 `-SkipTests -AllowSkipGate` 跳过全量/验收（原因记录于 `dist/release-gate.json`：本机低完整性环境无法运行依赖 MSYS bash/PTY/桌面的环境性用例；fmt/clippy -D warnings/静态门禁/parity guard/gates 单测/各 crate 单元测试/桌面 65/65/前端 25/25 已实跑通过）。
+
 ## 0.2.2.4（2026-12-31，独立评审 P2 批次）
 
 - 正确性与边界：`safepath` Windows 只读属性/目录共享语义、Unix 硬链接与 FIFO（见 0.2.2.5 合并项）；`hooks` Unix 超时杀进程组此前已在 0.2.2.2 落地；`mcp_oauth` 不匹配 state 的回调回 400 并继续等待、`refresh` 持锁；桌面更新器签名清单 64-hex 校验与不回退未签名摘要、临时目录清理跳过符号链接/junction、curl/powershell 使用 SystemRoot 绝对路径、`file-thumbnail` 限定当前会话目录；`web.rs open_browser` 改用 `shell_open`；`package-exe.ps1` 对命令行 PFX 密码告警。
