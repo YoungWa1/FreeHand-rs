@@ -96,6 +96,18 @@ fn an_installer_that_is_not_on_path_is_reported_with_exit_1() {
 }
 
 // ---- native binary update (FREEHAND_UPDATE_MANIFEST) -----------------------------------------------------
+/// A throwaway Ed25519 key pair plus the signature of `bytes` (both hex), for the signed-manifest tests.
+fn signed_manifest(bytes: &[u8]) -> (String, String) {
+    use ring::signature::KeyPair as _;
+    let rng = ring::rand::SystemRandom::new();
+    let pkcs8 = ring::signature::Ed25519KeyPair::generate_pkcs8(&rng).expect("key pair");
+    let pair = ring::signature::Ed25519KeyPair::from_pkcs8(pkcs8.as_ref()).expect("pkcs8");
+    (hex_of(pair.public_key().as_ref()), hex_of(pair.sign(bytes).as_ref()))
+}
+
+fn hex_of(bytes: &[u8]) -> String {
+    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+}
 
 fn digest(bytes: &[u8]) -> String {
     freehand_core::hash::sha256_hex(bytes)
@@ -229,14 +241,18 @@ fn a_verified_manifest_replaces_the_executable_and_leaves_no_leftovers() {
     let asset_name = "freehand-new-asset";
     std::fs::write(dir.join(asset_name), new_bytes).unwrap();
     let manifest_path = dir.join("SHA256SUMS");
-    std::fs::write(&manifest_path, format!("{}  {asset_name}\n", digest(new_bytes))).unwrap();
+    let manifest_text = format!("{}  {asset_name}\n", digest(new_bytes));
+    std::fs::write(&manifest_path, &manifest_text).unwrap();
+    let (pubkey, signature) = signed_manifest(manifest_text.as_bytes());
+    std::fs::write(dir.join("SHA256SUMS.sig"), format!("{signature}\n")).unwrap();
 
     let candidates = vec![asset_name.to_string()];
     let summary = apply_manifest(
         manifest_path.to_str().unwrap(),
-        &std::fs::read_to_string(&manifest_path).unwrap(),
+        &manifest_text,
         &exe,
         &candidates,
+        &pubkey,
     )
     .expect("installs");
     assert!(summary.contains("sha256"), "{summary}");
@@ -265,9 +281,17 @@ fn a_manifest_with_the_wrong_digest_leaves_the_existing_binary_untouched() {
     let manifest_path = dir.join("SHA256SUMS");
     let good = format!("{}  {asset_name}\n", digest(b"the expected bytes"));
     std::fs::write(&manifest_path, &good).unwrap();
+    let (pubkey, signature) = signed_manifest(good.as_bytes());
+    std::fs::write(dir.join("SHA256SUMS.sig"), signature).unwrap();
 
-    let error = apply_manifest(manifest_path.to_str().unwrap(), &good, &exe, &[asset_name.to_string()])
-        .expect_err("refuses a mismatch");
+    let error = apply_manifest(
+        manifest_path.to_str().unwrap(),
+        &good,
+        &exe,
+        &[asset_name.to_string()],
+        &pubkey,
+    )
+    .expect_err("refuses a mismatch");
     assert!(error.contains("sha256 mismatch"), "{error}");
     assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
     let leftovers: Vec<String> = std::fs::read_dir(&dir)
@@ -276,6 +300,54 @@ fn a_manifest_with_the_wrong_digest_leaves_the_existing_binary_untouched() {
         .filter(|name| name.contains(".new-") || name.contains(".old-"))
         .collect();
     assert!(leftovers.is_empty(), "no staging files left: {leftovers:?}");
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn a_manifest_without_a_valid_signature_is_refused_before_any_download() {
+    let dir = scratch("native-unsigned");
+    let exe = dir.join(if cfg!(windows) { "freehand.exe" } else { "freehand" });
+    std::fs::write(&exe, b"old binary").unwrap();
+    let asset_name = "freehand-new-asset";
+    std::fs::write(dir.join(asset_name), b"new bytes").unwrap();
+    let manifest_path = dir.join("SHA256SUMS");
+    let manifest_text = format!("{}  {asset_name}\n", digest(b"new bytes"));
+    std::fs::write(&manifest_path, &manifest_text).unwrap();
+    let (pubkey, signature) = signed_manifest(manifest_text.as_bytes());
+    let candidates = [asset_name.to_string()];
+
+    // No `.sig` beside the manifest: refused before anything is fetched or replaced.
+    let error = apply_manifest(
+        manifest_path.to_str().unwrap(),
+        &manifest_text,
+        &exe,
+        &candidates,
+        &pubkey,
+    )
+    .expect_err("a missing signature is refused");
+    assert!(error.contains("signature could not be read"), "{error}");
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
+
+    // A signature made by a different key.
+    std::fs::write(dir.join("SHA256SUMS.sig"), signature).unwrap();
+    let (other_pubkey, _) = signed_manifest(b"something else");
+    let error = apply_manifest(
+        manifest_path.to_str().unwrap(),
+        &manifest_text,
+        &exe,
+        &candidates,
+        &other_pubkey,
+    )
+    .expect_err("a foreign signature is refused");
+    assert!(error.contains("does not match"), "{error}");
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
+
+    // A tampered manifest carrying the original signature: the digest row is changed.
+    let tampered = format!("{}  {asset_name}\n", digest(b"tampered bytes"));
+    let error = apply_manifest(manifest_path.to_str().unwrap(), &tampered, &exe, &candidates, &pubkey)
+        .expect_err("a tampered manifest is refused");
+    assert!(error.contains("does not match"), "{error}");
+    assert_eq!(std::fs::read(&exe).unwrap(), b"old binary");
     let _ = std::fs::remove_dir_all(&dir);
 }
 

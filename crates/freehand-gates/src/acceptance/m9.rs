@@ -103,7 +103,11 @@ pub(super) fn check_m9(repo: &mut Repo, cid: &str) -> Outcome {
             if !cfg!(windows) {
                 return windows_only(cid, "Win32 剪贴板文本（CF_UNICODETEXT）与取图（CF_DIB/PNG）真机链路");
             }
-            let live = repo.text("crates/freehand-cli/src/live.rs");
+            // The live module is `live.rs` plus `live/*.rs`: the 2026-12-31 split moved `paste_image` into
+            // `live/turn.rs`, so checking the single top file alone called a present function missing.
+            let live_top = repo.text("crates/freehand-cli/src/live.rs");
+            let live_sub = repo.source_text("crates/freehand-cli/src/live");
+            let live = format!("{live_top}\n{live_sub}");
             let agent_rs = repo.text("crates/freehand-agent/src/agent.rs");
             let agent_submit = repo.text("crates/freehand-agent/src/agent/submit.rs");
             let mut problems = Vec::new();

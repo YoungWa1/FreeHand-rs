@@ -198,9 +198,14 @@ async fn host_origin_content_type_and_token_are_all_checked() {
     assert_eq!(body["code"], "forbidden");
     assert_eq!(body["error"], auth::POST_DENIED);
 
-    // Content-Type: case-sensitive and exact before the semicolon.
-    let wrong_case = post("/nonsense", &hub, "Application/JSON", "{}");
-    assert_eq!(send(&app, wrong_case).await.status(), StatusCode::FORBIDDEN);
+    // Content-Type: the media type is ASCII case-insensitive (RFC 9110 8.3.1); the exact `application/json` name
+    // before the semicolon is still required, and a form post is still refused above.
+    let other_case = post("/nonsense", &hub, "Application/JSON", "{}");
+    assert_eq!(
+        send(&app, other_case).await.status(),
+        StatusCode::NOT_FOUND,
+        "an accepted content type passes the guard; /nonsense itself does not exist"
+    );
 
     // 0.1.4 reads only Bearer: a cookie carrying the same token is refused.
     let cookie_only = Request::builder()

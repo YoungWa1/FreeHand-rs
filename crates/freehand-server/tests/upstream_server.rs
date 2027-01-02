@@ -1653,15 +1653,25 @@ async fn test_stopped_receipt_is_already_idle_and_can_rewind() {
         );
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    let rewound = send(
-        &app,
-        signed_post(
-            &fixture,
-            &format!("/api/sessions/{SID}/rewind"),
-            &json!({ "n": 0, "what": "both" }),
-        ),
-    )
-    .await;
+    // The checkpoint closes on its own thread (`record_message` -> `finish`). A stopped turn does not wait for an
+    // unfinished snapshot, so `idle` can arrive before the checkpoint has its recorded turn end: retry the rewind
+    // until the checkpoint closes instead of racing it (a refused rewind has no side effect).
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let rewound = loop {
+        let reply = send(
+            &app,
+            signed_post(
+                &fixture,
+                &format!("/api/sessions/{SID}/rewind"),
+                &json!({ "n": 0, "what": "both" }),
+            ),
+        )
+        .await;
+        if reply.status() == StatusCode::OK || Instant::now() >= deadline {
+            break reply;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    };
     assert_eq!(rewound.status(), StatusCode::OK, "{}", json_of(rewound).await);
     let transcript: Value = serde_json::from_str(
         &fs::read_to_string(fixture.hub.sessions_root().join(SID).join("transcript.json")).unwrap(),

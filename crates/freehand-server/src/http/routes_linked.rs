@@ -71,9 +71,24 @@ pub(crate) fn in_scoped_temp(path: &Path) -> bool {
             continue;
         };
         let name = first.as_os_str().to_string_lossy().to_ascii_lowercase();
-        if name.starts_with("freehand-") || name.starts_with("fh-") {
-            return true;
+        if !(name.starts_with("freehand-") || name.starts_with("fh-")) {
+            continue;
         }
+        // The temp directory is shared: on Unix another local account can pre-create a `freehand-*` entry.
+        // Only an entry owned by this process's user counts (F8, source review 2027-01-02). On Windows
+        // `%TEMP%` already lives in the user's own profile, so there is no shared namespace to police.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt as _;
+            // SAFETY: `geteuid` takes no arguments and only reads the calling process effective user id.
+            let owned = std::fs::symlink_metadata(base.join(first.as_os_str()))
+                .map(|meta| meta.uid() == unsafe { libc::geteuid() })
+                .unwrap_or(false);
+            if !owned {
+                continue;
+            }
+        }
+        return true;
     }
     false
 }

@@ -90,6 +90,12 @@ fn check_terminal_input(approval: &Approval, yolo: bool, id: &str, text: &str) -
         extra_patterns: approval.extra_patterns.clone(),
     };
     let mut pending = pending_input().lock().unwrap_or_else(PoisonError::into_inner);
+    // A terminal id is never reused: once the table grows past what could legitimately be open, drop the line
+    // state of terminals that have closed (F4, source review 2027-01-02). The common path stays unpruned.
+    if pending.len() >= 64 {
+        let active = pty::terminal_ids();
+        pending.retain(|open, _| active.iter().any(|live| live == open));
+    }
     let gate = pending.entry(id.to_string()).or_default();
     let refusal = gate.feed(&policy, yolo, text);
     if refusal.is_some() {
@@ -121,6 +127,14 @@ pub(crate) async fn p_terminal(
     let action = data.get("action").and_then(Value::as_str).unwrap_or_default();
     // Starting a terminal with a `command` runs it directly; it must pass the same approval gate as the model's
     // bash tool and typed terminal lines (IT-1).
+    if action == "close" {
+        if let Some(terminal) = data.get("id").and_then(Value::as_str) {
+            pending_input()
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .remove(terminal);
+        }
+    }
     if action == "start" {
         if let Some(command) = data.get("command").and_then(Value::as_str) {
             let approval = approval_policy(&hub.freehand_home()).map_err(|error| RouteError::Api {

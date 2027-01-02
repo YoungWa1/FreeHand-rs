@@ -111,6 +111,14 @@ impl Repo {
             .join("\n")
     }
 
+    /// Every `.rs` file under `dir`, recursively and sorted, joined with newlines.
+    fn source_text(&mut self, dir: &str) -> String {
+        let mut out = Vec::new();
+        walk(&self.root.join(dir), "rs", &mut out);
+        out.sort();
+        out.iter().map(|p| read_text(p)).collect::<Vec<_>>().join("\n")
+    }
+
     fn test_text(&mut self, krate: &str, name: &str) -> String {
         self.text(&format!("crates/{krate}/tests/{name}"))
     }

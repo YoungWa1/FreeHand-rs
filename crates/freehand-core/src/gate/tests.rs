@@ -437,3 +437,16 @@ fn terminal_gate_folds_lines_and_refuses_control_sequences_fail_closed() {
     assert_eq!(gate.feed(&policy, false, "\u{1b}[A"), None);
     assert_eq!(gate.feed(&policy, true, "\r"), None);
 }
+
+#[test]
+fn dynamic_command_words_with_destructive_arguments_are_refused() {
+    // The command word is computed at run time (`$x`, `$(...)`, `${x}`): the classifier cannot see which
+    // program will run, so a destructive literal argument fails closed (`x=rm; $x -rf /`).
+    assert!(danger("x=rm; $x -rf /", &[]).is_some());
+    assert!(danger("cmd=rm; $cmd -r -f /tmp/x", &[]).is_some());
+    assert!(danger("${x} -rf /tmp/x", &[]).is_some());
+    assert!(danger("$(which rm) -rf /tmp/x", &[]).is_some());
+    // The same dynamic command word with ordinary arguments is not a false positive.
+    assert!(danger("$editor notes.txt", &[]).is_none());
+    assert!(danger("$(which cargo) test", &[]).is_none());
+}

@@ -441,6 +441,15 @@ pub fn resize(id: &str, rows: i64, cols: i64) {
     }
 }
 
+/// The ids of the terminals currently in the process-global table. The terminal gate keeps per-id line state and
+/// uses this to drop entries for terminals that have closed.
+pub fn terminal_ids() -> Vec<String> {
+    terminals_snapshot()
+        .into_iter()
+        .map(|terminal| terminal.id.clone())
+        .collect()
+}
+
 /// `terminal.close(); self.terminals.pop(term.id)` (`workbench.Workbench.close`).
 pub fn close(id: &str) -> Result<(), PtyError> {
     let terminal = {

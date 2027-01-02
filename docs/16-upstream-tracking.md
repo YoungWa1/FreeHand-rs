@@ -918,3 +918,10 @@ Bash 在 Low IL 下无法创建命名对象，报 `couldn't create signal pipe, 
 - 门禁/证据链：`A-M9-06` 结构化校验、`exec_cargo` 崩溃判定、阈值 119/85-34/78-41、`UPSTREAM.lock` lines 校验、guard 219/45 纳入模型数据文件、128 个 parity 元数据源字段更正、报告 provenance 恢复（hash `274dae68…`）。
 - 发布/CI/桌面/文档：release 正式模式拒绝无记录跳过（`-AllowSkipGate -Reason`）、perf fail-closed/15%+绝对余量 + 0.2.2 Windows 实测基线、CI 新增 tools/release-preflight 与依赖补齐、10 项桌面 IPC mock 测试（59/59）、文档/台账/parity README 回写；测试数 2,402/2,425（gates 23）；全量 `cargo test --workspace --no-fail-fast` 2,445 passed / 0 failed / 0 ignored（151 结果集）；验收本机 101 auto-pass / 18 manual / 0 auto-fail（无交互桌面时约 94/25）。
 - 发布 v0.2.2.1（2026-12-31，台账 358）：标签 `v0.2.2.1` → `d6d542c`，Release https://github.com/YoungWa1/FreeHand-rs/releases/tag/v0.2.2.1；安装包 `FreeHand_0.2.2.1_x64-setup.exe` 158,007,888 B（SHA256 `80a23e0b78a2e9098f5b1e88d73c55d2b1e0365f2cf407d063a0c26940e1cf6c`）；源码包 `freehand-rs-src-0.2.2.1.zip` 16,431,842 B（SHA256 `fd10cf44797999b0cf458d80ee0a3327d7a3dfac7dfe4523c7320943a9b5f1c6`）；`update-manifest.json` 196 B + `.sig` 128 B 已 ed25519 签名上传校验；安装包仍无 Authenticode。
+
+### 7.54 2027-01-02：独立源码评审 F1–F9 全量修复并发布 v0.2.2.6
+
+- 测试/门禁：`find_requires_one_match` 年份硬编码改 `&name[..4]`；验收 `A-M9-05` 静态检查覆盖 `live.rs` + `live/*.rs`（`Repo::source_text`）；`test_stopped_receipt_is_already_idle_and_can_rewind` rewind 前等待 checkpoint turn-end；docs/10 `freehand-cli` 测试数 342→343、README `#[test]` 2,483→2,485 / 2,512→2,514。
+- 安全/健壮性：终端门禁状态表清理与 `close` 移除（`pty::terminal_ids`）；`Bearer`/`application/json` ASCII 大小写不敏感；`in_scoped_temp` Unix 属主校验；动态命令名+破坏性参数 fail-closed；CLI 更新强制 Ed25519 清单签名（`ring` + `<manifest>.sig`）。
+- 运维：`scripts/clean-test-cache.ps1` 清理 `debug/build/freehand-*` 旧哈希目录。
+- 验证：`cargo test --workspace --no-fail-fast` 2,518 passed / 0 failed / 5 ignored（153 结果集）；验收 101 auto-pass / 18 manual / 0 auto-fail。

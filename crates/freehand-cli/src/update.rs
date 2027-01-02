@@ -446,13 +446,80 @@ fn replace_executable(exe: &Path, bytes: &[u8]) -> Result<PathBuf, String> {
     Ok(backup)
 }
 
+/// The Ed25519 public key a native update manifest must be signed with. `FREEHAND_UPDATE_PUBKEY` (hex, 32 bytes)
+/// overrides the built-in release key for development and tests; a manifest that does not verify is never installed.
+pub const PUBKEY_ENV: &str = "FREEHAND_UPDATE_PUBKEY";
+/// The release update public key (ed25519, 32 bytes hex): the same key the desktop updater ships with.
+const RELEASE_UPDATE_PUBKEY_HEX: &str = "1f0c72e4eef3043f3f5e06ad983ab0fcdd25c7149ecb0d28a6e4e4ffac11b160";
+
+fn update_pubkey() -> Result<String, String> {
+    if let Some(key) = std::env::var(PUBKEY_ENV)
+        .ok()
+        .map(|value| value.trim().to_string())
+        .filter(|value| !value.is_empty())
+    {
+        return Ok(key);
+    }
+    if !RELEASE_UPDATE_PUBKEY_HEX.is_empty() {
+        return Ok(RELEASE_UPDATE_PUBKEY_HEX.to_string());
+    }
+    Err("no update public key is configured; refusing to install an unverified update".to_string())
+}
+
+/// The Ed25519 signature of a manifest, stored beside it as `<manifest>.sig` in hex.
+fn manifest_signature(manifest_source: &str) -> Result<String, String> {
+    let source = format!("{manifest_source}.sig");
+    let bytes = fetch_source(&source)
+        .map_err(|error| format!("the update manifest signature could not be read ({error}); refusing to update"))?;
+    let text = String::from_utf8(bytes).map_err(|_| format!("{source} is not UTF-8 text"))?;
+    let signature = text.trim().to_string();
+    if signature.is_empty() {
+        return Err(format!("{source} is empty; refusing to update"));
+    }
+    Ok(signature)
+}
+
+/// Hex decode of a plain hex string (either case); `None` when it is not an even run of hex digits.
+fn decode_hex(text: &str) -> Option<Vec<u8>> {
+    let text = text.trim();
+    if text.is_empty() || !text.len().is_multiple_of(2) || !text.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|at| u8::from_str_radix(&text[at..at + 2], 16).ok())
+        .collect()
+}
+
+/// Verify the manifest bytes against `signature_hex` with the Ed25519 public key `pubkey_hex`. Any failure refuses
+/// the update before a single byte of the asset is fetched (F6, source review 2027-01-02).
+fn verify_signature(manifest: &[u8], signature_hex: &str, pubkey_hex: &str) -> Result<(), String> {
+    let signature = decode_hex(signature_hex).ok_or_else(|| "the update manifest signature is not hex".to_string())?;
+    if signature.len() != 64 {
+        return Err(format!(
+            "the update manifest signature has {} bytes, expected 64",
+            signature.len()
+        ));
+    }
+    let key = decode_hex(pubkey_hex).ok_or_else(|| "the update public key is not hex".to_string())?;
+    if key.len() != 32 {
+        return Err(format!("the update public key has {} bytes, expected 32", key.len()));
+    }
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &key)
+        .verify(manifest, &signature)
+        .map_err(|_| "the update manifest signature does not match: refusing to install this update".to_string())
+}
+
 /// The testable core: manifest text + the location it came from + the executable to replace.
 fn apply_manifest(
     manifest_source: &str,
     manifest_text: &str,
     exe: &Path,
     candidates: &[String],
+    pubkey_hex: &str,
 ) -> Result<String, String> {
+    let signature = manifest_signature(manifest_source)?;
+    verify_signature(manifest_text.as_bytes(), &signature, pubkey_hex)?;
     let assets = parse_manifest(manifest_text)?;
     let asset = select_asset(&assets, candidates)?;
     let location = asset_location(manifest_source, &asset.name)?;
@@ -472,7 +539,8 @@ fn run_native(source: &str) -> Result<i32, String> {
     let text = String::from_utf8(manifest).map_err(|_| format!("{source} is not UTF-8 text"))?;
     let exe = std::env::current_exe().map_err(|error| format!("could not find this executable: {error}"))?;
     let candidates = platform_candidates();
-    let summary = apply_manifest(source, &text, &exe, &candidates)?;
+    let pubkey = update_pubkey()?;
+    let summary = apply_manifest(source, &text, &exe, &candidates, &pubkey)?;
     println!("Freehand {PRODUCT_VERSION}: {summary}");
     Ok(0)
 }

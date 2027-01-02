@@ -373,6 +373,28 @@ fn shell_command_flag(args: &[String]) -> Option<String> {
     None
 }
 
+/// Literal arguments that are destructive whatever program the command word turns out to be.
+/// Used when the command word itself is computed at run time (`$x`, `$(...)`, backticks): the classifier cannot
+/// see the program, so `x=rm; $x -rf /` must still be refused (F7, source review 2027-01-02).
+fn destructive_arguments(args: &[String]) -> Option<&'static str> {
+    if rm_forced_recursive(args) {
+        return Some("recursive forced delete");
+    }
+    if powershell_recurse(args) && powershell_force(args) {
+        return Some("PowerShell recursive delete");
+    }
+    if combined_windows_flags(args, &['s']) && combined_windows_flags(args, &['q']) {
+        return Some("recursive directory delete");
+    }
+    if args.iter().any(|arg| {
+        let low = arg.to_ascii_lowercase();
+        low.starts_with("of=/dev/") || low.starts_with("if=/dev/")
+    }) {
+        return Some("raw disk write");
+    }
+    None
+}
+
 pub(super) fn segment_danger(command: &str, extra: &[String], depth: u32) -> Option<String> {
     for seg in tokenize(command) {
         let words = &seg.words;
@@ -386,6 +408,15 @@ pub(super) fn segment_danger(command: &str, extra: &[String], depth: u32) -> Opt
                 if let Some(reason) = nested(&inner, extra, depth) {
                     return Some(reason);
                 }
+            }
+        }
+        // A command word computed at run time (`$x`, `${x}`, `$(...)`, backticks): the classifier cannot
+        // see which program will run. When its literal arguments carry a destructive shape, fail closed.
+        let dynamic_command =
+            words[index].starts_with('$') || words[index].starts_with('`') || words[index].contains("$(");
+        if dynamic_command {
+            if let Some(reason) = destructive_arguments(args) {
+                return Some(format!("dynamic command with {reason}"));
             }
         }
         match name.as_str() {

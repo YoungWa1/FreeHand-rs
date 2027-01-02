@@ -2,6 +2,14 @@
 
 按版本倒序。更细的台账（条目编号、证据与验证）见 `docs/07-reconciliation.md` 与 `docs/16-upstream-tracking.md`。
 
+## 0.2.2.6（2027-01-02，独立源码评审 F1–F9 全量修复）
+
+- 测试与门禁：`find_requires_one_match` 不再硬编码年份（改为从生成 id 取 `&name[..4]` 前缀）；验收门禁 A-M9-05 的静态检查覆盖 `live.rs` 与 `live/*.rs`（`paste_image` 在 2026-12-31 拆分后位于 `live/turn.rs`），不再误报；`test_stopped_receipt_is_already_idle_and_can_rewind` 在 rewind 前等待 checkpoint 的 turn-end 落盘（最多 5s），消除并行负载下的偶发 409。
+- 安全与健壮性：终端门禁状态表在 `pending.len() >= 64` 时清理非活跃终端并在 `close` 时移除（`pty::terminal_ids`）；HTTP 鉴权的 `Bearer` scheme 与 `application/json` media type 改为 ASCII 大小写不敏感（RFC 9110，同步 `request_pipeline` 断言与模块文档）；`in_scoped_temp` 在 Unix 上要求 temp 下 `freehand-*`/`fh-*` 条目的属主为当前用户；命令门禁对动态命令名（`$x`/`${x}`/`$(...)`/反引号）携带破坏性参数（`-rf`/`-Recurse -Force`/`/s /q`/`of=/dev/…`）fail-closed（`x=rm; $x -rf /`）；CLI 原生更新强制 Ed25519 清单签名（`FREEHAND_UPDATE_PUBKEY` 或内置发布公钥、`<manifest>.sig`，缺失/不符/被篡改均拒绝并新增测试），`freehand-cli` 增加 `ring` 依赖。
+- 运维：新增 `scripts/clean-test-cache.ps1` 清理 `debug/build/freehand-*` 的旧哈希目录（默认保留 7 天，`-WhatIf` / `-KeepDays`）。
+- 版本与文档：`APP_VERSION` / `freehandProductVersion` = 0.2.2.6；README `#[test]` 计数 2,483→2,485（不含 gates）/2,512→2,514（含 gates）；`docs/10` 的 freehand-cli 测试数 342→343。
+- 验证：`cargo test --workspace --no-fail-fast` 2,518 passed / 0 failed / 5 ignored（153 结果集）；`fmt` / `clippy -D warnings -D clippy::undocumented_unsafe_blocks` / 静态门禁 / 验收门禁（101 auto-pass、18 manual、0 auto-fail）通过。
+
 ## 0.2.2.5（2026-12-31，独立评审 P2/P3 批次）
 
 - 低危与治理项：`safepath` Windows 去掉 `FILE_SHARE_DELETE` 并处理 `FILE_ATTRIBUTE_READONLY` 删除/覆盖，Unix `open_write_at` 以 `O_NONBLOCK`+`fstat` 校验普通文件/nlink 并先删后建（防硬链接写穿与 FIFO 阻塞），`remove` 对缺失 root 幂等；hooks 临时文件 Unix 0600；`acquire_path` Windows 瞬时共享冲突在预算内重试；`secrets` 宽松 helper 文档警示；`--serve`/`--report`/`--doctor` 使用无副作用只读状态读取（`load_state_ro`）并在 JSON/输出暴露 `config_error`，`serve` 连接名额 CAS 预留；`setup` 配置写入失败时明确告知“密钥已保存、配置未写”；`html_preview` 服务时校验 grant TTL + 常量时间比较；SSE `hello.state` 与 `seq` 取自同一订阅锁内快照；gates `runner` 不再把 `# TODO` 算通过、Node 非零退出恒判失败；`perf-suite` 必带 `--baseline` 或显式 `--record-only`，bootstrap 记录不得作比较锚点，基线中消失的工作负载记为回归；行数豁免清单移除已回落到 1000 行内的 `workbench/mcp.rs`。

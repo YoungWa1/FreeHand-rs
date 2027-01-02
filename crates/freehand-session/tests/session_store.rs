@@ -733,10 +733,13 @@ fn find_requires_one_match() {
     let dir = fs::read_dir(&root).unwrap().next().unwrap().unwrap().path();
     let name = dir.file_name().unwrap().to_string_lossy().into_owned();
     assert!(store::find(&root, &name).unwrap().is_some());
-    assert!(store::find(&root, "2026").unwrap().is_some());
+    // The session id begins with the local date (`YYYYMMDD-...`): derive the prefix from it instead of
+    // hard-coding a year the wall clock eventually leaves behind.
+    let year = &name[..4];
+    assert!(store::find(&root, year).unwrap().is_some());
     let _ = store::create(&root, Path::new(r"C:\work\b"), "").unwrap();
     assert!(
-        store::find(&root, "2026").unwrap().is_none(),
+        store::find(&root, year).unwrap().is_none(),
         "two matches is ambiguous, not a pick"
     );
 }

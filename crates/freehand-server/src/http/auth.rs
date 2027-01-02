@@ -1,9 +1,10 @@
 //! Who is asking. Ported from `server.Hub.remove`.
 //!
 //! The four checks are, in order: `Host` must be a loopback origin with *this* port, `Origin` (when present) the
-//! same, a changing request's `Content-Type` must be exactly `application/json` before the semicolon, and the
-//! cookie or `Bearer` token must equal the server's token in constant time. A browser on another origin can send
-//! neither the cookie (`SameSite=Strict`) nor a JSON content type by form, which is the CSRF boundary.
+//! same, a changing request's `Content-Type` media type (before the semicolon) must be `application/json`, compared
+//! ASCII case-insensitively (RFC 9110 8.3.1), and the `Bearer` token (scheme case-insensitive) must equal the
+//! server's token in constant time. A browser on another origin can send neither the token nor a JSON content type
+//! by form, which is the CSRF boundary.
 //!
 //! [`AllowedGet`] and [`AllowedPost`] are separate types because their refusals differ: text for a navigation,
 //! JSON plus `Connection: close` for a request whose body is not read. Being the first handler argument is what
@@ -61,14 +62,21 @@ pub fn allowed(headers: &HeaderMap, hub: &Hub, changing: bool) -> bool {
     }
     if changing {
         let ctype = header_text(headers, header::CONTENT_TYPE).unwrap_or("");
-        if ctype.split(';').next().unwrap_or("").trim() != "application/json" {
+        // The media type is ASCII case-insensitive (RFC 9110 8.3.1); parameters after `;` are still ignored.
+        if !ctype
+            .split(';')
+            .next()
+            .unwrap_or("")
+            .trim()
+            .eq_ignore_ascii_case("application/json")
+        {
             return false;
         }
     }
     // 0.1.4 removed the cookie: the page keeps the token in this origin's storage and sends `Bearer`.
     let mut given = String::new();
     if let Some(value) = header_text(headers, header::AUTHORIZATION) {
-        if let Some(token) = value.strip_prefix("Bearer ") {
+        if let Some(token) = strip_prefix_ascii_case(value, "Bearer ") {
             given = token.to_string();
         }
     }
@@ -104,6 +112,17 @@ pub fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
         return false;
     }
     a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+/// ASCII case-insensitive prefix test for header values: HTTP auth schemes and media types are case-insensitive
+/// (RFC 9110 11.6.2, 8.3.1), so `Bearer`/`bearer` are the same scheme.
+fn strip_prefix_ascii_case<'a>(value: &'a str, prefix: &str) -> Option<&'a str> {
+    let head = value.get(..prefix.len())?;
+    if head.eq_ignore_ascii_case(prefix) {
+        value.get(prefix.len()..)
+    } else {
+        None
+    }
 }
 
 fn header_text(headers: &HeaderMap, name: header::HeaderName) -> Option<&str> {

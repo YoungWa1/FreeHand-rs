@@ -619,6 +619,7 @@ dependencies = [
  "freehand-tui",
  "freehand-workbench",
  "reqwest",
+ "ring",
  "serde",
  "serde_json",
  "sha2",
