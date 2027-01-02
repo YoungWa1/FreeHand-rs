@@ -262,6 +262,9 @@ if ($SkipBuild) {
     }
     # 2. 安装包（可选 Authenticode 签名透传给 package-exe.ps1）
     $packageArgs = @('-NoProfile', '-File', (Join-Path $root 'desktop\scripts\package-exe.ps1'), '-ProductVersion', $Version)
+    # `-SkipTests` (only allowed with the explicit -AllowSkipGate -Reason record) must also skip package-exe's own
+    # gate block; otherwise the installer step re-runs the full workspace tests the caller just waived.
+    if ($SkipTests) { $packageArgs += '-SkipGates' }
     if ($SignPfx) { $packageArgs += @('-SignPfx', $SignPfx) }
     if ($SignPfxPassword) { $packageArgs += @('-SignPfxPassword', $SignPfxPassword) }
     if ($SignCertThumbprint) { $packageArgs += @('-SignCertThumbprint', $SignCertThumbprint) }
